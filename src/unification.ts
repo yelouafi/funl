@@ -21,6 +21,21 @@ export function unify(store: Store, left: Value, right: Value): Transition {
     if (occursIn(store, first.id, second)) {
       return { kind: "failure", message: "Occurs check failed: a tuple cannot contain itself." };
     }
+    if (store.outerVariables.has(first.id)) {
+      // A flexible local can point at a rigid outer unknown in either equation
+      // orientation. Following that alias must still lead to the rigid cell.
+      if (second.kind === "variable" && !store.outerVariables.has(second.id)) {
+        return unify(store, second, first);
+      }
+      return {
+        kind: "blocked",
+        blocker: {
+          reason: "rigid",
+          message: `Outer variable ${formatValue(store, first)} cannot be bound inside all; waiting for the enclosing computation.`,
+          variables: [first.id, ...(second.kind === "variable" ? [second.id] : [])],
+        },
+      };
+    }
     const name = formatValue(store, first, { showInternalNames: false });
     const internalName = store.cells.get(first.id)?.name;
     bindVariable(store, first, second);

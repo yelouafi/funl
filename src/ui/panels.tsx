@@ -1,6 +1,7 @@
-import { useState } from "react";
-import type { BranchSnapshot, MachineSnapshot, StepEvent } from "../machine.ts";
-import type { SourceInteractions } from "./sourceHighlight.ts";
+import { useId, useState } from "react";
+import type { BranchSnapshot, StepEvent } from "../machine.ts";
+import type { SourceInteractions, SourceTarget } from "./sourceHighlight.ts";
+import { useTaskFlash } from "./useTaskFlash.ts";
 import { RuntimeText } from "./RuntimeText.tsx";
 import styles from "./App.module.css";
 
@@ -27,10 +28,11 @@ export function Branches({
   readonly selectedId: string | undefined;
   readonly onSelect: (id: string) => void;
 }) {
+  const headingId = useId();
   return (
-    <section className={styles.branches} aria-labelledby="branches-title">
+    <section className={styles.branches} aria-labelledby={headingId}>
       <div className={styles.panelHeading}>
-        <h2 id="branches-title">
+        <h2 id={headingId}>
           Branches <span className={styles.count}>{branches.length}</span>
         </h2>
         <span className={styles.smallLabel}>In result order →</span>
@@ -61,24 +63,27 @@ export function Branches({
 export function Inspector({
   branch,
   snapshotStep,
-  nextStep,
   hiddenTaskCount,
-  onSelectBranch,
+  showInternalSteps,
   onHoverSource,
   onFocusSource,
 }: SourceInteractions & {
   readonly branch: BranchSnapshot | undefined;
   readonly snapshotStep: number;
-  readonly nextStep: MachineSnapshot["nextStep"];
   readonly hiddenTaskCount: number;
-  readonly onSelectBranch: (id: string) => void;
+  readonly showInternalSteps: boolean;
 }) {
   const [showInternal, setShowInternal] = useState(false);
+  const bindingsId = useId();
+  const tasksId = useId();
   const bindings =
     branch?.bindings.filter((binding) => showInternal || !binding.name.startsWith("$")) ?? [];
-  const nextTaskId =
-    nextStep?.kind === "attempt" && nextStep.branchId === branch?.id ? nextStep.taskId : null;
-  const lastTaskId = branch?.lastStep?.branchId === branch?.id ? branch?.lastStep?.taskId : null;
+  const flash = useTaskFlash(branch, snapshotStep, showInternalSteps);
+  const retiredTask =
+    flash &&
+    (flash.branchId !== branch?.id || !branch?.work.some((task) => task.id === flash.task.id))
+      ? flash.task
+      : null;
   return (
     <section className={styles.inspector} aria-label="Branch inspector">
       <div className={styles.panelHeading}>
@@ -88,9 +93,9 @@ export function Inspector({
         {branch && <BranchBadge status={branch.status} />}
       </div>
       <div className={styles.inspectorColumns}>
-        <section className={styles.inspectorPane} aria-labelledby="bindings-title">
+        <section className={styles.inspectorPane} aria-labelledby={bindingsId}>
           <div className={styles.panelHeading}>
-            <h2 id="bindings-title">Bindings</h2>
+            <h2 id={bindingsId}>Bindings</h2>
           </div>
           <div className={styles.inspectorBody}>
             <label className={styles.checkbox}>
@@ -115,6 +120,14 @@ export function Inspector({
                       <td>
                         <code>{binding.name}</code>
                         <span className={styles.variableId}>#{binding.id}</span>
+                        {binding.outerId !== undefined && (
+                          <span
+                            className={styles.outerVariable}
+                            title={`Outer variable #${binding.outerId}; this search can read it but cannot bind it.`}
+                          >
+                            outer
+                          </span>
+                        )}
                       </td>
                       <td>
                         {binding.binding === null ? (
@@ -136,35 +149,32 @@ export function Inspector({
             {bindings.length === 0 && <p className={styles.empty}>No bindings.</p>}
           </div>
         </section>
-        <section className={styles.inspectorPane} aria-labelledby="tasks-title">
+        <section className={styles.inspectorPane} aria-labelledby={tasksId}>
           <div className={styles.panelHeading}>
-            <h2 id="tasks-title">
+            <h2 id={tasksId}>
               Pending tasks <span className={styles.count}>{branch?.work.length ?? 0}</span>
             </h2>
-            {nextStep && nextStep.branchId !== branch?.id ? (
-              <button
-                type="button"
-                className={styles.schedulerLink}
-                onClick={() => onSelectBranch(nextStep.branchId)}
-              >
-                Next: branch {branchName(nextStep.branchId)}
-              </button>
-            ) : nextStep?.kind === "complete" ? (
-              <span className={styles.smallLabel}>Next: finish branch</span>
-            ) : nextStep?.kind === "stuck" ? (
-              <span className={styles.smallLabel}>No task to try</span>
-            ) : nextTaskId !== null && !branch?.work.some((task) => task.id === nextTaskId) ? (
-              <span
-                className={styles.smallLabel}
-                title="Step advances through the hidden bookkeeping before stopping at a visible transition."
-              >
-                Step skips bookkeeping
-              </span>
-            ) : null}
           </div>
           <div className={styles.inspectorBody}>
             {branch?.status === "failed" && (
               <p className={styles.halted}>Branch failed. Remaining tasks halted.</p>
+            )}
+            {retiredTask && (
+              <div
+                className={`${styles.task} ${styles.retiredTask}`}
+                data-executed-task={retiredTask.id}
+              >
+                <span className={styles.taskFlash} key={flash?.step} aria-hidden="true" />
+                <span className={styles.executedLabel}>
+                  Executed
+                  {flash?.branchId !== branch?.id && flash
+                    ? ` in ${branchName(flash.branchId)}`
+                    : ""}
+                </span>
+                <code>
+                  <RuntimeText text={retiredTask.description} />
+                </code>
+              </div>
             )}
             <ol className={styles.taskList}>
               {branch &&
@@ -174,42 +184,42 @@ export function Inspector({
                     key={`${branch.id}:${task.id}`}
                     data-waiting={task.waiting !== null}
                     data-task-id={task.id}
-                    data-next-to-try={task.id === nextTaskId}
-                    data-last-step={task.id === lastTaskId}
+                    data-executed-task={
+                      flash?.branchId === branch.id && flash?.task.id === task.id
+                        ? task.id
+                        : undefined
+                    }
                     tabIndex={0}
                     onMouseEnter={() =>
-                      onHoverSource({ kind: "task", branchId: branch.id, snapshotStep, index })
+                      onHoverSource({
+                        kind: "task",
+                        branchId: branch.id,
+                        snapshotStep,
+                        index,
+                        taskId: task.id,
+                      })
                     }
                     onMouseLeave={() => onHoverSource(null)}
                     onFocus={() =>
-                      onFocusSource({ kind: "task", branchId: branch.id, snapshotStep, index })
+                      onFocusSource({
+                        kind: "task",
+                        branchId: branch.id,
+                        snapshotStep,
+                        index,
+                        taskId: task.id,
+                      })
                     }
                     onBlur={() => onFocusSource(null)}
                   >
+                    {flash?.branchId === branch.id && flash?.task.id === task.id && (
+                      <span className={styles.taskFlash} key={flash.step} aria-hidden="true" />
+                    )}
                     <span className={styles.taskNumber}>{index + 1}</span>
                     <div className={styles.taskContent}>
                       <div className={styles.taskHeading}>
                         <code>
                           <RuntimeText text={task.description} />
                         </code>
-                        <span className={styles.taskIndicators}>
-                          {task.id === nextTaskId && (
-                            <span
-                              className={styles.nextTaskBadge}
-                              title="The scheduler will try this task first. It may still need to wait."
-                            >
-                              Next to try
-                            </span>
-                          )}
-                          {task.id === lastTaskId && (
-                            <span
-                              className={styles.lastTaskBadge}
-                              title={`This task produced step ${branch.lastStep?.step} in this branch.`}
-                            >
-                              Last step
-                            </span>
-                          )}
-                        </span>
                       </div>
                       {task.waiting && (
                         <p className={styles.waitReason}>
@@ -229,6 +239,17 @@ export function Inspector({
           </div>
         </section>
       </div>
+      {branch?.searches?.map((search) => (
+        <SearchInspector
+          key={`${branch.id}:${search.taskId}`}
+          search={search}
+          parentBranchId={branch.id}
+          snapshotStep={snapshotStep}
+          showInternalSteps={showInternalSteps}
+          onHoverSource={onHoverSource}
+          onFocusSource={onFocusSource}
+        />
+      ))}
       {branch?.diagnostic && (
         <p className={styles.diagnostic} data-status={branch.status}>
           {branch.diagnostic}
@@ -263,7 +284,14 @@ export function TracePanel({
   const visible = [...events]
     .reverse()
     .filter((event) => showInternalSteps || !event.internal)
-    .filter((event) => !keyOnly || event.kind !== "progress" || event.resumed);
+    .filter(
+      (event) =>
+        !keyOnly ||
+        (event.searchEvent
+          ? innermostEvent(event).kind !== "progress"
+          : event.kind !== "progress") ||
+        event.resumed,
+    );
   const hiddenCount = showInternalSteps ? 0 : events.filter((event) => event.internal).length;
   return (
     <section className={styles.tracePanel} aria-labelledby="trace-title">
@@ -312,9 +340,10 @@ export function TracePanel({
                 <code className={styles.traceBranch}>{branchName(event.branchId)}</code>
                 <span
                   className={styles.eventKind}
-                  data-kind={event.resumed ? "resumed" : event.kind}
+                  data-kind={event.resumed ? "resumed" : innermostEvent(event).kind}
+                  title={event.searchEvent ? "Inside all" : undefined}
                 >
-                  {event.resumed ? "resumed" : event.kind}
+                  {event.resumed ? "resumed" : innermostEvent(event).kind}
                 </span>
                 <span className={styles.traceMessage}>
                   <RuntimeText text={event.message} />
@@ -325,5 +354,85 @@ export function TracePanel({
         )}
       </div>
     </section>
+  );
+}
+
+function innermostEvent(event: StepEvent): StepEvent {
+  return event.searchEvent ? innermostEvent(event.searchEvent) : event;
+}
+
+/** The same branch inspector works inside a search, but selection and variable
+ * IDs are local to that search. Step resumes following its scheduler. */
+function SearchInspector({
+  search,
+  parentBranchId,
+  snapshotStep,
+  showInternalSteps,
+  onHoverSource,
+  onFocusSource,
+}: SourceInteractions & {
+  readonly search: NonNullable<BranchSnapshot["searches"]>[number];
+  readonly parentBranchId: string;
+  readonly snapshotStep: number;
+  readonly showInternalSteps: boolean;
+}) {
+  const [selection, setSelection] = useState<{ id: string; step: number } | null>(null);
+  const snapshot = search.snapshot;
+  const branches = snapshot.branches;
+  const latest = branches.reduce<BranchSnapshot | undefined>(
+    (previous, branch) =>
+      (branch.lastStep?.step ?? -1) > (previous?.lastStep?.step ?? -1) ? branch : previous,
+    undefined,
+  );
+  const selected =
+    branches.find((branch) => selection?.step === snapshotStep && branch.id === selection.id) ??
+    branches.find((branch) => branch.id === snapshot.nextStep?.branchId) ??
+    latest ??
+    branches[0];
+  const visible = selected
+    ? {
+        ...selected,
+        lastStep: showInternalSteps ? selected.lastStep : selected.lastVisibleStep,
+        work: selected.work.filter((task) => showInternalSteps || !task.internal),
+      }
+    : undefined;
+  const status = branches.some((branch) => branch.status === "running")
+    ? "Searching"
+    : branches.some((branch) => branch.status === "stuck")
+      ? "Stuck"
+      : "Complete";
+  const count = branches.filter((branch) => branch.status === "succeeded").length;
+  function selectBranch(id: string): void {
+    onHoverSource(null);
+    onFocusSource(null);
+    setSelection({ id, step: snapshotStep });
+  }
+  function targetInSearch(target: SourceTarget | null): SourceTarget | null {
+    if (!target || target.kind === "trace") return target;
+    return {
+      ...target,
+      searchPath: [
+        { branchId: parentBranchId, taskId: search.taskId },
+        ...(target.searchPath ?? []),
+      ],
+    };
+  }
+  return (
+    <details className={styles.searchInspector} open>
+      <summary>
+        all search · {status} · {count} {count === 1 ? "result" : "results"}
+      </summary>
+      <div className={styles.searchContents}>
+        <Branches branches={branches} selectedId={selected?.id} onSelect={selectBranch} />
+        <Inspector
+          branch={visible}
+          snapshotStep={snapshotStep}
+          showInternalSteps={showInternalSteps}
+          hiddenTaskCount={(selected?.work.length ?? 0) - (visible?.work.length ?? 0)}
+          onHoverSource={(target) => onHoverSource(targetInSearch(target))}
+          onFocusSource={(target) => onFocusSource(targetInSearch(target))}
+        />
+      </div>
+    </details>
   );
 }

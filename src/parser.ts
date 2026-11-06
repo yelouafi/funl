@@ -236,6 +236,13 @@ class Parser {
       return { kind: "fail", source: token.range };
     }
     if (this.at("exists")) return this.exists();
+    if (this.at("all")) {
+      this.take();
+      this.expect("{");
+      const body = this.sequence();
+      const end = this.expect("}").range.end;
+      return { kind: "all", body, source: { start: token.range.start, end } };
+    }
     if (this.at("(")) return this.parenthesized();
     if (this.at("{")) {
       this.take();

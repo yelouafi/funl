@@ -140,23 +140,25 @@ function Workbench({
       <section className={styles.toolbar} aria-label="Execution controls">
         <div className={styles.exampleField}>
           <label htmlFor="example">Example</label>
-          <select
-            id="example"
-            value={example.id}
-            onChange={(event) => onExampleChange(findExample(event.target.value).id)}
-          >
-            {exampleGroups.map((group) => (
-              <optgroup key={group} label={group}>
-                {catalog.map((item, index) =>
-                  item.group === group ? (
-                    <option key={item.id} value={item.id}>
-                      {String(index + 1).padStart(2, "0")} · {item.title}
-                    </option>
-                  ) : null,
-                )}
-              </optgroup>
-            ))}
-          </select>
+          <span className={styles.selectControl}>
+            <select
+              id="example"
+              value={example.id}
+              onChange={(event) => onExampleChange(findExample(event.target.value).id)}
+            >
+              {exampleGroups.map((group) => (
+                <optgroup key={group} label={group}>
+                  {catalog.map((item, index) =>
+                    item.group === group ? (
+                      <option key={item.id} value={item.id}>
+                        {String(index + 1).padStart(2, "0")} · {item.title}
+                      </option>
+                    ) : null,
+                  )}
+                </optgroup>
+              ))}
+            </select>
+          </span>
         </div>
         <div className={styles.actions}>
           <button
@@ -196,15 +198,17 @@ function Workbench({
         </div>
         <div className={styles.budgetField}>
           <label htmlFor="budget">Run budget</label>
-          <select
-            id="budget"
-            value={budget}
-            onChange={(event) => setBudget(Number(event.target.value))}
-          >
-            <option value={25}>25 steps</option>
-            <option value={100}>100 steps</option>
-            <option value={1000}>1,000 steps</option>
-          </select>
+          <span className={styles.selectControl}>
+            <select
+              id="budget"
+              value={budget}
+              onChange={(event) => setBudget(Number(event.target.value))}
+            >
+              <option value={25}>25 steps</option>
+              <option value={100}>100 steps</option>
+              <option value={1000}>1,000 steps</option>
+            </select>
+          </span>
         </div>
       </section>
 
@@ -276,14 +280,13 @@ function Workbench({
         <div className={styles.rightColumn}>
           <Branches branches={branches} selectedId={selected?.id} onSelect={selectBranch} />
           <Inspector
+            showInternalSteps={showInternalSteps}
             branch={selected}
             snapshotStep={steps}
-            nextStep={current?.snapshot.nextStep ?? null}
             hiddenTaskCount={
               (current?.snapshot.branches.find((branch) => branch.id === selected?.id)?.work
                 .length ?? 0) - (selected?.work.length ?? 0)
             }
-            onSelectBranch={selectBranch}
             {...sourceInteractions}
           />
         </div>

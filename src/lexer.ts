@@ -32,7 +32,7 @@ export function tokenize(source: string): readonly Token[] {
         integer !== undefined
           ? "integer"
           : identifier !== undefined
-            ? text === "exists" || text === "fail"
+            ? text === "exists" || text === "fail" || text === "all"
               ? "keyword"
               : "identifier"
             : "symbol",

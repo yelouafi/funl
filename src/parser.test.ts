@@ -3,6 +3,7 @@ import { unreachable } from "./ast.ts";
 import type { Expression } from "./ast.ts";
 import { examples } from "./examples.ts";
 import { Machine } from "./machine.ts";
+import type { MachineSnapshot, StepEvent } from "./machine.ts";
 import { parse } from "./parser.ts";
 import { ParseError } from "./source.ts";
 import { catalog } from "./ui/catalog.ts";
@@ -16,6 +17,7 @@ function children(expression: Expression): readonly Expression[] {
     case "tuple":
       return expression.items;
     case "lambda":
+    case "all":
     case "exists":
       return [expression.body];
     case "sequence":
@@ -37,6 +39,35 @@ function sourceText(source: string, expression: Expression): string {
   return source.slice(expression.source.start, expression.source.end);
 }
 
+function withoutEventSource(event: StepEvent): StepEvent {
+  return {
+    ...event,
+    source: null,
+    ...(event.searchEvent ? { searchEvent: withoutEventSource(event.searchEvent) } : {}),
+  };
+}
+
+function withoutSnapshotSource(snapshot: MachineSnapshot): MachineSnapshot {
+  return {
+    ...snapshot,
+    branches: snapshot.branches.map((branch) => ({
+      ...branch,
+      lastStep: branch.lastStep ? withoutEventSource(branch.lastStep) : null,
+      lastVisibleStep: branch.lastVisibleStep ? withoutEventSource(branch.lastVisibleStep) : null,
+      work: branch.work.map((task) => ({ ...task, source: null })),
+      ...(branch.searches
+        ? {
+            searches: branch.searches.map((search) => ({
+              ...search,
+              source: null,
+              snapshot: withoutSnapshotSource(search.snapshot),
+            })),
+          }
+        : {}),
+    })),
+  };
+}
+
 describe("parsed programs", () => {
   it.each(catalog)(
     "matches the manual $id AST's results and complete execution trace",
@@ -44,18 +75,8 @@ describe("parsed programs", () => {
       const parsed = new Machine(parse(example.source)).run();
       const manual = new Machine(examples[example.id]).run();
       // Source metadata is intentionally absent from the independent manual ASTs.
-      expect(parsed.events.map((event) => ({ ...event, source: null }))).toEqual(manual.events);
-      expect({
-        ...parsed.snapshot,
-        branches: parsed.snapshot.branches.map((branch) => ({
-          ...branch,
-          lastStep: branch.lastStep ? { ...branch.lastStep, source: null } : null,
-          lastVisibleStep: branch.lastVisibleStep
-            ? { ...branch.lastVisibleStep, source: null }
-            : null,
-          work: branch.work.map((task) => ({ ...task, source: null })),
-        })),
-      }).toEqual(manual.snapshot);
+      expect(parsed.events.map(withoutEventSource)).toEqual(manual.events);
+      expect(withoutSnapshotSource(parsed.snapshot)).toEqual(manual.snapshot);
       expect(parsed.answers.map((answer) => answer.text)).toEqual(
         manual.answers.map((answer) => answer.text),
       );
@@ -231,5 +252,19 @@ describe("parse errors", () => {
       expect(error.range).toEqual({ start: source.length, end: source.length });
       expect(error.message).toContain("Expected '}'");
     }
+  });
+});
+
+describe("all syntax", () => {
+  it("keeps the boundary and body source ranges separate", () => {
+    const source = "  all { 1 | 2 } ";
+    const expression = parse(source);
+    expect(expression.kind).toBe("all");
+    expect(sourceText(source, expression)).toBe("all { 1 | 2 }");
+    if (expression.kind !== "all") throw new Error("Expected all");
+    expect(sourceText(source, expression.body)).toBe("1 | 2");
+  });
+  it.each(["all {}", "all 1", "all { 1", "all := 1; all"])("rejects %s", (source) => {
+    expect(() => parse(source)).toThrow(ParseError);
   });
 });

@@ -13,6 +13,7 @@ export function isBookkeeping(store: Store, operation: Operation): boolean {
     [right, left],
   ] as const) {
     if (destination.kind !== "variable") continue;
+    if (store.outerVariables.has(destination.id)) continue;
     if (store.cells.get(destination.id)?.name !== "$discard") continue;
     if (!occursIn(store, destination.id, value)) return true;
   }

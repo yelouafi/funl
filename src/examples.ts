@@ -119,6 +119,96 @@ export const delayedFunctionChoice: Expression = ast.exists(
   ),
 );
 
+export const collectResults: Expression = ast.letIn(
+  "answers",
+  ast.all(
+    ast.letIn(
+      "x",
+      ast.choice(ast.integer(1), ast.choice(ast.integer(2), ast.integer(3))),
+      ast.sequence(ast.compare(">", x, ast.integer(1)), ast.arithmetic("*", x, ast.integer(10))),
+    ),
+  ),
+  ast.variable("answers"),
+);
+
+export const collectDuplicates: Expression = ast.all(
+  ast.choice(ast.integer(2), ast.choice(ast.fail, ast.choice(ast.integer(2), ast.integer(1)))),
+);
+export const collectEmpty: Expression = ast.all(ast.fail);
+export const collectNested: Expression = ast.all(
+  ast.choice(ast.all(ast.choice(ast.integer(1), ast.integer(2))), ast.all(ast.fail)),
+);
+export const collectStuck: Expression = ast.all(
+  ast.choice(ast.integer(1), ast.exists("x", ast.arithmetic("+", x, ast.integer(1)))),
+);
+
+export const collectOuterInput: Expression = ast.letIn(
+  "offset",
+  ast.integer(10),
+  ast.all(
+    ast.letIn(
+      "x",
+      ast.choice(ast.integer(1), ast.integer(2)),
+      ast.arithmetic("+", x, ast.variable("offset")),
+    ),
+  ),
+);
+export const collectWaitForOuter: Expression = ast.exists(
+  ["x", "answers"],
+  ast.sequence(
+    ast.equal(ast.variable("answers"), ast.all(ast.arithmetic("+", x, ast.integer(1)))),
+    ast.equal(x, ast.integer(10)),
+    ast.variable("answers"),
+  ),
+);
+export const collectCheckOuter: Expression = ast.exists(
+  ["x", "answers"],
+  ast.sequence(
+    ast.equal(
+      ast.variable("answers"),
+      ast.all(ast.sequence(ast.equal(x, ast.integer(1)), ast.integer(99))),
+    ),
+    ast.equal(x, ast.integer(2)),
+    ast.tuple(x, ast.variable("answers")),
+  ),
+);
+export const collectOuterChoices: Expression = ast.exists(
+  ["x", "answers"],
+  ast.sequence(
+    ast.equal(
+      ast.variable("answers"),
+      ast.all(ast.sequence(ast.equal(x, ast.integer(1)), ast.integer(99))),
+    ),
+    ast.equal(x, ast.choice(ast.integer(1), ast.integer(2))),
+    ast.tuple(x, ast.variable("answers")),
+  ),
+);
+export const collectMapTuple: Expression = ast.letIn(
+  "map",
+  ast.lambda(
+    "pair",
+    ast.exists(
+      ["f", "xs"],
+      ast.sequence(
+        ast.equal(ast.variable("pair"), ast.tuple(f, ast.variable("xs"))),
+        ast.all(
+          ast.exists(
+            "i",
+            ast.letIn("item", ast.apply(ast.variable("xs"), i), ast.apply(f, ast.variable("item"))),
+          ),
+        ),
+      ),
+    ),
+  ),
+  ast.apply(
+    ast.variable("map"),
+    ast.tuple(
+      ast.lambda("n", ast.arithmetic("*", ast.variable("n"), ast.integer(10))),
+      ast.tuple(ast.integer(2), ast.integer(4)),
+    ),
+  ),
+);
+
 export const examples = {
   value,
   binding,
@@ -136,4 +226,14 @@ export const examples = {
   reverseIndex,
   constrainedSum,
   delayedFunctionChoice,
+  collectResults,
+  collectDuplicates,
+  collectEmpty,
+  collectNested,
+  collectStuck,
+  collectOuterInput,
+  collectWaitForOuter,
+  collectCheckOuter,
+  collectOuterChoices,
+  collectMapTuple,
 } satisfies Record<string, Expression>;

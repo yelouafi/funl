@@ -24,6 +24,7 @@ export type Expression = SourceNode &
     | { readonly kind: "equal"; readonly left: Atom; readonly right: Expression }
     | { readonly kind: "sequence"; readonly first: Expression; readonly second: Expression }
     | { readonly kind: "choice"; readonly left: Expression; readonly right: Expression }
+    | { readonly kind: "all"; readonly body: Expression }
     | { readonly kind: "fail" }
     | {
         readonly kind: "arithmetic";
@@ -100,51 +101,63 @@ export function apply(callee: Atom, argument: Atom): Expression {
   return { kind: "apply", callee, argument };
 }
 
+export function all(body: Expression): Expression {
+  return { kind: "all", body };
+}
+
 export const fail: Expression = { kind: "fail" };
 
 export function unreachable(value: never): never {
   throw new Error(`Unexpected variant: ${String(value)}`);
 }
 
-/** Reject misspelled/unbound names before execution, including inside uncalled functions. */
-export function validateScope(
-  expression: Expression,
-  bound: ReadonlySet<string> = new Set(),
-): void {
-  switch (expression.kind) {
-    case "integer":
-    case "fail":
-      return;
-    case "variable":
-      if (!bound.has(expression.name)) {
-        throw new Error(`Unbound variable: ${expression.name}`);
-      }
-      return;
-    case "tuple":
-      for (const item of expression.items) validateScope(item, bound);
-      return;
-    case "lambda":
-      validateScope(expression.body, new Set([...bound, expression.parameter]));
-      return;
-    case "exists":
-      validateScope(expression.body, new Set([...bound, expression.name]));
-      return;
-    case "sequence":
-      validateScope(expression.first, bound);
-      validateScope(expression.second, bound);
-      return;
-    case "equal":
-    case "choice":
-    case "arithmetic":
-    case "compare":
-      validateScope(expression.left, bound);
-      validateScope(expression.right, bound);
-      return;
-    case "apply":
-      validateScope(expression.callee, bound);
-      validateScope(expression.argument, bound);
-      return;
-    default:
-      return unreachable(expression);
+/** Names needed from an enclosing environment, including closure captures. */
+export function freeVariables(expression: Expression): ReadonlySet<string> {
+  const names = new Set<string>();
+  function visit(node: Expression, bound: ReadonlySet<string>): void {
+    switch (node.kind) {
+      case "integer":
+      case "fail":
+        return;
+      case "variable":
+        if (!bound.has(node.name)) names.add(node.name);
+        return;
+      case "tuple":
+        for (const item of node.items) visit(item, bound);
+        return;
+      case "lambda":
+        visit(node.body, new Set([...bound, node.parameter]));
+        return;
+      case "exists":
+        visit(node.body, new Set([...bound, node.name]));
+        return;
+      case "all":
+        visit(node.body, bound);
+        return;
+      case "sequence":
+        visit(node.first, bound);
+        visit(node.second, bound);
+        return;
+      case "equal":
+      case "choice":
+      case "arithmetic":
+      case "compare":
+        visit(node.left, bound);
+        visit(node.right, bound);
+        return;
+      case "apply":
+        visit(node.callee, bound);
+        visit(node.argument, bound);
+        return;
+      default:
+        return unreachable(node);
+    }
   }
+  visit(expression, new Set());
+  return names;
+}
+
+/** Reject unbound names before execution, including inside uncalled functions. */
+export function validateScope(expression: Expression): void {
+  for (const name of freeVariables(expression)) throw new Error(`Unbound variable: ${name}`);
 }

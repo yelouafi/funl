@@ -46,13 +46,31 @@
   font-size: 11px;
   color: var(--muted);
 }
+.selectControl {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+}
+.selectControl::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  width: 6px;
+  height: 6px;
+  border-right: 1px solid var(--muted);
+  border-bottom: 1px solid var(--muted);
+  transform: translateY(-70%) rotate(45deg);
+  pointer-events: none;
+}
 .exampleField select,
 .budgetField select {
+  appearance: none;
   border: 1px solid var(--line);
   border-radius: 3px;
   background: var(--surface);
   color: var(--ink);
-  padding: 5px 7px;
+  padding: 5px 28px 5px 7px;
   height: 29px;
 }
 .exampleField select {
@@ -494,6 +512,8 @@
   padding: 0;
 }
 .task {
+  position: relative;
+  isolation: isolate;
   display: flex;
   align-items: baseline;
   gap: 10px;
@@ -518,38 +538,6 @@
 .taskHeading > code {
   flex: 1 1 180px;
   min-width: 0;
-}
-.taskIndicators {
-  display: inline-flex;
-  gap: 5px;
-}
-.nextTaskBadge,
-.lastTaskBadge {
-  padding: 1px 5px;
-  border: 1px solid;
-  border-radius: 3px;
-  font-size: 10px;
-  white-space: nowrap;
-}
-.nextTaskBadge {
-  color: #29603d;
-  background: #eef8f0;
-  border-color: #a5cbb0;
-}
-.lastTaskBadge {
-  color: var(--accent);
-  background: var(--accent-soft);
-  border-color: #a8bee1;
-}
-.schedulerLink {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--accent);
-  font-size: 10px;
-}
-.schedulerLink:hover {
-  text-decoration: underline;
 }
 .task code {
   font-size: 11px;
@@ -733,6 +721,10 @@
   }
   .exampleField {
     flex: 1;
+    min-width: 0;
+  }
+  .exampleField .selectControl {
+    flex: 1;
   }
   .exampleField select {
     min-width: 0;
@@ -796,5 +788,66 @@
     gap: 6px;
     padding: 6px 10px;
     font-size: 10px;
+  }
+}
+
+.searchInspector {
+  min-width: 0;
+  margin: 0.65rem;
+  border-left: 2px solid var(--accent);
+}
+.searchInspector > summary {
+  padding: 0.5rem 0.65rem;
+  cursor: pointer;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.searchContents {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+  padding: 0 0.5rem 0.5rem;
+}
+
+.outerVariable {
+  margin-left: 6px;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.taskFlash {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 var(--accent);
+  animation: executedTask 750ms ease-out both;
+}
+@keyframes executedTask {
+  0%,
+  25% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+.retiredTask {
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.retiredTask code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.executedLabel {
+  flex: none;
+  font-size: 10px;
+  color: var(--accent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .taskFlash {
+    animation: none;
   }
 }

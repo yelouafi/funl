@@ -5,13 +5,17 @@ export type ExampleGroup =
   | "Values and constraints"
   | "Choices"
   | "Information and functions"
-  | "Putting it together";
+  | "Putting it together"
+  | "Local search"
+  | "Outer variables";
 
 export const exampleGroups: readonly ExampleGroup[] = [
   "Values and constraints",
   "Choices",
   "Information and functions",
   "Putting it together",
+  "Local search",
+  "Outer variables",
 ];
 export const initialExampleId: ExampleId = "value";
 
@@ -258,6 +262,161 @@ increment(4)`,
       "The call to f may introduce a choice. The later choice for b waits until f is known, preserving the same answer order as Independent choices.",
     expectedStatus: "complete",
     expectedAnswers: ["(1, 10)", "(1, 20)", "(2, 10)", "(2, 20)"],
+  },
+  {
+    id: "collectResults",
+    group: "Local search",
+    title: "Collect a search",
+    concept: "Many alternatives, one value",
+    description: "Search locally, then return one tuple to the caller.",
+    source: `answers := all {
+  x := (1 | 2 | 3);
+  x > 1;
+  x * 10
+};
+answers`,
+    insight:
+      "The alternatives live inside all. The outer branch continues once with (20, 30). Expand all search to inspect its branches.",
+    expectedStatus: "complete",
+    expectedAnswers: ["(20, 30)"],
+  },
+  {
+    id: "collectDuplicates",
+    group: "Local search",
+    title: "Keep order and duplicates",
+    concept: "Collecting is not a set operation",
+    description: "Drop a failed alternative and retain both occurrences of 2.",
+    source: "all { 2 | fail | 2 | 1 }",
+    insight:
+      "A failed alternative contributes no element. Successful alternatives retain their order and multiplicity, so the tuple is (2, 2, 1).",
+    expectedStatus: "complete",
+    expectedAnswers: ["(2, 2, 1)"],
+  },
+  {
+    id: "collectEmpty",
+    group: "Local search",
+    title: "An empty search",
+    concept: "Failure becomes an empty tuple",
+    description: "Finish a local search with no successful alternatives.",
+    source: "all { fail }",
+    insight:
+      "The inner branch fails, but all succeeds with (). The program has one answer: an empty tuple. This differs from fail on its own, which has no answers.",
+    expectedStatus: "complete",
+    expectedAnswers: ["()"],
+  },
+  {
+    id: "collectNested",
+    group: "Local search",
+    title: "Search inside a search",
+    concept: "Each all creates a boundary",
+    description: "Collect two searches as two tuple values.",
+    source: `all {
+  all { 1 | 2 }
+  | all { fail }
+}`,
+    insight:
+      "The inner searches return (1, 2) and (). The outer search collects those two values into ((1, 2), ()); nested tuples are not flattened.",
+    expectedStatus: "complete",
+    expectedAnswers: ["((1, 2), ())"],
+  },
+  {
+    id: "collectStuck",
+    group: "Local search",
+    title: "An unfinished search",
+    concept: "A partial result is not a complete tuple",
+    description: "One alternative succeeds; another still needs an input.",
+    source: `all {
+  1 | exists x { x + 1 }
+}`,
+    insight:
+      "The search has found 1, but cannot complete while addition is waiting. all stays stuck instead of returning (1,). Compare this with An empty search, whose alternatives have all finished.",
+    expectedStatus: "stuck",
+    expectedAnswers: [],
+  },
+  {
+    id: "collectOuterInput",
+    group: "Outer variables",
+    title: "Read an outer input",
+    concept: "Rigid outer variables",
+    description: "Use a known input without choosing a new value for it.",
+    source: `offset := 10;
+all {
+  x := (1 | 2);
+  x + offset
+}`,
+    insight:
+      "offset is declared outside all and marked outer in the inner inspector. Each inner branch reads the same 10; only its local x is chosen.",
+    expectedStatus: "complete",
+    expectedAnswers: ["(11, 12)"],
+  },
+  {
+    id: "collectWaitForOuter",
+    group: "Outer variables",
+    title: "Wait for an outer input",
+    concept: "Information crosses inward",
+    description: "Suspend the search until an enclosing equation supplies x.",
+    source: `exists x, answers {
+  answers = all { x + 1 };
+  x = 10;
+  answers
+}`,
+    insight:
+      "Addition waits inside all. The enclosing branch continues to x = 10, then the same inner task resumes and produces 11. No completed search work is replayed.",
+    expectedStatus: "complete",
+    expectedAnswers: ["(11,)"],
+  },
+  {
+    id: "collectCheckOuter",
+    group: "Outer variables",
+    title: "Check an outer input",
+    concept: "An inner equation cannot bind an outer unknown",
+    description: "Wait for x, then discover that it is not 1.",
+    source: `exists x, answers {
+  answers = all { x = 1; 99 };
+  x = 2;
+  (x, answers)
+}`,
+    insight:
+      "The inner x = 1 waits: x is rigid here. The outer equation supplies 2, so the inner check fails. all returns (), and the outer branch succeeds with (2, ()).",
+    expectedStatus: "complete",
+    expectedAnswers: ["(2, ())"],
+  },
+  {
+    id: "collectOuterChoices",
+    group: "Outer variables",
+    title: "Outer choices wake a search",
+    concept: "Separate outer branches, separate searches",
+    description: "Give each copy of a waiting search a different outer value.",
+    source: `exists x, answers {
+  answers = all { x = 1; 99 };
+  x = (1 | 2);
+  (x, answers)
+}`,
+    insight:
+      "The outer choice copies the waiting search. For x = 1 it collects (99,); for x = 2 it collects (). Bindings and progress remain isolated between those copies.",
+    expectedStatus: "complete",
+    expectedAnswers: ["(1, (99,))", "(2, ())"],
+  },
+  {
+    id: "collectMapTuple",
+    group: "Outer variables",
+    title: "Map over a supplied tuple",
+    concept: "A function with local search",
+    description: "Enumerate a tuple's positions and collect transformed values.",
+    source: `map := (pair => exists f, xs {
+  pair = (f, xs);
+  all {
+    exists i {
+      item := xs[i];
+      f(item)
+    }
+  }
+});
+map((n => n * 10), (2, 4))`,
+    insight:
+      "f and xs are inputs from outside all. Its local unknown i enumerates the tuple positions; each call produces a value that all collects in order.",
+    expectedStatus: "complete",
+    expectedAnswers: ["(20, 40)"],
   },
 ];
 

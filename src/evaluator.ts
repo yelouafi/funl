@@ -86,6 +86,9 @@ function evaluate(
           { kind: "evaluate", expression: alternative, environment, destination },
         ]),
       });
+    case "all":
+      // The machine owns and budgets the nested search.
+      return { kind: "collect", body: expression.body, environment, destination };
     case "fail":
       return { kind: "failure", message: "Explicit failure." };
     case "arithmetic":
@@ -316,6 +319,7 @@ function expressionMayChoose(expression: Expression): boolean {
       return expressionMayChoose(expression.right);
     case "sequence":
       return expressionMayChoose(expression.first) || expressionMayChoose(expression.second);
+    case "all": // Inner alternatives never split the enclosing search.
     case "integer":
     case "variable":
     case "tuple":

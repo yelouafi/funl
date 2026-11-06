@@ -46,12 +46,18 @@ export type Operation =
   | { readonly kind: "choose"; readonly alternatives: readonly (readonly Operation[])[] };
 
 export interface Blocker {
-  readonly reason: "unknown" | "choice-order" | "unsupported";
+  readonly reason: "unknown" | "choice-order" | "unsupported" | "search" | "rigid";
   readonly message: string;
   readonly variables: readonly VariableId[];
 }
 
 export type Transition =
+  | {
+      readonly kind: "collect";
+      readonly body: Expression;
+      readonly environment: Environment;
+      readonly destination: Value;
+    }
   | {
       readonly kind: "progress";
       readonly operations: readonly Operation[];

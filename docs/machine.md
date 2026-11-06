@@ -16,6 +16,7 @@ expression ::= atom
              | atom = expression
              | expression ; expression
              | expression | expression
+             | all { expression }
              | fail
              | arithmetic(operator, atom, atom)
              | compare(operator, atom, atom)
@@ -24,7 +25,7 @@ expression ::= atom
 
 The TypeScript constructors in `src/ast.ts` build this representation. `letIn`
 expands into an existential and an equation. Compound arguments must be named
-explicitly; there is no parser or general desugaring pass yet. Scope is validated
+explicitly; the parser lowers surface declarations into this core. Scope is validated
 before execution, including inside lambda bodies.
 
 Integers use `bigint`. The number overload of the literal constructor rejects
@@ -142,12 +143,75 @@ Snapshots contain printable bindings and work descriptions used by the browser
 debugger. Trace events contain branch IDs, operation kinds, suspension,
 resumption, splitting, and terminal outcomes. Neither uses a DOM or Node API.
 
+## Local search and outer variables
+
+`all { e }` evaluates `e` in a separate search and returns one tuple of its
+successful results, in order and including duplicates. No successful results
+means `()`. Any stuck inner branch prevents collection, even if other branches
+have succeeded. A running inner branch remains subject to the outer step budget;
+limits never stand in for failure. Nested `all` collects tuples without flattening.
+
+Collection follows the Verse paper, section 2.6. Outer variables are rigid inside
+`all` (sections 2.5 and 6.2): they can be read, but cannot be bound by its equations.
+An inner equation with an unknown rigid operand suspends. A flexible local may
+alias an outer unknown in either equation orientation; subsequent unification
+follows the alias and still respects rigidity. The same rule applies to unknowns
+inside imported tuples and function environments. Every nested search treats
+variables from its immediate enclosing computation as rigid, even if they were
+flexible in that enclosing search.
+
+For example:
+
+```text
+exists x, answers {
+  answers = all { x = 1; 99 };
+  x = 2;
+  (x, answers)
+}
+```
+
+The search waits without binding x. The outer branch binds x to 2, then the
+original inner task resumes and fails. The result is `(2, ())`, not failure of
+the outer branch. An outer choice instead copies the waiting search, so each
+copy observes only its own enclosing branch's bindings.
+
+At entry, the child store imports the body's free-variable environment as rigid
+proxy cells. A map records each proxy's immediate-parent ID; newly discovered
+cells inside supplied tuples or closures receive fresh local IDs. Before retrying
+the search, synchronization copies newly available bindings inward. Actual new
+information advances the child revision and reopens stuck branches. Pending task
+IDs, completed alternatives, and trace history remain intact; no search is
+restarted. Local progress or irrelevant outer progress cannot itself manufacture
+new bindings. An inactive completed search retains its final inspection state.
+
+The evaluator requests collection; the machine owns a child search state attached to
+the task. Starting the search, advancing a single child transition, and delivering
+the final tuple are observable outer transitions. There is no unbounded inner
+`run()` call. A `search` event wraps the child event, propagates its source and
+internal flag, and retains the enclosing branch/task identity. Inner forks and
+failures do not change the enclosing branch's status. Inner choices are not an
+outer choice-order barrier.
+
+Completed child states remain in branch-owned `searches` for inspection. An
+outer fork clones these states and their stores. Collecting an answer copies
+its reachable local cells into the caller with fresh IDs: aliases and closure
+captures within one answer stay shared, while different answers have independent
+local cells. References to outer variables map back to their original caller
+cells, so returned values preserve sharing with the enclosing computation.
+Returned functions can therefore still be called, and returned unknowns can be
+constrained later without referring to a discarded child store. Copying registers
+cells before their bindings so self-capturing closures terminate correctly.
+
+The scheduler remains leftmost: a divergent inner search can starve later outer
+work, as ordinary divergent application already can. This slice does not claim a
+normalizing strategy or full equivalence to VC.
+
 ## Deliberate boundaries
 
-There is no nested `one`/`all`, conditional syntax, static type system, division,
+There is no `one`, conditional syntax, static type system, division,
 mutable language state, function equality, or general constraint solver. The
-top-level answer collector is a host API, not an implementation of nested `all`.
-The parser is a later slice. Limits bound
+top-level answer collector remains a host API distinct from language-level `all`.
+Limits bound
 machine transitions, not the cost of one very large bigint operation or a deeply
 nested host-constructed AST.
 

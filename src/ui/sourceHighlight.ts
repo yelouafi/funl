@@ -4,9 +4,11 @@ import type { SourceRange } from "../source.ts";
 export type SourceTarget =
   | {
       readonly kind: "task";
+      readonly searchPath?: readonly { readonly branchId: string; readonly taskId: number }[];
       readonly branchId: string;
       readonly snapshotStep: number;
       readonly index: number;
+      readonly taskId?: number;
     }
   | { readonly kind: "trace"; readonly step: number };
 
@@ -28,7 +30,7 @@ export function lastStepHighlight(branch: BranchSnapshot | undefined): SourceHig
   return {
     kind: "last",
     source: event.source,
-    label: `Last step ${event.step} · ${event.branchId}`,
+    label: `Step ${event.step} · ${event.branchId}`,
     description: event.message,
   };
 }
@@ -52,13 +54,24 @@ export function previewHighlight(
         }
       : null;
   }
-  if (branch?.id !== target.branchId || snapshotStep !== target.snapshotStep) return null;
-  const task = branch.work[target.index];
+  if (snapshotStep !== target.snapshotStep) return null;
+  const path = target.searchPath ?? [];
+  for (const [index, entry] of path.entries()) {
+    if (branch?.id !== entry.branchId) return null;
+    const search = branch.searches?.find((item) => item.taskId === entry.taskId);
+    const nextBranchId = path[index + 1]?.branchId ?? target.branchId;
+    branch = search?.snapshot.branches.find((item) => item.id === nextBranchId);
+  }
+  if (branch?.id !== target.branchId) return null;
+  const task =
+    target.taskId === undefined
+      ? branch.work[target.index]
+      : branch.work.find((item) => item.id === target.taskId);
   return task
     ? {
         kind: "preview",
         source: task.source,
-        label: `Task ${target.index + 1} · ${branch.id}`,
+        label: `${path.length > 0 ? "all · " : ""}Task ${target.index + 1} · ${branch.id}`,
         description: task.description,
       }
     : null;

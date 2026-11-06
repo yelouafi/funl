@@ -71,3 +71,44 @@ describe("source preview selection", () => {
     expect(preview).not.toBeNull();
   });
 });
+
+describe("nested search previews", () => {
+  it("resolves local tasks by identity when bookkeeping has been filtered", () => {
+    const machine = new Machine(parse("all { x := 2; x + 1 }"));
+    let snapshot = machine.snapshot();
+    for (let count = 0; count < 20; count++) {
+      machine.step();
+      snapshot = machine.snapshot();
+      const work = snapshot.branches[0]?.searches?.[0]?.snapshot.branches[0]?.work;
+      if (work?.some((task) => task.internal) && work.some((task) => !task.internal)) break;
+    }
+    const outer = snapshot.branches[0];
+    const search = outer?.searches?.[0];
+    const inner = search?.snapshot.branches[0];
+    const visible = inner?.work.filter((task) => !task.internal);
+    const task = visible?.[0];
+    if (!outer || !search || !inner || !task) throw new Error("Expected a live inner search");
+    const target = {
+      kind: "task",
+      branchId: inner.id,
+      snapshotStep: snapshot.steps,
+      index: 0,
+      taskId: task.id,
+      searchPath: [{ branchId: outer.id, taskId: search.taskId }],
+    } as const;
+    const preview = previewHighlight(target, outer, snapshot.steps, []);
+    expect(preview?.source).toEqual(task.source);
+    expect(preview?.description).toBe(task.description);
+    expect(preview?.label).toContain("all");
+    expect(previewHighlight(target, outer, snapshot.steps + 1, [])).toBeNull();
+    expect(previewHighlight({ ...target, taskId: -1 }, outer, snapshot.steps, [])).toBeNull();
+    expect(
+      previewHighlight(
+        { ...target, searchPath: [{ branchId: outer.id, taskId: -1 }] },
+        outer,
+        snapshot.steps,
+        [],
+      ),
+    ).toBeNull();
+  });
+});

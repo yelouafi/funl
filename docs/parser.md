@@ -18,6 +18,7 @@ the manual AST examples remain independent references for testing.
 | `atom = expression`                         | Unification; not assignment or Boolean comparison                    |
 | `first; second`                             | Evaluate both; return the second result                              |
 | `left \| right`                             | Ordered choice, retaining duplicate results                          |
+| `all { expression }`                        | Collect a local search into one tuple                                |
 | `fail`                                      | Explicit failure                                                     |
 | `atom + atom`, `atom - atom`, `atom * atom` | Integer arithmetic                                                   |
 | `atom < atom`, `<=`, `>`, `>=`              | Filter; return the left operand on success                           |
@@ -27,7 +28,7 @@ the manual AST examples remain independent references for testing.
 | `{ first; second }`                         | Group an expression or sequence, including function bodies           |
 | `// comment`                                | Line comment                                                         |
 
-`exists` and `fail` are reserved. Whitespace and newlines separate tokens but do
+`exists`, `fail`, and `all` are reserved. Whitespace and newlines separate tokens but do
 not sequence expressions. Use semicolons. A final semicolon is optional in a
 program or parenthesized/braced expression. Tuple lists allow a trailing comma.
 There are no strings, Boolean literals, division, or general unary negation yet.
@@ -66,6 +67,15 @@ In particular, `x = 1 | 2` means `(x = 1) | 2`. Write `x = (1 | 2)` to constrain
 scope in both the value and the body, just as with the manual `ast.letIn` helper.
 Declarations require a following body and scope over the rest of their enclosing
 sequence. Nested bindings may shadow earlier names.
+
+`all { expression }` is a core expression, not an atom or a desugaring. Name its
+result before using it in an arithmetic operand, tuple, or application position.
+The parser requires braces and preserves separate ranges for the `all` boundary
+and its body. Its body has ordinary lexical access to enclosing variables;
+local declarations may shadow those names. At runtime, outer unknowns are rigid
+inside the search: an inner equation can check their values or wait for them,
+but cannot supply their bindings. This also applies through aliases, tuples,
+and function captures. Each nested `all` establishes its own boundary.
 
 Parsing checks syntax and the core's atom restrictions. `Machine` separately
 checks for unbound variables, including inside function bodies. Thus
@@ -126,15 +136,18 @@ are execution origins, not predictions of which expression will run next.
 Tasks also carry an `id`, and events carry `taskId` (null for branch-wide events).
 IDs survive suspension and copying into child branches; qualify them with the
 branch ID. Replacements receive new IDs even when they share the same source
-range, so the pending-task “Last step” marker never mistakes newly generated
-work for the task that created it.
+range, so execution feedback never mistakes newly generated work for the task
+that created it. The UI briefly flashes surviving tasks or displays a removed
+task as an outgoing Executed row. Branch selection and visibility changes do
+not replay execution feedback.
 
 `MachineSnapshot.nextStep` describes the scheduler's next action: an `attempt`
 with branch/task IDs, a branch `complete`/`stuck` transition, or null when finished.
 It is read-only inspection of the same revision check used by the scheduler.
 An eligible task may still block, and a retry can be skipped silently before
-the next observable event comes from a later task. “Next to try” means the first
-attempt, not a prediction of the next successful operation or trace event.
+the next observable event comes from a later task. This metadata drives automatic
+branch selection; it is not a prediction of the next successful operation or
+trace event.
 
 Pending tasks and events expose an `internal` flag for fresh unused-result
 bindings. Classification is based on the operation and current store, not its
@@ -152,3 +165,10 @@ Syntax errors throw `ParseError` (a `SyntaxError` subclass) with `range`, one-ba
 `line` and `column`, and a message. Columns count UTF-16 code units; LF, CRLF, and
 CR line endings are recognized. Missing input points to a zero-width range at
 EOF. Parsing stops at the first error; editor recovery is not implemented yet.
+
+Inner transitions are wrapped as `search` events with a `searchEvent` containing
+the child's local event. The wrapper has a global step number, the enclosing
+branch/task IDs, the child's source range, and the child's bookkeeping flag.
+Each branch snapshot retains its `searches`, keyed by the owning task ID, with
+recursive snapshots for local inspection even after collection. Branch and task
+IDs inside a search belong to that search, not the enclosing machine.

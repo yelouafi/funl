@@ -6,7 +6,7 @@ https://github.com/augustss/verse-semantics
 
 ## Browser debugger
 
-The React debugger uses CSS Modules. Choose from 16 numbered examples, then Step
+The React debugger uses CSS Modules. Choose from 26 numbered examples, then Step
 through execution or Run with a bounded step budget. It starts with a single
 value and builds toward suspension and ordered search. Collapsed **Example notes**
 give a teaching point and expected answers without crowding the workspace.
@@ -24,17 +24,14 @@ source on reset. The source view is still read-only. It highlights the selected
 branch's last step in blue; hovering or focusing a pending task or trace entry
 temporarily previews its source in purple. The label identifies the step/task
 and branch. Whole-branch completion and stuck events have no source highlight.
-Pending tasks mark the scheduler's first candidate as **Next to try**, and retain
-**Last step** on a task if the last attempted task is still present. A retry may
-still wait; the indicators do not imply successful execution. If the scheduler
-is moving to another branch, the task header links to it.
+When stepping, the executed task briefly flashes. A task removed by its transition
+appears temporarily as an **Executed** row, separate from the pending-task count.
+The same feedback works inside nested searches and respects reduced-motion settings.
 Unused-result bookkeeping is hidden by default in pending tasks and the trace.
 Step executes it automatically until the next visible transition. **Show internal
 steps** reveals it and makes Step execute exactly one machine transition. This
 setting is independent of **Show internal variables** and **Key events only**.
-Transition numbers and Run budgets always count raw machine steps. If the next
-candidate is hidden, the header says **Step skips bookkeeping**; it does not
-promote a different task to “Next to try.”
+Transition numbers and Run budgets always count raw machine steps.
 Execution happens in a Web Worker, so the UI stays separate from machine state.
 Reset terminates and recreates the worker. Run budgets are resumable.
 
@@ -46,9 +43,10 @@ The example selector follows this progression:
 | 05–08    | Ordered alternatives; shared choice; independent choices; filtering        |
 | 09–12    | Linked unknowns; waiting and resuming; missing input; function calls       |
 | 13–16    | Tuple indexing; reverse indexing; constrained sum; delayed function choice |
+| 17–21    | Collect a search; duplicates; empty search; nested searches; stuck search  |
 
 Every example has at most four branches and finishes, or intentionally gets stuck,
-within 60 raw transitions. “An input never arrives” contrasts suspension with the
+within 60 raw transitions (including work inside searches). “An input never arrives” contrasts suspension with the
 failure in “Conflicting bindings”; neither should be mistaken for an execution
 limit. The original four examples retain their IDs and behavior.
 
@@ -56,7 +54,7 @@ limit. The original four examples retain their IDs and behavior.
 
 The interpreter runs parsed source or manually constructed core ASTs. It supports ordered choice,
 failure, logical variables, tuple unification, suspension, integer primitives,
-closures, and tuple indexing with unknown indices. The runtime has no Node or DOM
+closures, tuple indexing with unknown indices, and `all` searches with rigid outer variables. The runtime has no Node or DOM
 dependencies and can also run independently of the browser debugger.
 
 Use Node 24.11+ (Node 22.18+ is also supported) and npm:
@@ -95,6 +93,45 @@ console.log(result.answers.map((answer) => answer.text));
 The parser preserves source ranges on every AST node for future highlighting.
 It accepts the existing core language: compound operands must be named before
 use. See [syntax, errors, and source ranges](docs/parser.md) for details.
+
+## Local search with `all`
+
+```text
+answers := all {
+  x := (1 | 2 | 3);
+  x > 1;
+  x * 10
+};
+answers
+```
+
+This produces one answer, `(20, 30)`. `all` collects successful inner alternatives
+in order, retaining duplicates. `all { fail }` returns `()`; a stuck or unfinished
+search does not produce a partial tuple. Nested searches retain tuple structure.
+
+`all` may read enclosing variables. An outer unknown is **rigid** inside the
+search: inner equations must wait for its binding rather than supply one. Local
+variables remain flexible, including local variables linked to an outer unknown
+(the link does not give permission to bind the outer cell).
+
+```text
+exists x, answers {
+  answers = all { x = 1; 99 };
+  x = 2;
+  (x, answers)
+}
+```
+
+This returns `(2, ())`: the search waits, the outer equation binds x to 2, and
+the resumed inner check fails. Changing the outer equation to `x = 1` returns
+`(1, (99,))`. Examples 22–26 explore known inputs, wakeup, rigid checks, outer
+branch isolation, and a `map` function over a supplied tuple. See
+[the machine design](docs/machine.md#local-search-and-outer-variables).
+
+Examples 17–21 introduce these cases. The **all search** inspector keeps local
+branches, bindings, and tasks separate from the enclosing branch, and remains
+available after collection. Step follows the inner scheduler; Run budgets count
+inner transitions too. Source previews work inside nested searches.
 
 ## Try a manual AST
 
