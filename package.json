@@ -1,0 +1,39 @@
+{
+  "name": "funl",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vp dev --host 127.0.0.1",
+    "preview": "vp preview --host 127.0.0.1",
+    "check": "vp check --deny-warnings && tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "fmt": "vp fmt",
+    "test": "vp test run",
+    "build": "vp build && vp build --mode library",
+    "build:lib": "vp build --mode library",
+    "demo": "node scripts/demo.ts"
+  },
+  "dependencies": {
+    "@base-ui/react": "1.9.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.2.1",
+    "typescript": "7.1.0-beta",
+    "vite": "npm:@voidzero-dev/vite-plus-core@1.5.0",
+    "vite-plus": "1.5.0"
+  },
+  "overrides": {
+    "typescript": "$typescript",
+    "vite": "npm:@voidzero-dev/vite-plus-core@1.5.0",
+    "vitest": "5.1.0"
+  },
+  "engines": {
+    "node": "^22.18.0 || ^24.11.0 || >=26.0.0"
+  }
+}

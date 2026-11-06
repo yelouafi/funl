@@ -1,0 +1,24 @@
+# Project
+
+funl is an exploratory programming language project inspired by Verse. The goal is a small, runnable browser demo for exploring its ideas, rather than a complete Verse implementation.
+
+# Collaboration
+
+- The user is primarily a programmer with some PL theory knowledge, including type systems and basic semantics. They know Haskell and laziness, but are new to functional logic programming.
+- Explain unfamiliar concepts through small programs and concrete execution examples. Introduce terminology as needed; do not assume familiarity with functional logic programming.
+- Favor minimal, incremental experiments. Make semantic choices and departures from Verse explicit, and discuss significant design choices before committing to them.
+- Use the references in `README.md` and `docs/verse/` when investigating Verse semantics. Distinguish documented behavior from our own design experiments.
+- Keep implementation choices focused on the browser demo; avoid premature infrastructure or abstractions.
+
+# Code style
+
+- Optimize for human readability: descriptive names, small cohesive modules, explicit control flow, and comments explaining semantic decisions rather than restating code.
+- Use strict TypeScript, including checked indexed access and exact optional properties. Model alternatives with discriminated unions and handle them exhaustively.
+- Avoid `any`, non-null assertions, unchecked casts, and suppressed type errors. Validate boundaries and narrow types instead.
+- Prefer plain data and functions. Keep syntax and runtime values immutable; confine mutation to explicitly owned machine and branch state.
+- Use sensible defaults and a small dependency surface. Add abstractions when concrete repetition or a semantic requirement justifies them.
+- Preserve ordered choice, branch isolation, and the distinction between failure, suspension, and execution limits. Document deliberate differences from the Verse references.
+- Use the project-local Vite+ commands for formatting, linting, tests, and builds, and the pinned native TypeScript compiler for type checking. Keep dependency versions reproducible in the lockfile.
+- Test observable language behavior with small manual AST programs, especially interactions between features. Run `npm run check`, `npm test`, and `npm run build` after semantic changes.
+- Build the UI with React and CSS Modules, using shared CSS variables and Base UI for interactive primitives. Keep machine execution in the worker and UI selections in React. Verify affected browser flows and responsive layouts after UI changes.
+- Keep the UI compact and tool-like: prioritize code, state, and trace; use short labels and contextual diagnostics. Avoid marketing headlines, decorative cards, and persistent explanatory prose.

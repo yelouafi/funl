@@ -1,0 +1,111 @@
+import { useEffect, useReducer, useRef, useState } from "react";
+import type { StepEvent } from "../machine.ts";
+import type { ExampleId } from "./catalog.ts";
+import type { Command, DebuggerState, WorkerRequest, WorkerResponse } from "./worker/protocol.ts";
+
+const TRACE_LIMIT = 500;
+
+interface ViewState {
+  readonly current: DebuggerState | null;
+  readonly trace: readonly StepEvent[];
+  readonly busy: boolean;
+  readonly error: string | null;
+}
+
+type Action =
+  | { readonly kind: "loading" }
+  | { readonly kind: "working" }
+  | { readonly kind: "response"; readonly response: WorkerResponse }
+  | { readonly kind: "error"; readonly message: string };
+
+const initialState: ViewState = { current: null, trace: [], busy: true, error: null };
+
+function reducer(state: ViewState, action: Action): ViewState {
+  switch (action.kind) {
+    case "loading":
+      return initialState;
+    case "working":
+      return { ...state, busy: true };
+    case "error":
+      return { ...state, busy: false, error: action.message };
+    case "response": {
+      const response = action.response;
+      if (response.kind === "error") return { ...state, busy: false, error: response.message };
+      return {
+        current: response.state,
+        trace: [...state.trace, ...response.state.events].slice(-TRACE_LIMIT),
+        busy: false,
+        error: null,
+      };
+    }
+  }
+}
+
+export function useMachine(exampleId: ExampleId) {
+  const [view, dispatch] = useReducer(reducer, initialState);
+  const [resetVersion, setResetVersion] = useState(0);
+  const workerRef = useRef<Worker | null>(null);
+  const pending = useRef(true);
+  const requestId = useRef(0);
+
+  useEffect(() => {
+    dispatch({ kind: "loading" });
+    pending.current = true;
+    const worker = new Worker(new URL("./worker/machine.worker.ts", import.meta.url), {
+      type: "module",
+    });
+    workerRef.current = worker;
+    let disposed = false;
+    worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
+      if (disposed || event.data.requestId !== requestId.current) return;
+      pending.current = false;
+      dispatch({ kind: "response", response: event.data });
+    };
+    worker.onerror = (event) => {
+      if (disposed) return;
+      event.preventDefault();
+      pending.current = false;
+      dispatch({ kind: "error", message: "The execution worker stopped. Reset to try again." });
+    };
+    worker.onmessageerror = () => {
+      if (!disposed) {
+        pending.current = false;
+        dispatch({
+          kind: "error",
+          message: "Could not read the execution state. Reset to try again.",
+        });
+      }
+    };
+    worker.postMessage({
+      kind: "reset",
+      exampleId,
+      requestId: ++requestId.current,
+    } satisfies WorkerRequest);
+    return () => {
+      disposed = true;
+      worker.terminate();
+      workerRef.current = null;
+    };
+  }, [exampleId, resetVersion]);
+
+  function send(command: Command): void {
+    const worker = workerRef.current;
+    if (worker === null || pending.current) return;
+    pending.current = true;
+    dispatch({ kind: "working" });
+    worker.postMessage({ ...command, requestId: ++requestId.current } satisfies WorkerRequest);
+  }
+
+  function reset(): void {
+    // Termination makes Reset effective even while a worker is executing a long operation.
+    requestId.current++;
+    workerRef.current?.terminate();
+    workerRef.current = null;
+    pending.current = true;
+    dispatch({ kind: "loading" });
+    setResetVersion((version) => version + 1);
+  }
+
+  const current = view.current?.exampleId === exampleId ? view.current : null;
+  return { ...view, current, busy: view.busy || current === null, send, reset };
+}

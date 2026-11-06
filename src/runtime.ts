@@ -1,0 +1,62 @@
+import type { ArithmeticOperator, ComparisonOperator, Expression } from "./ast.ts";
+
+export type VariableId = number;
+export type Environment = ReadonlyMap<string, VariableId>;
+export type Variable = { readonly kind: "variable"; readonly id: VariableId };
+
+export type Value =
+  | { readonly kind: "integer"; readonly value: bigint }
+  | Variable
+  | { readonly kind: "tuple"; readonly items: readonly Value[] }
+  | {
+      readonly kind: "closure";
+      readonly parameter: string;
+      readonly body: Expression;
+      readonly environment: Environment;
+    };
+
+export type Operation =
+  | {
+      readonly kind: "evaluate";
+      readonly expression: Expression;
+      readonly environment: Environment;
+      readonly destination: Value;
+    }
+  | { readonly kind: "unify"; readonly left: Value; readonly right: Value }
+  | {
+      readonly kind: "arithmetic";
+      readonly operator: ArithmeticOperator;
+      readonly left: Value;
+      readonly right: Value;
+      readonly destination: Value;
+    }
+  | {
+      readonly kind: "compare";
+      readonly operator: ComparisonOperator;
+      readonly left: Value;
+      readonly right: Value;
+      readonly destination: Value;
+    }
+  | {
+      readonly kind: "apply";
+      readonly callee: Value;
+      readonly argument: Value;
+      readonly destination: Value;
+    }
+  | { readonly kind: "choose"; readonly alternatives: readonly (readonly Operation[])[] };
+
+export interface Blocker {
+  readonly reason: "unknown" | "choice-order" | "unsupported";
+  readonly message: string;
+  readonly variables: readonly VariableId[];
+}
+
+export type Transition =
+  | {
+      readonly kind: "progress";
+      readonly operations: readonly Operation[];
+      readonly message: string;
+    }
+  | { readonly kind: "fork"; readonly alternatives: readonly (readonly Operation[])[] }
+  | { readonly kind: "blocked"; readonly blocker: Blocker }
+  | { readonly kind: "failure"; readonly message: string };

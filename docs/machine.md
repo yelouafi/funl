@@ -1,0 +1,172 @@
+# The first machine
+
+This is an experimental abstract machine for a selected Verse-calculus subset.
+The reference is `verse/verse-icfp23.pdf`, especially sections 2, 3, and 4.1.1.
+Machine transitions are implementation steps, not a one-to-one transcription of
+the paper's rewrite rules. The tests record the supported semantic examples; this
+implementation is not a proof of equivalence to the full calculus.
+
+## Core syntax
+
+```text
+atom ::= integer | variable | (atom, ...) | variable => expression
+
+expression ::= atom
+             | exists variable { expression }
+             | atom = expression
+             | expression ; expression
+             | expression | expression
+             | fail
+             | arithmetic(operator, atom, atom)
+             | compare(operator, atom, atom)
+             | apply(atom, atom)
+```
+
+The TypeScript constructors in `src/ast.ts` build this representation. `letIn`
+expands into an existential and an equation. Compound arguments must be named
+explicitly; there is no parser or general desugaring pass yet. Scope is validated
+before execution, including inside lambda bodies.
+
+Integers use `bigint`. The number overload of the literal constructor rejects
+unsafe integers instead of silently rounding. Arithmetic supports `+`, `-`, and
+`*`; comparisons support `<`, `<=`, `>`, and `>=`. Comparisons return their left
+operand on success and fail otherwise. These operators require integer operands:
+they suspend on unknowns and do not solve arithmetic backwards. Known unsupported
+operand types are stuck with a diagnostic.
+
+## State and ownership
+
+Each branch owns a variable store, an ordered task list, a result variable, and a
+status. A flat ordered list of leaf branches represents the current search tree;
+fork events preserve the parent relationship in branch IDs.
+
+Source names map to numeric variable IDs through lexical environments. IDs are
+local to a branch's store. Each function application allocates a fresh parameter
+and each existential allocates a fresh variable. Closures capture environments,
+not a particular store, so a captured ID resolves in the currently executing
+branch. Syntax, environments, cells, and runtime values are treated as immutable.
+
+Choice replaces a branch with ordered children. Each child receives its own copy
+of the store map and task records, including earlier suspended work and all later
+work. Immutable values and syntax can be shared. No child can modify a sibling's
+bindings or suspension state.
+
+## Tasks and transitions
+
+Evaluation expands syntax into smaller tasks. Result destinations are values or
+logical variables; delivering a result means unifying it with the destination.
+There is no assignment that can overwrite an already constrained result.
+
+Sequencing schedules both expressions and retains the second result. The first
+expression still has to succeed even when its value is unused. An equation
+evaluates its right side against its left side, and connects the agreed value to
+the surrounding result destination. A known output never cancels pending work.
+
+Unification links distinct unknowns, binds unknowns to values, decomposes tuples,
+and rejects incompatible data. The occurs check follows tuple edges and aliases,
+rejecting cyclic tuples; it does not traverse closure environments. Function
+equality remains unsupported. In particular, `x = x` waits for `x` to become data
+rather than silently succeeding before a later binding makes `x` a function.
+
+Primitive operations wait for their operands. A known closure can be called with
+an unknown argument. Applying a tuple to an unknown index exposes an ordered
+choice over its finite index range; each alternative constrains the index and
+returns the corresponding element. Known integer indices are checked directly.
+
+## Scheduling and result order
+
+The scheduler scans work in structural order. A blocked task stays in its original
+position while later tasks can run. After progress, the branch revision changes
+and suspended operations are reconsidered. This simple scan avoids a dependency
+subscription mechanism in the first implementation. A suspension is reported
+once per task, and successful execution after suspension is marked `resumed`.
+
+Choice splitting is allowed only when earlier remaining work cannot introduce
+choices. An unresolved application is a conservative barrier. Later equations can
+still determine its callee, but later choices cannot overtake it. For example:
+
+```text
+exists f, a, b {
+  a = f(0);
+  b = (10 | 20);
+  f = (ignored => (1 | 2));
+  (a, b)
+}
+```
+
+produces `(1, 10) | (1, 20) | (2, 10) | (2, 20)`.
+
+The conservative barrier can leave programs stuck when progress would require
+splitting a later choice past an unresolved earlier call. We deliberately do not
+guess a different result order. The scheduler is leftmost and is not a general
+normalizing or fair evaluation strategy: endlessly runnable work may starve later
+work, including failure. Untyped self-application can diverge even without a
+dedicated recursion construct. Step budgets expose this as `limited`; they do not
+claim that a program fails or cannot make progress under another strategy.
+
+## Example: a suspended equation survives branching
+
+```text
+exists x, y, total {
+  total = x + y;
+  total = 12;
+  (x, y) = ((1, 10) | (2, 10) | (2, 20));
+  (x, y, total)
+}
+```
+
+1. Addition suspends on `x` and `y`.
+2. The later equation binds `total` to 12.
+3. Choice creates separate stores that retain the suspended addition.
+4. Tuple unification determines each branch's inputs.
+5. Addition resumes and checks its result against 12.
+6. The first and third branches fail; the second returns `(2, 10, 12)`.
+
+## Results and inspection
+
+- A successful branch has no remaining work. Its output may contain explicit
+  residual unknowns; a bare unknown is a value, not a suspended arithmetic task.
+- A failed branch has a contradiction, a failed comparison, explicit `fail`, or
+  no tuple index alternatives. It contributes no answer.
+- A stuck branch has required work but nothing runnable. Its snapshot includes
+  the blocked tasks and their reasons.
+- `run(maxSteps)` returns `limited` when runnable branches remain after its
+  additional-step budget. Calling `run` again continues the same machine.
+
+Answers expose only the completed ordered prefix. If an earlier branch is stuck,
+later completed branches remain visible in snapshots but are not published as if
+the gap had failed. Data answers are resolved out of the store. Closure answers
+are inspectable runtime values, not standalone callable JavaScript functions.
+
+Snapshots contain printable bindings and work descriptions used by the browser
+debugger. Trace events contain branch IDs, operation kinds, suspension,
+resumption, splitting, and terminal outcomes. Neither uses a DOM or Node API.
+
+## Deliberate boundaries
+
+There is no nested `one`/`all`, conditional syntax, static type system, division,
+mutable language state, function equality, or general constraint solver. The
+top-level answer collector is a host API, not an implementation of nested `all`.
+The parser is a later slice. Limits bound
+machine transitions, not the cost of one very large bigint operation or a deeply
+nested host-constructed AST.
+
+## Browser debugger
+
+`src/ui/worker/session.ts` adapts the machine to reset, step, and bounded-run
+commands. The worker owns the machine; React receives printable snapshots,
+answer strings, and event deltas through the typed protocol. Runtime closures and
+stores stay inside the worker. The protocol is internal to the application, not a
+public API for untrusted input.
+
+`src/ui/useMachine.ts` manages worker lifetime and rejects stale responses. Reset
+terminates the worker, including ongoing execution, and creates a fresh session.
+Switching examples also clears selections and history. Only one execution request
+is in flight at a time. The trace retains the most recent 500 events while the
+machine's transition count stays cumulative.
+
+The inspector shows the current state, not a historical snapshot of a selected
+trace event. Waiting reasons reflect a task's last scheduler check; a subsequent
+binding can unblock it on the next step. Failed branches retain their work for
+inspection, but those tasks no longer run. Results display only the machine's
+completed ordered prefix.

@@ -1,0 +1,330 @@
+import { unreachable } from "./ast.ts";
+import type { ArithmeticOperator, Atom, ComparisonOperator, Expression } from "./ast.ts";
+import type { Environment, Operation, Transition, Value } from "./runtime.ts";
+import { dereference, freshVariable } from "./store.ts";
+import type { Store } from "./store.ts";
+import { unify } from "./unification.ts";
+
+function progress(message: string, ...operations: Operation[]): Transition {
+  return { kind: "progress", message, operations };
+}
+
+function atomValue(atom: Atom, environment: Environment): Value {
+  switch (atom.kind) {
+    case "integer":
+      return atom;
+    case "variable": {
+      const id = environment.get(atom.name);
+      if (id === undefined) throw new Error(`Unbound variable: ${atom.name}`);
+      return { kind: "variable", id };
+    }
+    case "tuple":
+      return { kind: "tuple", items: atom.items.map((item) => atomValue(item, environment)) };
+    case "lambda":
+      return {
+        kind: "closure",
+        parameter: atom.parameter,
+        body: atom.body,
+        environment,
+      };
+    default:
+      return unreachable(atom);
+  }
+}
+
+function evaluate(
+  store: Store,
+  expression: Expression,
+  environment: Environment,
+  destination: Value,
+): Transition {
+  switch (expression.kind) {
+    case "integer":
+    case "variable":
+    case "tuple":
+    case "lambda":
+      return progress("Deliver a value.", {
+        kind: "unify",
+        left: destination,
+        right: atomValue(expression, environment),
+      });
+    case "exists": {
+      const variable = freshVariable(store, expression.name);
+      const nested = new Map(environment);
+      nested.set(expression.name, variable.id);
+      return progress(`Introduce ${expression.name}#${variable.id}.`, {
+        kind: "evaluate",
+        expression: expression.body,
+        environment: nested,
+        destination,
+      });
+    }
+    case "equal": {
+      const left = atomValue(expression.left, environment);
+      // The RHS can supply or check the LHS. The result wire never cancels that work.
+      return progress(
+        "Schedule an equation and its result.",
+        { kind: "evaluate", expression: expression.right, environment, destination: left },
+        { kind: "unify", left: destination, right: left },
+      );
+    }
+    case "sequence":
+      return progress(
+        "Schedule both expressions; retain the second result.",
+        {
+          kind: "evaluate",
+          expression: expression.first,
+          environment,
+          destination: freshVariable(store, "$discard"),
+        },
+        { kind: "evaluate", expression: expression.second, environment, destination },
+      );
+    case "choice":
+      return progress("Expose an ordered choice.", {
+        kind: "choose",
+        alternatives: [expression.left, expression.right].map((alternative) => [
+          { kind: "evaluate", expression: alternative, environment, destination },
+        ]),
+      });
+    case "fail":
+      return { kind: "failure", message: "Explicit failure." };
+    case "arithmetic":
+    case "compare":
+      return progress(`Schedule ${expression.operator}.`, {
+        ...expression,
+        left: atomValue(expression.left, environment),
+        right: atomValue(expression.right, environment),
+        destination,
+      });
+    case "apply":
+      return progress("Schedule application.", {
+        kind: "apply",
+        callee: atomValue(expression.callee, environment),
+        argument: atomValue(expression.argument, environment),
+        destination,
+      });
+    default:
+      return unreachable(expression);
+  }
+}
+
+function calculate(operator: ArithmeticOperator, left: bigint, right: bigint): bigint {
+  switch (operator) {
+    case "+":
+      return left + right;
+    case "-":
+      return left - right;
+    case "*":
+      return left * right;
+    default:
+      return unreachable(operator);
+  }
+}
+
+function compare(operator: ComparisonOperator, left: bigint, right: bigint): boolean {
+  switch (operator) {
+    case "<":
+      return left < right;
+    case "<=":
+      return left <= right;
+    case ">":
+      return left > right;
+    case ">=":
+      return left >= right;
+    default:
+      return unreachable(operator);
+  }
+}
+
+function executePrimitive(
+  store: Store,
+  operation: Extract<Operation, { kind: "arithmetic" | "compare" }>,
+): Transition {
+  const left = dereference(store, operation.left);
+  const right = dereference(store, operation.right);
+  if (left.kind === "variable" || right.kind === "variable") {
+    return {
+      kind: "blocked",
+      blocker: {
+        reason: "unknown",
+        message: `${operation.operator} needs two known integer operands.`,
+        variables: [left, right].flatMap((value) => (value.kind === "variable" ? [value.id] : [])),
+      },
+    };
+  }
+  if (left.kind !== "integer" || right.kind !== "integer") {
+    return {
+      kind: "blocked",
+      blocker: {
+        reason: "unsupported",
+        message: `${operation.operator} only accepts integers.`,
+        variables: [],
+      },
+    };
+  }
+
+  if (operation.kind === "arithmetic") {
+    const result = calculate(operation.operator, left.value, right.value);
+    return progress(`Calculate ${left.value} ${operation.operator} ${right.value} = ${result}.`, {
+      kind: "unify",
+      left: operation.destination,
+      right: { kind: "integer", value: result },
+    });
+  }
+  if (!compare(operation.operator, left.value, right.value)) {
+    return {
+      kind: "failure",
+      message: `Comparison ${left.value} ${operation.operator} ${right.value} failed.`,
+    };
+  }
+  // Like VC's gt, successful comparisons return their left operand, not a boolean.
+  return progress("Comparison succeeded; return its left operand.", {
+    kind: "unify",
+    left: operation.destination,
+    right: left,
+  });
+}
+
+function apply(store: Store, operation: Extract<Operation, { kind: "apply" }>): Transition {
+  const callee = dereference(store, operation.callee);
+  switch (callee.kind) {
+    case "variable":
+      return {
+        kind: "blocked",
+        blocker: {
+          reason: "unknown",
+          message: "Application waits for its function or tuple.",
+          variables: [callee.id],
+        },
+      };
+    case "integer":
+      return {
+        kind: "blocked",
+        blocker: {
+          reason: "unsupported",
+          message: "An integer cannot be applied as a function.",
+          variables: [],
+        },
+      };
+    case "closure": {
+      const parameter = freshVariable(store, callee.parameter);
+      const environment = new Map(callee.environment);
+      environment.set(callee.parameter, parameter.id);
+      return progress(
+        `Enter function with fresh parameter ${callee.parameter}#${parameter.id}.`,
+        { kind: "unify", left: parameter, right: operation.argument },
+        {
+          kind: "evaluate",
+          expression: callee.body,
+          environment,
+          destination: operation.destination,
+        },
+      );
+    }
+    case "tuple": {
+      const index = dereference(store, operation.argument);
+      if (index.kind === "integer") {
+        // Check bounds as bigint before conversion; arbitrarily large indices must not round.
+        if (index.value < 0n || index.value >= BigInt(callee.items.length)) {
+          return { kind: "failure", message: "Tuple index is out of bounds." };
+        }
+        const item = callee.items[Number(index.value)];
+        if (item === undefined) throw new Error("A checked tuple index must exist.");
+        return progress("Select tuple element.", {
+          kind: "unify",
+          left: operation.destination,
+          right: item,
+        });
+      }
+      return progress("Enumerate tuple indices in order.", {
+        kind: "choose",
+        alternatives: callee.items.map((item, position) => [
+          {
+            kind: "unify",
+            left: operation.argument,
+            right: { kind: "integer", value: BigInt(position) },
+          },
+          { kind: "unify", left: operation.destination, right: item },
+        ]),
+      });
+    }
+    default:
+      return unreachable(callee);
+  }
+}
+
+export function executeOperation(
+  store: Store,
+  operation: Operation,
+  choiceAllowed: boolean,
+): Transition {
+  switch (operation.kind) {
+    case "evaluate":
+      return evaluate(store, operation.expression, operation.environment, operation.destination);
+    case "unify":
+      return unify(store, operation.left, operation.right);
+    case "arithmetic":
+    case "compare":
+      return executePrimitive(store, operation);
+    case "apply":
+      return apply(store, operation);
+    case "choose":
+      if (!choiceAllowed) {
+        return {
+          kind: "blocked",
+          blocker: {
+            reason: "choice-order",
+            message: "An earlier computation may still introduce a choice.",
+            variables: [],
+          },
+        };
+      }
+      if (operation.alternatives.length === 0) {
+        return { kind: "failure", message: "There are no alternatives." };
+      }
+      return { kind: "fork", alternatives: operation.alternatives };
+    default:
+      return unreachable(operation);
+  }
+}
+
+/** A conservative barrier preserves the order of choices hidden inside unresolved calls. */
+export function mayChoose(operation: Operation): boolean {
+  switch (operation.kind) {
+    case "choose":
+    case "apply":
+      return true;
+    case "evaluate":
+      return expressionMayChoose(operation.expression);
+    case "unify":
+    case "arithmetic":
+    case "compare":
+      return false;
+    default:
+      return unreachable(operation);
+  }
+}
+
+function expressionMayChoose(expression: Expression): boolean {
+  switch (expression.kind) {
+    case "choice":
+    case "apply":
+      return true;
+    case "exists":
+      return expressionMayChoose(expression.body);
+    case "equal":
+      return expressionMayChoose(expression.right);
+    case "sequence":
+      return expressionMayChoose(expression.first) || expressionMayChoose(expression.second);
+    case "integer":
+    case "variable":
+    case "tuple":
+    case "lambda":
+    case "fail":
+    case "arithmetic":
+    case "compare":
+      return false;
+    default:
+      return unreachable(expression);
+  }
+}
