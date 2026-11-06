@@ -14,7 +14,7 @@ import {
 } from "./store.ts";
 import type { Store } from "./store.ts";
 import type { SourceRange } from "./source.ts";
-import { describeOperation } from "./describe.ts";
+import { describeAlternative, describeOperation } from "./describe.ts";
 import { isBookkeeping } from "./bookkeeping.ts";
 
 type BranchStatus = "running" | "succeeded" | "failed" | "stuck";
@@ -26,8 +26,23 @@ interface Task {
   waiting: { readonly revision: number; readonly blocker: Blocker } | null;
 }
 
+/** One fork on the path from the search root to a branch. */
+export interface ChoiceStep {
+  /** The step that forked; together with depth it identifies the tree node. */
+  readonly step: number;
+  /** Source of the forking choice or lookup. */
+  readonly forkSource: SourceRange | null;
+  readonly alternative: number;
+  readonly count: number;
+  /** Source-like text for the alternative this branch took. */
+  readonly label: string;
+  readonly source: SourceRange | null;
+}
+
 interface Branch {
   readonly id: string;
+  /** Forks from the search root to this branch, outermost first. */
+  readonly choices: readonly ChoiceStep[];
   readonly store: Store;
   readonly output: Variable;
   readonly work: Task[];
@@ -68,6 +83,7 @@ export interface Answer {
 
 export interface BranchSnapshot {
   readonly id: string;
+  readonly choices: readonly ChoiceStep[];
   readonly status: BranchStatus;
   readonly output: string;
   readonly diagnostic: string | null;
@@ -180,6 +196,7 @@ function createSearch(
     : new Map<string, number>();
   state.branches.push({
     id: "root",
+    choices: [],
     store,
     output,
     work: [createTask(state, { kind: "evaluate", expression, environment, destination: output })],
@@ -342,6 +359,16 @@ function stepSearch(state: SearchState): StepEvent | null {
       });
       const children = transition.alternatives.map((alternative, position): Branch => ({
         id: `${branch.id}.${position}`,
+        choices: [
+          ...branch.choices,
+          {
+            step: event.step,
+            forkSource: current.source,
+            alternative: position,
+            count: transition.alternatives.length,
+            ...describeAlternative(branch.store, alternative),
+          },
+        ],
         store: cloneStore(branch.store),
         searches: cloneSearches(branch),
         output: branch.output,
@@ -410,6 +437,7 @@ function snapshotSearch(state: SearchState): MachineSnapshot {
     nextStep: nextStep(state),
     branches: state.branches.map((branch) => ({
       id: branch.id,
+      choices: branch.choices,
       status: branch.status,
       output: formatValue(branch.store, branch.output),
       diagnostic: branch.diagnostic,

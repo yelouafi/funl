@@ -10,7 +10,14 @@ export type SourceTarget =
       readonly index: number;
       readonly taskId?: number;
     }
-  | { readonly kind: "trace"; readonly step: number };
+  | { readonly kind: "trace"; readonly step: number }
+  /** A fixed source range, such as a search-tree fork or alternative. */
+  | {
+      readonly kind: "range";
+      readonly source: SourceRange | null;
+      readonly label: string;
+      readonly description: string;
+    };
 
 export interface SourceHighlight {
   readonly kind: "last" | "preview";
@@ -43,6 +50,14 @@ export function previewHighlight(
   events: readonly StepEvent[],
 ): SourceHighlight | null {
   if (target === null) return null;
+  if (target.kind === "range") {
+    return {
+      kind: "preview",
+      source: target.source,
+      label: target.label,
+      description: target.description,
+    };
+  }
   if (target.kind === "trace") {
     const event = events.find((item) => item.step === target.step);
     return event

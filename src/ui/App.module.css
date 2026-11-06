@@ -325,38 +325,80 @@
 .code [data-token="choice"] {
   color: #b04635;
 }
-.branchList {
-  display: flex;
-  gap: 5px;
-  overflow-x: auto;
-  padding: 7px 10px;
+/* Search tree: one row per fork or leaf; nesting follows the machine's forks. */
+.treeScroll {
+  max-height: 210px;
+  overflow: auto;
+  padding: 6px 10px 8px;
 }
-.branchButton {
+.tree,
+.treeChildren {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.treeChildren {
+  margin-left: 9px;
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+}
+.treeRow {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 8px;
-  flex: none;
-  padding: 5px 8px;
-  border: 1px solid var(--line);
+  width: 100%;
+  min-width: 0;
+  padding: 3px 6px;
+  border: 1px solid transparent;
   border-radius: 3px;
-  background: var(--surface);
+  background: transparent;
+  text-align: left;
+  font-size: 11px;
 }
-.branchButton[aria-pressed="true"] {
+.treeRow[aria-pressed="true"] {
   border-color: #92aacf;
   background: var(--accent-soft);
 }
-.branchButton:hover {
-  background: #edf1f7;
+button.treeRow:hover,
+.treeRow[data-fork="true"]:hover,
+.treeRow[data-fork="true"]:focus-visible {
+  background: #f5effa;
 }
-.branchOrdinal {
-  font: 9px var(--mono);
+.treeRow[data-fork="true"]:focus-visible {
+  outline-offset: -2px;
+}
+.treeEdge {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+}
+.treeRow[data-status="failed"] .treeEdge {
+  text-decoration: line-through;
+  text-decoration-color: #c99;
+}
+.treeFork {
+  font-size: 10px;
+  color: #7340a0;
+}
+.treeSummary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 10px var(--mono);
   color: var(--muted);
 }
-.branchName {
-  font-size: 11px;
+.treeRow[data-status="succeeded"] .treeSummary {
+  color: var(--ink);
 }
-.branchName code {
-  font-size: 11px;
+.treeResult {
+  flex: none;
+  font: 10px var(--mono);
+  color: var(--green);
 }
 .badge {
   font-size: 10px;

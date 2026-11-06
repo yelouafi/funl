@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { catalog, exampleGroups, findExample, initialExampleId } from "./catalog.ts";
 import type { ExampleId, ExampleInfo } from "./catalog.ts";
-import { Branches, Inspector, TracePanel } from "./panels.tsx";
+import { Inspector, TracePanel } from "./panels.tsx";
+import { SearchTree } from "./SearchTree.tsx";
 import { ProgramPanel } from "./ProgramPanel.tsx";
 import { RuntimeText } from "./RuntimeText.tsx";
 import { lastStepHighlight, previewHighlight } from "./sourceHighlight.ts";
@@ -291,7 +292,13 @@ function Workbench({
           </section>
         </div>
         <div className={styles.rightColumn}>
-          <Branches branches={branches} selectedId={selected?.id} onSelect={selectBranch} />
+          <SearchTree
+            branches={branches}
+            selectedId={selected?.id}
+            nextBranchId={current?.snapshot.nextStep?.branchId}
+            onSelect={selectBranch}
+            {...sourceInteractions}
+          />
           <Inspector
             showInternalSteps={showInternalSteps}
             branch={selected}

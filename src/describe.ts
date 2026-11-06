@@ -2,6 +2,7 @@ import type { Expression } from "./ast.ts";
 import type { Operation, Value } from "./runtime.ts";
 import { dereference, formatValue } from "./store.ts";
 import type { Store } from "./store.ts";
+import type { SourceRange } from "./source.ts";
 
 /** Small source-like previews, rather than AST kind names or entire nested bodies. */
 function expressionText(expression: Expression, depth = 0): string {
@@ -109,4 +110,22 @@ export function describeOperation(store: Store, operation: Operation): string {
     case "choose":
       return `Explore ${operation.alternatives.length} alternatives in order`;
   }
+}
+
+/** Name the alternative a branch took: the chosen subexpression when the choice
+ * came from source, or the index constraint of a tuple lookup. */
+export function describeAlternative(
+  store: Store,
+  operations: readonly Operation[],
+): { readonly label: string; readonly source: SourceRange | null } {
+  const [first] = operations;
+  if (first === undefined) return { label: "(empty)", source: null };
+  if (first.kind === "evaluate" && operations.length === 1) {
+    return { label: expressionText(first.expression), source: first.expression.source ?? null };
+  }
+  if (first.kind === "unify") {
+    const show = (value: Value): string => formatValue(store, value, { showInternalNames: false });
+    return { label: `${show(first.left)} = ${show(first.right)}`, source: null };
+  }
+  return { label: describeOperation(store, first), source: null };
 }

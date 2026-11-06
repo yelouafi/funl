@@ -4,62 +4,9 @@ import type { SourceInteractions, SourceTarget } from "./sourceHighlight.ts";
 import { useTaskFlash } from "./useTaskFlash.ts";
 import { RuntimeText } from "./RuntimeText.tsx";
 import { innermostEvent, isKeyEvent } from "./eventSignificance.ts";
+import { BranchBadge, branchName } from "./branchLabels.tsx";
+import { SearchTree } from "./SearchTree.tsx";
 import styles from "./App.module.css";
-
-export function branchName(id: string): string {
-  return id === "root" ? "Root" : id.replace("root.", "");
-}
-
-const branchLabels = { running: "Open", succeeded: "Succeeded", failed: "Failed", stuck: "Stuck" };
-
-export function BranchBadge({ status }: { readonly status: BranchSnapshot["status"] }) {
-  return (
-    <span className={styles.badge} data-status={status}>
-      {branchLabels[status]}
-    </span>
-  );
-}
-
-export function Branches({
-  branches,
-  selectedId,
-  onSelect,
-}: {
-  readonly branches: readonly BranchSnapshot[];
-  readonly selectedId: string | undefined;
-  readonly onSelect: (id: string) => void;
-}) {
-  const headingId = useId();
-  return (
-    <section className={styles.branches} aria-labelledby={headingId}>
-      <div className={styles.panelHeading}>
-        <h2 id={headingId}>
-          Branches <span className={styles.count}>{branches.length}</span>
-        </h2>
-        <span className={styles.smallLabel}>In result order →</span>
-      </div>
-      <div className={styles.branchList}>
-        {branches.map((branch, index) => (
-          <button
-            type="button"
-            key={branch.id}
-            className={styles.branchButton}
-            aria-pressed={branch.id === selectedId}
-            onClick={() => onSelect(branch.id)}
-            aria-label={`Inspect branch ${branchName(branch.id)}: ${branchLabels[branch.status]}`}
-          >
-            <span className={styles.branchOrdinal}>{String(index + 1).padStart(2, "0")}</span>
-            <span className={styles.branchName}>
-              Branch <code>{branchName(branch.id)}</code>
-            </span>
-            <BranchBadge status={branch.status} />
-          </button>
-        ))}
-        {branches.length === 0 && <p className={styles.empty}>Loading…</p>}
-      </div>
-    </section>
-  );
-}
 
 type Binding = BranchSnapshot["bindings"][number];
 
@@ -480,7 +427,7 @@ function SearchInspector({
     setSelection({ id, step: snapshotStep });
   }
   function targetInSearch(target: SourceTarget | null): SourceTarget | null {
-    if (!target || target.kind === "trace") return target;
+    if (!target || target.kind !== "task") return target;
     return {
       ...target,
       searchPath: [
@@ -495,7 +442,14 @@ function SearchInspector({
         all search · {status} · {count} {count === 1 ? "result" : "results"}
       </summary>
       <div className={styles.searchContents}>
-        <Branches branches={branches} selectedId={selected?.id} onSelect={selectBranch} />
+        <SearchTree
+          branches={branches}
+          selectedId={selected?.id}
+          nextBranchId={snapshot.nextStep?.branchId}
+          onSelect={selectBranch}
+          onHoverSource={onHoverSource}
+          onFocusSource={onFocusSource}
+        />
         <Inspector
           branch={visible}
           snapshotStep={snapshotStep}

@@ -39,7 +39,10 @@ operand types are stuck with a diagnostic.
 
 Each branch owns a variable store, an ordered task list, a result variable, and a
 status. A flat ordered list of leaf branches represents the current search tree;
-fork events preserve the parent relationship in branch IDs.
+fork events preserve the parent relationship in branch IDs. Each branch also
+records the forks on its path (step, alternative position and count, a label
+for the alternative, and source ranges), so the debugger can rebuild the tree
+without retaining interior branches.
 
 Source names map to numeric variable IDs through lexical environments. IDs are
 local to a branch's store. Each function application allocates a fresh parameter

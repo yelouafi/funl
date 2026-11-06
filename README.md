@@ -10,8 +10,12 @@ The React debugger uses CSS Modules. Choose from 26 numbered examples, then Step
 through execution or Run with a bounded step budget. It starts with a single
 value and builds toward suspension and ordered search. Collapsed **Example notes**
 give a teaching point and expected answers without crowding the workspace.
-Inspect branches in result order, variable bindings, suspended tasks, and the
-execution trace. Reset starts the selected example again; switching examples
+Inspect the search tree, variable bindings, suspended tasks, and the execution
+trace. The tree labels each edge with the alternative a branch took and each
+leaf with its value or failure reason; read top to bottom, its leaves are in
+result order. Forks appear as the machine performs them, so `a | b | c` is a
+binary fork whose second child forks again. Hovering a fork or alternative
+previews its source. Reset starts the selected example again; switching examples
 starts a fresh session.
 
 ```sh

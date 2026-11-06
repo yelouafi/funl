@@ -55,6 +55,7 @@ function withoutSnapshotSource(snapshot: MachineSnapshot): MachineSnapshot {
       lastStep: branch.lastStep ? withoutEventSource(branch.lastStep) : null,
       lastVisibleStep: branch.lastVisibleStep ? withoutEventSource(branch.lastVisibleStep) : null,
       work: branch.work.map((task) => ({ ...task, source: null })),
+      choices: branch.choices.map((choice) => ({ ...choice, forkSource: null, source: null })),
       ...(branch.searches
         ? {
             searches: branch.searches.map((search) => ({
