@@ -141,7 +141,9 @@ are inspectable runtime values, not standalone callable JavaScript functions.
 
 Snapshots contain printable bindings and work descriptions used by the browser
 debugger. Trace events contain branch IDs, operation kinds, suspension,
-resumption, splitting, and terminal outcomes. Neither uses a DOM or Node API.
+resumption, splitting, terminal outcomes, and the cells a successful step bound.
+Rigid proxies synchronized from an enclosing computation are not reported as
+bound by the inner step. Neither uses a DOM or Node API.
 
 ## Local search and outer variables
 

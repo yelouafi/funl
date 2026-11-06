@@ -16,6 +16,8 @@
   --amber-soft: #fff7e5;
   --danger: #a33636;
   --danger-soft: #fff0f0;
+  --green: #287343;
+  --green-soft: #ecf7ef;
   --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
 }
 * {

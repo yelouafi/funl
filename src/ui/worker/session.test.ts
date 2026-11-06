@@ -4,6 +4,7 @@ import { Machine } from "../../machine.ts";
 import type { StepEvent } from "../../machine.ts";
 import { parse } from "../../parser.ts";
 import { catalog } from "../catalog.ts";
+import { isKeyEvent } from "../eventSignificance.ts";
 
 describe("debugger session", () => {
   it("skips bookkeeping by default and preserves it for detailed inspection", () => {
@@ -53,6 +54,43 @@ describe("debugger session", () => {
       }
     },
   );
+
+  it.each(catalog)("stops only at key events when stepping $id by key event", (example) => {
+    const expected = new Machine(parse(example.source)).run();
+    const session = new DebuggerSession();
+    let state = session.execute({ kind: "reset", exampleId: example.id });
+    const events: StepEvent[] = [];
+    for (
+      let count = 0;
+      count < 200 && state.status !== "complete" && state.status !== "stuck";
+      count++
+    ) {
+      state = session.execute({ kind: "step", granularity: "key" });
+      events.push(...state.events);
+      const last = state.events.at(-1);
+      // Every Step lands on a key event, and no key event is skipped over.
+      expect(last && isKeyEvent(last)).toBe(true);
+      expect(state.events.slice(0, -1).some(isKeyEvent)).toBe(false);
+    }
+    expect(events).toEqual(expected.events);
+    expect(state.status).toBe(expected.status);
+  });
+
+  it("groups wiring around the bindings, waits, and forks of a constrained sum", () => {
+    const session = new DebuggerSession();
+    session.execute({ kind: "reset", exampleId: "constrainedSum" });
+    const landed = Array.from({ length: 5 }, () => {
+      const event = session.execute({ kind: "step", granularity: "key" }).events.at(-1);
+      return [event?.step, event?.kind, event?.bound.map((variable) => variable.name)];
+    });
+    expect(landed).toEqual([
+      [7, "suspend", []],
+      [12, "progress", ["total"]],
+      [17, "fork", []],
+      [20, "progress", ["x"]],
+      [21, "progress", ["y"]],
+    ]);
+  });
 
   it("starts at step zero and emits only new events for each command", () => {
     const session = new DebuggerSession();

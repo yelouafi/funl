@@ -3,6 +3,7 @@ import type { RunResult, StepEvent } from "../../machine.ts";
 import { parse } from "../../parser.ts";
 import { findExample, initialExampleId } from "../catalog.ts";
 import type { ExampleId } from "../catalog.ts";
+import { isKeyEvent } from "../eventSignificance.ts";
 import type { Command, DebuggerState } from "./protocol.ts";
 
 /** The worker owns the machine. React receives printable snapshots and event deltas only. */
@@ -36,13 +37,17 @@ export class DebuggerSession {
       result = this.machine.run(command.budget);
     } else {
       const events: StepEvent[] = [];
-      // Keep every raw event for inspection, but stop at the first visible transition.
+      const stopsAt = (event: StepEvent): boolean =>
+        command.granularity === "key"
+          ? isKeyEvent(event)
+          : command.showInternalSteps === true || !event.internal;
+      // Keep every raw event for inspection, but stop at the requested transition.
       // Bound automatic work so a Step remains interruptible via worker reset.
       for (let count = 0; count < 10_000; count++) {
         const event = this.machine.step();
         if (event === null) break;
         events.push(event);
-        if (command.showInternalSteps || !event.internal) break;
+        if (stopsAt(event)) break;
         if (count === 9_999) skipLimitReached = true;
       }
       result = { ...this.machine.run(0), events };

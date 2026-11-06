@@ -3,7 +3,12 @@ import type { ExampleId } from "../catalog.ts";
 
 export type Command =
   | { readonly kind: "reset"; readonly exampleId: ExampleId }
-  | { readonly kind: "step"; readonly showInternalSteps?: boolean }
+  | {
+      readonly kind: "step";
+      /** `key` stops at the next key event; `single` at the next shown transition. */
+      readonly granularity?: "key" | "single";
+      readonly showInternalSteps?: boolean;
+    }
   | { readonly kind: "run"; readonly budget: number };
 
 export type WorkerRequest = Command & { readonly requestId: number };

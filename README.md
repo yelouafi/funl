@@ -27,9 +27,16 @@ and branch. Whole-branch completion and stuck events have no source highlight.
 When stepping, the executed task briefly flashes. A task removed by its transition
 appears temporarily as an **Executed** row, separate from the pending-task count.
 The same feedback works inside nested searches and respects reduced-motion settings.
+**Step** runs to the next key event: a source variable gets a value, a primitive
+computes or a function is entered, work waits or resumes, a choice forks, or a
+branch ends. **Small step** stops at the next shown transition, including
+scheduling and wiring. **Key events only** filters the trace with the same rule.
+Variables bound by the last transition are highlighted. A waiting task lists the
+variables it named at its last scheduler check; once one has a value, the task
+shows **Input arrived** until the scheduler retries it.
 Unused-result bookkeeping is hidden by default in pending tasks and the trace.
-Step executes it automatically until the next visible transition. **Show internal
-steps** reveals it and makes Step execute exactly one machine transition. This
+Small step executes it automatically until the next visible transition. **Show internal
+steps** reveals it and makes Small step execute exactly one machine transition. This
 setting is independent of **Show internal variables** and **Key events only**.
 Transition numbers and Run budgets always count raw machine steps.
 Execution happens in a Web Worker, so the UI stays separate from machine state.

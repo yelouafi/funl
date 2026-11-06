@@ -3,6 +3,7 @@ import type { BranchSnapshot, StepEvent } from "../machine.ts";
 import type { SourceInteractions, SourceTarget } from "./sourceHighlight.ts";
 import { useTaskFlash } from "./useTaskFlash.ts";
 import { RuntimeText } from "./RuntimeText.tsx";
+import { innermostEvent, isKeyEvent } from "./eventSignificance.ts";
 import styles from "./App.module.css";
 
 export function branchName(id: string): string {
@@ -60,9 +61,59 @@ export function Branches({
   );
 }
 
+type Binding = BranchSnapshot["bindings"][number];
+
+/** Follow alias links: a variable linked to an unknown is still unknown. */
+function isKnown(bindings: ReadonlyMap<number, Binding>, id: number): boolean {
+  const seen = new Set<number>();
+  let binding = bindings.get(id);
+  while (binding && binding.aliasOf !== null && !seen.has(binding.id)) {
+    seen.add(binding.id);
+    binding = bindings.get(binding.aliasOf);
+  }
+  return binding !== undefined && binding.binding !== null;
+}
+
+/** Variables a suspended task named when it last waited, and whether each has a
+ * value now. The task itself is only retried on the scheduler's next scan. */
+function WaitingOn({
+  variables,
+  bindings,
+}: {
+  readonly variables: readonly number[];
+  readonly bindings: ReadonlyMap<number, Binding>;
+}) {
+  return (
+    <span className={styles.waitingOn}>
+      {variables.map((id) => {
+        const binding = bindings.get(id);
+        const name = binding?.name ?? `#${id}`;
+        const known = isKnown(bindings, id);
+        const label = name.startsWith("$") ? "intermediate value" : name;
+        return (
+          <span
+            key={id}
+            className={styles.waitVariable}
+            data-known={known}
+            title={
+              known
+                ? `${label} now has a value: ${binding?.binding ?? ""}`
+                : `${label} is still unknown`
+            }
+          >
+            {label}
+            {known && binding?.binding ? ` = ${binding.binding}` : ""}
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
 export function Inspector({
   branch,
   snapshotStep,
+  currentEvent,
   hiddenTaskCount,
   showInternalSteps,
   onHoverSource,
@@ -70,6 +121,8 @@ export function Inspector({
 }: SourceInteractions & {
   readonly branch: BranchSnapshot | undefined;
   readonly snapshotStep: number;
+  /** The transition that produced this state at this search level, if any. */
+  readonly currentEvent: StepEvent | undefined;
   readonly hiddenTaskCount: number;
   readonly showInternalSteps: boolean;
 }) {
@@ -79,6 +132,13 @@ export function Inspector({
   const bindings =
     branch?.bindings.filter((binding) => showInternal || !binding.name.startsWith("$")) ?? [];
   const flash = useTaskFlash(branch, snapshotStep, showInternalSteps);
+  const bindingsById = new Map(branch?.bindings.map((binding) => [binding.id, binding]));
+  // A search event's bindings belong to the inner store, shown by the search inspector.
+  const justBound = new Set(
+    currentEvent && currentEvent.branchId === branch?.id && !currentEvent.searchEvent
+      ? currentEvent.bound.map((variable) => variable.id)
+      : [],
+  );
   const retiredTask =
     flash &&
     (flash.branchId !== branch?.id || !branch?.work.some((task) => task.id === flash.task.id))
@@ -116,7 +176,11 @@ export function Inspector({
                 </thead>
                 <tbody>
                   {bindings.map((binding) => (
-                    <tr key={binding.id}>
+                    <tr
+                      key={binding.id}
+                      data-just-bound={justBound.has(binding.id) || undefined}
+                      title={justBound.has(binding.id) ? "Bound by the last step" : undefined}
+                    >
                       <td>
                         <code>{binding.name}</code>
                         <span className={styles.variableId}>#{binding.id}</span>
@@ -183,6 +247,9 @@ export function Inspector({
                     className={styles.task}
                     key={`${branch.id}:${task.id}`}
                     data-waiting={task.waiting !== null}
+                    data-input-arrived={
+                      task.waiting?.variables.some((id) => isKnown(bindingsById, id)) || undefined
+                    }
                     data-task-id={task.id}
                     data-executed-task={
                       flash?.branchId === branch.id && flash?.task.id === task.id
@@ -223,8 +290,21 @@ export function Inspector({
                       </div>
                       {task.waiting && (
                         <p className={styles.waitReason}>
-                          <span>Waiting · </span>
+                          <span>
+                            {task.waiting.variables.some((id) => isKnown(bindingsById, id))
+                              ? "Input arrived · "
+                              : "Waiting · "}
+                          </span>
                           {task.waiting.message}
+                          {task.waiting.variables.length > 0 && (
+                            <>
+                              {" "}
+                              <WaitingOn
+                                variables={task.waiting.variables}
+                                bindings={bindingsById}
+                              />
+                            </>
+                          )}
                         </p>
                       )}
                     </div>
@@ -245,6 +325,7 @@ export function Inspector({
           search={search}
           parentBranchId={branch.id}
           snapshotStep={snapshotStep}
+          parentEvent={currentEvent}
           showInternalSteps={showInternalSteps}
           onHoverSource={onHoverSource}
           onFocusSource={onFocusSource}
@@ -284,14 +365,7 @@ export function TracePanel({
   const visible = [...events]
     .reverse()
     .filter((event) => showInternalSteps || !event.internal)
-    .filter(
-      (event) =>
-        !keyOnly ||
-        (event.searchEvent
-          ? innermostEvent(event).kind !== "progress"
-          : event.kind !== "progress") ||
-        event.resumed,
-    );
+    .filter((event) => !keyOnly || isKeyEvent(event));
   const hiddenCount = showInternalSteps ? 0 : events.filter((event) => event.internal).length;
   return (
     <section className={styles.tracePanel} aria-labelledby="trace-title">
@@ -357,16 +431,13 @@ export function TracePanel({
   );
 }
 
-function innermostEvent(event: StepEvent): StepEvent {
-  return event.searchEvent ? innermostEvent(event.searchEvent) : event;
-}
-
 /** The same branch inspector works inside a search, but selection and variable
  * IDs are local to that search. Step resumes following its scheduler. */
 function SearchInspector({
   search,
   parentBranchId,
   snapshotStep,
+  parentEvent,
   showInternalSteps,
   onHoverSource,
   onFocusSource,
@@ -374,6 +445,7 @@ function SearchInspector({
   readonly search: NonNullable<BranchSnapshot["searches"]>[number];
   readonly parentBranchId: string;
   readonly snapshotStep: number;
+  readonly parentEvent: StepEvent | undefined;
   readonly showInternalSteps: boolean;
 }) {
   const [selection, setSelection] = useState<{ id: string; step: number } | null>(null);
@@ -427,6 +499,11 @@ function SearchInspector({
         <Inspector
           branch={visible}
           snapshotStep={snapshotStep}
+          currentEvent={
+            parentEvent?.branchId === parentBranchId && parentEvent.taskId === search.taskId
+              ? parentEvent.searchEvent
+              : undefined
+          }
           showInternalSteps={showInternalSteps}
           hiddenTaskCount={(selected?.work.length ?? 0) - (visible?.work.length ?? 0)}
           onHoverSource={(target) => onHoverSource(targetInSearch(target))}

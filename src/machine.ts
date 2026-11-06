@@ -56,6 +56,8 @@ export interface StepEvent {
   /** Identity of the attempted task; null for branch-wide transitions. */
   readonly taskId: number | null;
   readonly internal: boolean;
+  /** Variables of this branch's store that acquired a binding during this step. */
+  readonly bound: readonly { readonly id: number; readonly name: string }[];
 }
 
 export interface Answer {
@@ -242,16 +244,17 @@ function stepSearch(state: SearchState): StepEvent | null {
 
   if (branch.work.length === 0) {
     branch.status = "succeeded";
-    return recordEvent(
-      state,
-      branch,
-      "succeeded",
-      null,
-      false,
-      `Return ${formatValue(branch.store, branch.output)}.`,
-    );
+    return recordEvent(state, branch, {
+      kind: "succeeded",
+      operation: null,
+      resumed: false,
+      message: `Return ${formatValue(branch.store, branch.output)}.`,
+    });
   }
 
+  // Inner searches never bind cells of the enclosing branch, and refreshed rigid
+  // proxies are synchronized before this point, so only this step's work is reported.
+  const unboundBefore = unboundCells(branch.store);
   let choiceAllowed = true;
   for (const [index, current] of branch.work.entries()) {
     const previousWait = current.waiting;
@@ -270,16 +273,14 @@ function stepSearch(state: SearchState): StepEvent | null {
           state: createSearch(transition.body, branch.store, transition.environment),
         });
         branch.revision++;
-        return recordEvent(
-          state,
-          branch,
-          "progress",
-          "evaluate",
-          false,
-          "Start a local all search.",
-          current.source,
-          current.id,
-        );
+        return recordEvent(state, branch, {
+          kind: "progress",
+          operation: "evaluate",
+          resumed: false,
+          message: "Start a local all search.",
+          source: current.source,
+          taskId: current.id,
+        });
       }
       // Advance only one child transition. A divergent search must remain
       // interruptible, including when nested under several all boundaries.
@@ -288,34 +289,30 @@ function stepSearch(state: SearchState): StepEvent | null {
       if (event) {
         current.waiting = null;
         branch.revision++;
-        return recordEvent(
-          state,
-          branch,
-          "search",
-          "evaluate",
-          previousWait !== null || event.resumed,
-          `all · ${event.branchId}: ${event.message}`,
-          event.source,
-          current.id,
-          event.internal,
-          event,
-        );
+        return recordEvent(state, branch, {
+          kind: "search",
+          operation: "evaluate",
+          resumed: previousWait !== null || event.resumed,
+          message: `all · ${event.branchId}: ${event.message}`,
+          source: event.source,
+          taskId: current.id,
+          internal: event.internal,
+          searchEvent: event,
+        });
       }
       transition = collectInto(search, branch.store, transition.destination);
     }
     if (transition.kind === "blocked") {
       current.waiting = { revision: branch.revision, blocker: transition.blocker };
       if (previousWait === null) {
-        return recordEvent(
-          state,
-          branch,
-          "suspend",
-          current.operation.kind,
-          false,
-          transition.blocker.message,
-          current.source,
-          current.id,
-        );
+        return recordEvent(state, branch, {
+          kind: "suspend",
+          operation: current.operation.kind,
+          resumed: false,
+          message: transition.blocker.message,
+          source: current.source,
+          taskId: current.id,
+        });
       }
       choiceAllowed = choiceAllowed && !mayChoose(current.operation);
       continue;
@@ -324,29 +321,25 @@ function stepSearch(state: SearchState): StepEvent | null {
     if (transition.kind === "failure") {
       branch.status = "failed";
       branch.diagnostic = transition.message;
-      return recordEvent(
-        state,
-        branch,
-        "failed",
-        current.operation.kind,
-        previousWait !== null,
-        transition.message,
-        current.source,
-        current.id,
-      );
+      return recordEvent(state, branch, {
+        kind: "failed",
+        operation: current.operation.kind,
+        resumed: previousWait !== null,
+        message: transition.message,
+        source: current.source,
+        taskId: current.id,
+      });
     }
 
     if (transition.kind === "fork") {
-      const event = recordEvent(
-        state,
-        branch,
-        "fork",
-        current.operation.kind,
-        previousWait !== null,
-        `Fork into ${transition.alternatives.length} ordered alternatives.`,
-        current.source,
-        current.id,
-      );
+      const event = recordEvent(state, branch, {
+        kind: "fork",
+        operation: current.operation.kind,
+        resumed: previousWait !== null,
+        message: `Fork into ${transition.alternatives.length} ordered alternatives.`,
+        source: current.source,
+        taskId: current.id,
+      });
       const children = transition.alternatives.map((alternative, position): Branch => ({
         id: `${branch.id}.${position}`,
         store: cloneStore(branch.store),
@@ -374,22 +367,26 @@ function stepSearch(state: SearchState): StepEvent | null {
       ...transition.operations.map((operation) => createTask(state, operation, current.source)),
     );
     branch.revision++;
-    return recordEvent(
-      state,
-      branch,
-      "progress",
-      current.operation.kind,
-      previousWait !== null,
-      transition.message,
-      current.source,
-      current.id,
+    return recordEvent(state, branch, {
+      kind: "progress",
+      operation: current.operation.kind,
+      resumed: previousWait !== null,
+      message: transition.message,
+      source: current.source,
+      taskId: current.id,
       internal,
-    );
+      unboundBefore,
+    });
   }
 
   branch.status = "stuck";
   branch.diagnostic = "No runnable work remains; required computations are still blocked.";
-  return recordEvent(state, branch, "stuck", null, false, branch.diagnostic);
+  return recordEvent(state, branch, {
+    kind: "stuck",
+    operation: null,
+    resumed: false,
+    message: branch.diagnostic,
+  });
 }
 
 function searchAnswers(state: SearchState): readonly Answer[] {
@@ -493,32 +490,51 @@ function nextStep(state: SearchState): MachineSnapshot["nextStep"] {
     : { kind: "stuck", branchId: branch.id };
 }
 
-function recordEvent(
-  state: SearchState,
-  branch: Branch,
-  kind: StepEvent["kind"],
-  operation: StepEvent["operation"],
-  resumed: boolean,
-  message: string,
-  source: SourceRange | null = null,
-  taskId: number | null = null,
-  internal = false,
-  searchEvent?: StepEvent,
-): StepEvent {
+interface EventDetails {
+  readonly kind: StepEvent["kind"];
+  readonly operation: StepEvent["operation"];
+  readonly resumed: boolean;
+  readonly message: string;
+  readonly source?: SourceRange | null;
+  readonly taskId?: number | null;
+  readonly internal?: boolean;
+  readonly searchEvent?: StepEvent;
+  /** Unbound cells before the step; any of them now bound is reported. */
+  readonly unboundBefore?: ReadonlySet<number>;
+}
+
+function recordEvent(state: SearchState, branch: Branch, details: EventDetails): StepEvent {
   state.steps++;
+  const internal = details.internal ?? false;
   const event = {
     step: state.steps,
     branchId: branch.id,
-    kind,
-    operation,
-    resumed,
-    message,
-    source,
-    taskId,
+    kind: details.kind,
+    operation: details.operation,
+    resumed: details.resumed,
+    message: details.message,
+    source: details.source ?? null,
+    taskId: details.taskId ?? null,
     internal,
-    ...(searchEvent ? { searchEvent } : {}),
+    bound: newlyBound(branch.store, details.unboundBefore),
+    ...(details.searchEvent ? { searchEvent: details.searchEvent } : {}),
   };
   branch.lastStep = event;
   if (!internal) branch.lastVisibleStep = event;
   return event;
+}
+
+function unboundCells(store: Store): ReadonlySet<number> {
+  return new Set([...store.cells].flatMap(([id, cell]) => (cell.binding === null ? [id] : [])));
+}
+
+function newlyBound(
+  store: Store,
+  unboundBefore: ReadonlySet<number> | undefined,
+): StepEvent["bound"] {
+  if (unboundBefore === undefined) return [];
+  return [...unboundBefore].flatMap((id) => {
+    const cell = store.cells.get(id);
+    return cell && cell.binding !== null ? [{ id, name: cell.name }] : [];
+  });
 }

@@ -92,4 +92,25 @@ describe("scheduler inspection", () => {
     expect(machine.snapshot().nextStep).toBeNull();
     expect(new Machine(parse("fail")).run().snapshot.nextStep).toBeNull();
   });
+
+  it("reports the variables each transition binds, including aliases and inner searches", () => {
+    const bindings = (source: string) =>
+      new Machine(parse(source))
+        .run()
+        .events.map((event) => event.searchEvent ?? event)
+        .flatMap((event) => event.bound.map((variable) => variable.name))
+        .filter((name) => !name.startsWith("$"));
+    expect(bindings("exists x, y { x = y; y = 3; x }")).toEqual(["x", "y"]);
+    // z aliases rigid outer x and the search completes first. Synchronizing x into
+    // the search later is not an inner binding, so x is reported once, by the outer step.
+    expect(bindings("exists x, a { a = all { exists z { z = x; z } }; x = 1; a }")).toEqual([
+      "z",
+      "a",
+      "x",
+    ]);
+    // A failed equation reports no binding, even if unification started.
+    const failed = new Machine(parse("exists x { (x, 1) = (2, 3); x }")).run();
+    expect(failed.events.at(-1)?.kind).toBe("failed");
+    expect(failed.events.at(-1)?.bound).toEqual([]);
+  });
 });

@@ -450,6 +450,11 @@
 .bindings td:first-child {
   width: 40%;
 }
+/* Room for the just-bound marker without shifting the row. */
+.bindings th:first-child,
+.bindings td:first-child {
+  padding-left: 6px;
+}
 .bindings code {
   overflow-wrap: anywhere;
 }
@@ -555,8 +560,38 @@
   color: var(--amber);
   margin-top: 3px;
 }
-.waitReason span {
+.waitReason > span:first-child {
   font-weight: 600;
+}
+.task[data-input-arrived="true"] {
+  background: var(--green-soft);
+}
+.task[data-input-arrived="true"] .waitReason {
+  color: var(--green);
+}
+.waitingOn {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  vertical-align: baseline;
+}
+.waitVariable {
+  font: 10px var(--mono);
+  padding: 0 4px;
+  border: 1px dashed currentColor;
+  border-radius: 3px;
+  color: var(--amber);
+}
+.waitVariable[data-known="true"] {
+  border-style: solid;
+  color: var(--green);
+  background: var(--surface);
+}
+.bindings tr[data-just-bound="true"] td {
+  background: var(--green-soft);
+}
+.bindings tr[data-just-bound="true"] td:first-child {
+  box-shadow: inset 2px 0 var(--green);
 }
 .diagnostic,
 .halted {

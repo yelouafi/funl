@@ -1,0 +1,28 @@
+import type { StepEvent } from "../machine.ts";
+
+/** A search event wraps the transition that actually happened inside `all`. */
+export function innermostEvent(event: StepEvent): StepEvent {
+  return event.searchEvent ? innermostEvent(event.searchEvent) : event;
+}
+
+/** Operations whose progress is a computation the program text asked for. */
+const computations: ReadonlySet<StepEvent["operation"]> = new Set([
+  "arithmetic",
+  "compare",
+  "apply",
+]);
+
+/**
+ * Key events change what the program knows or which branches exist: a source
+ * variable gets a value, a primitive computes, work waits or resumes, a choice
+ * forks, or a branch ends. Scheduling and wiring steps between them are not key.
+ * This is a debugger presentation choice; the machine counts every transition.
+ */
+export function isKeyEvent(event: StepEvent): boolean {
+  if (event.internal) return false;
+  if (event.resumed) return true;
+  const inner = innermostEvent(event);
+  if (inner.kind !== "progress") return true;
+  if (computations.has(inner.operation)) return true;
+  return inner.bound.some((variable) => !variable.name.startsWith("$"));
+}

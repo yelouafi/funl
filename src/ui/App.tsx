@@ -82,6 +82,9 @@ function Workbench({
   }));
   const visibleTrace = machine.trace.filter((event) => showInternalSteps || !event.internal);
   const latest = visibleTrace.at(-1);
+  // The transition that produced the displayed state, for change highlighting.
+  const lastRawEvent = machine.trace.at(-1);
+  const currentEvent = lastRawEvent?.step === current?.snapshot.steps ? lastRawEvent : undefined;
   const selected =
     branches.find((branch) => branch.id === selectedId) ??
     branches.find((branch) => branch.id === current?.snapshot.nextStep?.branchId) ??
@@ -165,9 +168,19 @@ function Workbench({
             type="button"
             className={styles.primaryButton}
             disabled={disabled}
-            onClick={() => send({ kind: "step", showInternalSteps })}
+            title="Run to the next key event: a variable gets a value, a computation, waiting or resuming, a fork, or a branch ending."
+            onClick={() => send({ kind: "step", granularity: "key", showInternalSteps })}
           >
             <ControlIcon kind="step" /> Step
+          </button>
+          <button
+            type="button"
+            className={styles.button}
+            disabled={disabled}
+            title="Run one machine transition, including scheduling and wiring."
+            onClick={() => send({ kind: "step", granularity: "single", showInternalSteps })}
+          >
+            <ControlIcon kind="step" /> Small step
           </button>
           <button
             type="button"
@@ -182,7 +195,7 @@ function Workbench({
           </button>
           <label
             className={styles.checkbox}
-            title="Show unused-result bookkeeping in tasks and trace. Step then executes one machine transition."
+            title="Show unused-result bookkeeping in tasks and trace. Small step then stops on it too."
           >
             <input
               type="checkbox"
@@ -283,6 +296,7 @@ function Workbench({
             showInternalSteps={showInternalSteps}
             branch={selected}
             snapshotStep={steps}
+            currentEvent={currentEvent}
             hiddenTaskCount={
               (current?.snapshot.branches.find((branch) => branch.id === selected?.id)?.work
                 .length ?? 0) - (selected?.work.length ?? 0)
