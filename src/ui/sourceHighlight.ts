@@ -1,0 +1,97 @@
+import type { BranchSnapshot, StepEvent } from "../machine.ts";
+import type { SourceRange } from "../source.ts";
+
+export type SourceTarget =
+  | {
+      readonly kind: "task";
+      readonly branchId: string;
+      readonly snapshotStep: number;
+      readonly index: number;
+    }
+  | { readonly kind: "trace"; readonly step: number };
+
+export interface SourceHighlight {
+  readonly kind: "last" | "preview";
+  readonly source: SourceRange | null;
+  readonly label: string;
+  readonly description: string;
+}
+
+export interface SourceInteractions {
+  readonly onHoverSource: (target: SourceTarget | null) => void;
+  readonly onFocusSource: (target: SourceTarget | null) => void;
+}
+
+export function lastStepHighlight(branch: BranchSnapshot | undefined): SourceHighlight | null {
+  const event = branch?.lastStep;
+  if (!event) return null;
+  return {
+    kind: "last",
+    source: event.source,
+    label: `Last step ${event.step} · ${event.branchId}`,
+    description: event.message,
+  };
+}
+
+/** Resolve against current data so removed tasks and trimmed trace entries cannot linger. */
+export function previewHighlight(
+  target: SourceTarget | null,
+  branch: BranchSnapshot | undefined,
+  snapshotStep: number,
+  events: readonly StepEvent[],
+): SourceHighlight | null {
+  if (target === null) return null;
+  if (target.kind === "trace") {
+    const event = events.find((item) => item.step === target.step);
+    return event
+      ? {
+          kind: "preview",
+          source: event.source,
+          label: `Trace step ${event.step} · ${event.branchId}`,
+          description: event.message,
+        }
+      : null;
+  }
+  if (branch?.id !== target.branchId || snapshotStep !== target.snapshotStep) return null;
+  const task = branch.work[target.index];
+  return task
+    ? {
+        kind: "preview",
+        source: task.source,
+        label: `Task ${target.index + 1} · ${branch.id}`,
+        description: task.description,
+      }
+    : null;
+}
+
+export interface SourceLine {
+  readonly before: string;
+  readonly marked: string;
+  readonly after: string;
+}
+
+/** Split by UTF-16 offsets, respecting exclusive ends and all supported line endings. */
+export function highlightedLines(source: string, range: SourceRange | null): readonly SourceLine[] {
+  const lines: SourceLine[] = [];
+  let start = 0;
+  function append(end: number): void {
+    const text = source.slice(start, end);
+    const markStart = Math.max(start, range?.start ?? end);
+    const markEnd = Math.min(end, range?.end ?? start);
+    if (markStart >= markEnd) {
+      lines.push({ before: text, marked: "", after: "" });
+    } else {
+      lines.push({
+        before: source.slice(start, markStart),
+        marked: source.slice(markStart, markEnd),
+        after: source.slice(markEnd, end),
+      });
+    }
+  }
+  for (const newline of source.matchAll(/\r\n|\r|\n/g)) {
+    append(newline.index);
+    start = newline.index + newline[0].length;
+  }
+  append(source.length);
+  return lines;
+}

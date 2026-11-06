@@ -381,7 +381,7 @@ describe("inspection and bounded execution", () => {
     const before = machine.snapshot();
     expect(machine.step()?.step).toBe(1);
     expect(before.steps).toBe(0);
-    expect(before.branches[0]?.work[0]?.description).toContain("exists");
+    expect(before.branches[0]?.work[0]?.description).toBe("Introduce variable x");
     const result = machine.run();
     expect(result.answers.map((answer) => answer.text)).toEqual(["(2, 10, 12)"]);
     expect(machine.step()).toBeNull();

@@ -1,0 +1,154 @@
+# Source parser
+
+`parse(source)` returns the core `Expression` accepted by `new Machine(...)`.
+This is a small surface language for our experimental machine, not a full Verse
+parser. It adds no evaluation rules. The browser parses its displayed examples;
+the manual AST examples remain independent references for testing.
+
+## Syntax
+
+| Form                                        | Meaning                                                              |
+| ------------------------------------------- | -------------------------------------------------------------------- |
+| `123`, `-123`                               | Exact arbitrary-precision integer literals                           |
+| `x`, `some_name2`                           | Variables; ASCII letters/underscore, then letters/digits/underscore  |
+| `()`, `(x,)`, `(x, y)`                      | Empty, singleton, and larger tuples                                  |
+| `(expression)`                              | Grouping                                                             |
+| `exists x, y { expression }`                | Introduce fresh logical variables                                    |
+| `x := expression; body`                     | Introduce `x`, equate it with the expression, then evaluate the body |
+| `atom = expression`                         | Unification; not assignment or Boolean comparison                    |
+| `first; second`                             | Evaluate both; return the second result                              |
+| `left \| right`                             | Ordered choice, retaining duplicate results                          |
+| `fail`                                      | Explicit failure                                                     |
+| `atom + atom`, `atom - atom`, `atom * atom` | Integer arithmetic                                                   |
+| `atom < atom`, `<=`, `>`, `>=`              | Filter; return the left operand on success                           |
+| `parameter => expression`                   | A one-parameter function; use parentheses when embedded              |
+| `callee(argument)`                          | Application to one argument                                          |
+| `tuple[index]`                              | The same core application operation, with indexing notation          |
+| `{ first; second }`                         | Group an expression or sequence, including function bodies           |
+| `// comment`                                | Line comment                                                         |
+
+`exists` and `fail` are reserved. Whitespace and newlines separate tokens but do
+not sequence expressions. Use semicolons. A final semicolon is optional in a
+program or parenthesized/braced expression. Tuple lists allow a trailing comma.
+There are no strings, Boolean literals, division, or general unary negation yet.
+
+Application always has one argument: `f()` passes the empty tuple and `f(x, y)`
+passes a tuple. Both the callee and argument must be atoms. Bracket syntax accepts
+one atom between the brackets; use parentheses for a tuple.
+
+An **atom** is an integer, variable, tuple of atoms, or function value. The core
+requires atoms in arithmetic/comparison operands, tuple elements, application
+positions, and the left side of an equation. For example, write:
+
+```text
+product := 2 * 3;
+1 + product
+```
+
+`1 + 2 * 3` and `f(1 + 2)` are currently rejected with a diagnostic asking you to
+name the computation first. The parser does not silently insert intermediate
+computations, which would require further choices about scheduling and origins.
+
+From tightest to loosest, precedence is application/indexing, multiplication,
+addition/subtraction, comparison, equation, choice, sequence. Equations and
+comparisons do not chain. Choice and sequence associate to the right, matching
+the existing AST examples. A lambda's body extends through choices; use braces
+or parentheses to include a sequence in its body.
+
+In particular, `x = 1 | 2` means `(x = 1) | 2`. Write `x = (1 | 2)` to constrain
+`x` to a choice. The right side of `:=` extends through choices, so
+`x := 1 | 2; x` binds a choice to `x`.
+
+## Lowering and scope
+
+`exists x, y { body }` becomes nested `exists` nodes in declaration order.
+`x := value; body` becomes `exists x { x = value; body }`. The variable is in
+scope in both the value and the body, just as with the manual `ast.letIn` helper.
+Declarations require a following body and scope over the rest of their enclosing
+sequence. Nested bindings may shadow earlier names.
+
+Parsing checks syntax and the core's atom restrictions. `Machine` separately
+checks for unbound variables, including inside function bodies. Thus
+`parse("missing")` succeeds, while constructing a machine from it rejects the
+unbound name. A syntactically valid program can still fail, suspend, or exhaust
+its execution budget.
+
+## Source ranges and errors
+
+Every parsed AST node has a `source: { start, end }` range. Offsets are zero-based
+UTF-16 positions in the original input, with an exclusive end:
+
+```ts
+const source = "  12 + 3  ";
+const expression = parse(source);
+source.slice(expression.source.start, expression.source.end); // "12 + 3"
+```
+
+Ranges exclude surrounding whitespace/comments and include intervening text.
+Grouping parentheses or braces belong to the grouped root's range. Distinct
+occurrences of the same variable have distinct ranges.
+
+Lowered nodes retain their surface origins:
+
+- All nested binders from one `exists x, y` share that whole expression's range.
+- The binder and sequence introduced by `:=` span the declaration and body;
+  the generated equation spans the declaration alone. Its left variable points
+  to the declared identifier.
+- Function bodies retain their own ranges, including after closure creation.
+
+Source metadata is optional in the public core AST types to preserve the manual
+AST API. It does not affect scheduling, unification, or result order. A range
+refers to the source string passed to that parse call; keep the string alongside
+the AST. Nodes introduced by lowering can share ranges, so a range is not a
+unique runtime task ID.
+
+The machine propagates these origins into tasks and exposes them as `source`
+on pending-work snapshots and `StepEvent`s. Evaluating a child expression uses
+that child's range; generated administrative work inherits its parent's origin.
+This includes tuple-index choices and the unification that checks a calculated
+result. Entering a function body switches to the body's definition-site range;
+binding its parameter retains the call-site range.
+
+Suspension and branch copies preserve ranges. Each branch snapshot also retains
+its `lastStep`, independently of the UI's bounded trace. New branches inherit the
+fork event, including its parent branch identity. Whole-branch `succeeded` and
+`stuck` events have `source: null`; manual ASTs without source metadata also
+produce null origins.
+
+The debugger highlights the selected branch's last step. By default it follows
+the scheduler's next branch, falling back to the last affected branch when no
+work remains. Manual selection allows inspection while paused; Step and Run
+resume following the scheduler. Hovering
+or keyboard-focusing a task or trace entry previews that entry's source, including
+entries from other branches. Leaving the preview restores the last step. These
+are execution origins, not predictions of which expression will run next.
+
+Tasks also carry an `id`, and events carry `taskId` (null for branch-wide events).
+IDs survive suspension and copying into child branches; qualify them with the
+branch ID. Replacements receive new IDs even when they share the same source
+range, so the pending-task “Last step” marker never mistakes newly generated
+work for the task that created it.
+
+`MachineSnapshot.nextStep` describes the scheduler's next action: an `attempt`
+with branch/task IDs, a branch `complete`/`stuck` transition, or null when finished.
+It is read-only inspection of the same revision check used by the scheduler.
+An eligible task may still block, and a retry can be skipped silently before
+the next observable event comes from a later task. “Next to try” means the first
+attempt, not a prediction of the next successful operation or trace event.
+
+Pending tasks and events expose an `internal` flag for fresh unused-result
+bindings. Classification is based on the operation and current store, not its
+description. Ordinary constraints, output production, potentially failing
+unification, evaluation, choices, and suspension remain visible. Branch snapshots
+retain `lastVisibleStep` as well as `lastStep`, so filtering does not leave source
+highlighting or task markers pointing at hidden bookkeeping.
+
+The core `step()` and `run()` APIs remain raw. The browser's default Step advances
+until a non-internal transition, retaining all intermediate events. Automatic
+skipping is bounded at 10,000 transitions per request. Run budgets and transition
+numbers still count every raw transition; filtering never deletes execution.
+
+Syntax errors throw `ParseError` (a `SyntaxError` subclass) with `range`, one-based
+`line` and `column`, and a message. Columns count UTF-16 code units; LF, CRLF, and
+CR line endings are recognized. Missing input points to a zero-width range at
+EOF. Parsing stops at the first error; editor recovery is not implemented yet.

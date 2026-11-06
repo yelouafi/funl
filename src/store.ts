@@ -64,15 +64,30 @@ export function occursIn(store: Store, id: VariableId, value: Value): boolean {
   }
 }
 
-export function formatValue(store: Store, value: Value): string {
+export function formatValue(
+  store: Store,
+  value: Value,
+  { showInternalNames = true }: { readonly showInternalNames?: boolean } = {},
+): string {
   const resolved = dereference(store, value);
   switch (resolved.kind) {
     case "integer":
       return String(resolved.value);
-    case "variable":
-      return `?${cellAt(store, resolved.id).name}#${resolved.id}`;
+    case "variable": {
+      const name = cellAt(store, resolved.id).name;
+      if (!showInternalNames && name.startsWith("$")) {
+        return name === "$discard"
+          ? "unused result"
+          : name === "$result"
+            ? "program result"
+            : "intermediate value";
+      }
+      return `?${name}#${resolved.id}`;
+    }
     case "tuple": {
-      const contents = resolved.items.map((item) => formatValue(store, item)).join(", ");
+      const contents = resolved.items
+        .map((item) => formatValue(store, item, { showInternalNames }))
+        .join(", ");
       return `(${contents}${resolved.items.length === 1 ? "," : ""})`;
     }
     case "closure":

@@ -64,7 +64,12 @@
 .actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 5px;
+}
+.actions .checkbox {
+  margin-left: 8px;
+  min-height: 29px;
 }
 .button,
 .primaryButton,
@@ -168,6 +173,29 @@
   display: flex;
   flex-direction: column;
 }
+.exampleNotes {
+  flex: none;
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+  line-height: 1.6;
+}
+.exampleNotes summary {
+  padding: 6px 12px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.exampleNotes > div {
+  padding: 0 12px 10px;
+  max-height: 170px;
+  overflow: auto;
+}
+.expectedResult {
+  margin-top: 7px;
+  overflow-wrap: anywhere;
+}
+.expectedResult > span {
+  color: var(--muted);
+}
 .results {
   flex: none;
   min-height: 83px;
@@ -181,6 +209,7 @@
   border-bottom: 1px solid var(--line);
 }
 .inspector {
+  container: branch-inspector / inline-size;
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -227,6 +256,40 @@
 .codeLine {
   display: grid;
   grid-template-columns: 42px 1fr;
+}
+.sourceContext {
+  min-width: 0;
+  font-size: 10px;
+  color: var(--muted);
+  text-align: right;
+}
+.codeLine[data-highlighted="true"] {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 var(--accent);
+}
+.sourceMark {
+  color: inherit;
+  background: #d7e5ff;
+  border-bottom: 1px solid #8eaee0;
+}
+.code[data-highlight-kind="preview"] .codeLine[data-highlighted="true"] {
+  background: #f5effa;
+  box-shadow: inset 2px 0 #8651a4;
+}
+.code[data-highlight-kind="preview"] .sourceMark {
+  background: #e9d9f6;
+  border-bottom-color: #b58acf;
+}
+.task:hover,
+.task:focus-visible,
+.traceRow:hover,
+.traceRow:focus-visible {
+  box-shadow: inset 2px 0 #8651a4;
+  background: #f5effa;
+}
+.task:focus-visible,
+.traceRow:focus-visible {
+  outline-offset: -2px;
 }
 .lineNumber {
   color: #8c95a3;
@@ -291,39 +354,45 @@
 .badge[data-status="stuck"] {
   color: var(--amber);
 }
-.inspectorTabs {
-  display: flex;
-  flex-direction: column;
+/* Keep both views visible, with independent scrolling on wide inspectors. */
+.inspectorColumns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
   flex: 1;
   min-height: 0;
 }
-.tabs {
+.inspectorPane {
   display: flex;
-  flex: none;
-  gap: 18px;
-  padding: 0 12px;
-  border-bottom: 1px solid var(--line);
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
 }
-.tab {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 8px 0;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  font-size: 11px;
-  color: var(--muted);
+.inspectorPane + .inspectorPane {
+  border-left: 1px solid var(--line);
 }
-.tab[data-active] {
-  border-bottom-color: var(--accent);
-  color: var(--accent);
-}
-.tabPanel {
+.inspectorBody {
   flex: 1;
   min-height: 0;
   overflow: auto;
   padding: 10px 12px;
+}
+@container branch-inspector (max-width: 600px) {
+  .inspectorColumns {
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+  }
+  .inspectorPane {
+    flex: none;
+  }
+  .inspectorPane + .inspectorPane {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+  .inspectorBody {
+    flex: none;
+    max-height: 280px;
+  }
 }
 .checkbox {
   display: flex;
@@ -375,6 +444,45 @@
   font: 11px var(--mono);
   color: var(--muted);
 }
+.runtimeText {
+  overflow-wrap: anywhere;
+}
+.variableChip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  max-width: 100%;
+  padding: 0 4px;
+  border: 1px dashed #b49b65;
+  border-radius: 3px;
+  background: #fffdf6;
+  color: #624a1c;
+  font-family: var(--mono);
+  line-height: 1.5;
+  vertical-align: baseline;
+}
+.variableChip > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.variableChip small {
+  flex: none;
+  color: #88754e;
+  font-size: 0.8em;
+}
+.knownValue {
+  color: #245da0;
+  font-variant-numeric: tabular-nums;
+}
+.resultRelation {
+  color: var(--muted);
+  font:
+    10px -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
+  white-space: nowrap;
+}
 .alias {
   margin-left: 8px;
   color: var(--muted);
@@ -397,6 +505,51 @@
 }
 .task > div {
   min-width: 0;
+}
+.taskContent {
+  flex: 1;
+}
+.taskHeading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.taskHeading > code {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.taskIndicators {
+  display: inline-flex;
+  gap: 5px;
+}
+.nextTaskBadge,
+.lastTaskBadge {
+  padding: 1px 5px;
+  border: 1px solid;
+  border-radius: 3px;
+  font-size: 10px;
+  white-space: nowrap;
+}
+.nextTaskBadge {
+  color: #29603d;
+  background: #eef8f0;
+  border-color: #a5cbb0;
+}
+.lastTaskBadge {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: #a8bee1;
+}
+.schedulerLink {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 10px;
+}
+.schedulerLink:hover {
+  text-decoration: underline;
 }
 .task code {
   font-size: 11px;
@@ -628,10 +781,6 @@
   }
   .inspector {
     min-height: 200px;
-    max-height: 370px;
-  }
-  .tabPanel {
-    min-height: 110px;
   }
   .tracePanel {
     height: 260px;

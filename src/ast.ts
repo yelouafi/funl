@@ -1,33 +1,44 @@
 /** The core is deliberately small: compound arguments are named before application. */
+import type { SourceRange } from "./source.ts";
+
+interface SourceNode {
+  /** Present on parsed nodes; optional for manually constructed core programs. */
+  readonly source?: SourceRange;
+}
+
 export type ArithmeticOperator = "+" | "-" | "*";
 export type ComparisonOperator = "<" | "<=" | ">" | ">=";
 
-export type Atom =
-  | { readonly kind: "integer"; readonly value: bigint }
-  | { readonly kind: "variable"; readonly name: string }
-  | { readonly kind: "tuple"; readonly items: readonly Atom[] }
-  | { readonly kind: "lambda"; readonly parameter: string; readonly body: Expression };
+export type Atom = SourceNode &
+  (
+    | { readonly kind: "integer"; readonly value: bigint }
+    | { readonly kind: "variable"; readonly name: string }
+    | { readonly kind: "tuple"; readonly items: readonly Atom[] }
+    | { readonly kind: "lambda"; readonly parameter: string; readonly body: Expression }
+  );
 
-export type Expression =
-  | Atom
-  | { readonly kind: "exists"; readonly name: string; readonly body: Expression }
-  | { readonly kind: "equal"; readonly left: Atom; readonly right: Expression }
-  | { readonly kind: "sequence"; readonly first: Expression; readonly second: Expression }
-  | { readonly kind: "choice"; readonly left: Expression; readonly right: Expression }
-  | { readonly kind: "fail" }
-  | {
-      readonly kind: "arithmetic";
-      readonly operator: ArithmeticOperator;
-      readonly left: Atom;
-      readonly right: Atom;
-    }
-  | {
-      readonly kind: "compare";
-      readonly operator: ComparisonOperator;
-      readonly left: Atom;
-      readonly right: Atom;
-    }
-  | { readonly kind: "apply"; readonly callee: Atom; readonly argument: Atom };
+export type Expression = SourceNode &
+  (
+    | Atom
+    | { readonly kind: "exists"; readonly name: string; readonly body: Expression }
+    | { readonly kind: "equal"; readonly left: Atom; readonly right: Expression }
+    | { readonly kind: "sequence"; readonly first: Expression; readonly second: Expression }
+    | { readonly kind: "choice"; readonly left: Expression; readonly right: Expression }
+    | { readonly kind: "fail" }
+    | {
+        readonly kind: "arithmetic";
+        readonly operator: ArithmeticOperator;
+        readonly left: Atom;
+        readonly right: Atom;
+      }
+    | {
+        readonly kind: "compare";
+        readonly operator: ComparisonOperator;
+        readonly left: Atom;
+        readonly right: Atom;
+      }
+    | { readonly kind: "apply"; readonly callee: Atom; readonly argument: Atom }
+  );
 
 export function integer(value: number | bigint): Atom {
   if (typeof value === "number" && !Number.isSafeInteger(value)) {

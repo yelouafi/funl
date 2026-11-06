@@ -1,0 +1,98 @@
+import { useEffect, useRef } from "react";
+import type { ExampleInfo } from "./catalog.ts";
+import { highlightedLines } from "./sourceHighlight.ts";
+import type { SourceHighlight } from "./sourceHighlight.ts";
+import styles from "./App.module.css";
+
+function Syntax({ text }: { readonly text: string }) {
+  return text.split(/(\bexists\b|\bfail\b|\b\d+\b|\|)/g).map((token, index) => (
+    <span
+      key={index}
+      data-token={
+        token === "exists" || token === "fail"
+          ? "keyword"
+          : token === "|"
+            ? "choice"
+            : /^\d+$/.test(token)
+              ? "number"
+              : "plain"
+      }
+    >
+      {token}
+    </span>
+  ));
+}
+
+export function ProgramPanel({
+  example,
+  highlight,
+}: {
+  readonly example: ExampleInfo;
+  readonly highlight: SourceHighlight | null;
+}) {
+  const codeRef = useRef<HTMLPreElement>(null);
+  const range = highlight?.source ?? null;
+  useEffect(() => {
+    const code = codeRef.current;
+    const first = code?.querySelector<HTMLElement>('[data-highlighted="true"]');
+    if (!code || !first) return;
+    const bounds = code.getBoundingClientRect();
+    const line = first.getBoundingClientRect();
+    // Scroll only the source pane. Hovering a trace must not move the whole page.
+    if (line.top < bounds.top || line.bottom > bounds.bottom) {
+      code.scrollTop += line.top - bounds.top;
+    }
+  }, [range?.start, range?.end]);
+
+  return (
+    <section className={styles.program} aria-labelledby="program-title">
+      <div className={styles.panelHeading}>
+        <h2 id="program-title">Program</h2>
+        <span
+          id="source-context"
+          className={styles.sourceContext}
+          aria-live="polite"
+          title={highlight?.description}
+        >
+          {highlight ? `${highlight.label}${range === null ? " · no source" : ""}` : "Read-only"}
+        </span>
+      </div>
+      <pre className={styles.code} ref={codeRef} data-highlight-kind={highlight?.kind}>
+        <code>
+          {highlightedLines(example.source, range).map((line, index) => (
+            <span className={styles.codeLine} key={index} data-highlighted={line.marked.length > 0}>
+              <span className={styles.lineNumber} aria-hidden="true">
+                {index + 1}
+              </span>
+              <span>
+                <Syntax text={line.before} />
+                {line.marked && (
+                  <mark className={styles.sourceMark}>
+                    <Syntax text={line.marked} />
+                  </mark>
+                )}
+                <Syntax text={line.after} />
+              </span>
+            </span>
+          ))}
+        </code>
+      </pre>
+      <details className={styles.exampleNotes}>
+        <summary>Example notes</summary>
+        <div>
+          <p>{example.insight}</p>
+          <p className={styles.expectedResult}>
+            <span>Expected: </span>
+            {example.expectedStatus === "stuck" ? (
+              "stuck; no answers yet"
+            ) : example.expectedAnswers.length === 0 ? (
+              "no solutions"
+            ) : (
+              <code>{example.expectedAnswers.join(" | ")}</code>
+            )}
+          </p>
+        </div>
+      </details>
+    </section>
+  );
+}

@@ -9,6 +9,68 @@ const f = ast.variable("f");
 const a = ast.variable("a");
 const b = ast.variable("b");
 
+export const value: Expression = ast.integer(42);
+
+export const binding: Expression = ast.letIn(
+  "x",
+  ast.integer(7),
+  ast.arithmetic("+", x, ast.integer(1)),
+);
+
+export const contradiction: Expression = ast.exists(
+  "x",
+  ast.sequence(ast.equal(x, ast.integer(1)), ast.equal(x, ast.integer(2)), x),
+);
+
+export const tupleMatching: Expression = ast.exists(
+  ["x", "y"],
+  ast.sequence(
+    ast.equal(ast.tuple(x, ast.integer(3)), ast.tuple(ast.integer(2), y)),
+    ast.tuple(x, y),
+  ),
+);
+
+export const orderedChoice: Expression = ast.choice(ast.integer(1), ast.integer(2));
+
+export const independentChoices: Expression = ast.letIn(
+  "x",
+  ast.choice(ast.integer(1), ast.integer(2)),
+  ast.letIn("y", ast.choice(ast.integer(10), ast.integer(20)), ast.tuple(x, y)),
+);
+
+export const filteredChoice: Expression = ast.letIn(
+  "x",
+  ast.choice(ast.integer(1), ast.choice(ast.integer(2), ast.integer(3))),
+  ast.sequence(ast.compare(">", x, ast.integer(1)), x),
+);
+
+export const aliases: Expression = ast.exists(
+  ["x", "y"],
+  ast.sequence(ast.equal(x, y), ast.equal(y, ast.integer(7)), x),
+);
+
+export const delayedAddition: Expression = ast.exists(
+  ["x", "total"],
+  ast.sequence(
+    ast.equal(total, ast.arithmetic("+", x, ast.integer(1))),
+    ast.equal(x, ast.integer(7)),
+    total,
+  ),
+);
+
+export const missingInput: Expression = ast.exists("x", ast.arithmetic("+", x, ast.integer(1)));
+
+export const functionCall: Expression = ast.letIn(
+  "increment",
+  ast.lambda("n", ast.arithmetic("+", ast.variable("n"), ast.integer(1))),
+  ast.apply(ast.variable("increment"), ast.integer(4)),
+);
+
+export const tupleIndex: Expression = ast.apply(
+  ast.tuple(ast.integer(10), ast.integer(20), ast.integer(10)),
+  ast.integer(1),
+);
+
 /** The addition suspends, each alternative wakes it, and only one agrees with total = 12. */
 export const constrainedSum: Expression = ast.exists(
   ["x", "y", "total"],
@@ -58,8 +120,20 @@ export const delayedFunctionChoice: Expression = ast.exists(
 );
 
 export const examples = {
-  constrainedSum,
+  value,
+  binding,
+  contradiction,
+  tupleMatching,
+  orderedChoice,
   sharedChoice,
+  independentChoices,
+  filteredChoice,
+  aliases,
+  delayedAddition,
+  missingInput,
+  functionCall,
+  tupleIndex,
   reverseIndex,
+  constrainedSum,
   delayedFunctionChoice,
 } satisfies Record<string, Expression>;

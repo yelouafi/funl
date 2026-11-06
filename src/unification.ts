@@ -21,12 +21,16 @@ export function unify(store: Store, left: Value, right: Value): Transition {
     if (occursIn(store, first.id, second)) {
       return { kind: "failure", message: "Occurs check failed: a tuple cannot contain itself." };
     }
-    const name = formatValue(store, first);
+    const name = formatValue(store, first, { showInternalNames: false });
+    const internalName = store.cells.get(first.id)?.name;
     bindVariable(store, first, second);
     return {
       kind: "progress",
       operations: [],
-      message: `Bind ${name} to ${formatValue(store, second)}.`,
+      message:
+        internalName === "$discard" || internalName === "$result"
+          ? `Record ${internalName === "$discard" ? "unused" : "program"} result from ${formatValue(store, second, { showInternalNames: false })}.`
+          : `Bind ${name} to ${formatValue(store, second, { showInternalNames: false })}.`,
     };
   }
 

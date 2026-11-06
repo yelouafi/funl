@@ -1,0 +1,46 @@
+import { ParseError } from "./source.ts";
+import type { SourceRange } from "./source.ts";
+
+export interface Token {
+  readonly kind: "integer" | "identifier" | "symbol" | "keyword" | "eof";
+  readonly text: string;
+  readonly range: SourceRange;
+}
+
+export function tokenize(source: string): readonly Token[] {
+  const tokens: Token[] = [];
+  let offset = 0;
+  while (offset < source.length) {
+    const rest = source.slice(offset);
+    const ignored = /^(?:\s+|\/\/[^\r\n]*)/.exec(rest)?.[0];
+    if (ignored !== undefined) {
+      offset += ignored.length;
+      continue;
+    }
+    const integer = /^\d+/.exec(rest)?.[0];
+    const identifier = /^[A-Za-z_][A-Za-z_0-9]*/.exec(rest)?.[0];
+    const symbol = /^(?::=|=>|<=|>=|[(){}[\],;|=+*<>-])/.exec(rest)?.[0];
+    const text = integer ?? identifier ?? symbol;
+    if (text === undefined) {
+      throw new ParseError(`Unexpected character ${JSON.stringify(rest[0])}.`, source, {
+        start: offset,
+        end: offset + 1,
+      });
+    }
+    tokens.push({
+      kind:
+        integer !== undefined
+          ? "integer"
+          : identifier !== undefined
+            ? text === "exists" || text === "fail"
+              ? "keyword"
+              : "identifier"
+            : "symbol",
+      text,
+      range: { start: offset, end: offset + text.length },
+    });
+    offset += text.length;
+  }
+  tokens.push({ kind: "eof", text: "", range: { start: offset, end: offset } });
+  return tokens;
+}

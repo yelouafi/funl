@@ -1,7 +1,59 @@
 import { describe, expect, it } from "vite-plus/test";
 import { DebuggerSession } from "./session.ts";
+import { Machine } from "../../machine.ts";
+import type { StepEvent } from "../../machine.ts";
+import { parse } from "../../parser.ts";
+import { catalog } from "../catalog.ts";
 
 describe("debugger session", () => {
+  it("skips bookkeeping by default and preserves it for detailed inspection", () => {
+    const session = new DebuggerSession();
+    session.execute({ kind: "reset", exampleId: "constrainedSum" });
+    for (let index = 0; index < 7; index++) session.execute({ kind: "step" });
+    const visible = session.execute({ kind: "step" });
+    expect(visible.events.map((event) => [event.step, event.internal])).toEqual([
+      [8, true],
+      [9, false],
+    ]);
+    expect(visible.status).toBe("paused");
+    session.execute({ kind: "reset", exampleId: "constrainedSum" });
+    for (let index = 0; index < 7; index++)
+      session.execute({ kind: "step", showInternalSteps: true });
+    const detailed = session.execute({ kind: "step", showInternalSteps: true });
+    expect(detailed.events.map((event) => [event.step, event.internal])).toEqual([[8, true]]);
+    expect(detailed.snapshot.branches[0]?.lastVisibleStep?.step).toBe(7);
+    // Switching views does not reset execution or lose trace entries.
+    expect(session.execute({ kind: "step" }).events.map((event) => event.step)).toEqual([9]);
+  });
+
+  it.each(catalog)(
+    "preserves every transition and ordered result when stepping $id in either mode",
+    (example) => {
+      const expected = new Machine(parse(example.source)).run();
+      for (const showInternalSteps of [false, true]) {
+        const session = new DebuggerSession();
+        let state = session.execute({ kind: "reset", exampleId: example.id });
+        const events: StepEvent[] = [];
+        for (
+          let count = 0;
+          count < 200 && state.status !== "complete" && state.status !== "stuck";
+          count++
+        ) {
+          state = session.execute({ kind: "step", showInternalSteps });
+          events.push(...state.events);
+          if (!showInternalSteps) expect(state.events.at(-1)?.internal).toBe(false);
+          else expect(state.events).toHaveLength(1);
+        }
+        expect(state.status).toBe(expected.status);
+        expect(events).toEqual(expected.events);
+        expect(state.snapshot).toEqual(expected.snapshot);
+        expect(state.answers.map((answer) => answer.text)).toEqual(
+          expected.answers.map((answer) => answer.text),
+        );
+      }
+    },
+  );
+
   it("starts at step zero and emits only new events for each command", () => {
     const session = new DebuggerSession();
     const initial = session.execute({ kind: "reset", exampleId: "constrainedSum" });

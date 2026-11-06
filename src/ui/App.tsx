@@ -1,7 +1,12 @@
 import { useState } from "react";
-import { catalog, findExample } from "./catalog.ts";
+import { catalog, exampleGroups, findExample, initialExampleId } from "./catalog.ts";
 import type { ExampleId, ExampleInfo } from "./catalog.ts";
-import { Branches, Inspector, ProgramPanel, TracePanel } from "./panels.tsx";
+import { Branches, Inspector, TracePanel } from "./panels.tsx";
+import { ProgramPanel } from "./ProgramPanel.tsx";
+import { RuntimeText } from "./RuntimeText.tsx";
+import { lastStepHighlight, previewHighlight } from "./sourceHighlight.ts";
+import type { SourceTarget } from "./sourceHighlight.ts";
+import type { Command } from "./worker/protocol.ts";
 import { useMachine } from "./useMachine.ts";
 import styles from "./App.module.css";
 
@@ -28,7 +33,8 @@ function ControlIcon({ kind }: { readonly kind: "step" | "run" | "reset" }) {
 }
 
 export function App() {
-  const [exampleId, setExampleId] = useState<ExampleId>("constrainedSum");
+  const [exampleId, setExampleId] = useState<ExampleId>(initialExampleId);
+  const [showInternalSteps, setShowInternalSteps] = useState(false);
   return (
     <div className={styles.app}>
       <a className={styles.skipLink} href="#playground">
@@ -44,6 +50,8 @@ export function App() {
           key={exampleId}
           example={findExample(exampleId)}
           onExampleChange={setExampleId}
+          showInternalSteps={showInternalSteps}
+          onInternalStepsChange={setShowInternalSteps}
         />
       </main>
     </div>
@@ -53,22 +61,40 @@ export function App() {
 function Workbench({
   example,
   onExampleChange,
+  showInternalSteps,
+  onInternalStepsChange,
 }: {
   readonly example: ExampleInfo;
   readonly onExampleChange: (id: ExampleId) => void;
+  readonly showInternalSteps: boolean;
+  readonly onInternalStepsChange: (show: boolean) => void;
 }) {
   const machine = useMachine(example.id);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [budget, setBudget] = useState(1000);
+  const [hoveredSource, setHoveredSource] = useState<SourceTarget | null>(null);
+  const [focusedSource, setFocusedSource] = useState<SourceTarget | null>(null);
   const current = machine.current;
-  const branches = current?.snapshot.branches ?? [];
+  const branches = (current?.snapshot.branches ?? []).map((branch) => ({
+    ...branch,
+    lastStep: showInternalSteps ? branch.lastStep : branch.lastVisibleStep,
+    work: branch.work.filter((task) => showInternalSteps || !task.internal),
+  }));
+  const visibleTrace = machine.trace.filter((event) => showInternalSteps || !event.internal);
+  const latest = visibleTrace.at(-1);
   const selected =
     branches.find((branch) => branch.id === selectedId) ??
+    branches.find((branch) => branch.id === current?.snapshot.nextStep?.branchId) ??
+    branches.find((branch) => branch.id === latest?.branchId) ??
     branches.find((branch) => branch.status === "running") ??
     branches.find((branch) => branch.status === "succeeded") ??
     branches[0];
   const steps = current?.snapshot.steps ?? 0;
-  const latest = machine.trace.at(-1);
+  const highlight =
+    previewHighlight(hoveredSource, selected, steps, visibleTrace) ??
+    previewHighlight(focusedSource, selected, steps, visibleTrace) ??
+    lastStepHighlight(selected);
+  const sourceInteractions = { onHoverSource: setHoveredSource, onFocusSource: setFocusedSource };
   const terminal = current?.status === "complete" || current?.status === "stuck";
   const disabled = machine.busy || terminal || machine.error !== null;
   const labels = {
@@ -87,8 +113,26 @@ function Workbench({
         : "Loading…";
 
   function reset(): void {
+    clearPreview();
     setSelectedId(null);
     machine.reset();
+  }
+
+  function clearPreview(): void {
+    setHoveredSource(null);
+    setFocusedSource(null);
+  }
+
+  function send(command: Command): void {
+    clearPreview();
+    // Manual inspection lasts until execution resumes; follow the scheduler again.
+    setSelectedId(null);
+    machine.send(command);
+  }
+
+  function selectBranch(id: string): void {
+    clearPreview();
+    setSelectedId(id);
   }
 
   return (
@@ -101,10 +145,16 @@ function Workbench({
             value={example.id}
             onChange={(event) => onExampleChange(findExample(event.target.value).id)}
           >
-            {catalog.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.title}
-              </option>
+            {exampleGroups.map((group) => (
+              <optgroup key={group} label={group}>
+                {catalog.map((item, index) =>
+                  item.group === group ? (
+                    <option key={item.id} value={item.id}>
+                      {String(index + 1).padStart(2, "0")} · {item.title}
+                    </option>
+                  ) : null,
+                )}
+              </optgroup>
             ))}
           </select>
         </div>
@@ -113,7 +163,7 @@ function Workbench({
             type="button"
             className={styles.primaryButton}
             disabled={disabled}
-            onClick={() => machine.send({ kind: "step" })}
+            onClick={() => send({ kind: "step", showInternalSteps })}
           >
             <ControlIcon kind="step" /> Step
           </button>
@@ -121,13 +171,28 @@ function Workbench({
             type="button"
             className={styles.button}
             disabled={disabled}
-            onClick={() => machine.send({ kind: "run", budget })}
+            onClick={() => send({ kind: "run", budget })}
           >
             <ControlIcon kind="run" /> Run
           </button>
           <button type="button" className={styles.quietButton} onClick={reset}>
             <ControlIcon kind="reset" /> Reset
           </button>
+          <label
+            className={styles.checkbox}
+            title="Show unused-result bookkeeping in tasks and trace. Step then executes one machine transition."
+          >
+            <input
+              type="checkbox"
+              checked={showInternalSteps}
+              disabled={machine.busy}
+              onChange={(event) => {
+                clearPreview();
+                onInternalStepsChange(event.target.checked);
+              }}
+            />
+            Show internal steps
+          </label>
         </div>
         <div className={styles.budgetField}>
           <label htmlFor="budget">Run budget</label>
@@ -152,7 +217,7 @@ function Workbench({
           <span className={styles.statusDot} />
           {status}
         </span>
-        <span className={styles.stepCounter}>
+        <span className={styles.stepCounter} title="Machine transitions, including internal steps">
           <strong>{String(steps).padStart(2, "0")}</strong> transitions
         </span>
         <span
@@ -161,7 +226,7 @@ function Workbench({
           aria-atomic="true"
           title={latest?.message}
         >
-          {latest?.message ?? "—"}
+          <RuntimeText text={latest?.message ?? "—"} />
         </span>
       </div>
       {machine.error && (
@@ -182,7 +247,7 @@ function Workbench({
 
       <div className={styles.workspace}>
         <div className={styles.leftColumn}>
-          <ProgramPanel example={example} />
+          <ProgramPanel example={example} highlight={highlight} />
           <section className={styles.results} aria-labelledby="results-title">
             <div className={styles.panelHeading}>
               <h2 id="results-title">
@@ -195,7 +260,9 @@ function Workbench({
                 {current.answers.map((answer, index) => (
                   <li key={answer.branchId}>
                     <span>{String(index + 1).padStart(2, "0")}</span>
-                    <code>{answer.text}</code>
+                    <code>
+                      <RuntimeText text={answer.text} />
+                    </code>
                   </li>
                 ))}
               </ol>
@@ -207,11 +274,27 @@ function Workbench({
           </section>
         </div>
         <div className={styles.rightColumn}>
-          <Branches branches={branches} selectedId={selected?.id} onSelect={setSelectedId} />
-          <Inspector branch={selected} />
+          <Branches branches={branches} selectedId={selected?.id} onSelect={selectBranch} />
+          <Inspector
+            branch={selected}
+            snapshotStep={steps}
+            nextStep={current?.snapshot.nextStep ?? null}
+            hiddenTaskCount={
+              (current?.snapshot.branches.find((branch) => branch.id === selected?.id)?.work
+                .length ?? 0) - (selected?.work.length ?? 0)
+            }
+            onSelectBranch={selectBranch}
+            {...sourceInteractions}
+          />
         </div>
       </div>
-      <TracePanel events={machine.trace} totalSteps={steps} />
+      <TracePanel
+        events={machine.trace}
+        showInternalSteps={showInternalSteps}
+        totalSteps={steps}
+        onClearPreview={clearPreview}
+        {...sourceInteractions}
+      />
     </>
   );
 }

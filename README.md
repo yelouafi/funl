@@ -6,8 +6,10 @@ https://github.com/augustss/verse-semantics
 
 ## Browser debugger
 
-The React debugger uses CSS Modules and Base UI tabs. Choose one of the four
-example programs, then Step through execution or Run with a bounded step budget.
+The React debugger uses CSS Modules. Choose from 16 numbered examples, then Step
+through execution or Run with a bounded step budget. It starts with a single
+value and builds toward suspension and ordered search. Collapsed **Example notes**
+give a teaching point and expected answers without crowding the workspace.
 Inspect branches in result order, variable bindings, suspended tasks, and the
 execution trace. Reset starts the selected example again; switching examples
 starts a fresh session.
@@ -17,14 +19,42 @@ npm ci
 npm run dev
 ```
 
-Open the local URL printed by Vite+. The programs are predefined ASTs, with
-read-only source notation for reference; an editable parser is a later step.
+Open the local URL printed by Vite+. The debugger parses the displayed example
+source on reset. The source view is still read-only. It highlights the selected
+branch's last step in blue; hovering or focusing a pending task or trace entry
+temporarily previews its source in purple. The label identifies the step/task
+and branch. Whole-branch completion and stuck events have no source highlight.
+Pending tasks mark the scheduler's first candidate as **Next to try**, and retain
+**Last step** on a task if the last attempted task is still present. A retry may
+still wait; the indicators do not imply successful execution. If the scheduler
+is moving to another branch, the task header links to it.
+Unused-result bookkeeping is hidden by default in pending tasks and the trace.
+Step executes it automatically until the next visible transition. **Show internal
+steps** reveals it and makes Step execute exactly one machine transition. This
+setting is independent of **Show internal variables** and **Key events only**.
+Transition numbers and Run budgets always count raw machine steps. If the next
+candidate is hidden, the header says **Step skips bookkeeping**; it does not
+promote a different task to “Next to try.”
 Execution happens in a Web Worker, so the UI stays separate from machine state.
 Reset terminates and recreates the worker. Run budgets are resumable.
 
+The example selector follows this progression:
+
+| Examples | Focus                                                                      |
+| -------- | -------------------------------------------------------------------------- |
+| 01–04    | A value; bind and calculate; conflicting bindings; tuple matching          |
+| 05–08    | Ordered alternatives; shared choice; independent choices; filtering        |
+| 09–12    | Linked unknowns; waiting and resuming; missing input; function calls       |
+| 13–16    | Tuple indexing; reverse indexing; constrained sum; delayed function choice |
+
+Every example has at most four branches and finishes, or intentionally gets stuck,
+within 60 raw transitions. “An input never arrives” contrasts suspension with the
+failure in “Conflicting bindings”; neither should be mistaken for an execution
+limit. The original four examples retain their IDs and behavior.
+
 ## The abstract machine
 
-The interpreter runs manually constructed core ASTs. It supports ordered choice,
+The interpreter runs parsed source or manually constructed core ASTs. It supports ordered choice,
 failure, logical variables, tuple unification, suspension, integer primitives,
 closures, and tuple indexing with unknown indices. The runtime has no Node or DOM
 dependencies and can also run independently of the browser debugger.
@@ -40,7 +70,7 @@ npm run build
 ```
 
 `npm run demo` traces the suspended addition in the constrained-sum example and
-prints results for four programs. `npm run build` produces the application in
+prints results for all examples. `npm run build` produces the application in
 `dist/` and the standalone ES module in `dist/library/funl.js`. Use
 `npm run preview` to inspect the production application, or `npm run build:lib`
 to build only the machine library.
@@ -50,6 +80,21 @@ compiler is distributed as `typescript` and invoked with `tsc`; a separate Go
 installation is unnecessary. Vite+ supplies the formatter, linter, and test runner.
 The npm overrides align Vite/Vitest with Vite+ and explicitly select the requested
 TypeScript beta, which ordinary stable peer ranges exclude.
+
+## Try source code
+
+```ts
+import { parse, Machine } from "./src/index.ts";
+
+const program = parse("x := (1 | 2); (x, x)");
+const result = new Machine(program).run();
+console.log(result.answers.map((answer) => answer.text));
+// ["(1, 1)", "(2, 2)"]
+```
+
+The parser preserves source ranges on every AST node for future highlighting.
+It accepts the existing core language: compound operands must be named before
+use. See [syntax, errors, and source ranges](docs/parser.md) for details.
 
 ## Try a manual AST
 

@@ -1,0 +1,283 @@
+import type { Atom, Expression } from "./ast.ts";
+import { tokenize } from "./lexer.ts";
+import type { Token } from "./lexer.ts";
+import { ParseError } from "./source.ts";
+import type { SourceRange } from "./source.ts";
+
+type LocatedExpression = Expression & { readonly source: SourceRange };
+
+/** Parse surface notation into the existing core. Scope is checked by Machine. */
+export function parse(source: string): LocatedExpression {
+  return new Parser(source).parse();
+}
+
+class Parser {
+  private readonly source: string;
+  private readonly tokens: readonly Token[];
+  private position = 0;
+
+  constructor(source: string) {
+    this.source = source;
+    this.tokens = tokenize(source);
+  }
+
+  parse(): LocatedExpression {
+    const expression = this.sequence();
+    if (this.current().kind !== "eof") this.error("Expected end of program.");
+    return expression;
+  }
+
+  private current(): Token {
+    const token = this.tokens[this.position];
+    if (token === undefined) throw new Error("Parser advanced past end of input.");
+    return token;
+  }
+
+  private at(text: string): boolean {
+    return this.current().text === text;
+  }
+
+  private take(): Token {
+    const token = this.current();
+    if (token.kind !== "eof") this.position++;
+    return token;
+  }
+
+  private expect(text: string): Token {
+    if (!this.at(text)) this.error(`Expected '${text}'.`);
+    return this.take();
+  }
+
+  private identifier(): Token {
+    if (this.current().kind !== "identifier") this.error("Expected a variable name.");
+    return this.take();
+  }
+
+  private error(message: string, range = this.current().range): never {
+    throw new ParseError(message, this.source, range);
+  }
+
+  private atom(expression: LocatedExpression): Atom {
+    switch (expression.kind) {
+      case "integer":
+      case "variable":
+      case "tuple":
+      case "lambda":
+        return expression;
+      default:
+        return this.error(
+          "Expected an atom (a value or variable); name this computation first with ':='.",
+          expression.source,
+        );
+    }
+  }
+
+  private sequence(): LocatedExpression {
+    // A declaration scopes over the remainder of its enclosing sequence.
+    if (this.current().kind === "identifier" && this.tokens[this.position + 1]?.text === ":=") {
+      const name = this.take();
+      this.expect(":=");
+      const value = this.choice();
+      this.expect(";");
+      const body = this.sequence();
+      const source = { start: name.range.start, end: body.source.end };
+      const equation: LocatedExpression = {
+        kind: "equal",
+        left: { kind: "variable", name: name.text, source: name.range },
+        right: value,
+        source: { start: name.range.start, end: value.source.end },
+      };
+      return {
+        kind: "exists",
+        name: name.text,
+        source,
+        body: { kind: "sequence", first: equation, second: body, source },
+      };
+    }
+    const first = this.choice();
+    if (!this.at(";")) return first;
+    this.take();
+    if (this.current().kind === "eof" || this.at("}") || this.at(")")) return first;
+    const second = this.sequence();
+    return {
+      kind: "sequence",
+      first,
+      second,
+      source: { start: first.source.start, end: second.source.end },
+    };
+  }
+
+  private choice(): LocatedExpression {
+    if (this.current().kind === "identifier" && this.tokens[this.position + 1]?.text === "=>") {
+      const parameter = this.take();
+      this.expect("=>");
+      const body = this.choice();
+      return {
+        kind: "lambda",
+        parameter: parameter.text,
+        body,
+        source: { start: parameter.range.start, end: body.source.end },
+      };
+    }
+    const left = this.equation();
+    if (!this.at("|")) return left;
+    this.take();
+    const right = this.choice();
+    return {
+      kind: "choice",
+      left,
+      right,
+      source: { start: left.source.start, end: right.source.end },
+    };
+  }
+
+  private equation(): LocatedExpression {
+    const left = this.comparison();
+    if (!this.at("=")) return left;
+    this.take();
+    const right = this.comparison();
+    return {
+      kind: "equal",
+      left: this.atom(left),
+      right,
+      source: { start: left.source.start, end: right.source.end },
+    };
+  }
+
+  private comparison(): LocatedExpression {
+    const left = this.addition();
+    const operator = this.current().text;
+    if (operator !== "<" && operator !== "<=" && operator !== ">" && operator !== ">=") return left;
+    this.take();
+    const right = this.addition();
+    return {
+      kind: "compare",
+      operator,
+      left: this.atom(left),
+      right: this.atom(right),
+      source: { start: left.source.start, end: right.source.end },
+    };
+  }
+
+  private addition(): LocatedExpression {
+    let left = this.multiplication();
+    while (this.at("+") || this.at("-")) {
+      const operator = this.take().text === "+" ? "+" : "-";
+      const right = this.multiplication();
+      left = {
+        kind: "arithmetic",
+        operator,
+        left: this.atom(left),
+        right: this.atom(right),
+        source: { start: left.source.start, end: right.source.end },
+      };
+    }
+    return left;
+  }
+
+  private multiplication(): LocatedExpression {
+    let left = this.application();
+    while (this.at("*")) {
+      this.take();
+      const right = this.application();
+      left = {
+        kind: "arithmetic",
+        operator: "*",
+        left: this.atom(left),
+        right: this.atom(right),
+        source: { start: left.source.start, end: right.source.end },
+      };
+    }
+    return left;
+  }
+
+  private application(): LocatedExpression {
+    let callee = this.primary();
+    while (this.at("(") || this.at("[")) {
+      let argument: LocatedExpression;
+      let end: number;
+      if (this.at("(")) {
+        argument = this.parenthesized();
+        end = argument.source.end;
+      } else {
+        this.take();
+        argument = this.sequence();
+        end = this.expect("]").range.end;
+      }
+      callee = {
+        kind: "apply",
+        callee: this.atom(callee),
+        argument: this.atom(argument),
+        source: { start: callee.source.start, end },
+      };
+    }
+    return callee;
+  }
+
+  private primary(): LocatedExpression {
+    const token = this.current();
+    if (token.kind === "integer" || this.at("-")) {
+      const negative = this.at("-");
+      if (negative) this.take();
+      if (this.current().kind !== "integer") this.error("Expected an integer literal after '-'.");
+      const digits = this.take();
+      return {
+        kind: "integer",
+        value: BigInt(digits.text) * (negative ? -1n : 1n),
+        source: { start: token.range.start, end: digits.range.end },
+      };
+    }
+    if (token.kind === "identifier") {
+      this.take();
+      return { kind: "variable", name: token.text, source: token.range };
+    }
+    if (this.at("fail")) {
+      this.take();
+      return { kind: "fail", source: token.range };
+    }
+    if (this.at("exists")) return this.exists();
+    if (this.at("(")) return this.parenthesized();
+    if (this.at("{")) {
+      this.take();
+      const body = this.sequence();
+      const end = this.expect("}").range.end;
+      return { ...body, source: { start: token.range.start, end } };
+    }
+    return this.error("Expected an expression.");
+  }
+
+  private exists(): LocatedExpression {
+    const start = this.expect("exists").range.start;
+    const names = [this.identifier()];
+    while (this.at(",")) {
+      this.take();
+      names.push(this.identifier());
+    }
+    this.expect("{");
+    let body = this.sequence();
+    const source = { start, end: this.expect("}").range.end };
+    // Each nested binder originates from this same surface exists expression.
+    for (const name of names.reverse()) {
+      body = { kind: "exists", name: name.text, body, source };
+    }
+    return body;
+  }
+
+  private parenthesized(): LocatedExpression {
+    const start = this.expect("(").range.start;
+    if (this.at(")")) {
+      return { kind: "tuple", items: [], source: { start, end: this.take().range.end } };
+    }
+    const first = this.sequence();
+    if (!this.at(",")) {
+      return { ...first, source: { start, end: this.expect(")").range.end } };
+    }
+    const items = [this.atom(first)];
+    while (this.at(",")) {
+      this.take();
+      if (this.at(")")) break;
+      items.push(this.atom(this.sequence()));
+    }
+    return { kind: "tuple", items, source: { start, end: this.expect(")").range.end } };
+  }
+}
