@@ -1,10 +1,13 @@
 import type { Transition, Value } from "./runtime.ts";
 import { bindVariable, dereference, formatValue, occursIn } from "./store.ts";
 import type { Store } from "./store.ts";
+import { showDestination } from "./describe.ts";
 
 export function unify(store: Store, left: Value, right: Value): Transition {
   const first = dereference(store, left);
   const second = dereference(store, right);
+  // Name source variables in outcomes: "x (is 2) does not match 1", not "2 does not match 1".
+  const shown = (value: Value): string => showDestination(store, value);
 
   if (first.kind === "variable") {
     if (second.kind === "variable" && first.id === second.id) {
@@ -31,7 +34,7 @@ export function unify(store: Store, left: Value, right: Value): Transition {
         kind: "blocked",
         blocker: {
           reason: "rigid",
-          message: `Outer variable ${formatValue(store, first)} cannot be bound inside all; waiting for the enclosing computation.`,
+          message: `Outer variable ${formatValue(store, first)} can be checked but not bound inside all; waiting for the enclosing branch to supply it.`,
           variables: [first.id, ...(second.kind === "variable" ? [second.id] : [])],
         },
       };
@@ -49,7 +52,8 @@ export function unify(store: Store, left: Value, right: Value): Transition {
     };
   }
 
-  if (second.kind === "variable") return unify(store, second, first);
+  // Swap the original operands so outcome messages can still name them.
+  if (second.kind === "variable") return unify(store, right, left);
 
   if (first.kind === "closure" || second.kind === "closure") {
     return {
@@ -64,13 +68,16 @@ export function unify(store: Store, left: Value, right: Value): Transition {
 
   if (first.kind === "integer" && second.kind === "integer") {
     return first.value === second.value
-      ? { kind: "progress", operations: [], message: `${first.value} matches ${second.value}.` }
-      : { kind: "failure", message: `${first.value} does not match ${second.value}.` };
+      ? { kind: "progress", operations: [], message: `${shown(left)} matches ${shown(right)}.` }
+      : { kind: "failure", message: `${shown(left)} does not match ${shown(right)}.` };
   }
 
   if (first.kind === "tuple" && second.kind === "tuple") {
     if (first.items.length !== second.items.length) {
-      return { kind: "failure", message: "Tuples have different lengths." };
+      return {
+        kind: "failure",
+        message: `${shown(left)} and ${shown(right)} have different lengths.`,
+      };
     }
     return {
       kind: "progress",
@@ -83,5 +90,8 @@ export function unify(store: Store, left: Value, right: Value): Transition {
     };
   }
 
-  return { kind: "failure", message: "An integer and a tuple cannot unify." };
+  return {
+    kind: "failure",
+    message: `${shown(left)} does not match ${shown(right)}: an integer is not a tuple.`,
+  };
 }

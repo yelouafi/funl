@@ -507,7 +507,7 @@ function collectInto(
       blocker: {
         reason: "search",
         variables: [],
-        message: "all is waiting for a stuck inner branch; its results are not complete.",
+        message: "all waits: an inner branch is blocked, so its results are not complete yet.",
       },
     };
   }

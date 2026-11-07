@@ -486,6 +486,6 @@ describe("task descriptions", () => {
       "Branch succeeds with 8.",
     ]);
     const failed = new Machine(parse("x := 1; x = 2; x")).run().events.at(-1);
-    expect(failed?.message).toBe("1 does not match 2.");
+    expect(failed?.message).toBe("x (is 1) does not match 2.");
   });
 });

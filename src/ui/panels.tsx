@@ -440,12 +440,17 @@ export function TracePanel({
               >
                 <span className={styles.traceStep}>{String(event.step).padStart(2, "0")}</span>
                 <code className={styles.traceBranch}>{locationName(eventLocation(event))}</code>
+                {/* The outcome stays visible when a waiting task resumes: a
+                    resumed check can still fail. */}
                 <span
                   className={styles.eventKind}
-                  data-kind={event.resumed ? "resumed" : innermostEvent(event).kind}
-                  title={event.searchEvent ? "Inside all" : undefined}
+                  data-kind={innermostEvent(event).kind}
+                  title={
+                    event.resumed ? "A waiting task ran again after its input changed" : undefined
+                  }
                 >
-                  {event.resumed ? "resumed" : innermostEvent(event).kind}
+                  {event.resumed && <span className={styles.resumedMark}>↻ </span>}
+                  {innermostEvent(event).kind}
                 </span>
                 <span className={styles.traceMessage}>
                   <RuntimeText text={innermostEvent(event).message} />

@@ -810,7 +810,9 @@ button.treeRow:hover,
 .eventKind[data-kind="fork"] {
   color: #7340a0;
 }
-.eventKind[data-kind="resumed"],
+.resumedMark {
+  color: #287343;
+}
 .eventKind[data-kind="succeeded"] {
   color: #287343;
 }

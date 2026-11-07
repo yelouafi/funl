@@ -18,8 +18,9 @@ function leafSummary(
     case "succeeded":
       return { text: branch.output, runtime: true };
     case "failed":
-    case "stuck":
       return { text: branch.diagnostic ?? "", runtime: true };
+    case "stuck":
+      return { text: blockedOn(branch), runtime: false };
     case "running":
       if (next && locationKey(next) === locationKey(location)) {
         return { text: "Runs next", runtime: false };
@@ -28,6 +29,23 @@ function leafSummary(
       if (next && isInside(next, location)) return { text: "Searching", runtime: false };
       return { text: "Waits its turn", runtime: false };
   }
+}
+
+/**
+ * What a stuck branch waits for, by variable name, like `waits on x`: shorter
+ * and more specific than the machine's generic diagnostic, which the inspector
+ * still shows.
+ */
+function blockedOn(branch: BranchSnapshot): string {
+  const names = new Map(branch.bindings.map((binding) => [binding.id, binding.name]));
+  const waitedOn = new Set(
+    branch.work.flatMap((task) => task.waiting?.variables ?? []).map((id) => names.get(id)),
+  );
+  const shown = [...waitedOn].filter(
+    (name): name is string => name !== undefined && !name.startsWith("$"),
+  );
+  if (shown.length > 0) return `waits on ${shown.join(", ")}`;
+  return waitedOn.size > 0 ? "waits on an intermediate value" : "blocked";
 }
 
 /** An open branch's result once any of it is known, e.g. `11` or `(1, y)`. */
@@ -49,6 +67,7 @@ interface Level {
   readonly resultNumbers: ReadonlyMap<string, number>;
   /** How the search root is named: the program, or the `all` itself. */
   readonly rootLabel: string;
+  /** Shown beside the root label, such as the result count of a forked search. */
   readonly rootNote: string | null;
   /** Inside a search whose enclosing branch can still run and supply new input. */
   readonly enclosingRunning: boolean;
@@ -64,16 +83,11 @@ function resultNumbers(branches: readonly BranchSnapshot[]): ReadonlyMap<string,
   );
 }
 
-function searchNote(branches: readonly BranchSnapshot[], enclosingRunning: boolean): string {
-  const status = branches.some((branch) => branch.status === "running")
-    ? "searching"
-    : branches.some((branch) => branch.status === "stuck")
-      ? enclosingRunning
-        ? "waiting for outer input"
-        : "stuck"
-      : "complete";
+/** A forked search counts its results; a single branch's badge already says it all. */
+function searchNote(branches: readonly BranchSnapshot[]): string | null {
+  if (branches.length < 2) return null;
   const count = branches.filter((branch) => branch.status === "succeeded").length;
-  return `${status} · ${count} ${count === 1 ? "result" : "results"}`;
+  return `${count} ${count === 1 ? "result" : "results"}`;
 }
 
 function sourceHandlers(target: SourceTarget | null, props: SourceInteractions) {
@@ -194,7 +208,7 @@ function TreeItem({
                   searchPath: [...level.searchPath, { branchId: branch.id, taskId: search.taskId }],
                   resultNumbers: resultNumbers(search.snapshot.branches),
                   rootLabel: "all",
-                  rootNote: searchNote(search.snapshot.branches, branch.status === "running"),
+                  rootNote: searchNote(search.snapshot.branches),
                   enclosingRunning: branch.status === "running",
                 }}
                 props={props}
