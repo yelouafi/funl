@@ -1,8 +1,30 @@
 import type { BranchSnapshot } from "../machine.ts";
+import { RuntimeText } from "./RuntimeText.tsx";
 import styles from "./App.module.css";
 
+const superscripts = "⁰¹²³⁴⁵⁶⁷⁸⁹";
+
+/**
+ * `1.0` for the first alternative of the second. Runs of the same choice, which
+ * deep recursion produces, are counted: `1.1.1.1.0` is `1⁴.0`.
+ */
 export function branchName(id: string): string {
-  return id === "root" ? "Root" : id.replace("root.", "");
+  if (id === "root") return "Root";
+  const runs: { segment: string; count: number }[] = [];
+  for (const segment of id.replace("root.", "").split(".")) {
+    const last = runs.at(-1);
+    if (last?.segment === segment) last.count++;
+    else runs.push({ segment, count: 1 });
+  }
+  return runs
+    .flatMap(({ segment, count }) =>
+      count < 3
+        ? Array.from({ length: count }, () => segment)
+        : [
+            `${segment}${String(count).replace(/\d/g, (digit) => superscripts[Number(digit)] ?? digit)}`,
+          ],
+    )
+    .join(".");
 }
 
 const branchLabels = {
@@ -38,6 +60,15 @@ export function BranchBadge({
       title={waiting ? "Stuck until the enclosing branch supplies more input" : undefined}
     >
       {waiting ? "Waiting" : (condition ? conditionLabels : branchLabels)[status]}
+    </span>
+  );
+}
+
+/** The function call some work belongs to: recursion repeats the same code with new variables. */
+export function CallFrame({ frame }: { readonly frame: string }) {
+  return (
+    <span className={styles.callFrame} title="The function call this work belongs to">
+      <RuntimeText text={frame} />
     </span>
   );
 }

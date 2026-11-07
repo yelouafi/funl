@@ -41,7 +41,8 @@ stops just _before_ the next key event: a source variable gets a value, a
 primitive computes or a function is entered, work waits or resumes, a choice
 forks, a branch starts, the body an `if` selected starts, or a branch ends.
 Each alternative thus opens with its first task pending, as the program does at
-step 0, and so does the selected body after an `if` decides. Because evaluation expands tasks into new tasks, the
+step 0, and so does the selected body after an `if` decides. Because evaluation
+expands tasks into new tasks, the
 forking or binding task usually does not exist until this wiring creates it.
 **Small step** stops before the next shown transition instead. **Key events only** filters the trace with the same rule.
 Variables bound by the last Step are highlighted. A waiting task lists the
@@ -64,18 +65,22 @@ Reset terminates and recreates the worker. Run budgets are resumable.
 
 The example selector follows this progression:
 
-| Examples | Focus                                                                       |
-| -------- | --------------------------------------------------------------------------- |
-| 01–04    | A value; bind and calculate; conflicting bindings; tuple matching           |
-| 05–08    | Ordered alternatives; shared choice; independent choices; filtering         |
-| 09–12    | Linked unknowns; waiting and resuming; missing input; function calls        |
-| 13–16    | Tuple indexing; reverse indexing; constrained sum; delayed function choice  |
-| 17–21    | Collect a search; duplicates; empty search; nested searches; stuck search   |
-| 22–26    | Outer inputs; suspension; rigid checks; outer choices; tuple mapping        |
-| 27–32    | First answer; empty search; commitment; waiting; unresolved choice; pruning |
+| Examples | Focus                                                                          |
+| -------- | ------------------------------------------------------------------------------ |
+| 01–04    | A value; bind and calculate; conflicting bindings; tuple matching              |
+| 05–08    | Ordered alternatives; shared choice; independent choices; filtering            |
+| 09–12    | Linked unknowns; waiting and resuming; missing input; function calls           |
+| 13–16    | Tuple indexing; reverse indexing; constrained sum; delayed function choice     |
+| 17–21    | Collect a search; duplicates; empty search; nested searches; stuck search      |
+| 22–26    | Outer inputs; suspension; rigid checks; outer choices; tuple mapping           |
+| 27–32    | First answer; empty search; commitment; waiting; unresolved choice; pruning    |
+| 33–37    | if: failing condition; waiting; condition variables; body choices; no fallback |
+| 38–42    | Parameter patterns; recursion; generators; infinite search with one and all    |
 
-Every example has at most four branches and finishes, or intentionally gets stuck,
-within 60 raw transitions (including work inside searches). “An input never arrives” contrasts suspension with the
+Every example has at most four top-level branches and finishes, or intentionally
+gets stuck, within 150 raw transitions (including work inside searches); the
+recursive examples need the most. “Collecting an infinite search” intentionally
+never finishes. “An input never arrives” contrasts suspension with the
 failure in “Conflicting bindings”; neither should be mistaken for an execution
 limit. The original four examples retain their IDs and behavior.
 
@@ -232,6 +237,35 @@ decided) and a **commit** event such as
 functions and call of the translation. Departures: both bodies need braces and
 `else` is required; a condition may declare variables anywhere along its
 top-level sequence, not only at its start, but each once and before any use.
+
+## Patterns and recursion
+
+```text
+range := (lo, hi) => (lo <= hi; next := lo + 1; lo | range(next, hi));
+all { range(1, 3) }
+```
+
+This returns `(1, 2, 3)`. A parameter can be a tuple pattern, such as
+`(lo, hi)`, nested patterns, or `()`. A call creates the pattern's variables and
+unifies the argument with it. An argument of another shape fails the call, like
+any failed equation, and an unknown argument takes the pattern's shape. Both
+`(x) =>` and `x =>` name one parameter, and `(x,) =>` takes a one-item tuple, as
+in tuple syntax. A name may appear once in a pattern.
+
+Functions can call themselves through the variable they are bound to, and with
+choice that makes generators. `range` offers `lo` or the rest of the range, and
+its guard ends the recursion. An endless generator such as
+`from := n => (next := n + 1; n | from(next))` is fine under `one`, which commits
+at the first success. Under `all`, `all { x := from(1); x <= 3; x }` never
+finishes: every later value fails the guard, but nothing tells the machine so,
+and the run stops at its step budget.
+
+Recursion repeats the same code with fresh variables. The debugger therefore
+labels work with the call it belongs to, such as `fact(2)`, on pending tasks
+(which then read like a call stack), trace rows, and the `if` or other searches a
+call starts. A fork whose last alternative forks again is drawn at the same depth,
+so a generator's tree stays flat, and repeated choices in branch names are
+counted: `1.1.1.1.0` is shown as `1⁴.0`.
 
 ## Try a manual AST
 

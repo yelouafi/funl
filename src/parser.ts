@@ -1,10 +1,12 @@
-import type { Atom, Expression } from "./ast.ts";
+import { patternNames } from "./ast.ts";
+import type { Atom, Expression, Pattern } from "./ast.ts";
 import { tokenize } from "./lexer.ts";
 import type { Token } from "./lexer.ts";
 import { ParseError } from "./source.ts";
 import type { SourceRange } from "./source.ts";
 
 type LocatedExpression = Expression & { readonly source: SourceRange };
+type LocatedPattern = Pattern & { readonly source: SourceRange };
 
 /** Parse surface notation into the existing core. Scope is checked by Machine. */
 export function parse(source: string): LocatedExpression {
@@ -120,15 +122,21 @@ class Parser {
   }
 
   private choice(): LocatedExpression {
-    if (this.current().kind === "identifier" && this.tokens[this.position + 1]?.text === "=>") {
-      const parameter = this.take();
+    if (this.startsFunction()) {
+      const parameter = this.pattern();
+      const repeated = patternNames(parameter).find(
+        (name, index, names) => names.indexOf(name) !== index,
+      );
+      if (repeated !== undefined) {
+        this.error(`Parameter ${repeated} appears twice in the pattern.`, parameter.source);
+      }
       this.expect("=>");
       const body = this.choice();
       return {
         kind: "lambda",
-        parameter: parameter.text,
+        parameter,
         body,
-        source: { start: parameter.range.start, end: body.source.end },
+        source: { start: parameter.source.start, end: body.source.end },
       };
     }
     const left = this.equation();
@@ -141,6 +149,43 @@ class Parser {
       right,
       source: { start: left.source.start, end: right.source.end },
     };
+  }
+
+  /** `n =>` or a parenthesized pattern followed by `=>`, like `(lo, hi) =>`. */
+  private startsFunction(): boolean {
+    if (this.current().kind === "identifier") return this.tokens[this.position + 1]?.text === "=>";
+    if (!this.at("(")) return false;
+    let depth = 0;
+    for (let index = this.position; index < this.tokens.length; index++) {
+      const text = this.tokens[index]?.text;
+      if (text === "(") depth++;
+      if (text === ")") depth--;
+      if (depth === 0) return this.tokens[index + 1]?.text === "=>";
+    }
+    return false;
+  }
+
+  /** A name, or parentheses around patterns; as for tuples, `(x,)` has one item and `(x)` is x. */
+  private pattern(): LocatedPattern {
+    if (!this.at("(")) {
+      const name = this.identifier();
+      return { kind: "name", name: name.text, source: name.range };
+    }
+    const start = this.take().range.start;
+    const items: LocatedPattern[] = [];
+    let trailingComma = false;
+    while (!this.at(")")) {
+      items.push(this.pattern());
+      trailingComma = this.at(",");
+      if (!trailingComma) break;
+      this.take();
+    }
+    const end = this.expect(")").range.end;
+    const [only] = items;
+    if (only !== undefined && items.length === 1 && !trailingComma) {
+      return { ...only, source: { start, end } };
+    }
+    return { kind: "tuple", items, source: { start, end } };
   }
 
   private equation(): LocatedExpression {

@@ -39,6 +39,8 @@ interface Task {
   readonly source: SourceRange | null;
   /** The body an if selected; its first transition pauses a step, like an alternative's start. */
   readonly opensBody: boolean;
+  /** The function call this work belongs to, like `fact(2)`; null outside any call. */
+  readonly frame: string | null;
   waiting: { readonly revision: number; readonly blocker: Blocker } | null;
 }
 
@@ -64,7 +66,12 @@ interface Branch {
   readonly work: Task[];
   readonly searches: Map<
     number,
-    { readonly source: SourceRange | null; readonly state: SearchState }
+    {
+      readonly source: SourceRange | null;
+      /** The call whose work started the search, so nested searches can say which call they serve. */
+      readonly frame: string | null;
+      readonly state: SearchState;
+    }
   >;
   revision: number;
   status: BranchStatus;
@@ -102,6 +109,8 @@ export interface StepEvent {
   readonly branchStart: boolean;
   /** The first transition of the body an if selected, so it can be seen pending first. */
   readonly bodyStart: boolean;
+  /** The function call the executed task belongs to, like `fact(2)`; null outside calls. */
+  readonly frame: string | null;
 }
 
 export interface Answer {
@@ -123,6 +132,7 @@ export interface BranchSnapshot {
     readonly taskId: number;
     readonly kind: SearchKind;
     readonly source: SourceRange | null;
+    readonly frame: string | null;
     readonly snapshot: MachineSnapshot;
   }[];
   readonly bindings: readonly {
@@ -140,6 +150,7 @@ export interface BranchSnapshot {
     readonly description: string;
     readonly waiting: Blocker | null;
     readonly source: SourceRange | null;
+    readonly frame: string | null;
   }[];
 }
 
@@ -228,6 +239,7 @@ function createSearch(
   request: SearchRequest,
   outerStore?: Store,
   outerEnvironment: Environment = new Map(),
+  frame: string | null = null,
 ): SearchState {
   const expression = request.body;
   const declaredNames = request.kind === "if" ? request.declared : [];
@@ -257,7 +269,12 @@ function createSearch(
     store,
     output,
     work: [
-      createTask(state, 0, { kind: "evaluate", expression, environment, destination: output }),
+      createTask(
+        state,
+        0,
+        { kind: "evaluate", expression, environment, destination: output },
+        { source: null, frame },
+      ),
     ],
     revision: 0,
     status: "running",
@@ -289,6 +306,7 @@ function cloneSearches(branch: Branch): Branch["searches"] {
       id,
       {
         source: search.source,
+        frame: search.frame,
         state: cloneSearch(search.state),
       },
     ]),
@@ -350,7 +368,13 @@ function stepSearch(state: SearchState): StepEvent | null {
       if (!search) {
         branch.searches.set(current.id, {
           source: current.source,
-          state: createSearch(transition.search, branch.store, transition.environment),
+          frame: current.frame,
+          state: createSearch(
+            transition.search,
+            branch.store,
+            transition.environment,
+            current.frame,
+          ),
         });
         branch.revision++;
         return recordEvent(state, branch, {
@@ -361,6 +385,7 @@ function stepSearch(state: SearchState): StepEvent | null {
           source: current.source,
           taskId: current.id,
           bodyStart: current.opensBody,
+          frame: current.frame,
         });
       }
       // Advance only one child transition. A divergent search must remain
@@ -378,6 +403,7 @@ function stepSearch(state: SearchState): StepEvent | null {
           source: event.source,
           taskId: current.id,
           bodyStart: current.opensBody,
+          frame: current.frame,
           internal: event.internal,
           searchEvent: event,
           searchKind: search.kind,
@@ -410,6 +436,7 @@ function stepSearch(state: SearchState): StepEvent | null {
           source: current.source,
           taskId: current.id,
           bodyStart: current.opensBody,
+          frame: current.frame,
         });
       }
       choiceAllowed = choiceAllowed && !mayChoose(current.operation);
@@ -427,6 +454,7 @@ function stepSearch(state: SearchState): StepEvent | null {
         source: current.source,
         taskId: current.id,
         bodyStart: current.opensBody,
+        frame: current.frame,
       });
     }
 
@@ -441,6 +469,7 @@ function stepSearch(state: SearchState): StepEvent | null {
         source: current.source,
         taskId: current.id,
         bodyStart: current.opensBody,
+        frame: current.frame,
       });
       const children = transition.alternatives.map((alternative, position): Branch => ({
         id: `${branch.id}.${position}`,
@@ -460,9 +489,7 @@ function stepSearch(state: SearchState): StepEvent | null {
         work: [
           ...branch.work.slice(0, index).map((pending) => ({ ...pending })),
           // The fork event is already recorded, so it carries the current step number.
-          ...alternative.map((operation) =>
-            createTask(state, event.step, operation, current.source),
-          ),
+          ...alternative.map((operation) => createTask(state, event.step, operation, current)),
           ...branch.work.slice(index + 1).map((pending) => ({ ...pending })),
         ],
         // Every child must reconsider inherited suspension, including choice barriers.
@@ -481,7 +508,7 @@ function stepSearch(state: SearchState): StepEvent | null {
       1,
       // Recorded just below, as the next step.
       ...transition.operations.map((operation) =>
-        createTask(state, state.steps + 1, operation, current.source, selectsBody),
+        createTask(state, state.steps + 1, operation, current, selectsBody),
       ),
     );
     branch.revision++;
@@ -493,6 +520,7 @@ function stepSearch(state: SearchState): StepEvent | null {
       source: current.source,
       taskId: current.id,
       bodyStart: current.opensBody,
+      frame: current.frame,
       internal,
       unboundBefore,
     });
@@ -542,6 +570,7 @@ function snapshotSearch(state: SearchState): MachineSnapshot {
               taskId,
               kind: search.state.kind,
               source: search.source,
+              frame: search.frame,
               snapshot: snapshotSearch(search.state),
             })),
           }),
@@ -560,6 +589,7 @@ function snapshotSearch(state: SearchState): MachineSnapshot {
         description: describeOperation(branch.store, pending.operation),
         waiting: pending.waiting?.blocker ?? null,
         source: pending.source,
+        frame: pending.frame,
       })),
     })),
   };
@@ -732,13 +762,16 @@ function createTask(
   state: SearchState,
   created: number,
   operation: Operation,
-  origin: SourceRange | null = null,
+  parent: Pick<Task, "source" | "frame">,
   opensBody = false,
 ): Task {
   // New work receives a new identity even if it shares a source range with its parent.
   // Copied pending work keeps its identity, qualified by the containing branch's ID.
-  const source = operation.kind === "evaluate" ? (operation.expression.source ?? null) : origin;
-  return { id: state.nextTaskId++, created, operation, source, opensBody, waiting: null };
+  const source =
+    operation.kind === "evaluate" ? (operation.expression.source ?? null) : parent.source;
+  // A function body starts a new frame; any other work stays in its parent's.
+  const frame = operation.kind === "evaluate" && operation.call ? operation.call : parent.frame;
+  return { id: state.nextTaskId++, created, operation, source, frame, opensBody, waiting: null };
 }
 
 function nextStep(state: SearchState): MachineSnapshot["nextStep"] {
@@ -763,6 +796,7 @@ interface EventDetails {
   readonly searchEvent?: StepEvent;
   readonly searchKind?: SearchKind;
   readonly bodyStart?: boolean;
+  readonly frame?: string | null;
   /** Unbound cells before the step; any of them now bound is reported. */
   readonly unboundBefore?: ReadonlySet<number>;
 }
@@ -785,6 +819,7 @@ function recordEvent(state: SearchState, branch: Branch, details: EventDetails):
     // Fork children inherit the parent's fork event as their last step.
     branchStart: branch.lastStep === null || branch.lastStep.branchId !== branch.id,
     bodyStart: details.bodyStart ?? false,
+    frame: details.frame ?? null,
     ...(details.searchEvent ? { searchEvent: details.searchEvent } : {}),
     ...(details.searchKind ? { searchKind: details.searchKind } : {}),
   };

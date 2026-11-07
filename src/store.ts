@@ -1,4 +1,4 @@
-import { unreachable } from "./ast.ts";
+import { patternText, unreachable } from "./ast.ts";
 import type { Environment, Value, Variable, VariableId } from "./runtime.ts";
 
 interface Cell {
@@ -183,7 +183,7 @@ export function formatValue(
       return `(${contents}${resolved.items.length === 1 ? "," : ""})`;
     }
     case "closure":
-      return `<function ${resolved.parameter}>`;
+      return `<function ${patternText(resolved.parameter)}>`;
     default:
       return unreachable(resolved);
   }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { Machine } from "../machine.ts";
 import { parse } from "../parser.ts";
+import { branchName } from "./branchLabels.tsx";
 import { findExample } from "./catalog.ts";
 import {
   eventAt,
@@ -12,6 +13,19 @@ import {
   locationName,
   outerValue,
 } from "./branchLocation.ts";
+
+describe("branch names", () => {
+  it.each([
+    ["root", "Root"],
+    ["root.1.0", "1.0"],
+    ["root.1.1.0", "1.1.0"],
+    ["root.1.1.1.1.0", "1⁴.0"],
+    ["root.0.1.1.1", "0.1³"],
+    ["root.1.1.1.1.1.1.1.1.1.1.1.1", "1¹²"],
+  ])("names %s as %s, counting runs of one choice", (id, name) => {
+    expect(branchName(id)).toBe(name);
+  });
+});
 
 describe("branch locations", () => {
   it("names mixed one/all paths from execution events", () => {

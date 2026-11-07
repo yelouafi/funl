@@ -1,3 +1,4 @@
+import { patternText } from "./ast.ts";
 import type { Expression } from "./ast.ts";
 import type { Operation, Value } from "./runtime.ts";
 import { dereference, formatValue } from "./store.ts";
@@ -32,7 +33,7 @@ function printExpression(expression: Expression, depth: number): string {
     case "tuple":
       return `(${expression.items.map(show).join(", ")}${expression.items.length === 1 ? "," : ""})`;
     case "lambda":
-      return `(${expression.parameter} => ${show(expression.body)})`;
+      return `(${patternText(expression.parameter)} => ${show(expression.body)})`;
     case "one":
     case "all":
       return `${expression.kind} { ${show(expression.body)} }`;
@@ -50,9 +51,12 @@ function printExpression(expression: Expression, depth: number): string {
     case "compare":
       return `${show(expression.left)} ${expression.operator} ${show(expression.right)}`;
     case "apply":
+      // A tuple argument already has its parentheses: `range(next, hi)`.
       return expression.callee.kind === "tuple"
         ? `${show(expression.callee)}[${show(expression.argument)}]`
-        : `${show(expression.callee)}(${show(expression.argument)})`;
+        : expression.argument.kind === "tuple" && expression.argument.items.length !== 1
+          ? `${show(expression.callee)}${show(expression.argument)}`
+          : `${show(expression.callee)}(${show(expression.argument)})`;
     case "fail":
       return "fail";
   }
@@ -66,6 +70,11 @@ export function showDestination(store: Store, destination: Value): string {
   const name = store.cells.get(destination.id)?.name;
   if (name === undefined || name.startsWith("$")) return shown;
   return dereference(store, destination).kind === "variable" ? shown : `${name} (is ${shown})`;
+}
+
+/** Tuples other than `(x,)` print their own parentheses, so a call needs none: `add(1, 2)`. */
+export function isMultiTuple(value: Value): boolean {
+  return value.kind === "tuple" && value.items.length !== 1;
 }
 
 export function describeOperation(store: Store, operation: Operation): string {
@@ -102,7 +111,9 @@ export function describeOperation(store: Store, operation: Operation): string {
       const call =
         callee.kind === "tuple"
           ? `${show(callee)}[${show(operation.argument)}]`
-          : `${show(callee)}(${show(operation.argument)})`;
+          : isMultiTuple(dereference(store, operation.argument))
+            ? `${show(callee)}${show(operation.argument)}`
+            : `${show(callee)}(${show(operation.argument)})`;
       return `${call} → ${to(operation.destination)}`;
     }
     case "choose":

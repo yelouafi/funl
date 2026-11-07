@@ -5,7 +5,7 @@ import { eventLocation, locationName } from "./branchLocation.ts";
 import type { SearchSegment } from "./branchLocation.ts";
 import { RuntimeText } from "./RuntimeText.tsx";
 import { innermostEvent, isKeyEvent } from "./eventSignificance.ts";
-import { BranchBadge } from "./branchLabels.tsx";
+import { BranchBadge, CallFrame } from "./branchLabels.tsx";
 import { AmbiguousNamesContext } from "./variableNames.ts";
 import styles from "./App.module.css";
 
@@ -299,6 +299,7 @@ export function Inspector({
                         <code>
                           <RuntimeText text={task.description} />
                         </code>
+                        {task.frame !== null && <CallFrame frame={task.frame} />}
                       </div>
                       {task.waiting && (
                         <p className={styles.waitReason}>
@@ -359,6 +360,15 @@ export function Inspector({
         </div>
       )}
     </section>
+  );
+}
+
+function TraceMessage({ event }: { readonly event: StepEvent }) {
+  return (
+    <span className={styles.traceMessage}>
+      {event.frame !== null && <CallFrame frame={event.frame} />}
+      <RuntimeText text={event.message} />
+    </span>
   );
 }
 
@@ -465,9 +475,7 @@ export function TracePanel({
                   {event.resumed && <span className={styles.resumedMark}>↻ </span>}
                   {innermostEvent(event).kind}
                 </span>
-                <span className={styles.traceMessage}>
-                  <RuntimeText text={innermostEvent(event).message} />
-                </span>
+                <TraceMessage event={innermostEvent(event)} />
               </li>
             ))}
           </ol>

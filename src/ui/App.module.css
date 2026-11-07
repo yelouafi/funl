@@ -825,6 +825,15 @@ button.treeRow:hover,
 .traceMessage {
   overflow-wrap: anywhere;
 }
+.callFrame {
+  margin-right: 6px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(115, 64, 160, 0.08);
+  color: #7340a0;
+  font: 10px var(--mono);
+  white-space: nowrap;
+}
 .traceEmpty {
   padding: 12px;
   color: var(--muted);

@@ -9,7 +9,8 @@ export type ExampleGroup =
   | "Local search"
   | "Outer variables"
   | "First result"
-  | "Conditionals";
+  | "Conditionals"
+  | "Patterns and recursion";
 
 export const exampleGroups: readonly ExampleGroup[] = [
   "Values and constraints",
@@ -20,6 +21,7 @@ export const exampleGroups: readonly ExampleGroup[] = [
   "Outer variables",
   "First result",
   "Conditionals",
+  "Patterns and recursion",
 ];
 export const initialExampleId: ExampleId = "value";
 
@@ -31,7 +33,8 @@ export interface ExampleInfo {
   readonly description: string;
   readonly source: string;
   readonly insight: string;
-  readonly expectedStatus: "complete" | "stuck";
+  /** limited: the program never finishes, so a run stops at its step budget. */
+  readonly expectedStatus: "complete" | "stuck" | "limited";
   readonly expectedAnswers: readonly string[];
 }
 
@@ -574,6 +577,76 @@ if (x > 1) then { x > 9 } else { 0 }`,
     insight:
       "The condition holds, so if runs then. The body fails, and so does the branch: else is chosen only when the condition fails. Move x > 9 into the condition to choose by it.",
     expectedStatus: "complete",
+    expectedAnswers: [],
+  },
+  {
+    id: "patternMismatch",
+    group: "Patterns and recursion",
+    title: "A parameter pattern",
+    concept: "Calls match their argument",
+    description: "A tuple pattern names the parts of an argument, and constrains its shape.",
+    source: `add := (a, b) => a + b;
+p := ((1, 2) | (3, 4, 5));
+add(p)`,
+    insight:
+      "The call creates a and b and matches the argument against (a, b). (1, 2) fits; the three-item tuple cannot match a pair, so that call fails like any other failed equation.",
+    expectedStatus: "complete",
+    expectedAnswers: ["3"],
+  },
+  {
+    id: "recursiveFactorial",
+    group: "Patterns and recursion",
+    title: "Recursion with if",
+    concept: "Each call has its own variables",
+    description: "A function that calls itself until its condition holds.",
+    source: `fact := n => if (n = 0) then { 1 } else {
+  m := n - 1;
+  r := fact(m);
+  n * r
+};
+fact(3)`,
+    insight:
+      "Each call creates fresh n, m and r, and its own if. Calls nest until n = 0 holds; each multiplication waits for the result of the call below it.",
+    expectedStatus: "complete",
+    expectedAnswers: ["6"],
+  },
+  {
+    id: "recursiveRange",
+    group: "Patterns and recursion",
+    title: "A recursive generator",
+    concept: "Recursion with choice",
+    description: "A function whose results are the numbers from lo to hi.",
+    source: `range := (lo, hi) => (lo <= hi; next := lo + 1; lo | range(next, hi));
+all { range(1, 3) }`,
+    insight:
+      "Each call offers lo, or the rest of the range. The guard lo <= hi fails once the range is empty, which ends the recursion. all collects the alternatives in order.",
+    expectedStatus: "complete",
+    expectedAnswers: ["(1, 2, 3)"],
+  },
+  {
+    id: "infiniteFirst",
+    group: "Patterns and recursion",
+    title: "First from an infinite search",
+    concept: "one stops at the first success",
+    description: "Search an endless generator for the first square above 10.",
+    source: `from := n => (next := n + 1; n | from(next));
+one { x := from(1); sq := x * x; sq > 10; x }`,
+    insight:
+      "from never runs out of alternatives. one tries them in order and commits at 4, so the remaining infinite alternatives are pruned without running.",
+    expectedStatus: "complete",
+    expectedAnswers: ["4"],
+  },
+  {
+    id: "infiniteAll",
+    group: "Patterns and recursion",
+    title: "Collecting an infinite search",
+    concept: "all needs every alternative",
+    description: "A guard on each result does not end the search.",
+    source: `from := n => (next := n + 1; n | from(next));
+all { x := from(1); x <= 3; x }`,
+    insight:
+      "1, 2 and 3 succeed, and every later alternative fails x <= 3, but nothing tells the machine that all of them will. all keeps trying, so the run stops at its step budget. Bound the generator instead, as range does.",
+    expectedStatus: "limited",
     expectedAnswers: [],
   },
 ];

@@ -86,6 +86,8 @@ export function ProgramPanel({
             <span>Expected: </span>
             {example.expectedStatus === "stuck" ? (
               "stuck; no answers yet"
+            ) : example.expectedStatus === "limited" ? (
+              "never finishes; a run stops at its step budget"
             ) : example.expectedAnswers.length === 0 ? (
               "no solutions"
             ) : (

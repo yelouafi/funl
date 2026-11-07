@@ -1,7 +1,7 @@
-import { splitCondition, unreachable } from "./ast.ts";
-import type { ArithmeticOperator, Atom, ComparisonOperator, Expression } from "./ast.ts";
-import type { Environment, Operation, Transition, Value } from "./runtime.ts";
-import { codeSnippet, showDestination } from "./describe.ts";
+import { patternText, splitCondition, unreachable } from "./ast.ts";
+import type { ArithmeticOperator, Atom, ComparisonOperator, Expression, Pattern } from "./ast.ts";
+import type { Environment, Operation, Transition, Value, Variable, VariableId } from "./runtime.ts";
+import { codeSnippet, isMultiTuple, showDestination } from "./describe.ts";
 import { dereference, formatValue, freshVariable } from "./store.ts";
 import type { Store } from "./store.ts";
 import { unify } from "./unification.ts";
@@ -129,6 +129,10 @@ function evaluate(
     case "apply":
       return progress(`Resolve names in ${codeSnippet(expression)}.`, {
         kind: "apply",
+        name:
+          expression.callee.kind === "variable"
+            ? expression.callee.name
+            : codeSnippet(expression.callee),
         callee: atomValue(expression.callee, environment),
         argument: atomValue(expression.argument, environment),
         destination,
@@ -240,17 +244,23 @@ function apply(store: Store, operation: Extract<Operation, { kind: "apply" }>): 
         },
       };
     case "closure": {
-      const parameter = freshVariable(store, callee.parameter);
       const environment = new Map(callee.environment);
-      environment.set(callee.parameter, parameter.id);
+      const created: Variable[] = [];
+      const parameter = instantiatePattern(store, callee.parameter, environment, created);
+      const shown = created.map((variable) => formatValue(store, variable)).join(", ");
+      const text =
+        created.length === 0
+          ? "the argument must be ()"
+          : `create ${created.length === 1 ? "parameter" : "parameters"} ${shown}`;
       return progress(
-        `Call function ${callee.parameter} => …: create parameter ${formatValue(store, parameter)}.`,
+        `Call function ${patternText(callee.parameter)} => …: ${text}.`,
         { kind: "unify", left: parameter, right: operation.argument },
         {
           kind: "evaluate",
           expression: callee.body,
           environment,
           destination: operation.destination,
+          call: callLabel(store, operation),
         },
       );
     }
@@ -284,6 +294,32 @@ function apply(store: Store, operation: Extract<Operation, { kind: "apply" }>): 
     default:
       return unreachable(callee);
   }
+}
+
+/** `fact(2)` or `add(1, 2)`: the callee's name and its argument when the call starts. */
+function callLabel(store: Store, operation: Extract<Operation, { kind: "apply" }>): string {
+  const argument = formatValue(store, operation.argument, { showInternalNames: false });
+  const tupleArgument = isMultiTuple(dereference(store, operation.argument));
+  return tupleArgument ? `${operation.name}${argument}` : `${operation.name}(${argument})`;
+}
+
+/** Fresh variables for the names a parameter pattern binds, shaped like the pattern. */
+function instantiatePattern(
+  store: Store,
+  pattern: Pattern,
+  environment: Map<string, VariableId>,
+  created: Variable[],
+): Value {
+  if (pattern.kind === "tuple") {
+    return {
+      kind: "tuple",
+      items: pattern.items.map((item) => instantiatePattern(store, item, environment, created)),
+    };
+  }
+  const variable = freshVariable(store, pattern.name);
+  environment.set(pattern.name, variable.id);
+  created.push(variable);
+  return variable;
 }
 
 export function executeOperation(

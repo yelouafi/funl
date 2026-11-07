@@ -285,6 +285,93 @@ export const conditionNoFallback: Expression = ast.letIn(
   ),
 );
 
+const n = ast.variable("n");
+const lo = ast.variable("lo");
+const hi = ast.variable("hi");
+const next = ast.variable("next");
+export const patternMismatch: Expression = ast.letIn(
+  "add",
+  ast.lambda(ast.tuplePattern("a", "b"), ast.arithmetic("+", a, b)),
+  ast.letIn(
+    "p",
+    ast.choice(
+      ast.tuple(ast.integer(1), ast.integer(2)),
+      ast.tuple(ast.integer(3), ast.integer(4), ast.integer(5)),
+    ),
+    ast.apply(ast.variable("add"), ast.variable("p")),
+  ),
+);
+export const recursiveFactorial: Expression = ast.letIn(
+  "fact",
+  ast.lambda(
+    "n",
+    ast.conditional(
+      ast.equal(n, ast.integer(0)),
+      ast.integer(1),
+      ast.letIn(
+        "m",
+        ast.arithmetic("-", n, ast.integer(1)),
+        ast.letIn(
+          "r",
+          ast.apply(ast.variable("fact"), ast.variable("m")),
+          ast.arithmetic("*", n, ast.variable("r")),
+        ),
+      ),
+    ),
+  ),
+  ast.apply(ast.variable("fact"), ast.integer(3)),
+);
+const range = ast.lambda(
+  ast.tuplePattern("lo", "hi"),
+  ast.sequence(
+    ast.compare("<=", lo, hi),
+    ast.letIn(
+      "next",
+      ast.arithmetic("+", lo, ast.integer(1)),
+      ast.choice(lo, ast.apply(ast.variable("range"), ast.tuple(next, hi))),
+    ),
+  ),
+);
+export const recursiveRange: Expression = ast.letIn(
+  "range",
+  range,
+  ast.all(ast.apply(ast.variable("range"), ast.tuple(ast.integer(1), ast.integer(3)))),
+);
+const from = ast.lambda(
+  "n",
+  ast.letIn(
+    "next",
+    ast.arithmetic("+", n, ast.integer(1)),
+    ast.choice(n, ast.apply(ast.variable("from"), next)),
+  ),
+);
+export const infiniteFirst: Expression = ast.letIn(
+  "from",
+  from,
+  ast.one(
+    ast.letIn(
+      "x",
+      ast.apply(ast.variable("from"), ast.integer(1)),
+      ast.letIn(
+        "sq",
+        ast.arithmetic("*", x, x),
+        ast.sequence(ast.compare(">", ast.variable("sq"), ast.integer(10)), x),
+      ),
+    ),
+  ),
+);
+export const infiniteAll: Expression = ast.letIn(
+  "from",
+  from,
+  ast.all(
+    ast.letIn(
+      "x",
+      ast.apply(ast.variable("from"), ast.integer(1)),
+      ast.sequence(ast.compare("<=", x, ast.integer(3)), x),
+    ),
+  ),
+);
+
 export const examples = {
   value,
   binding,
@@ -323,4 +410,9 @@ export const examples = {
   conditionFinds,
   conditionBodyChoice,
   conditionNoFallback,
+  patternMismatch,
+  recursiveFactorial,
+  recursiveRange,
+  infiniteFirst,
+  infiniteAll,
 } satisfies Record<string, Expression>;

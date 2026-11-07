@@ -1,4 +1,4 @@
-import type { ArithmeticOperator, ComparisonOperator, Expression } from "./ast.ts";
+import type { ArithmeticOperator, ComparisonOperator, Expression, Pattern } from "./ast.ts";
 
 export type SearchKind = "all" | "one" | "if";
 
@@ -28,7 +28,7 @@ export type Value =
   | { readonly kind: "tuple"; readonly items: readonly Value[] }
   | {
       readonly kind: "closure";
-      readonly parameter: string;
+      readonly parameter: Pattern;
       readonly body: Expression;
       readonly environment: Environment;
     };
@@ -39,6 +39,8 @@ export type Operation =
       readonly expression: Expression;
       readonly environment: Environment;
       readonly destination: Value;
+      /** Set on a function body: the call it runs for, like `fact(2)`. */
+      readonly call?: string;
     }
   | { readonly kind: "unify"; readonly left: Value; readonly right: Value }
   | {
@@ -57,6 +59,8 @@ export type Operation =
     }
   | {
       readonly kind: "apply";
+      /** How the source names the callee, for labelling the call: `fact`. */
+      readonly name: string;
       readonly callee: Value;
       readonly argument: Value;
       readonly destination: Value;

@@ -1,9 +1,10 @@
 import { useEffect, useId, useRef } from "react";
+import type { ReactNode } from "react";
 import type { BranchSnapshot, ChoiceStep } from "../machine.ts";
 import type { SearchKind } from "../runtime.ts";
 import { buildSearchTree } from "./buildSearchTree.ts";
 import type { TreeNode } from "./buildSearchTree.ts";
-import { BranchBadge, branchName } from "./branchLabels.tsx";
+import { BranchBadge, CallFrame, branchName } from "./branchLabels.tsx";
 import { RuntimeText } from "./RuntimeText.tsx";
 import type { SourceInteractions, SourceTarget } from "./sourceHighlight.ts";
 import { isInside, locationKey } from "./branchLocation.ts";
@@ -88,6 +89,8 @@ interface Level {
   readonly behindEarlier: ReadonlySet<string>;
   /** How the search root is named: the program, or the `all` itself. */
   readonly rootLabel: string;
+  /** The function call that started a nested search, like `fact(2)`. */
+  readonly rootFrame: string | null;
   /** Shown beside the root label, such as the result count of a forked search. */
   readonly rootNote: string | null;
   /** Inside a search whose enclosing branch can still run and supply new input. */
@@ -165,6 +168,7 @@ function EdgeLabel({
     return (
       <>
         <span className={styles.treeEdge}>{level.rootLabel}</span>
+        {level.rootFrame !== null && <CallFrame frame={level.rootFrame} />}
         {level.rootNote && (
           <span className={styles.treeNote}>
             <RuntimeText text={level.rootNote} />
@@ -290,6 +294,7 @@ function TreeItem({
                     !branch.work.some((task) => task.id === search.taskId),
                   ),
                   rootLabel: search.kind,
+                  rootFrame: search.frame,
                   enclosingRunning: branch.status === "running",
                   condition: search.kind === "if",
                 }}
@@ -303,39 +308,75 @@ function TreeItem({
   }
   return (
     <li>
-      <div
-        className={styles.treeRow}
-        data-fork="true"
-        tabIndex={0}
-        {...sourceHandlers(
-          {
-            kind: "range",
-            source: node.forkSource,
-            label: `Fork · step ${node.step}`,
-            description: `Fork into ${node.count} ordered alternatives.`,
-          },
-          props,
-        )}
-      >
-        <BranchNumber id={node.id} />
-        <EdgeLabel choice={choice} level={level} />
-        <span className={styles.treeFork}>
-          fork @{node.step} · {node.count} alternatives
-        </span>
-      </div>
-      <ul className={styles.treeChildren}>
-        {node.children.map((child) => (
-          <TreeItem
-            key={`${node.id}.${child.choice.alternative}`}
-            node={child.node}
-            choice={child.choice}
-            level={level}
-            props={props}
-          />
-        ))}
-      </ul>
+      <ForkRow node={node} choice={choice} level={level} props={props} />
+      <ul className={styles.treeChildren}>{forkChildren(node, level, props)}</ul>
     </li>
   );
+}
+
+type ForkNode = Extract<TreeNode, { kind: "fork" }>;
+
+function ForkRow({
+  node,
+  choice,
+  level,
+  props,
+}: {
+  readonly node: ForkNode;
+  readonly choice: ChoiceStep | null;
+  readonly level: Level;
+  readonly props: TreeProps;
+}) {
+  return (
+    <div
+      className={styles.treeRow}
+      data-fork="true"
+      tabIndex={0}
+      {...sourceHandlers(
+        {
+          kind: "range",
+          source: node.forkSource,
+          label: `Fork · step ${node.step}`,
+          description: `Fork into ${node.count} ordered alternatives.`,
+        },
+        props,
+      )}
+    >
+      <BranchNumber id={node.id} />
+      <EdgeLabel choice={choice} level={level} />
+      <span className={styles.treeFork}>
+        fork @{node.step} · {node.count} alternatives
+      </span>
+    </div>
+  );
+}
+
+/**
+ * A fork's alternatives. A last alternative that forks again, the rest of
+ * `a | (b | c)`, stays at this depth with its own alternatives: a recursive
+ * generator forks once per call, which would otherwise indent once per call.
+ */
+function forkChildren(node: ForkNode, level: Level, props: TreeProps): ReactNode[] {
+  return node.children.flatMap((child, index) => {
+    const last = index === node.children.length - 1;
+    if (last && child.node.kind === "fork") {
+      return [
+        <li key={`${child.node.id}:fork`}>
+          <ForkRow node={child.node} choice={child.choice} level={level} props={props} />
+        </li>,
+        ...forkChildren(child.node, level, props),
+      ];
+    }
+    return [
+      <TreeItem
+        key={`${node.id}.${child.choice.alternative}`}
+        node={child.node}
+        choice={child.choice}
+        level={level}
+        props={props}
+      />,
+    ];
+  });
 }
 
 export function SearchTree({
@@ -367,6 +408,7 @@ export function SearchTree({
                 searchPath: [],
                 ...levelDetails(branches, null),
                 rootLabel: "Root",
+                rootFrame: null,
                 enclosingRunning: false,
                 condition: false,
               }}

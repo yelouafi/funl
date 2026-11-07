@@ -64,11 +64,14 @@ describe("debugger session", () => {
     );
   }
 
-  it.each(catalog)("stops before each key event when stepping $id", (example) => {
+  // Stepping is compared with a complete run, which a never-ending example lacks.
+  const finishing = catalog.filter((example) => example.expectedStatus !== "limited");
+
+  it.each(finishing)("stops before each key event when stepping $id", (example) => {
     expectStopsBefore(example.id, { kind: "step", granularity: "key" }, isKeyEvent);
   });
 
-  it.each(catalog)("stops before each shown transition when small-stepping $id", (example) => {
+  it.each(finishing)("stops before each shown transition when small-stepping $id", (example) => {
     expectStopsBefore(example.id, { kind: "step", granularity: "single" }, (e) => !e.internal);
     expectStopsBefore(
       example.id,

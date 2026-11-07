@@ -6,6 +6,17 @@ interface SourceNode {
   readonly source?: SourceRange;
 }
 
+/**
+ * A function parameter: a name, or a tuple of patterns such as `(lo, hi)`. A
+ * call unifies the argument with the pattern, so an argument of another shape
+ * makes the call fail rather than raising an error.
+ */
+export type Pattern = SourceNode &
+  (
+    | { readonly kind: "name"; readonly name: string }
+    | { readonly kind: "tuple"; readonly items: readonly Pattern[] }
+  );
+
 export type ArithmeticOperator = "+" | "-" | "*";
 export type ComparisonOperator = "<" | "<=" | ">" | ">=";
 
@@ -14,7 +25,7 @@ export type Atom = SourceNode &
     | { readonly kind: "integer"; readonly value: bigint }
     | { readonly kind: "variable"; readonly name: string }
     | { readonly kind: "tuple"; readonly items: readonly Atom[] }
-    | { readonly kind: "lambda"; readonly parameter: string; readonly body: Expression }
+    | { readonly kind: "lambda"; readonly parameter: Pattern; readonly body: Expression }
   );
 
 export type Expression = SourceNode &
@@ -63,8 +74,31 @@ export function tuple(...items: Atom[]): Atom {
   return { kind: "tuple", items };
 }
 
-export function lambda(parameter: string, body: Expression): Atom {
-  return { kind: "lambda", parameter, body };
+export function lambda(parameter: string | Pattern, body: Expression): Atom {
+  return {
+    kind: "lambda",
+    parameter: typeof parameter === "string" ? { kind: "name", name: parameter } : parameter,
+    body,
+  };
+}
+
+export function tuplePattern(...items: (string | Pattern)[]): Pattern {
+  return {
+    kind: "tuple",
+    items: items.map((item) => (typeof item === "string" ? { kind: "name", name: item } : item)),
+  };
+}
+
+/** The names a pattern binds, left to right. */
+export function patternNames(pattern: Pattern): readonly string[] {
+  return pattern.kind === "name" ? [pattern.name] : pattern.items.flatMap(patternNames);
+}
+
+/** `n`, `(lo, hi)`, `()`, or `(x,)` for a one-item tuple, as written in source. */
+export function patternText(pattern: Pattern): string {
+  if (pattern.kind === "name") return pattern.name;
+  const items = pattern.items.map(patternText);
+  return `(${items.join(", ")}${items.length === 1 ? "," : ""})`;
 }
 
 export function exists(names: string | readonly string[], body: Expression): Expression {
@@ -178,7 +212,7 @@ export function freeVariables(expression: Expression): ReadonlySet<string> {
         for (const item of node.items) visit(item, bound);
         return;
       case "lambda":
-        visit(node.body, new Set([...bound, node.parameter]));
+        visit(node.body, new Set([...bound, ...patternNames(node.parameter)]));
         return;
       case "exists":
         visit(node.body, new Set([...bound, node.name]));
