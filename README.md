@@ -225,8 +225,9 @@ decision commits; the selected body runs in the enclosing branch. So
 Verse defines `if` by translation into `one` and functions:
 `(one { (condition; _ => thenBody) | (_ => elseBody) })()` (VC §2.5). funl gives
 the same results but keeps `if` as its own construct, so the debugger shows the
-condition's search (labelled `if`, its success tagged **holds**, the row reading
-`runs then` or `runs else`) and a **commit** event such as
+condition's search (labelled `if`, its branches **Holds** or **Fails** rather
+than showing the condition's value, and `→ then` or `→ else` once the `if` has
+decided) and a **commit** event such as
 `Condition holds with i = 1, y = 8, so if runs then: (i, y).`, never the
 functions and call of the translation. Departures: both bodies need braces and
 `else` is required; a condition may declare variables anywhere along its

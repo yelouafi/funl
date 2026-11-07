@@ -148,7 +148,13 @@ export function Inspector({
         <h2>
           Branch <code>{branch ? locationName({ searchPath, branchId: branch.id }) : "—"}</code>
         </h2>
-        {branch && <BranchBadge status={branch.status} waitingForOuter={waitingForOuter} />}
+        {branch && (
+          <BranchBadge
+            status={branch.status}
+            waitingForOuter={waitingForOuter}
+            condition={searchPath.at(-1)?.kind === "if"}
+          />
+        )}
       </div>
       <div className={styles.inspectorColumns}>
         <section className={styles.inspectorPane} aria-labelledby={bindingsId}>
@@ -346,7 +352,7 @@ export function Inspector({
       )}
       {branch?.status === "succeeded" && (
         <div className={styles.branchResult}>
-          <span>Branch result</span>
+          <span>{searchPath.at(-1)?.kind === "if" ? "Condition value" : "Branch result"}</span>
           <code>
             <RuntimeText text={branch.output} />
           </code>

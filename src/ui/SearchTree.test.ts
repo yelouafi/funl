@@ -36,14 +36,14 @@ describe("search tree levels", () => {
     expect(details.behindEarlier.size).toBe(0);
   });
 
-  it("shows which body an if runs", () => {
+  it("shows which body an if runs once it has decided", () => {
     const found = innerSearch("conditionFinds");
-    const holds = levelDetails(found.snapshot.branches, found.kind);
-    expect([...holds.resultTags.entries()].map(([id, tag]) => [id, tag.text])).toEqual([
-      ["root.1.0", "holds"],
-    ]);
-    expect(holds.rootNote).toBe("runs then");
+    const decided = levelDetails(found.snapshot.branches, found.kind, true);
+    expect(decided.resultTags.size).toBe(0);
+    expect(decided.rootNote).toBe("→ then");
+    // The condition already holds, but the if task has not been replaced yet.
+    expect(levelDetails(found.snapshot.branches, found.kind, false).rootNote).toBeNull();
     const failed = innerSearch("conditionChoice");
-    expect(levelDetails(failed.snapshot.branches, failed.kind).rootNote).toBe("runs else");
+    expect(levelDetails(failed.snapshot.branches, failed.kind).rootNote).toBe("→ else");
   });
 });

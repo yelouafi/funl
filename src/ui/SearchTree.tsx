@@ -18,7 +18,8 @@ function leafSummary(
 ): { readonly text: string; readonly runtime: boolean } {
   switch (branch.status) {
     case "succeeded":
-      return { text: branch.output, runtime: true };
+      // A condition's value (4 for `x > 1`) is not a result; its badge says it holds.
+      return { text: level.condition ? "" : branch.output, runtime: true };
     case "pruned":
       // Fork children inherit the fork event, so a branch that ran has its own last step.
       return {
@@ -66,9 +67,9 @@ function blockedOn(branch: BranchSnapshot): string {
 }
 
 /** An open branch's result once any of it is known, e.g. `11` or `(1, y)`. */
-function partialResult(branch: BranchSnapshot): string | null {
+function partialResult(branch: BranchSnapshot, level: Level): string | null {
   // A bare unknown (the internal result cell, or a variable it is linked to) says nothing yet.
-  if (branch.status !== "running" || branch.output.startsWith("?")) return null;
+  if (level.condition || branch.status !== "running" || branch.output.startsWith("?")) return null;
   return branch.output;
 }
 
@@ -91,6 +92,8 @@ interface Level {
   readonly rootNote: string | null;
   /** Inside a search whose enclosing branch can still run and supply new input. */
   readonly enclosingRunning: boolean;
+  /** The search is an if's condition: its branches hold or fail. */
+  readonly condition: boolean;
 }
 
 /**
@@ -99,24 +102,24 @@ interface Level {
  * one returns the first alternative that has not failed or been pruned, once it
  * succeeds; it never runs the alternatives after that one first. An if searches
  * its condition the same way: the first success selects then, and a condition
- * with no success selects else.
+ * with no success selects else. Which body runs is shown only once the if has
+ * `decided`, i.e. its task has been replaced by that body.
  */
 export function levelDetails(
   branches: readonly BranchSnapshot[],
   kind: SearchKind | null,
+  decided = true,
 ): Pick<Level, "resultTags" | "behindEarlier" | "rootNote"> {
   if (kind === "one" || kind === "if") {
     const first = branches.find(
       (branch) => branch.status !== "failed" && branch.status !== "pruned",
     );
     const chosen = first?.status === "succeeded" ? first : undefined;
-    const tag =
-      kind === "if"
-        ? { text: "holds", title: "The condition's first success: if runs then" }
-        : { text: "chosen", title: "one returns this result" };
-    const decision = kind === "if" ? (chosen ? "runs then" : first ? null : "runs else") : null;
+    // A condition branch's own badge says it holds; one tags the value it returns.
+    const tag = kind === "one" ? { text: "chosen", title: "one returns this result" } : null;
+    const decision = kind === "if" && decided ? (chosen ? "→ then" : "→ else") : null;
     return {
-      resultTags: new Map(chosen ? [[chosen.id, tag]] : []),
+      resultTags: new Map(chosen && tag ? [[chosen.id, tag]] : []),
       behindEarlier: new Set(
         branches
           .filter((branch) => branch !== first && branch.status === "running")
@@ -220,7 +223,7 @@ function TreeItem({
     const location = { searchPath: level.searchPath, branchId: branch.id };
     const summary = leafSummary(branch, location, level, props.next);
     const result = level.resultTags.get(branch.id);
-    const partial = partialResult(branch);
+    const partial = partialResult(branch, level);
     return (
       <li>
         <button
@@ -246,7 +249,11 @@ function TreeItem({
         >
           <BranchNumber id={branch.id} />
           <EdgeLabel choice={choice} level={level} />
-          <BranchBadge status={branch.status} waitingForOuter={level.enclosingRunning} />
+          <BranchBadge
+            status={branch.status}
+            waitingForOuter={level.enclosingRunning}
+            condition={level.condition}
+          />
           <span className={styles.treeSummary} title={summary.text}>
             {summary.runtime ? <RuntimeText text={summary.text} /> : summary.text}
             {partial !== null && (
@@ -276,9 +283,15 @@ function TreeItem({
                     ...level.searchPath,
                     { branchId: branch.id, taskId: search.taskId, kind: search.kind },
                   ],
-                  ...levelDetails(search.snapshot.branches, search.kind),
+                  ...levelDetails(
+                    search.snapshot.branches,
+                    search.kind,
+                    // The search's task is replaced once it commits or collects.
+                    !branch.work.some((task) => task.id === search.taskId),
+                  ),
                   rootLabel: search.kind,
                   enclosingRunning: branch.status === "running",
+                  condition: search.kind === "if",
                 }}
                 props={props}
               />
@@ -355,6 +368,7 @@ export function SearchTree({
                 ...levelDetails(branches, null),
                 rootLabel: "Root",
                 enclosingRunning: false,
+                condition: false,
               }}
               props={props}
             />
