@@ -146,6 +146,24 @@ describe("debugger session", () => {
     ]);
   });
 
+  it("replays any past step without changing the live machine", () => {
+    const session = new DebuggerSession();
+    session.execute({ kind: "reset", exampleId: "constrainedSum" });
+    const states = [session.execute({ kind: "step" })];
+    for (let index = 0; index < 24; index++) states.push(session.execute({ kind: "step" }));
+    for (const state of states) {
+      const past = session.inspect(state.snapshot.steps);
+      expect(past.snapshot).toEqual(state.snapshot);
+      expect(past.answers).toEqual(state.answers);
+    }
+    expect(session.inspect(0).status).toBe("ready");
+    // Inspection is read-only: execution continues from the live step.
+    const live = states.at(-1)?.snapshot.steps ?? 0;
+    expect(session.execute({ kind: "step" }).events[0]?.step).toBe(live + 1);
+    expect(() => session.inspect(live + 99)).toThrow("History step must be between 0 and");
+    expect(() => new DebuggerSession().inspect(0)).toThrow("Select an example");
+  });
+
   it("rejects execution without initialization and invalid budgets", () => {
     const session = new DebuggerSession();
     expect(() => session.execute({ kind: "step" })).toThrow("Select an example");

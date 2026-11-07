@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { BranchSnapshot, StepEvent } from "../machine.ts";
 import type { SourceInteractions, SourceTarget } from "./sourceHighlight.ts";
 import { useTaskFlash } from "./useTaskFlash.ts";
@@ -299,6 +299,10 @@ export function TracePanel({
   events,
   showInternalSteps,
   totalSteps,
+  viewedStep,
+  keyOnly,
+  onKeyOnlyChange,
+  onInspect,
   onHoverSource,
   onFocusSource,
   onClearPreview,
@@ -306,14 +310,27 @@ export function TracePanel({
   readonly events: readonly StepEvent[];
   readonly showInternalSteps: boolean;
   readonly totalSteps: number;
+  /** The past step being inspected; null while following the live machine. */
+  readonly viewedStep: number | null;
+  readonly keyOnly: boolean;
+  readonly onKeyOnlyChange: (keyOnly: boolean) => void;
+  /** Null while a request is in flight. */
+  readonly onInspect: ((step: number) => void) | null;
   readonly onClearPreview: () => void;
 }) {
-  const [keyOnly, setKeyOnly] = useState(false);
   const visible = [...events]
     .reverse()
     .filter((event) => showInternalSteps || !event.internal)
     .filter((event) => !keyOnly || isKeyEvent(event));
   const hiddenCount = showInternalSteps ? 0 : events.filter((event) => event.internal).length;
+  const scrollRef = useRef<HTMLDivElement>(null);
+  // Keep the inspected step visible while moving through history.
+  useEffect(() => {
+    if (viewedStep === null) return;
+    scrollRef.current
+      ?.querySelector(`[data-step="${viewedStep}"]`)
+      ?.scrollIntoView({ block: "nearest" });
+  }, [viewedStep]);
   return (
     <section className={styles.tracePanel} aria-labelledby="trace-title">
       <div className={styles.panelHeading}>
@@ -332,13 +349,13 @@ export function TracePanel({
             checked={keyOnly}
             onChange={(event) => {
               onClearPreview();
-              setKeyOnly(event.target.checked);
+              onKeyOnlyChange(event.target.checked);
             }}
           />{" "}
           Key events only
         </label>
       </div>
-      <div className={styles.traceScroll}>
+      <div className={styles.traceScroll} ref={scrollRef}>
         {visible.length === 0 ? (
           <div className={styles.traceEmpty}>
             <p>{events.length === 0 ? "No transitions." : "No matching events."}</p>
@@ -349,9 +366,19 @@ export function TracePanel({
               <li
                 key={event.step}
                 className={styles.traceRow}
-                data-latest={event.step === visible[0]?.step}
+                data-latest={viewedStep === null && event.step === visible[0]?.step}
+                data-viewed={event.step === viewedStep || undefined}
+                data-future={(viewedStep !== null && event.step > viewedStep) || undefined}
+                aria-current={event.step === viewedStep ? "step" : undefined}
                 data-step={event.step}
                 tabIndex={0}
+                title="Show the state after this step"
+                onClick={() => onInspect?.(event.step)}
+                onKeyDown={(keyEvent) => {
+                  if (keyEvent.key !== "Enter" && keyEvent.key !== " ") return;
+                  keyEvent.preventDefault();
+                  onInspect?.(event.step);
+                }}
                 onMouseEnter={() => onHoverSource({ kind: "trace", step: event.step })}
                 onMouseLeave={() => onHoverSource(null)}
                 onFocus={() => onFocusSource({ kind: "trace", step: event.step })}

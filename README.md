@@ -38,6 +38,13 @@ scheduling and wiring. **Key events only** filters the trace with the same rule.
 Variables bound by the last transition are highlighted. A waiting task lists the
 variables it named at its last scheduler check; once one has a value, the task
 shows **Input arrived** until the scheduler retries it.
+**Back**, or clicking a trace row, shows the state after an earlier step: the
+search tree, bindings, tasks, and results as they were then. History is
+read-only. The worker replays a fresh machine to that step, which is exact
+because execution is deterministic, and the live machine is not rewound. In
+history, Step and Small step move forward through recorded transitions, later
+trace rows are dimmed, and reaching the live step or pressing **Back to live**
+returns to execution. Run always continues the live machine.
 Unused-result bookkeeping is hidden by default in pending tasks and the trace.
 Small step executes it automatically until the next visible transition. **Show internal
 steps** reveals it and makes Small step execute exactly one machine transition. This

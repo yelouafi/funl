@@ -234,8 +234,9 @@ Switching examples also clears selections and history. Only one execution reques
 is in flight at a time. The trace retains the most recent 500 events while the
 machine's transition count stays cumulative.
 
-The inspector shows the current state, not a historical snapshot of a selected
-trace event. Waiting reasons reflect a task's last scheduler check; a subsequent
+The inspector shows either the live state or a past state. A past state is
+rebuilt by replaying a fresh machine for that many transitions in the worker;
+no per-step snapshots are retained, and the live machine is unaffected. Waiting reasons reflect a task's last scheduler check; a subsequent
 binding can unblock it on the next step. Failed branches retain their work for
 inspection, but those tasks no longer run. Results display only the machine's
 completed ordered prefix.

@@ -10,7 +10,14 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
   const request = event.data;
   let response: WorkerResponse;
   try {
-    response = { kind: "state", requestId: request.requestId, state: session.execute(request) };
+    response =
+      request.kind === "inspect"
+        ? {
+            kind: "history",
+            requestId: request.requestId,
+            history: session.inspect(request.step),
+          }
+        : { kind: "state", requestId: request.requestId, state: session.execute(request) };
   } catch (error) {
     response = {
       kind: "error",

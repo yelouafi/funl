@@ -1,19 +1,22 @@
+import type { Expression } from "../../ast.ts";
 import { Machine } from "../../machine.ts";
 import type { RunResult, StepEvent } from "../../machine.ts";
 import { parse } from "../../parser.ts";
 import { findExample, initialExampleId } from "../catalog.ts";
 import type { ExampleId } from "../catalog.ts";
 import { isKeyEvent } from "../eventSignificance.ts";
-import type { Command, DebuggerState } from "./protocol.ts";
+import type { Command, DebuggerState, HistoryState } from "./protocol.ts";
 
 /** The worker owns the machine. React receives printable snapshots and event deltas only. */
 export class DebuggerSession {
   private machine: Machine | null = null;
+  private program: Expression | null = null;
   private exampleId: ExampleId = initialExampleId;
 
   execute(command: Command): DebuggerState {
     if (command.kind === "reset") {
-      this.machine = new Machine(parse(findExample(command.exampleId).source));
+      this.program = parse(findExample(command.exampleId).source);
+      this.machine = new Machine(this.program);
       this.exampleId = command.exampleId;
       return {
         exampleId: this.exampleId,
@@ -61,6 +64,28 @@ export class DebuggerSession {
       snapshot: result.snapshot,
       events: result.events,
       answers: result.answers.map(({ branchId, text }) => ({ branchId, text })),
+    };
+  }
+
+  /**
+   * Machines are deterministic, so replaying a fresh machine for `step`
+   * transitions reproduces the state after that step exactly. Replay keeps the
+   * live machine untouched and avoids retaining a snapshot for every step.
+   */
+  inspect(step: number): HistoryState {
+    if (this.machine === null || this.program === null) {
+      throw new Error("Select an example before inspecting history.");
+    }
+    const live = this.machine.snapshot().steps;
+    if (!Number.isSafeInteger(step) || step < 0 || step > live) {
+      throw new Error(`History step must be between 0 and ${live}.`);
+    }
+    const replay = new Machine(this.program).run(step);
+    return {
+      exampleId: this.exampleId,
+      status: replay.status === "limited" ? (step === 0 ? "ready" : "paused") : replay.status,
+      snapshot: replay.snapshot,
+      answers: replay.answers.map(({ branchId, text }) => ({ branchId, text })),
     };
   }
 }

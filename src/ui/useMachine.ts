@@ -1,13 +1,21 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import type { StepEvent } from "../machine.ts";
 import type { ExampleId } from "./catalog.ts";
-import type { Command, DebuggerState, WorkerRequest, WorkerResponse } from "./worker/protocol.ts";
+import type {
+  Command,
+  DebuggerState,
+  HistoryState,
+  WorkerRequest,
+  WorkerResponse,
+} from "./worker/protocol.ts";
 
 const TRACE_LIMIT = 500;
 
 interface ViewState {
   readonly current: DebuggerState | null;
   readonly trace: readonly StepEvent[];
+  /** A past state being inspected; null follows the live machine. */
+  readonly history: HistoryState | null;
   readonly busy: boolean;
   readonly error: string | null;
 }
@@ -15,10 +23,17 @@ interface ViewState {
 type Action =
   | { readonly kind: "loading" }
   | { readonly kind: "working" }
+  | { readonly kind: "live" }
   | { readonly kind: "response"; readonly response: WorkerResponse }
   | { readonly kind: "error"; readonly message: string };
 
-const initialState: ViewState = { current: null, trace: [], busy: true, error: null };
+const initialState: ViewState = {
+  current: null,
+  trace: [],
+  history: null,
+  busy: true,
+  error: null,
+};
 
 function reducer(state: ViewState, action: Action): ViewState {
   switch (action.kind) {
@@ -26,14 +41,21 @@ function reducer(state: ViewState, action: Action): ViewState {
       return initialState;
     case "working":
       return { ...state, busy: true };
+    case "live":
+      return { ...state, history: null };
     case "error":
       return { ...state, busy: false, error: action.message };
     case "response": {
       const response = action.response;
       if (response.kind === "error") return { ...state, busy: false, error: response.message };
+      if (response.kind === "history") {
+        return { ...state, history: response.history, busy: false, error: null };
+      }
+      // Execution always continues the live machine, so it ends any history view.
       return {
         current: response.state,
         trace: [...state.trace, ...response.state.events].slice(-TRACE_LIMIT),
+        history: null,
         busy: false,
         error: null,
       };
@@ -88,12 +110,24 @@ export function useMachine(exampleId: ExampleId) {
     };
   }, [exampleId, resetVersion]);
 
-  function send(command: Command): void {
+  function post(request: Command | { readonly kind: "inspect"; readonly step: number }): void {
     const worker = workerRef.current;
+    // One request at a time: a newer request would make the older response stale,
+    // and dropping an execution response would lose its trace events.
     if (worker === null || pending.current) return;
     pending.current = true;
     dispatch({ kind: "working" });
-    worker.postMessage({ ...command, requestId: ++requestId.current } satisfies WorkerRequest);
+    worker.postMessage({ ...request, requestId: ++requestId.current } satisfies WorkerRequest);
+  }
+
+  function send(command: Command): void {
+    post(command);
+  }
+
+  /** Show the state after `step` transitions; the live step returns to live view. */
+  function inspect(step: number): void {
+    if (step === view.current?.snapshot.steps) dispatch({ kind: "live" });
+    else post({ kind: "inspect", step });
   }
 
   function reset(): void {
@@ -107,5 +141,6 @@ export function useMachine(exampleId: ExampleId) {
   }
 
   const current = view.current?.exampleId === exampleId ? view.current : null;
-  return { ...view, current, busy: view.busy || current === null, send, reset };
+  const history = view.history?.exampleId === exampleId ? view.history : null;
+  return { ...view, current, history, busy: view.busy || current === null, send, inspect, reset };
 }

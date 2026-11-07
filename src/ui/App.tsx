@@ -9,10 +9,14 @@ import { lastStepHighlight, previewHighlight } from "./sourceHighlight.ts";
 import type { SourceTarget } from "./sourceHighlight.ts";
 import type { Command } from "./worker/protocol.ts";
 import { useMachine } from "./useMachine.ts";
+import { isKeyEvent } from "./eventSignificance.ts";
+import { nextStop, previousStop } from "./timeTravel.ts";
+import type { StepEvent } from "../machine.ts";
 import styles from "./App.module.css";
 
-function ControlIcon({ kind }: { readonly kind: "step" | "run" | "reset" }) {
+function ControlIcon({ kind }: { readonly kind: "back" | "step" | "run" | "reset" }) {
   const paths = {
+    back: "M12 3L4 8l8 5V3zM3 3v10",
     step: "M4 3l8 5-8 5V3zm9 0v10",
     run: "M4 3l9 5-9 5V3z",
     reset: "M3 6a5 5 0 1 1 0 5M3 2v4h4",
@@ -75,32 +79,38 @@ function Workbench({
   const [budget, setBudget] = useState(1000);
   const [hoveredSource, setHoveredSource] = useState<SourceTarget | null>(null);
   const [focusedSource, setFocusedSource] = useState<SourceTarget | null>(null);
+  const [keyOnly, setKeyOnly] = useState(false);
   const current = machine.current;
-  const branches = (current?.snapshot.branches ?? []).map((branch) => ({
+  // Everything below the controls shows either the live state or a replayed past one.
+  const shown = machine.history ?? current;
+  const viewingHistory = machine.history !== null;
+  const steps = shown?.snapshot.steps ?? 0;
+  const liveSteps = current?.snapshot.steps ?? 0;
+  const branches = (shown?.snapshot.branches ?? []).map((branch) => ({
     ...branch,
     lastStep: showInternalSteps ? branch.lastStep : branch.lastVisibleStep,
     work: branch.work.filter((task) => showInternalSteps || !task.internal),
   }));
   const visibleTrace = machine.trace.filter((event) => showInternalSteps || !event.internal);
-  const latest = visibleTrace.at(-1);
+  const latest = visibleTrace.filter((event) => event.step <= steps).at(-1);
   // The transition that produced the displayed state, for change highlighting.
-  const lastRawEvent = machine.trace.at(-1);
-  const currentEvent = lastRawEvent?.step === current?.snapshot.steps ? lastRawEvent : undefined;
+  const currentEvent = machine.trace.find((event) => event.step === steps);
   const selected =
     branches.find((branch) => branch.id === selectedId) ??
-    branches.find((branch) => branch.id === current?.snapshot.nextStep?.branchId) ??
+    branches.find((branch) => branch.id === shown?.snapshot.nextStep?.branchId) ??
     branches.find((branch) => branch.id === latest?.branchId) ??
     branches.find((branch) => branch.status === "running") ??
     branches.find((branch) => branch.status === "succeeded") ??
     branches[0];
-  const steps = current?.snapshot.steps ?? 0;
   const highlight =
     previewHighlight(hoveredSource, selected, steps, visibleTrace) ??
     previewHighlight(focusedSource, selected, steps, visibleTrace) ??
     lastStepHighlight(selected);
   const sourceInteractions = { onHoverSource: setHoveredSource, onFocusSource: setFocusedSource };
   const terminal = current?.status === "complete" || current?.status === "stuck";
-  const disabled = machine.busy || terminal || machine.error !== null;
+  const blocked = machine.busy || machine.error !== null;
+  // In history, stepping replays recorded transitions, so it works after completion.
+  const stepDisabled = blocked || (terminal && !viewingHistory);
   const labels = {
     ready: "Ready",
     paused: "Paused",
@@ -112,9 +122,11 @@ function Workbench({
     ? "Execution error"
     : machine.busy
       ? "Preparing…"
-      : current
-        ? labels[current.status]
-        : "Loading…";
+      : viewingHistory
+        ? "History"
+        : current
+          ? labels[current.status]
+          : "Loading…";
 
   function reset(): void {
     clearPreview();
@@ -132,6 +144,25 @@ function Workbench({
     // Manual inspection lasts until execution resumes; follow the scheduler again.
     setSelectedId(null);
     machine.send(command);
+  }
+
+  const keyStop = isKeyEvent;
+  const shownStop = (event: StepEvent): boolean => showInternalSteps || !event.internal;
+
+  /** Show the state after `step`; the live step returns to following execution. */
+  function inspect(step: number): void {
+    clearPreview();
+    setSelectedId(null);
+    machine.inspect(step);
+  }
+
+  function stepForward(granularity: "key" | "single"): void {
+    if (!viewingHistory) {
+      send({ kind: "step", granularity, showInternalSteps });
+      return;
+    }
+    const next = nextStop(machine.trace, steps, granularity === "key" ? keyStop : shownStop);
+    inspect(next ?? liveSteps);
   }
 
   function selectBranch(id: string): void {
@@ -167,26 +198,35 @@ function Workbench({
         <div className={styles.actions}>
           <button
             type="button"
+            className={styles.button}
+            disabled={blocked || steps === 0}
+            title="Show the state at the previous key event. History is read-only; the machine is not rewound."
+            onClick={() => inspect(previousStop(machine.trace, steps, keyStop))}
+          >
+            <ControlIcon kind="back" /> Back
+          </button>
+          <button
+            type="button"
             className={styles.primaryButton}
-            disabled={disabled}
+            disabled={stepDisabled}
             title="Run to the next key event: a variable gets a value, a computation, waiting or resuming, a fork, or a branch ending."
-            onClick={() => send({ kind: "step", granularity: "key", showInternalSteps })}
+            onClick={() => stepForward("key")}
           >
             <ControlIcon kind="step" /> Step
           </button>
           <button
             type="button"
             className={styles.button}
-            disabled={disabled}
+            disabled={stepDisabled}
             title="Run one machine transition, including scheduling and wiring."
-            onClick={() => send({ kind: "step", granularity: "single", showInternalSteps })}
+            onClick={() => stepForward("single")}
           >
             <ControlIcon kind="step" /> Small step
           </button>
           <button
             type="button"
             className={styles.button}
-            disabled={disabled}
+            disabled={blocked || terminal}
             onClick={() => send({ kind: "run", budget })}
           >
             <ControlIcon kind="run" /> Run
@@ -230,13 +270,14 @@ function Workbench({
         <span
           className={styles.executionStatus}
           role="status"
-          data-status={current?.status ?? "ready"}
+          data-status={viewingHistory ? "history" : (current?.status ?? "ready")}
         >
           <span className={styles.statusDot} />
           {status}
         </span>
         <span className={styles.stepCounter} title="Machine transitions, including internal steps">
-          <strong>{String(steps).padStart(2, "0")}</strong> transitions
+          <strong>{String(steps).padStart(2, "0")}</strong>
+          {viewingHistory ? ` / ${liveSteps}` : ""} transitions
         </span>
         <span
           className={styles.latestEvent}
@@ -244,20 +285,30 @@ function Workbench({
           aria-atomic="true"
           title={latest?.message}
         >
-          <RuntimeText text={latest?.message ?? "—"} />
+          <RuntimeText text={steps === 0 ? "Initial state" : (latest?.message ?? "—")} />
         </span>
+        {viewingHistory && (
+          <button
+            type="button"
+            className={styles.liveButton}
+            disabled={machine.busy}
+            onClick={() => inspect(liveSteps)}
+          >
+            Back to live
+          </button>
+        )}
       </div>
       {machine.error && (
         <div className={styles.error} role="alert">
           {machine.error}
         </div>
       )}
-      {current?.status === "limited" && (
+      {!viewingHistory && current?.status === "limited" && (
         <div className={styles.limitNotice} role="status">
           Budget reached. Step or Run to continue.
         </div>
       )}
-      {current?.status === "stuck" && (
+      {!viewingHistory && current?.status === "stuck" && (
         <div className={styles.limitNotice} role="status">
           No runnable tasks. See Pending tasks.
         </div>
@@ -269,13 +320,13 @@ function Workbench({
           <section className={styles.results} aria-labelledby="results-title">
             <div className={styles.panelHeading}>
               <h2 id="results-title">
-                Results <span className={styles.count}>{current?.answers.length ?? 0}</span>
+                Results <span className={styles.count}>{shown?.answers.length ?? 0}</span>
               </h2>
               <span className={styles.smallLabel}>Ordered prefix</span>
             </div>
-            {current?.answers.length ? (
+            {shown?.answers.length ? (
               <ol className={styles.answerList}>
-                {current.answers.map((answer, index) => (
+                {shown.answers.map((answer, index) => (
                   <li key={answer.branchId}>
                     <span>{String(index + 1).padStart(2, "0")}</span>
                     <code>
@@ -286,7 +337,7 @@ function Workbench({
               </ol>
             ) : (
               <p className={styles.empty}>
-                {current?.status === "complete" ? "No solutions." : "No results yet."}
+                {shown?.status === "complete" ? "No solutions." : "No results yet."}
               </p>
             )}
           </section>
@@ -295,7 +346,7 @@ function Workbench({
           <SearchTree
             branches={branches}
             selectedId={selected?.id}
-            nextBranchId={current?.snapshot.nextStep?.branchId}
+            nextBranchId={shown?.snapshot.nextStep?.branchId}
             onSelect={selectBranch}
             {...sourceInteractions}
           />
@@ -305,8 +356,8 @@ function Workbench({
             snapshotStep={steps}
             currentEvent={currentEvent}
             hiddenTaskCount={
-              (current?.snapshot.branches.find((branch) => branch.id === selected?.id)?.work
-                .length ?? 0) - (selected?.work.length ?? 0)
+              (shown?.snapshot.branches.find((branch) => branch.id === selected?.id)?.work.length ??
+                0) - (selected?.work.length ?? 0)
             }
             {...sourceInteractions}
           />
@@ -315,7 +366,11 @@ function Workbench({
       <TracePanel
         events={machine.trace}
         showInternalSteps={showInternalSteps}
-        totalSteps={steps}
+        totalSteps={liveSteps}
+        viewedStep={viewingHistory ? steps : null}
+        keyOnly={keyOnly}
+        onKeyOnlyChange={setKeyOnly}
+        onInspect={machine.busy ? null : inspect}
         onClearPreview={clearPreview}
         {...sourceInteractions}
       />

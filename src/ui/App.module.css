@@ -144,6 +144,22 @@
 .executionStatus[data-status="stuck"] .statusDot {
   background: #af761e;
 }
+.executionStatus[data-status="history"] .statusDot {
+  background: #7340a0;
+}
+.liveButton {
+  flex: none;
+  margin-left: auto;
+  padding: 2px 8px;
+  border: 1px solid #c7b2da;
+  border-radius: 3px;
+  background: #f5effa;
+  color: #5b2f85;
+  font-size: 11px;
+}
+.liveButton:hover:not(:disabled) {
+  background: #ebe0f5;
+}
 .stepCounter {
   font: 10px var(--mono);
   color: var(--muted);
@@ -729,6 +745,17 @@ button.treeRow:hover,
 .traceRow[data-latest="true"] {
   background: var(--accent-soft);
   box-shadow: inset 2px 0 var(--accent);
+}
+.traceRow {
+  cursor: pointer;
+}
+/* History: the inspected step, and transitions that have not happened yet there. */
+.traceRow[data-viewed="true"] {
+  background: #f5effa;
+  box-shadow: inset 2px 0 #7340a0;
+}
+.traceRow[data-future="true"] {
+  opacity: 0.45;
 }
 .traceStep,
 .traceBranch {
