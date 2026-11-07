@@ -246,7 +246,9 @@ function apply(store: Store, operation: Extract<Operation, { kind: "apply" }>): 
     case "closure": {
       const environment = new Map(callee.environment);
       const created: Variable[] = [];
-      const parameter = instantiatePattern(store, callee.parameter, environment, created);
+      const call = callLabel(store, operation);
+      // Parameters belong to the call they are created for, not to its caller.
+      const parameter = instantiatePattern(store, callee.parameter, environment, created, call);
       const shown = created.map((variable) => formatValue(store, variable)).join(", ");
       const text =
         created.length === 0
@@ -260,7 +262,7 @@ function apply(store: Store, operation: Extract<Operation, { kind: "apply" }>): 
           expression: callee.body,
           environment,
           destination: operation.destination,
-          call: callLabel(store, operation),
+          call,
         },
       );
     }
@@ -309,14 +311,17 @@ function instantiatePattern(
   pattern: Pattern,
   environment: Map<string, VariableId>,
   created: Variable[],
+  call: string,
 ): Value {
   if (pattern.kind === "tuple") {
     return {
       kind: "tuple",
-      items: pattern.items.map((item) => instantiatePattern(store, item, environment, created)),
+      items: pattern.items.map((item) =>
+        instantiatePattern(store, item, environment, created, call),
+      ),
     };
   }
-  const variable = freshVariable(store, pattern.name);
+  const variable = freshVariable(store, pattern.name, call);
   environment.set(pattern.name, variable.id);
   created.push(variable);
   return variable;

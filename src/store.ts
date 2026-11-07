@@ -4,6 +4,8 @@ import type { Environment, Value, Variable, VariableId } from "./runtime.ts";
 interface Cell {
   readonly name: string;
   readonly binding: Value | null;
+  /** The function call that created this cell, like `fact(2)`; null at top level. */
+  readonly frame: string | null;
 }
 
 /** Store ownership is per branch. Cells and values are immutable, so cloning the map is enough. */
@@ -52,7 +54,8 @@ function outerImporter(source: Store, destination: Store) {
   function copyVariable(outerId: VariableId): Variable {
     const existing = localIds.get(outerId);
     if (existing !== undefined) return { kind: "variable", id: existing };
-    const variable = freshVariable(destination, cellAt(source, outerId).name);
+    const outer = cellAt(source, outerId);
+    const variable = freshVariable(destination, outer.name, outer.frame);
     localIds.set(outerId, variable.id);
     destination.outerVariables.set(variable.id, outerId);
     update(variable.id, outerId);
@@ -109,7 +112,7 @@ export function answerImporter(source: Store, destination: Store) {
     const existing = variables.get(id);
     if (existing) return existing;
     const cell = cellAt(source, id);
-    const variable = freshVariable(destination, cell.name);
+    const variable = freshVariable(destination, cell.name, cell.frame);
     // Register before copying a binding: closures may capture themselves.
     variables.set(id, variable);
     if (cell.binding !== null)
@@ -149,9 +152,22 @@ export function answerImporter(source: Store, destination: Store) {
   }
 }
 
-export function freshVariable(store: Store, name = "$temporary"): Variable {
+/** Cells created from `firstId` on without a call of their own belong to the work that created them. */
+export function assignFrame(store: Store, firstId: VariableId, frame: string | null): void {
+  if (frame === null) return;
+  for (let id = firstId; id < store.nextId; id++) {
+    const cell = store.cells.get(id);
+    if (cell && cell.frame === null) store.cells.set(id, { ...cell, frame });
+  }
+}
+
+export function freshVariable(
+  store: Store,
+  name = "$temporary",
+  frame: string | null = null,
+): Variable {
   const id = store.nextId++;
-  store.cells.set(id, { name, binding: null });
+  store.cells.set(id, { name, binding: null, frame });
   return { kind: "variable", id };
 }
 
@@ -176,7 +192,7 @@ export function bindVariable(store: Store, variable: Variable, value: Value): vo
     throw new Error("An inner search cannot bind an outer variable.");
   const cell = cellAt(store, variable.id);
   if (cell.binding !== null) throw new Error("Only an unbound variable may be bound.");
-  store.cells.set(variable.id, { name: cell.name, binding: value });
+  store.cells.set(variable.id, { ...cell, binding: value });
 }
 
 /** Only tuple edges participate: a closure may capture its own binding. */

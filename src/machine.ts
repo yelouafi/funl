@@ -19,6 +19,7 @@ import {
   formatValue,
   freshVariable,
   answerImporter,
+  assignFrame,
   importValue,
   resolveValue,
   refreshOuterBindings,
@@ -139,6 +140,7 @@ export interface BranchSnapshot {
     readonly name: string;
     readonly binding: string | null;
     readonly aliasOf: number | null;
+    readonly frame: string | null;
     readonly outerId?: number;
   }[];
   readonly work: readonly {
@@ -243,7 +245,7 @@ function createSearch(
   const expression = request.body;
   const declaredNames = request.kind === "if" ? request.declared : [];
   const store = createStore();
-  const output = freshVariable(store, "$result");
+  const output = freshVariable(store, "$result", frame);
   const names = freeVariables(expression);
   const captures = new Map(
     [...outerEnvironment].filter(([name]) => names.has(name) && !declaredNames.includes(name)),
@@ -252,7 +254,7 @@ function createSearch(
     outerStore ? captureEnvironment(outerStore, store, captures) : new Map<string, number>(),
   );
   const declared = new Map(
-    declaredNames.map((name) => [name, freshVariable(store, name).id] as const),
+    declaredNames.map((name) => [name, freshVariable(store, name, frame).id] as const),
   );
   for (const [name, id] of declared) environment.set(name, id);
   const state: SearchState = {
@@ -361,6 +363,7 @@ function stepSearch(state: SearchState): StepEvent | null {
     const internal = isBookkeeping(branch.store, current.operation);
     let committed = false;
     let selectsBody = false;
+    const firstNewCell = branch.store.nextId;
     let transition = executeOperation(branch.store, current.operation, choiceAllowed);
     if (transition.kind === "collect") {
       const search = branch.searches.get(current.id)?.state;
@@ -424,6 +427,7 @@ function stepSearch(state: SearchState): StepEvent | null {
       committed = request.kind !== "all" && transition.kind === "progress";
       selectsBody = committed && request.kind === "if";
     }
+    assignFrame(branch.store, firstNewCell, current.frame);
     if (transition.kind === "blocked") {
       current.waiting = { revision: branch.revision, blocker: transition.blocker };
       if (previousWait === null) {
@@ -578,6 +582,7 @@ function snapshotSearch(state: SearchState): MachineSnapshot {
         name: cell.name,
         binding: cell.binding === null ? null : formatValue(branch.store, cell.binding),
         aliasOf: cell.binding?.kind === "variable" ? cell.binding.id : null,
+        frame: cell.frame,
         ...outerBindingInfo(branch.store, id),
       })),
       work: branch.work.map((pending) => ({

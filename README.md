@@ -265,7 +265,8 @@ and the run stops at its step budget.
 Recursion repeats the same code with fresh variables. The debugger therefore
 labels work with the call it belongs to, such as `fact(2)`, on pending tasks
 (which then read like a call stack), trace rows, and the `if` or other searches a
-call starts. A fork whose last alternative forks again is drawn at the same depth,
+call starts. Bindings carry the same label, so the `n` of `fact(3)` and the `n`
+of `fact(2)` are told apart; a parameter belongs to the call it is created for. A fork whose last alternative forks again is drawn at the same depth,
 so a generator's tree stays flat, and repeated choices in branch names are
 counted: `1.1.1.1.0` is shown as `1⁴.0`.
 

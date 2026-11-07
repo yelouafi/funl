@@ -66,6 +66,22 @@ describe("parameter patterns", () => {
     expect(root?.searches?.map((search) => search.frame)).toEqual(["fact(3)", "fact(2)"]);
   });
 
+  it("labels each variable with the call that created it", () => {
+    const result = new Machine(parse(findExample("recursiveFactorial").source)).run(1000);
+    const bindings = result.snapshot.branches[0]?.bindings ?? [];
+    const framesOf = (name: string) =>
+      bindings.filter((binding) => binding.name === name).map((binding) => binding.frame);
+    // A parameter belongs to its own call, not to the caller that created the call.
+    expect(framesOf("n")).toEqual(["fact(3)", "fact(2)", "fact(1)", "fact(0)"]);
+    expect(framesOf("m")).toEqual(["fact(3)", "fact(2)", "fact(1)"]);
+    expect(framesOf("fact")).toEqual([null]);
+    // Pattern parameters too.
+    const pair = run("add := (a, b) => a + b; add(1, 2)").snapshot.branches[0]?.bindings ?? [];
+    expect(pair.filter((binding) => binding.name === "a").map((binding) => binding.frame)).toEqual([
+      "add(1, 2)",
+    ]);
+  });
+
   it("prints a call with a tuple argument without doubled parentheses", () => {
     const result = run("add := (a, b) => (a, b); add(1, 2)");
     const call = result.events.find((event) => event.message.startsWith("Call function"));

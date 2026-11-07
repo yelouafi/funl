@@ -186,6 +186,7 @@ export function Inspector({
                       title={justBound.has(binding.id) ? "Bound by the last step" : undefined}
                     >
                       <td>
+                        {binding.frame !== null && <CallFrame frame={binding.frame} />}
                         <code>{binding.name}</code>
                         {ambiguous.has(binding.name) && (
                           <span className={styles.variableId}>#{binding.id}</span>
