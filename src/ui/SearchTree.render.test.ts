@@ -21,6 +21,18 @@ function renderTree(source: string): string {
 
 const searchCount = (markup: string) => markup.match(/data-search="true"/g)?.length ?? 0;
 
+/** How many lists enclose each branch row, by branch name: its drawn depth. */
+function rowDepths(markup: string): Record<string, number> {
+  const depths: Record<string, number> = {};
+  let depth = 0;
+  for (const match of markup.matchAll(/<ul|<\/ul>|aria-label="Inspect branch ([^"]+)"/g)) {
+    if (match[0] === "<ul") depth++;
+    else if (match[0] === "</ul>") depth--;
+    else if (match[1] !== undefined) depths[match[1]] = depth;
+  }
+  return depths;
+}
+
 describe("search tree rendering", () => {
   it("draws a search decided before a fork once, under that fork", () => {
     // The for decides first; its body's choices then fork the branch twice.
@@ -40,5 +52,27 @@ describe("search tree rendering", () => {
       "x := (1 | 2); a := if (x = 1) then { 5 } else { 6 }; y := (0 | 1); (a, y)",
     );
     expect(searchCount(markup)).toBe(2);
+  });
+
+  it("keeps a generator's and a choice chain's forks at one depth", () => {
+    const range = rowDepths(renderTree("1 | 2 | 3"));
+    expect(range["0"]).toBe(range["1.0"]);
+    expect(range["1.0"]).toBe(range["1.1"]);
+    const generator = rowDepths(
+      renderTree(
+        "range := (lo, hi) => (lo <= hi; next := lo + 1; lo | range(next, hi)); range(1, 3)",
+      ),
+    );
+    expect(generator["0"]).toBe(generator["1.0"]);
+    expect(generator["1.0"]).toBe(generator["1.1.0"]);
+  });
+
+  it("nests a later fork of other pending work under each alternative alike", () => {
+    // The second body's choice is not part of the first body's alternative.
+    const depths = rowDepths(renderTree("for (x := (10 | 20)) { x | x + 1 }"));
+    expect(depths["1.0"]).toBe(depths["0.0"]);
+    expect(depths["1.1"]).toBe(depths["0.1"]);
+    const independent = rowDepths(renderTree("x := (1 | 2); y := (3 | 4); (x, y)"));
+    expect(independent["1.0"]).toBe(independent["0.0"]);
   });
 });

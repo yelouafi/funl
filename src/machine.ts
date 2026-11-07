@@ -42,6 +42,8 @@ interface Task {
   readonly opensBody: boolean;
   /** The function call this work belongs to, like `fact(2)`; null outside any call. */
   readonly frame: string | null;
+  /** The fork (by step) whose alternative this work descends from; null before any fork. */
+  readonly origin: number | null;
   waiting: { readonly revision: number; readonly blocker: Blocker } | null;
 }
 
@@ -56,6 +58,12 @@ export interface ChoiceStep {
   /** Source-like text for the alternative this branch took. */
   readonly label: string;
   readonly source: SourceRange | null;
+  /**
+   * The fork (by step) whose alternative produced the forking work, as in
+   * `a | (b | c)` or a generator's recursive call; null for work that was
+   * already pending, such as a later expression or a for's next body.
+   */
+  readonly within: number | null;
 }
 
 interface Branch {
@@ -279,7 +287,7 @@ function createSearch(
         state,
         0,
         { kind: "evaluate", expression, environment, destination: output },
-        { source: null, frame },
+        { source: null, frame, origin: null },
       ),
     ],
     revision: 0,
@@ -504,6 +512,7 @@ function stepSearch(state: SearchState): StepEvent | null {
             forkSource: current.source,
             alternative: position,
             count: transition.alternatives.length,
+            within: current.origin,
             ...describeAlternative(branch.store, alternative),
           },
         ],
@@ -513,7 +522,9 @@ function stepSearch(state: SearchState): StepEvent | null {
         work: [
           ...branch.work.slice(0, index).map((pending) => ({ ...pending })),
           // The fork event is already recorded, so it carries the current step number.
-          ...alternative.map((operation) => createTask(state, event.step, operation, current)),
+          ...alternative.map((operation) =>
+            createTask(state, event.step, operation, { ...current, origin: event.step }),
+          ),
           ...branch.work.slice(index + 1).map((pending) => ({ ...pending })),
         ],
         // Every child must reconsider inherited suspension, including choice barriers.
@@ -870,7 +881,7 @@ function createTask(
   state: SearchState,
   created: number,
   operation: Operation,
-  parent: Pick<Task, "source" | "frame">,
+  parent: Pick<Task, "source" | "frame" | "origin">,
   opensBody = false,
 ): Task {
   // New work receives a new identity even if it shares a source range with its parent.
@@ -879,7 +890,16 @@ function createTask(
     operation.kind === "evaluate" ? (operation.expression.source ?? null) : parent.source;
   // A function body starts a new frame; any other work stays in its parent's.
   const frame = operation.kind === "evaluate" && operation.frame ? operation.frame : parent.frame;
-  return { id: state.nextTaskId++, created, operation, source, frame, opensBody, waiting: null };
+  return {
+    id: state.nextTaskId++,
+    created,
+    operation,
+    source,
+    frame,
+    origin: parent.origin,
+    opensBody,
+    waiting: null,
+  };
 }
 
 function nextStep(state: SearchState): MachineSnapshot["nextStep"] {

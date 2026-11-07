@@ -430,9 +430,10 @@ function ForkRow({
 }
 
 /**
- * A fork's alternatives. A last alternative that forks again, the rest of
- * `a | (b | c)`, stays at this depth with its own alternatives: a recursive
- * generator forks once per call, which would otherwise indent once per call.
+ * A fork's alternatives. A last alternative whose own work forks again, the
+ * rest of `a | (b | c)`, stays at this depth with its own alternatives: a
+ * recursive generator forks once per call, which would otherwise indent once
+ * per call. A later fork of other pending work is nested as usual.
  */
 function forkChildren(
   node: ForkNode,
@@ -442,7 +443,7 @@ function forkChildren(
 ): ReactNode[] {
   return node.children.flatMap((child, index) => {
     const last = index === node.children.length - 1;
-    if (last && child.node.kind === "fork") {
+    if (last && child.node.kind === "fork" && child.node.within === node.step) {
       const hoisted = decidedBefore(child.node, drawn);
       return [
         <li key={`${child.node.id}:fork`}>

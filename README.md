@@ -268,8 +268,10 @@ labels work with the call it belongs to, such as `fact(2)`, on pending tasks
 (which then read like a call stack), trace rows, and the `if` or other searches a
 call starts. Bindings carry the same label, so the `n` of `fact(3)` and the `n`
 of `fact(2)` are told apart; a parameter belongs to the call it is created for.
-A fork whose last alternative forks again is drawn at the same depth, so a
-generator's tree stays flat, and repeated choices in branch names are counted:
+A fork whose last alternative's own work forks again, as in `a | (b | c)` or a
+generator's recursive call, is drawn at the same depth, so a generator's tree
+stays flat; a later fork of other pending work, such as a second `for` body's
+choice, nests as usual, and repeated choices in branch names are counted:
 `1.1.1.1.0` is shown as `1⁴.0`. A search that finished before a fork is the same in
 every alternative, so it is drawn once, under that fork; a search each
 alternative runs for itself stays under each.
@@ -303,6 +305,19 @@ Each round's copied variables, item and body work are labelled like a call,
 `for #1`, `for #2`, and inside a call `fact(2) › for #1`.
 Departures: the body needs braces, and Verse's `for (x : xs)` iteration over a
 collection's elements is not supported; declare an index instead, as above.
+
+Order of work is a deliberate choice. funl follows the pure translation: the
+condition's search finishes before any body runs. Full Verse interleaves them:
+with updatable references (VC Appendix F), effects from finding the condition's
+first value are visible to the first body, and both to the search for the
+second value, so the paper replaces the `all` translation with one based on
+`split`. Without effects the order is rarely observable, and collecting first
+keeps the condition's search tree complete before the decision. It shows in two
+cases. A condition that never finishes means no body ever runs, so
+`for (x := from(1)) { x < 0; x }` stops at the step budget, where interleaving
+would fail at the first body. And a stuck condition holds back every body.
+Supporting effects, or failing early as above, would mean running each body as
+its success appears.
 
 ## Try a manual AST
 
