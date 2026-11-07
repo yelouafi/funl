@@ -217,7 +217,7 @@ function Workbench({
             type="button"
             className={styles.primaryButton}
             disabled={stepDisabled}
-            title="Run to the next key event: a variable gets a value, a computation, waiting or resuming, a fork, or a branch ending."
+            title="Run to the next key event: a variable gets a value, a computation, waiting or resuming, a fork, or a branch starting or ending."
             onClick={() => stepForward("key")}
           >
             <ControlIcon kind="step" /> Step

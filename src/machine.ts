@@ -75,6 +75,8 @@ export interface StepEvent {
   readonly internal: boolean;
   /** Variables of this branch's store that acquired a binding during this step. */
   readonly bound: readonly { readonly id: number; readonly name: string }[];
+  /** The branch's own first transition: the root's first step or an alternative starting. */
+  readonly branchStart: boolean;
 }
 
 export interface Answer {
@@ -570,6 +572,8 @@ function recordEvent(state: SearchState, branch: Branch, details: EventDetails):
     taskId: details.taskId ?? null,
     internal,
     bound: newlyBound(branch.store, details.unboundBefore),
+    // Fork children inherit the parent's fork event as their last step.
+    branchStart: branch.lastStep === null || branch.lastStep.branchId !== branch.id,
     ...(details.searchEvent ? { searchEvent: details.searchEvent } : {}),
   };
   branch.lastStep = event;

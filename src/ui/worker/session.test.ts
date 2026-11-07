@@ -87,7 +87,20 @@ describe("debugger session", () => {
     expect(pending?.description).toBe("Fork: 1 | (2 | 3)");
     const second = session.execute({ kind: "step", granularity: "key" });
     expect(second.events[0]?.kind).toBe("fork");
-    expect(second.next?.bound).toEqual([{ id: 1, name: "x" }]);
+    // The first alternative opens with its own first task pending.
+    expect(second.next?.branchStart).toBe(true);
+    expect(second.next?.branchId).toBe("root.0");
+    const third = session.execute({ kind: "step", granularity: "key" });
+    expect(third.next?.bound).toEqual([{ id: 1, name: "x" }]);
+  });
+
+  it("stops when the next alternative starts, as the program does at step zero", () => {
+    const session = new DebuggerSession();
+    session.execute({ kind: "reset", exampleId: "orderedChoice" });
+    const steps = [1, 2, 3, 4].map(() => session.execute({ kind: "step", granularity: "key" }));
+    expect(steps[3]?.events.map((event) => event.message)).toEqual(["Branch succeeds with 1."]);
+    expect(steps[3]?.next?.branchId).toBe("root.1");
+    expect(steps[3]?.next?.branchStart).toBe(true);
   });
 
   it("starts at step zero and emits only new events for each command", () => {

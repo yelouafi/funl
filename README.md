@@ -39,7 +39,8 @@ shows how running one task expands into others, inside nested searches too.
 **Step** executes the ▶ transition and the scheduling and wiring after it, then
 stops just _before_ the next key event: a source variable gets a value, a
 primitive computes or a function is entered, work waits or resumes, a choice
-forks, or a branch ends. Because evaluation expands tasks into new tasks, the
+forks, a branch starts or a branch ends. Each alternative thus opens with its
+first task pending, as the program does at step 0. Because evaluation expands tasks into new tasks, the
 forking or binding task usually does not exist until this wiring creates it.
 **Small step** stops before the next shown transition instead. **Key events only** filters the trace with the same rule.
 Variables bound by the last Step are highlighted. A waiting task lists the
