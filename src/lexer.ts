@@ -13,6 +13,7 @@ export const keywords: ReadonlySet<string> = new Set([
   "all",
   "one",
   "if",
+  "for",
   "then",
   "else",
 ]);

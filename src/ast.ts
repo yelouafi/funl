@@ -43,6 +43,12 @@ export type Expression = SourceNode &
         readonly thenBody: Expression;
         readonly elseBody: Expression;
       }
+    | {
+        readonly kind: "for";
+        /** Like an if condition; the body runs once for each of its successes, in order. */
+        readonly condition: Expression;
+        readonly body: Expression;
+      }
     | { readonly kind: "fail" }
     | {
         readonly kind: "arithmetic";
@@ -158,6 +164,10 @@ export function conditional(
   return { kind: "if", condition, thenBody, elseBody };
 }
 
+export function forEach(condition: Expression, body: Expression): Expression {
+  return { kind: "for", condition, body };
+}
+
 export const fail: Expression = { kind: "fail" };
 
 /**
@@ -227,6 +237,13 @@ export function freeVariables(expression: Expression): ReadonlySet<string> {
         visit(checks, inCondition);
         visit(node.thenBody, inCondition);
         visit(node.elseBody, bound);
+        return;
+      }
+      case "for": {
+        const { names: declared, checks } = splitCondition(node.condition);
+        const inCondition = new Set([...bound, ...declared]);
+        visit(checks, inCondition);
+        visit(node.body, inCondition);
         return;
       }
       case "sequence":

@@ -372,6 +372,37 @@ export const infiniteAll: Expression = ast.letIn(
   ),
 );
 
+const xs = ast.variable("xs");
+const int = ast.integer;
+const twoThreeFive = ast.choice(int(2n), ast.choice(int(3n), int(5n)));
+export const forMap: Expression = ast.forEach(
+  ast.exists("x", ast.equal(x, twoThreeFive)),
+  ast.arithmetic("+", x, int(1n)),
+);
+export const forFilter: Expression = ast.forEach(
+  ast.exists("x", ast.sequence(ast.equal(x, twoThreeFive), ast.compare(">", x, int(2n)))),
+  ast.arithmetic("+", x, int(1n)),
+);
+export const forIndex: Expression = ast.letIn(
+  "xs",
+  ast.tuple(int(3n), int(8n), int(9n)),
+  ast.forEach(
+    ast.exists(
+      ["i", "x"],
+      ast.sequence(ast.equal(x, ast.apply(xs, i)), ast.compare(">", x, int(4n))),
+    ),
+    ast.tuple(i, x),
+  ),
+);
+export const forBodyChoice: Expression = ast.forEach(
+  ast.exists("x", ast.equal(x, ast.choice(int(10n), int(20n)))),
+  ast.choice(x, ast.arithmetic("+", x, int(1n))),
+);
+export const forBodyFails: Expression = ast.forEach(
+  ast.exists("x", ast.equal(x, ast.choice(int(1n), ast.choice(int(2n), int(3n))))),
+  ast.sequence(ast.compare("<", x, int(3n)), x),
+);
+
 export const examples = {
   value,
   binding,
@@ -415,4 +446,9 @@ export const examples = {
   recursiveRange,
   infiniteFirst,
   infiniteAll,
+  forMap,
+  forFilter,
+  forIndex,
+  forBodyChoice,
+  forBodyFails,
 } satisfies Record<string, Expression>;

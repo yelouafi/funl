@@ -80,8 +80,8 @@ class Parser {
 
   /**
    * A declaration scopes over the remainder of its enclosing sequence. Only an
-   * if condition may end with one, since there its variable also scopes over
-   * the then body: `if (y := find(xs)) then { y } else { 0 }`.
+   * if or for condition may end with one, since there its variable also scopes
+   * over the body: `if (y := find(xs)) then { y } else { 0 }`.
    */
   private sequence(inCondition = false): LocatedExpression {
     if (this.current().kind === "identifier" && this.tokens[this.position + 1]?.text === ":=") {
@@ -294,6 +294,7 @@ class Parser {
     }
     if (this.at("exists")) return this.exists();
     if (this.at("if")) return this.conditional();
+    if (this.at("for")) return this.loop();
     if (token.text === "all" || token.text === "one") {
       this.take();
       this.expect("{");
@@ -345,6 +346,16 @@ class Parser {
       elseBody,
       source: { start, end: elseBody.source.end },
     };
+  }
+
+  /** `for (condition) { … }`: the body runs once per success of the condition. */
+  private loop(): LocatedExpression {
+    const start = this.expect("for").range.start;
+    this.expect("(");
+    const condition = this.sequence(true);
+    this.expect(")");
+    const body = this.block();
+    return { kind: "for", condition, body, source: { start, end: body.source.end } };
   }
 
   private block(): LocatedExpression {

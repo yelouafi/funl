@@ -227,7 +227,10 @@ export function formatValue(
           ? "unused result"
           : name === "$result"
             ? "program result"
-            : "intermediate value";
+            : // A for's items: `$item2` is the body's result for the second success.
+              name.startsWith("$item")
+              ? `item ${name.slice("$item".length)}`
+              : "intermediate value";
       }
       return `?${name}#${resolved.id}`;
     }

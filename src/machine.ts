@@ -1,4 +1,5 @@
-import { freeVariables, validateScope } from "./ast.ts";
+import { freeVariables, unreachable, validateScope } from "./ast.ts";
+import { searchesCondition } from "./runtime.ts";
 import type { Expression } from "./ast.ts";
 import { executeOperation, mayChoose } from "./evaluator.ts";
 import type {
@@ -243,7 +244,7 @@ function createSearch(
   frame: string | null = null,
 ): SearchState {
   const expression = request.body;
-  const declaredNames = request.kind === "if" ? request.declared : [];
+  const declaredNames = request.kind === "if" || request.kind === "for" ? request.declared : [];
   const store = createStore();
   const output = freshVariable(store, "$result", frame);
   const names = freeVariables(expression);
@@ -412,20 +413,25 @@ function stepSearch(state: SearchState): StepEvent | null {
         });
       }
       const request = transition.search;
-      transition =
-        request.kind === "if"
-          ? decideInto(
-              search,
-              branch.store,
-              request,
-              transition.environment,
-              transition.destination,
-            )
-          : request.kind === "one"
-            ? commitInto(search, branch.store, transition.destination)
-            : collectInto(search, branch.store, transition.destination);
+      const { environment, destination } = transition;
+      switch (request.kind) {
+        case "if":
+          transition = decideInto(search, branch.store, request, environment, destination);
+          break;
+        case "for":
+          transition = iterateInto(search, branch.store, request, environment, destination);
+          break;
+        case "one":
+          transition = commitInto(search, branch.store, destination);
+          break;
+        case "all":
+          transition = collectInto(search, branch.store, destination);
+          break;
+        default:
+          unreachable(request);
+      }
       committed = request.kind !== "all" && transition.kind === "progress";
-      selectsBody = committed && request.kind === "if";
+      selectsBody = committed && searchesCondition(request.kind);
     }
     assignFrame(branch.store, firstNewCell, current.frame);
     if (transition.kind === "blocked") {
@@ -511,7 +517,13 @@ function stepSearch(state: SearchState): StepEvent | null {
       1,
       // Recorded just below, as the next step.
       ...transition.operations.map((operation) =>
-        createTask(state, state.steps + 1, operation, current, selectsBody),
+        createTask(
+          state,
+          state.steps + 1,
+          operation,
+          current,
+          selectsBody && operation.kind === "evaluate",
+        ),
       ),
     );
     branch.revision++;
@@ -602,7 +614,9 @@ function snapshotSearch(state: SearchState): MachineSnapshot {
 /** one cannot pass an unresolved earlier alternative. In particular, waiting
  * must yield to the enclosing computation, not run a possibly divergent fallback. */
 function nextBranch(state: SearchState): Branch | undefined {
-  if (state.kind === "all") return state.branches.find((branch) => branch.status === "running");
+  if (state.kind === "all" || state.kind === "for") {
+    return state.branches.find((branch) => branch.status === "running");
+  }
   const first = state.branches.find(
     (branch) => branch.status !== "failed" && branch.status !== "pruned",
   );
@@ -626,9 +640,20 @@ function firstOpen(state: SearchState): Branch | undefined {
 }
 
 function startMessage(request: SearchRequest): string {
-  if (request.kind !== "if") return `Start search ${codeSnippet(request)}.`;
-  const declared = request.declared.length > 0 ? `, declaring ${request.declared.join(", ")}` : "";
-  return `if: check the condition ${codeSnippet(request.body)}${declared}.`;
+  switch (request.kind) {
+    case "all":
+    case "one":
+      return `Start search ${codeSnippet(request)}.`;
+    case "if":
+    case "for": {
+      const declared =
+        request.declared.length > 0 ? `, declaring ${request.declared.join(", ")}` : "";
+      const goal = request.kind === "if" ? "check" : "find every success of";
+      return `${request.kind}: ${goal} the condition ${codeSnippet(request.body)}${declared}.`;
+    }
+    default:
+      return unreachable(request);
+  }
 }
 
 /** Name discarded alternatives by their code: `; prunes 3` or `; prunes 2, 3`. */
@@ -725,6 +750,71 @@ function decideInto(
         destination,
       },
     ],
+  };
+}
+
+/**
+ * for(∃x. e1) do e2 means VC's `v := all{∃x. e1; λ⟨⟩. e2}; map⟨λz. z⟨⟩, v⟩`
+ * (§2.6). The condition is searched like all; then each success runs the body
+ * in this branch, with that success's variables, into one item of the result.
+ * Using map rather than flatMap means a body with several results forks this
+ * branch (one tuple per combination), and a failing body fails the whole for.
+ */
+function iterateInto(
+  state: SearchState,
+  store: Store,
+  request: Extract<SearchRequest, { kind: "for" }>,
+  environment: Environment,
+  destination: Value,
+): Extract<Transition, { kind: "progress" | "blocked" }> {
+  if (state.branches.some((branch) => branch.status === "stuck")) {
+    return {
+      kind: "blocked",
+      blocker: {
+        reason: "search",
+        variables: [],
+        message:
+          "for waits: a condition alternative is blocked, so its successes are not known yet.",
+      },
+    };
+  }
+  const successes = state.branches.filter((branch) => branch.status === "succeeded");
+  if (successes.length === 0) {
+    return {
+      kind: "progress",
+      message: "Condition never holds, so for gives ().",
+      operations: [{ kind: "unify", left: destination, right: { kind: "tuple", items: [] } }],
+    };
+  }
+  const items: Variable[] = [];
+  const operations: Operation[] = [];
+  const rounds: string[] = [];
+  for (const branch of successes) {
+    // Each success has its own variables, so each gets its own importer.
+    const importer = answerImporter(branch.store, store);
+    const bodyEnvironment = new Map(environment);
+    const values: string[] = [];
+    for (const [name, innerId] of state.declared) {
+      const variable = importer.importNamed(innerId, name);
+      bodyEnvironment.set(name, variable.id);
+      values.push(`${name} = ${formatValue(store, variable)}`);
+    }
+    const item = freshVariable(store, `$item${items.length + 1}`);
+    items.push(item);
+    rounds.push(values.length > 0 ? values.join(", ") : `#${items.length}`);
+    operations.push({
+      kind: "evaluate",
+      expression: request.each,
+      environment: bodyEnvironment,
+      destination: item,
+    });
+  }
+  operations.push({ kind: "unify", left: destination, right: { kind: "tuple", items } });
+  const times = successes.length === 1 ? "once" : `${successes.length} times`;
+  return {
+    kind: "progress",
+    message: `Condition holds ${times}, so for runs ${codeSnippet(request.each)} for each: ${rounds.join("; ")}.`,
+    operations,
   };
 }
 

@@ -32,6 +32,8 @@ function children(expression: Expression): readonly Expression[] {
       return [expression.callee, expression.argument];
     case "if":
       return [expression.condition, expression.thenBody, expression.elseBody];
+    case "for":
+      return [expression.condition, expression.body];
     default:
       return unreachable(expression);
   }

@@ -46,4 +46,12 @@ describe("search tree levels", () => {
     const failed = innerSearch("conditionChoice");
     expect(levelDetails(failed.snapshot.branches, failed.kind).rootNote).toBe("→ else");
   });
+
+  it("shows how many bodies a for runs once it has decided", () => {
+    const search = innerSearch("forFilter");
+    const details = levelDetails(search.snapshot.branches, search.kind);
+    expect(details.resultTags.size).toBe(0);
+    expect(details.rootNote).toBe("→ body ×2");
+    expect(levelDetails(search.snapshot.branches, search.kind, false).rootNote).toBeNull();
+  });
 });

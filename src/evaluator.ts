@@ -116,6 +116,15 @@ function evaluate(
         destination,
       };
     }
+    case "for": {
+      const { names, checks } = splitCondition(expression.condition);
+      return {
+        kind: "collect",
+        search: { kind: "for", body: checks, declared: names, each: expression.body },
+        environment,
+        destination,
+      };
+    }
     case "fail":
       return { kind: "failure", message: "fail: this branch has no result." };
     case "arithmetic":
@@ -388,6 +397,8 @@ function expressionMayChoose(expression: Expression): boolean {
       return expressionMayChoose(expression.body);
     case "if": // The selected body runs in this branch, so its choices split it.
       return expressionMayChoose(expression.thenBody) || expressionMayChoose(expression.elseBody);
+    case "for": // Each body runs in this branch too.
+      return expressionMayChoose(expression.body);
     case "equal":
       return expressionMayChoose(expression.right);
     case "sequence":

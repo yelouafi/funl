@@ -67,17 +67,18 @@ The example picker opens on the current example's group; typing filters all
 examples by title, concept or description (arrow keys and Enter choose), and
 ‹ › step to the previous or next example. The examples follow this progression:
 
-| Examples | Focus                                                                          |
-| -------- | ------------------------------------------------------------------------------ |
-| 01–04    | A value; bind and calculate; conflicting bindings; tuple matching              |
-| 05–08    | Ordered alternatives; shared choice; independent choices; filtering            |
-| 09–12    | Linked unknowns; waiting and resuming; missing input; function calls           |
-| 13–16    | Tuple indexing; reverse indexing; constrained sum; delayed function choice     |
-| 17–21    | Collect a search; duplicates; empty search; nested searches; stuck search      |
-| 22–26    | Outer inputs; suspension; rigid checks; outer choices; tuple mapping           |
-| 27–32    | First answer; empty search; commitment; waiting; unresolved choice; pruning    |
-| 33–37    | if: failing condition; waiting; condition variables; body choices; no fallback |
-| 38–42    | Parameter patterns; recursion; generators; infinite search with one and all    |
+| Examples | Focus                                                                           |
+| -------- | ------------------------------------------------------------------------------- |
+| 01–04    | A value; bind and calculate; conflicting bindings; tuple matching               |
+| 05–08    | Ordered alternatives; shared choice; independent choices; filtering             |
+| 09–12    | Linked unknowns; waiting and resuming; missing input; function calls            |
+| 13–16    | Tuple indexing; reverse indexing; constrained sum; delayed function choice      |
+| 17–21    | Collect a search; duplicates; empty search; nested searches; stuck search       |
+| 22–26    | Outer inputs; suspension; rigid checks; outer choices; tuple mapping            |
+| 27–32    | First answer; empty search; commitment; waiting; unresolved choice; pruning     |
+| 33–37    | if: failing condition; waiting; condition variables; body choices; no fallback  |
+| 38–42    | Parameter patterns; recursion; generators; infinite search with one and all     |
+| 43–47    | for: a body per success; filtering; tuple iteration; body choices; body failure |
 
 Every example has at most four top-level branches and finishes, or intentionally
 gets stuck, within 150 raw transitions (including work inside searches); the
@@ -266,9 +267,38 @@ Recursion repeats the same code with fresh variables. The debugger therefore
 labels work with the call it belongs to, such as `fact(2)`, on pending tasks
 (which then read like a call stack), trace rows, and the `if` or other searches a
 call starts. Bindings carry the same label, so the `n` of `fact(3)` and the `n`
-of `fact(2)` are told apart; a parameter belongs to the call it is created for. A fork whose last alternative forks again is drawn at the same depth,
-so a generator's tree stays flat, and repeated choices in branch names are
-counted: `1.1.1.1.0` is shown as `1⁴.0`.
+of `fact(2)` are told apart; a parameter belongs to the call it is created for.
+A fork whose last alternative forks again is drawn at the same depth, so a
+generator's tree stays flat, and repeated choices in branch names are counted:
+`1.1.1.1.0` is shown as `1⁴.0`.
+
+## Loops with `for`
+
+```text
+xs := (3, 8, 9);
+for (exists i, x { x = xs[i]; x > 4 }) { (i, x) }
+```
+
+This returns `((1, 8), (2, 9))`. `for (condition) { body }` runs the body once
+for each success of the condition and collects the results, in order, into one
+tuple. The condition is searched like `all`, so a failing alternative is simply
+skipped: `for (x := (2 | 3 | 5); x > 2) { x + 1 }` gives `(4, 6)`. With no
+success the result is `()`. As in `if`, variables the condition declares scope
+over the body, and each body sees those of its own success. Iterating over a
+tuple needs no bounds: an unknown index forks over the positions.
+
+Verse defines `for` by translation into `all` and functions:
+`v := all { condition; _ => body }; map(f => f(), v)` (VC §2.6). Every body runs
+in the enclosing branch, after the condition's search has finished. Because the
+translation uses `map`, not `flatMap`, a body with several results multiplies
+the tuples instead of lengthening one: `for (x := (10 | 20)) { x | x + 1 }`
+gives `(10, 20)`, `(10, 21)`, `(11, 20)` and `(11, 21)`. A failing body fails
+the whole `for`; only the condition filters. As with `if`, funl keeps `for` as
+its own construct: the debugger shows the condition's search (labelled `for`,
+its branches **Holds** or **Fails**, and `→ body ×2` once it has decided) and a **commit** event such as
+`Condition holds 2 times, so for runs (i, x) for each: i = 1, x = 8; i = 2, x = 9.`
+Departures: the body needs braces, and Verse's `for (x : xs)` iteration over a
+collection's elements is not supported; declare an index instead, as above.
 
 ## Try a manual AST
 

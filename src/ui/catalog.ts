@@ -10,7 +10,8 @@ export type ExampleGroup =
   | "Outer variables"
   | "First result"
   | "Conditionals"
-  | "Patterns and recursion";
+  | "Patterns and recursion"
+  | "Loops with for";
 
 export const exampleGroups: readonly ExampleGroup[] = [
   "Values and constraints",
@@ -22,6 +23,7 @@ export const exampleGroups: readonly ExampleGroup[] = [
   "First result",
   "Conditionals",
   "Patterns and recursion",
+  "Loops with for",
 ];
 export const initialExampleId: ExampleId = "value";
 
@@ -647,6 +649,67 @@ all { x := from(1); x <= 3; x }`,
     insight:
       "1, 2 and 3 succeed, and every later alternative fails x <= 3, but nothing tells the machine that all of them will. all keeps trying, so the run stops at its step budget. Bound the generator instead, as range does.",
     expectedStatus: "limited",
+    expectedAnswers: [],
+  },
+  {
+    id: "forMap",
+    group: "Loops with for",
+    title: "A body per success",
+    concept: "for collects like all",
+    description: "Run a body once for each value the condition finds.",
+    source: `for (x := (2 | 3 | 5)) { x + 1 }`,
+    insight:
+      "The condition is searched like all. Once every alternative has finished, the body runs once for each success, with that success's x, and the results form one tuple.",
+    expectedStatus: "complete",
+    expectedAnswers: ["(3, 4, 6)"],
+  },
+  {
+    id: "forFilter",
+    group: "Loops with for",
+    title: "Filtering in the condition",
+    concept: "A failing alternative is skipped",
+    description: "A check in the condition drops the values that fail it.",
+    source: `for (x := (2 | 3 | 5); x > 2) { x + 1 }`,
+    insight:
+      "x = 2 fails x > 2, so that alternative of the condition fails and gets no body. Filtering needs nothing beyond failure.",
+    expectedStatus: "complete",
+    expectedAnswers: ["(4, 6)"],
+  },
+  {
+    id: "forIndex",
+    group: "Loops with for",
+    title: "Iterating over a tuple",
+    concept: "An unknown index forks",
+    description: "Find every position whose item exceeds 4, without stating bounds.",
+    source: `xs := (3, 8, 9);
+for (exists i, x { x = xs[i]; x > 4 }) { (i, x) }`,
+    insight:
+      "With i unknown, xs[i] forks over the positions of xs. Both i and x are declared in the condition, so the body sees them. No loop bounds appear, so none can be off by one.",
+    expectedStatus: "complete",
+    expectedAnswers: ["((1, 8), (2, 9))"],
+  },
+  {
+    id: "forBodyChoice",
+    group: "Loops with for",
+    title: "A body with choices",
+    concept: "map, not flatMap",
+    description: "Each body result is one item; its choices multiply the tuples.",
+    source: `for (x := (10 | 20)) { x | x + 1 }`,
+    insight:
+      "The bodies run in the enclosing branch, so the first body's choice forks it, then the second's. Each tuple picks one result per item: four tuples of two items, not one tuple of four.",
+    expectedStatus: "complete",
+    expectedAnswers: ["(10, 20)", "(10, 21)", "(11, 20)", "(11, 21)"],
+  },
+  {
+    id: "forBodyFails",
+    group: "Loops with for",
+    title: "A failing body",
+    concept: "Filter in the condition",
+    description: "A check in the body fails the whole for.",
+    source: `for (x := (1 | 2 | 3)) { x < 3; x }`,
+    insight:
+      "Only the condition filters. The body for x = 3 fails, and since every body runs in this branch, the whole for fails. Move x < 3 into the condition to skip 3 instead.",
+    expectedStatus: "complete",
     expectedAnswers: [],
   },
 ];

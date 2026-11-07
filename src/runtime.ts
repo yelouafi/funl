@@ -1,6 +1,11 @@
 import type { ArithmeticOperator, ComparisonOperator, Expression, Pattern } from "./ast.ts";
 
-export type SearchKind = "all" | "one" | "if";
+export type SearchKind = "all" | "one" | "if" | "for";
+
+/** if and for search a condition: its branches hold or fail rather than produce results. */
+export function searchesCondition(kind: SearchKind): boolean {
+  return kind === "if" || kind === "for";
+}
 
 /**
  * What a nested search runs. An if searches its condition like one does, in
@@ -16,6 +21,13 @@ export type SearchRequest =
       readonly declared: readonly string[];
       readonly thenBody: Expression;
       readonly elseBody: Expression;
+    }
+  | {
+      /** Searches its condition like all, then runs the body once per success. */
+      readonly kind: "for";
+      readonly body: Expression;
+      readonly declared: readonly string[];
+      readonly each: Expression;
     };
 
 export type VariableId = number;

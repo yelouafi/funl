@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef } from "react";
 import type { ReactNode } from "react";
 import type { BranchSnapshot, ChoiceStep } from "../machine.ts";
+import { searchesCondition } from "../runtime.ts";
 import type { SearchKind } from "../runtime.ts";
 import { buildSearchTree } from "./buildSearchTree.ts";
 import type { TreeNode } from "./buildSearchTree.ts";
@@ -106,7 +107,8 @@ interface Level {
  * succeeds; it never runs the alternatives after that one first. An if searches
  * its condition the same way: the first success selects then, and a condition
  * with no success selects else. Which body runs is shown only once the if has
- * `decided`, i.e. its task has been replaced by that body.
+ * `decided`, i.e. its task has been replaced by that body. A for runs its body
+ * for every holding alternative, in tree order.
  */
 export function levelDetails(
   branches: readonly BranchSnapshot[],
@@ -132,6 +134,14 @@ export function levelDetails(
     };
   }
   const successes = branches.filter((branch) => branch.status === "succeeded");
+  if (kind === "for") {
+    // Holds badges suffice: numbering them would read like the program's results.
+    return {
+      resultTags: new Map(),
+      behindEarlier: new Set(),
+      rootNote: decided ? (successes.length === 0 ? "→ ()" : `→ body ×${successes.length}`) : null,
+    };
+  }
   return {
     resultTags: new Map(
       successes.map((branch, index) => [
@@ -296,7 +306,7 @@ function TreeItem({
                   rootLabel: search.kind,
                   rootFrame: search.frame,
                   enclosingRunning: branch.status === "running",
-                  condition: search.kind === "if",
+                  condition: searchesCondition(search.kind),
                 }}
                 props={props}
               />

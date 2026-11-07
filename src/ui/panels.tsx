@@ -1,5 +1,6 @@
 import { useContext, useEffect, useId, useRef, useState } from "react";
 import type { BranchSnapshot, StepEvent } from "../machine.ts";
+import { searchesCondition } from "../runtime.ts";
 import type { SourceInteractions } from "./sourceHighlight.ts";
 import { eventLocation, locationName } from "./branchLocation.ts";
 import type { SearchSegment } from "./branchLocation.ts";
@@ -121,6 +122,9 @@ export function Inspector({
   readonly waitingForOuter: boolean;
 }) {
   const [showInternal, setShowInternal] = useState(false);
+  const searchKind = searchPath.at(-1)?.kind;
+  // An if or for condition's branches hold or fail; their values are not results.
+  const inCondition = searchKind !== undefined && searchesCondition(searchKind);
   const bindingsId = useId();
   const tasksId = useId();
   const bindings =
@@ -152,7 +156,7 @@ export function Inspector({
           <BranchBadge
             status={branch.status}
             waitingForOuter={waitingForOuter}
-            condition={searchPath.at(-1)?.kind === "if"}
+            condition={inCondition}
           />
         )}
       </div>
@@ -354,7 +358,7 @@ export function Inspector({
       )}
       {branch?.status === "succeeded" && (
         <div className={styles.branchResult}>
-          <span>{searchPath.at(-1)?.kind === "if" ? "Condition value" : "Branch result"}</span>
+          <span>{inCondition ? "Condition value" : "Branch result"}</span>
           <code>
             <RuntimeText text={branch.output} />
           </code>
