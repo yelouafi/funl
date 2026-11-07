@@ -39,8 +39,9 @@ shows how running one task expands into others, inside nested searches too.
 **Step** executes the ▶ transition and the scheduling and wiring after it, then
 stops just _before_ the next key event: a source variable gets a value, a
 primitive computes or a function is entered, work waits or resumes, a choice
-forks, a branch starts or a branch ends. Each alternative thus opens with its
-first task pending, as the program does at step 0. Because evaluation expands tasks into new tasks, the
+forks, a branch starts, the body an `if` selected starts, or a branch ends.
+Each alternative thus opens with its first task pending, as the program does at
+step 0, and so does the selected body after an `if` decides. Because evaluation expands tasks into new tasks, the
 forking or binding task usually does not exist until this wiring creates it.
 **Small step** stops before the next shown transition instead. **Key events only** filters the trace with the same rule.
 Variables bound by the last Step are highlighted. A waiting task lists the
@@ -182,7 +183,7 @@ tree and stay inspectable, including their pending tasks. A pruned branch did
 not fail a constraint; its work is no longer needed. Its row says whether it
 never ran or was cut short. The tree tags the winner **chosen** and the `one` row
 reads `picks 2`; while an earlier alternative is unresolved, later ones read
-*behind an earlier alternative*. The trace records a separate **commit** event
+_behind an earlier alternative_. The trace records a separate **commit** event
 naming the pruned code (`one commits to 2; prunes 3.`), and history navigation
 shows the state before or after pruning. Tree rows show branch numbers (`1.0`),
 matching the inspector header and trace.
@@ -201,6 +202,35 @@ is skipped as well; a divergent earlier alternative still consumes the step budg
 
 Examples 27–32 explore these cases. This follows the Verse calculus, sections
 2.5–2.6, within our existing sequential scheduling model.
+
+## Conditionals with `if`
+
+```text
+xs := (3, 8, 9);
+if (i := (0 | 1 | 2); y := xs[i]; y > 5) then { (i, y) } else { 0 }
+```
+
+This returns `(1, 8)`. There are no booleans: a condition succeeds or fails.
+`if (x = 0)` checks `x` against 0; it cannot bind an outer `x`, so an unknown `x`
+makes the `if` wait rather than take `else`.
+
+The condition runs as its own search, scheduled like `one`: alternatives in
+order, committing to the first success and pruning the rest. Variables it
+declares, like `i` and `y`, scope over the `then` body (not `else`) and are copied
+out of that success. A condition with no success selects `else`. Only that
+decision commits; the selected body runs in the enclosing branch. So
+`if (x > 1) then { x | x * 10 } else { 0 }` keeps both results, and a failing
+`then` body fails the branch instead of falling back to `else`.
+
+Verse defines `if` by translation into `one` and functions:
+`(one { (condition; _ => thenBody) | (_ => elseBody) })()` (VC §2.5). funl gives
+the same results but keeps `if` as its own construct, so the debugger shows the
+condition's search (labelled `if`, its success tagged **holds**, the row reading
+`runs then` or `runs else`) and a **commit** event such as
+`Condition holds with i = 1, y = 8, so if runs then: (i, y).`, never the
+functions and call of the translation. Departures: both bodies need braces and
+`else` is required; a condition may declare variables anywhere along its
+top-level sequence, not only at its start, but each once and before any use.
 
 ## Try a manual AST
 

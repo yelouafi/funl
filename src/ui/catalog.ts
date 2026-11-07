@@ -8,7 +8,8 @@ export type ExampleGroup =
   | "Putting it together"
   | "Local search"
   | "Outer variables"
-  | "First result";
+  | "First result"
+  | "Conditionals";
 
 export const exampleGroups: readonly ExampleGroup[] = [
   "Values and constraints",
@@ -18,6 +19,7 @@ export const exampleGroups: readonly ExampleGroup[] = [
   "Local search",
   "Outer variables",
   "First result",
+  "Conditionals",
 ];
 export const initialExampleId: ExampleId = "value";
 
@@ -505,6 +507,74 @@ x`,
       "42 wins before the second alternative runs. The pruned branch retains its pending task for inspection. With all, the unknown x would block collection; one would also skip a divergent later alternative.",
     expectedStatus: "complete",
     expectedAnswers: ["42"],
+  },
+  {
+    id: "conditionChoice",
+    group: "Conditionals",
+    title: "A condition that fails",
+    concept: "Success, not booleans",
+    description: "Select a body by whether a condition succeeds.",
+    source: `x := 7;
+if (x = 0) then { 10 } else { 20 }`,
+    insight:
+      "The condition is checked in its own search, where x is an outer input that it cannot bind. 7 does not match 0, so the condition fails and if runs else.",
+    expectedStatus: "complete",
+    expectedAnswers: ["20"],
+  },
+  {
+    id: "conditionWaits",
+    group: "Conditionals",
+    title: "Wait before deciding",
+    concept: "Unknown is not false",
+    description: "A condition on an unknown input waits instead of taking else.",
+    source: `exists x {
+  answer := if (x = 0) then { 10 } else { 20 };
+  x = 7;
+  answer
+}`,
+    insight:
+      "While x is unknown, the condition cannot tell, so if waits rather than guessing else. x = 7 supplies the input; the check fails and else gives 20.",
+    expectedStatus: "complete",
+    expectedAnswers: ["20"],
+  },
+  {
+    id: "conditionFinds",
+    group: "Conditionals",
+    title: "Use what the condition found",
+    concept: "Condition variables scope over then",
+    description: "Search inside the condition, then use its first success.",
+    source: `xs := (3, 8, 9);
+if (i := (0 | 1 | 2); y := xs[i]; y > 5) then { (i, y) } else { 0 }`,
+    insight:
+      "The condition searches like one: position 0 fails y > 5, position 1 succeeds. if commits to it, prunes position 2, and runs then with i and y from that success.",
+    expectedStatus: "complete",
+    expectedAnswers: ["(1, 8)"],
+  },
+  {
+    id: "conditionBodyChoice",
+    group: "Conditionals",
+    title: "The body keeps its choices",
+    concept: "Only the condition commits",
+    description: "A selected body can still produce several results.",
+    source: `x := 4;
+if (x > 1) then { x | x * 10 } else { 0 }`,
+    insight:
+      "if commits only to its decision. The then body runs in the enclosing branch, so its choice forks there and both results remain.",
+    expectedStatus: "complete",
+    expectedAnswers: ["4", "40"],
+  },
+  {
+    id: "conditionNoFallback",
+    group: "Conditionals",
+    title: "A failing body",
+    concept: "else is not a fallback",
+    description: "Once the condition holds, a failing then body does not try else.",
+    source: `x := 4;
+if (x > 1) then { x > 9 } else { 0 }`,
+    insight:
+      "The condition holds, so if runs then. The body fails, and so does the branch: else is chosen only when the condition fails. Move x > 9 into the condition to choose by it.",
+    expectedStatus: "complete",
+    expectedAnswers: [],
   },
 ];
 

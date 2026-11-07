@@ -1,15 +1,16 @@
 import { useEffect, useRef } from "react";
+import { keywords } from "../lexer.ts";
 import type { ExampleInfo } from "./catalog.ts";
 import { highlightedLines } from "./sourceHighlight.ts";
 import type { SourceHighlight } from "./sourceHighlight.ts";
 import styles from "./App.module.css";
 
 function Syntax({ text }: { readonly text: string }) {
-  return text.split(/(\bexists\b|\bfail\b|\ball\b|\bone\b|\b\d+\b|\|)/g).map((token, index) => (
+  return text.split(/([A-Za-z_]\w*|\b\d+\b|\|)/g).map((token, index) => (
     <span
       key={index}
       data-token={
-        token === "exists" || token === "fail" || token === "all" || token === "one"
+        keywords.has(token)
           ? "keyword"
           : token === "|"
             ? "choice"

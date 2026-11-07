@@ -16,14 +16,15 @@ const computations: ReadonlySet<StepEvent["operation"]> = new Set([
  * Key events change what the program knows or which branches exist: a source
  * variable gets a value, a primitive computes, work waits or resumes, a choice
  * forks, a branch starts (so each alternative opens with its first task
- * pending, like the program does at step 0), or a branch ends. Scheduling and wiring steps between them are not key.
+ * pending, like the program does at step 0), the body an if selected starts
+ * (so it is seen pending after the decision), or a branch ends. Scheduling and wiring steps between them are not key.
  * This is a debugger presentation choice; the machine counts every transition.
  */
 export function isKeyEvent(event: StepEvent): boolean {
   if (event.internal) return false;
   if (event.resumed) return true;
   const inner = innermostEvent(event);
-  if (inner.branchStart) return true;
+  if (inner.branchStart || inner.bodyStart) return true;
   if (inner.kind !== "progress") return true;
   if (computations.has(inner.operation)) return true;
   return inner.bound.some((variable) => !variable.name.startsWith("$"));

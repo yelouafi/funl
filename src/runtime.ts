@@ -1,6 +1,22 @@
 import type { ArithmeticOperator, ComparisonOperator, Expression } from "./ast.ts";
 
-export type SearchKind = "all" | "one";
+export type SearchKind = "all" | "one" | "if";
+
+/**
+ * What a nested search runs. An if searches its condition like one does, in
+ * order and committing to the first success, but then continues with a body
+ * instead of returning the condition's value.
+ */
+export type SearchRequest =
+  | { readonly kind: "all" | "one"; readonly body: Expression }
+  | {
+      readonly kind: "if";
+      /** The condition without its declarations, which the search creates up front. */
+      readonly body: Expression;
+      readonly declared: readonly string[];
+      readonly thenBody: Expression;
+      readonly elseBody: Expression;
+    };
 
 export type VariableId = number;
 export type Environment = ReadonlyMap<string, VariableId>;
@@ -56,8 +72,7 @@ export interface Blocker {
 export type Transition =
   | {
       readonly kind: "collect";
-      readonly searchKind: SearchKind;
-      readonly body: Expression;
+      readonly search: SearchRequest;
       readonly environment: Environment;
       readonly destination: Value;
     }

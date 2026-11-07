@@ -97,27 +97,32 @@ interface Level {
  * Per-search details. all numbers its successes in result order (results only
  * publish the completed prefix, but a later success already has its position).
  * one returns the first alternative that has not failed or been pruned, once it
- * succeeds; it never runs the alternatives after that one first.
+ * succeeds; it never runs the alternatives after that one first. An if searches
+ * its condition the same way: the first success selects then, and a condition
+ * with no success selects else.
  */
 export function levelDetails(
   branches: readonly BranchSnapshot[],
   kind: SearchKind | null,
 ): Pick<Level, "resultTags" | "behindEarlier" | "rootNote"> {
-  if (kind === "one") {
+  if (kind === "one" || kind === "if") {
     const first = branches.find(
       (branch) => branch.status !== "failed" && branch.status !== "pruned",
     );
     const chosen = first?.status === "succeeded" ? first : undefined;
+    const tag =
+      kind === "if"
+        ? { text: "holds", title: "The condition's first success: if runs then" }
+        : { text: "chosen", title: "one returns this result" };
+    const decision = kind === "if" ? (chosen ? "runs then" : first ? null : "runs else") : null;
     return {
-      resultTags: new Map(
-        chosen ? [[chosen.id, { text: "chosen", title: "one returns this result" }]] : [],
-      ),
+      resultTags: new Map(chosen ? [[chosen.id, tag]] : []),
       behindEarlier: new Set(
         branches
           .filter((branch) => branch !== first && branch.status === "running")
           .map((branch) => branch.id),
       ),
-      rootNote: chosen ? `picks ${chosen.output}` : null,
+      rootNote: kind === "if" ? decision : chosen ? `picks ${chosen.output}` : null,
     };
   }
   const successes = branches.filter((branch) => branch.status === "succeeded");

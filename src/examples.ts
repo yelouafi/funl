@@ -240,6 +240,51 @@ export const firstShortCircuit: Expression = ast.one(
   ast.choice(ast.integer(42), ast.exists("x", ast.arithmetic("+", x, ast.integer(1)))),
 );
 
+export const conditionChoice: Expression = ast.letIn(
+  "x",
+  ast.integer(7),
+  ast.conditional(ast.equal(x, ast.integer(0)), ast.integer(10), ast.integer(20)),
+);
+export const conditionWaits: Expression = ast.exists(
+  "x",
+  ast.letIn(
+    "answer",
+    ast.conditional(ast.equal(x, ast.integer(0)), ast.integer(10), ast.integer(20)),
+    ast.sequence(ast.equal(x, ast.integer(7)), ast.variable("answer")),
+  ),
+);
+export const conditionFinds: Expression = ast.letIn(
+  "xs",
+  ast.tuple(ast.integer(3), ast.integer(8), ast.integer(9)),
+  ast.conditional(
+    ast.letIn(
+      "i",
+      ast.choice(ast.integer(0), ast.choice(ast.integer(1), ast.integer(2))),
+      ast.letIn("y", ast.apply(ast.variable("xs"), i), ast.compare(">", y, ast.integer(5))),
+    ),
+    ast.tuple(i, y),
+    ast.integer(0),
+  ),
+);
+export const conditionBodyChoice: Expression = ast.letIn(
+  "x",
+  ast.integer(4),
+  ast.conditional(
+    ast.compare(">", x, ast.integer(1)),
+    ast.choice(x, ast.arithmetic("*", x, ast.integer(10))),
+    ast.integer(0),
+  ),
+);
+export const conditionNoFallback: Expression = ast.letIn(
+  "x",
+  ast.integer(4),
+  ast.conditional(
+    ast.compare(">", x, ast.integer(1)),
+    ast.compare(">", x, ast.integer(9)),
+    ast.integer(0),
+  ),
+);
+
 export const examples = {
   value,
   binding,
@@ -273,4 +318,9 @@ export const examples = {
   firstWaitForOuter,
   firstStuck,
   firstShortCircuit,
+  conditionChoice,
+  conditionWaits,
+  conditionFinds,
+  conditionBodyChoice,
+  conditionNoFallback,
 } satisfies Record<string, Expression>;

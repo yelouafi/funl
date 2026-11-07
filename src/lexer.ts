@@ -7,6 +7,16 @@ export interface Token {
   readonly range: SourceRange;
 }
 
+export const keywords: ReadonlySet<string> = new Set([
+  "exists",
+  "fail",
+  "all",
+  "one",
+  "if",
+  "then",
+  "else",
+]);
+
 export function tokenize(source: string): readonly Token[] {
   const tokens: Token[] = [];
   let offset = 0;
@@ -32,7 +42,7 @@ export function tokenize(source: string): readonly Token[] {
         integer !== undefined
           ? "integer"
           : identifier !== undefined
-            ? text === "exists" || text === "fail" || text === "all" || text === "one"
+            ? keywords.has(text)
               ? "keyword"
               : "identifier"
             : "symbol",

@@ -43,6 +43,10 @@ class Parser {
     return token;
   }
 
+  private atSequenceEnd(): boolean {
+    return this.current().kind === "eof" || this.at("}") || this.at(")");
+  }
+
   private expect(text: string): Token {
     if (!this.at(text)) this.error(`Expected '${text}'.`);
     return this.take();
@@ -72,21 +76,29 @@ class Parser {
     }
   }
 
-  private sequence(): LocatedExpression {
-    // A declaration scopes over the remainder of its enclosing sequence.
+  /**
+   * A declaration scopes over the remainder of its enclosing sequence. Only an
+   * if condition may end with one, since there its variable also scopes over
+   * the then body: `if (y := find(xs)) then { y } else { 0 }`.
+   */
+  private sequence(inCondition = false): LocatedExpression {
     if (this.current().kind === "identifier" && this.tokens[this.position + 1]?.text === ":=") {
       const name = this.take();
       this.expect(":=");
       const value = this.choice();
-      this.expect(";");
-      const body = this.sequence();
-      const source = { start: name.range.start, end: body.source.end };
       const equation: LocatedExpression = {
         kind: "equal",
         left: { kind: "variable", name: name.text, source: name.range },
         right: value,
         source: { start: name.range.start, end: value.source.end },
       };
+      const conditionEnds = () => inCondition && this.at(")");
+      if (!conditionEnds()) this.expect(";");
+      if (conditionEnds()) {
+        return { kind: "exists", name: name.text, source: equation.source, body: equation };
+      }
+      const body = this.sequence(inCondition);
+      const source = { start: name.range.start, end: body.source.end };
       return {
         kind: "exists",
         name: name.text,
@@ -97,8 +109,8 @@ class Parser {
     const first = this.choice();
     if (!this.at(";")) return first;
     this.take();
-    if (this.current().kind === "eof" || this.at("}") || this.at(")")) return first;
-    const second = this.sequence();
+    if (this.atSequenceEnd()) return first;
+    const second = this.sequence(inCondition);
     return {
       kind: "sequence",
       first,
@@ -236,6 +248,7 @@ class Parser {
       return { kind: "fail", source: token.range };
     }
     if (this.at("exists")) return this.exists();
+    if (this.at("if")) return this.conditional();
     if (token.text === "all" || token.text === "one") {
       this.take();
       this.expect("{");
@@ -268,6 +281,30 @@ class Parser {
       body = { kind: "exists", name: name.text, body, source };
     }
     return body;
+  }
+
+  /** `if (condition) then { … } else { … }`; braces keep each body's extent unambiguous. */
+  private conditional(): LocatedExpression {
+    const start = this.expect("if").range.start;
+    this.expect("(");
+    const condition = this.sequence(true);
+    this.expect(")");
+    this.expect("then");
+    const thenBody = this.block();
+    this.expect("else");
+    const elseBody = this.block();
+    return {
+      kind: "if",
+      condition,
+      thenBody,
+      elseBody,
+      source: { start, end: elseBody.source.end },
+    };
+  }
+
+  private block(): LocatedExpression {
+    if (!this.at("{")) this.error("Expected '{'.");
+    return this.primary();
   }
 
   private parenthesized(): LocatedExpression {

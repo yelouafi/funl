@@ -1,4 +1,4 @@
-import { unreachable } from "./ast.ts";
+import { splitCondition, unreachable } from "./ast.ts";
 import type { ArithmeticOperator, Atom, ComparisonOperator, Expression } from "./ast.ts";
 import type { Environment, Operation, Transition, Value } from "./runtime.ts";
 import { codeSnippet, showDestination } from "./describe.ts";
@@ -97,11 +97,25 @@ function evaluate(
       // The machine owns and budgets the nested search.
       return {
         kind: "collect",
-        searchKind: expression.kind,
-        body: expression.body,
+        search: { kind: expression.kind, body: expression.body },
         environment,
         destination,
       };
+    case "if": {
+      const { names, checks } = splitCondition(expression.condition);
+      return {
+        kind: "collect",
+        search: {
+          kind: "if",
+          body: checks,
+          declared: names,
+          thenBody: expression.thenBody,
+          elseBody: expression.elseBody,
+        },
+        environment,
+        destination,
+      };
+    }
     case "fail":
       return { kind: "failure", message: "fail: this branch has no result." };
     case "arithmetic":
@@ -331,6 +345,8 @@ function expressionMayChoose(expression: Expression): boolean {
       return true;
     case "exists":
       return expressionMayChoose(expression.body);
+    case "if": // The selected body runs in this branch, so its choices split it.
+      return expressionMayChoose(expression.thenBody) || expressionMayChoose(expression.elseBody);
     case "equal":
       return expressionMayChoose(expression.right);
     case "sequence":

@@ -25,6 +25,13 @@ export type Expression = SourceNode &
     | { readonly kind: "sequence"; readonly first: Expression; readonly second: Expression }
     | { readonly kind: "choice"; readonly left: Expression; readonly right: Expression }
     | { readonly kind: "all" | "one"; readonly body: Expression }
+    | {
+        readonly kind: "if";
+        /** Succeeds or fails; there are no booleans. Its leading declarations scope over thenBody. */
+        readonly condition: Expression;
+        readonly thenBody: Expression;
+        readonly elseBody: Expression;
+      }
     | { readonly kind: "fail" }
     | {
         readonly kind: "arithmetic";
@@ -109,7 +116,48 @@ export function one(body: Expression): Expression {
   return { kind: "one", body };
 }
 
+export function conditional(
+  condition: Expression,
+  thenBody: Expression,
+  elseBody: Expression,
+): Expression {
+  return { kind: "if", condition, thenBody, elseBody };
+}
+
 export const fail: Expression = { kind: "fail" };
+
+/**
+ * Split a condition into the variables it declares and the checks that remain.
+ * As in VC's `if (∃x. e1) then e2 else e3`, declarations scope over the then
+ * body, so `if (y := 1 | 2; y > 1) then { y } else { 0 }` returns 2. We accept
+ * declarations anywhere along the condition's top-level sequence, not only at
+ * its start; a name used before its declaration or declared twice is rejected,
+ * since hoisting it would change what that earlier use refers to.
+ */
+export function splitCondition(condition: Expression): {
+  readonly names: readonly string[];
+  readonly checks: Expression;
+} {
+  const names: string[] = [];
+  const earlier: Expression[] = [];
+  function strip(expression: Expression): Expression {
+    if (expression.kind === "exists") {
+      const name = expression.name;
+      if (names.includes(name) || earlier.some((part) => freeVariables(part).has(name))) {
+        throw new Error(`Condition variable ${name} must be declared once, before it is used.`);
+      }
+      names.push(name);
+      return strip(expression.body);
+    }
+    if (expression.kind === "sequence") {
+      earlier.push(expression.first);
+      return { ...expression, second: strip(expression.second) };
+    }
+    return expression;
+  }
+  const checks = strip(condition);
+  return { names, checks };
+}
 
 export function unreachable(value: never): never {
   throw new Error(`Unexpected variant: ${String(value)}`);
@@ -139,6 +187,14 @@ export function freeVariables(expression: Expression): ReadonlySet<string> {
       case "one":
         visit(node.body, bound);
         return;
+      case "if": {
+        const { names: declared, checks } = splitCondition(node.condition);
+        const inCondition = new Set([...bound, ...declared]);
+        visit(checks, inCondition);
+        visit(node.thenBody, inCondition);
+        visit(node.elseBody, bound);
+        return;
+      }
       case "sequence":
         visit(node.first, bound);
         visit(node.second, bound);

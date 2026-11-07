@@ -36,6 +36,8 @@ function printExpression(expression: Expression, depth: number): string {
     case "one":
     case "all":
       return `${expression.kind} { ${show(expression.body)} }`;
+    case "if":
+      return `if (${show(expression.condition)}) then { ${show(expression.thenBody)} } else { ${show(expression.elseBody)} }`;
     case "exists":
       return `exists ${expression.name} { ${show(expression.body)} }`;
     case "sequence":

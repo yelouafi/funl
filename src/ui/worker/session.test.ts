@@ -103,6 +103,20 @@ describe("debugger session", () => {
     expect(steps[3]?.next?.branchStart).toBe(true);
   });
 
+  it("stops after an if decides, with the selected body pending", () => {
+    const session = new DebuggerSession();
+    session.execute({ kind: "reset", exampleId: "conditionFinds" });
+    let state = session.execute({ kind: "step", granularity: "key" });
+    while (!state.events.some((event) => event.kind === "commit")) {
+      state = session.execute({ kind: "step", granularity: "key" });
+    }
+    expect(state.events.at(-1)?.kind).toBe("commit");
+    expect(state.next?.bodyStart).toBe(true);
+    const root = state.snapshot.branches[0];
+    const pending = root?.work.find((task) => task.id === state.next?.taskId);
+    expect(pending?.description).toBe("(i, y) → program result");
+  });
+
   it("starts at step zero and emits only new events for each command", () => {
     const session = new DebuggerSession();
     const initial = session.execute({ kind: "reset", exampleId: "constrainedSum" });

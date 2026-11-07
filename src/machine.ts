@@ -6,14 +6,18 @@ import type {
   Environment,
   Operation,
   SearchKind,
+  SearchRequest,
   Transition,
   Value,
   Variable,
+  VariableId,
 } from "./runtime.ts";
 import {
+  bindVariable,
   captureEnvironment,
   cloneStore,
   createStore,
+  dereference,
   formatValue,
   freshVariable,
   importValue,
@@ -33,6 +37,8 @@ interface Task {
   readonly created: number;
   readonly operation: Operation;
   readonly source: SourceRange | null;
+  /** The body an if selected; its first transition pauses a step, like an alternative's start. */
+  readonly opensBody: boolean;
   waiting: { readonly revision: number; readonly blocker: Blocker } | null;
 }
 
@@ -94,6 +100,8 @@ export interface StepEvent {
   readonly bound: readonly { readonly id: number; readonly name: string }[];
   /** The branch's own first transition: the root's first step or an alternative starting. */
   readonly branchStart: boolean;
+  /** The first transition of the body an if selected, so it can be seen pending first. */
+  readonly bodyStart: boolean;
 }
 
 export interface Answer {
@@ -154,6 +162,8 @@ export interface RunResult {
 
 interface SearchState {
   readonly kind: SearchKind;
+  /** An if's condition variables, created in the root store; forks keep their ids. */
+  readonly declared: ReadonlyMap<string, VariableId>;
   readonly branches: Branch[];
   steps: number;
   nextTaskId: number;
@@ -169,7 +179,7 @@ export class Machine {
 
   constructor(expression: Expression) {
     validateScope(expression);
-    this.state = createSearch(expression);
+    this.state = createSearch({ kind: "all", body: expression });
   }
 
   /** Perform one observable transition, including at most one inner transition. */
@@ -215,19 +225,32 @@ export class Machine {
 }
 
 function createSearch(
-  expression: Expression,
+  request: SearchRequest,
   outerStore?: Store,
   outerEnvironment: Environment = new Map(),
-  kind: SearchKind = "all",
 ): SearchState {
-  const state: SearchState = { kind, branches: [], steps: 0, nextTaskId: 0 };
+  const expression = request.body;
+  const declaredNames = request.kind === "if" ? request.declared : [];
   const store = createStore();
   const output = freshVariable(store, "$result");
   const names = freeVariables(expression);
-  const captures = new Map([...outerEnvironment].filter(([name]) => names.has(name)));
-  const environment = outerStore
-    ? captureEnvironment(outerStore, store, captures)
-    : new Map<string, number>();
+  const captures = new Map(
+    [...outerEnvironment].filter(([name]) => names.has(name) && !declaredNames.includes(name)),
+  );
+  const environment = new Map(
+    outerStore ? captureEnvironment(outerStore, store, captures) : new Map<string, number>(),
+  );
+  const declared = new Map(
+    declaredNames.map((name) => [name, freshVariable(store, name).id] as const),
+  );
+  for (const [name, id] of declared) environment.set(name, id);
+  const state: SearchState = {
+    kind: request.kind,
+    declared,
+    branches: [],
+    steps: 0,
+    nextTaskId: 0,
+  };
   state.branches.push({
     id: "root",
     choices: [],
@@ -275,6 +298,7 @@ function cloneSearches(branch: Branch): Branch["searches"] {
 function cloneSearch(state: SearchState): SearchState {
   return {
     kind: state.kind,
+    declared: state.declared,
     steps: state.steps,
     nextTaskId: state.nextTaskId,
     branches: state.branches.map((branch) => ({
@@ -319,27 +343,24 @@ function stepSearch(state: SearchState): StepEvent | null {
 
     const internal = isBookkeeping(branch.store, current.operation);
     let committed = false;
+    let selectsBody = false;
     let transition = executeOperation(branch.store, current.operation, choiceAllowed);
     if (transition.kind === "collect") {
       const search = branch.searches.get(current.id)?.state;
       if (!search) {
         branch.searches.set(current.id, {
           source: current.source,
-          state: createSearch(
-            transition.body,
-            branch.store,
-            transition.environment,
-            transition.searchKind,
-          ),
+          state: createSearch(transition.search, branch.store, transition.environment),
         });
         branch.revision++;
         return recordEvent(state, branch, {
           kind: "progress",
           operation: "evaluate",
           resumed: false,
-          message: `Start search ${current.operation.kind === "evaluate" ? codeSnippet(current.operation.expression) : `${transition.searchKind} { … }`}.`,
+          message: startMessage(transition.search),
           source: current.source,
           taskId: current.id,
+          bodyStart: current.opensBody,
         });
       }
       // Advance only one child transition. A divergent search must remain
@@ -356,16 +377,27 @@ function stepSearch(state: SearchState): StepEvent | null {
           message: `${search.kind} · ${event.branchId}: ${event.message}`,
           source: event.source,
           taskId: current.id,
+          bodyStart: current.opensBody,
           internal: event.internal,
           searchEvent: event,
           searchKind: search.kind,
         });
       }
+      const request = transition.search;
       transition =
-        search.kind === "one"
-          ? commitInto(search, branch.store, transition.destination)
-          : collectInto(search, branch.store, transition.destination);
-      committed = search.kind === "one" && transition.kind === "progress";
+        request.kind === "if"
+          ? decideInto(
+              search,
+              branch.store,
+              request,
+              transition.environment,
+              transition.destination,
+            )
+          : request.kind === "one"
+            ? commitInto(search, branch.store, transition.destination)
+            : collectInto(search, branch.store, transition.destination);
+      committed = request.kind !== "all" && transition.kind === "progress";
+      selectsBody = committed && request.kind === "if";
     }
     if (transition.kind === "blocked") {
       current.waiting = { revision: branch.revision, blocker: transition.blocker };
@@ -377,6 +409,7 @@ function stepSearch(state: SearchState): StepEvent | null {
           message: transition.blocker.message,
           source: current.source,
           taskId: current.id,
+          bodyStart: current.opensBody,
         });
       }
       choiceAllowed = choiceAllowed && !mayChoose(current.operation);
@@ -393,6 +426,7 @@ function stepSearch(state: SearchState): StepEvent | null {
         message: transition.message,
         source: current.source,
         taskId: current.id,
+        bodyStart: current.opensBody,
       });
     }
 
@@ -406,6 +440,7 @@ function stepSearch(state: SearchState): StepEvent | null {
           .join(" | ")}.`,
         source: current.source,
         taskId: current.id,
+        bodyStart: current.opensBody,
       });
       const children = transition.alternatives.map((alternative, position): Branch => ({
         id: `${branch.id}.${position}`,
@@ -446,7 +481,7 @@ function stepSearch(state: SearchState): StepEvent | null {
       1,
       // Recorded just below, as the next step.
       ...transition.operations.map((operation) =>
-        createTask(state, state.steps + 1, operation, current.source),
+        createTask(state, state.steps + 1, operation, current.source, selectsBody),
       ),
     );
     branch.revision++;
@@ -457,6 +492,7 @@ function stepSearch(state: SearchState): StepEvent | null {
       message: transition.message,
       source: current.source,
       taskId: current.id,
+      bodyStart: current.opensBody,
       internal,
       unboundBefore,
     });
@@ -540,14 +576,25 @@ function nextBranch(state: SearchState): Branch | undefined {
 }
 
 /** Retain discarded work for inspection, but never schedule or refresh it again. */
-function pruneBranch(branch: Branch): void {
+function pruneBranch(branch: Branch, reason: string): void {
   branch.status = "pruned";
-  branch.diagnostic = "Discarded after one committed to an earlier result.";
+  branch.diagnostic = reason;
   for (const search of branch.searches.values()) {
     for (const child of search.state.branches) {
-      if (child.status === "running" || child.status === "stuck") pruneBranch(child);
+      if (child.status === "running" || child.status === "stuck") pruneBranch(child, reason);
     }
   }
+}
+
+/** The first alternative that has not failed or been pruned: the one that decides. */
+function firstOpen(state: SearchState): Branch | undefined {
+  return state.branches.find((branch) => branch.status !== "failed" && branch.status !== "pruned");
+}
+
+function startMessage(request: SearchRequest): string {
+  if (request.kind !== "if") return `Start search ${codeSnippet(request)}.`;
+  const declared = request.declared.length > 0 ? `, declaring ${request.declared.join(", ")}` : "";
+  return `if: check the condition ${codeSnippet(request.body)}${declared}.`;
 }
 
 /** Name discarded alternatives by their code: `; prunes 3` or `; prunes 2, 3`. */
@@ -562,9 +609,7 @@ function commitInto(
   store: Store,
   destination: Value,
 ): Extract<Transition, { kind: "progress" | "blocked" | "failure" }> {
-  const winner = state.branches.find(
-    (branch) => branch.status !== "failed" && branch.status !== "pruned",
-  );
+  const winner = firstOpen(state);
   if (winner === undefined)
     return { kind: "failure", message: "one failed: no alternative succeeded." };
   if (winner.status !== "succeeded") {
@@ -578,7 +623,9 @@ function commitInto(
     };
   }
   const discarded = state.branches.slice(state.branches.indexOf(winner) + 1);
-  for (const branch of discarded) pruneBranch(branch);
+  for (const branch of discarded) {
+    pruneBranch(branch, "Discarded after one committed to an earlier result.");
+  }
   return {
     kind: "progress",
     message: `one commits to ${formatValue(winner.store, winner.output)}${prunedLabels(discarded)}.`,
@@ -586,6 +633,74 @@ function commitInto(
       { kind: "unify", left: destination, right: importValue(winner.store, store, winner.output) },
     ],
   };
+}
+
+/**
+ * An if commits like one, but to a body rather than a value. The condition's
+ * first success selects then, with the variables it declared copied out of that
+ * alternative; a condition with no success selects else. Either way the chosen
+ * body runs in this branch, so its own choices and failures are not undone by
+ * the if: a failing then body does not fall back to else.
+ */
+function decideInto(
+  state: SearchState,
+  store: Store,
+  request: Extract<SearchRequest, { kind: "if" }>,
+  environment: Environment,
+  destination: Value,
+): Extract<Transition, { kind: "progress" | "blocked" }> {
+  const winner = firstOpen(state);
+  if (winner === undefined) {
+    return {
+      kind: "progress",
+      message: `Condition fails, so if runs else: ${codeSnippet(request.elseBody)}.`,
+      operations: [{ kind: "evaluate", expression: request.elseBody, environment, destination }],
+    };
+  }
+  if (winner.status !== "succeeded") {
+    return {
+      kind: "blocked",
+      blocker: {
+        reason: "search",
+        variables: [],
+        message: "if waits: its condition is unresolved.",
+      },
+    };
+  }
+  for (const branch of state.branches.slice(state.branches.indexOf(winner) + 1)) {
+    pruneBranch(branch, "Discarded after the condition held on an earlier alternative.");
+  }
+  const thenEnvironment = new Map(environment);
+  const values: string[] = [];
+  for (const [name, innerId] of state.declared) {
+    const variable = copyOut(winner.store, store, innerId, name);
+    thenEnvironment.set(name, variable.id);
+    values.push(`${name} = ${formatValue(store, variable)}`);
+  }
+  const holds = values.length > 0 ? `holds with ${values.join(", ")}` : "holds";
+  return {
+    kind: "progress",
+    message: `Condition ${holds}, so if runs then: ${codeSnippet(request.thenBody)}.`,
+    operations: [
+      {
+        kind: "evaluate",
+        expression: request.thenBody,
+        environment: thenEnvironment,
+        destination,
+      },
+    ],
+  };
+}
+
+/** A condition variable as a cell of the enclosing branch, holding its value from the condition. */
+function copyOut(source: Store, destination: Store, id: VariableId, name: string): Variable {
+  // Import the value, not the cell: importing the cell itself would add a second cell named name.
+  const value = importValue(source, destination, dereference(source, { kind: "variable", id }));
+  // Still unknown: the imported cell (or the outer variable it is) is that variable.
+  if (value.kind === "variable") return value;
+  const variable = freshVariable(destination, name);
+  bindVariable(destination, variable, value);
+  return variable;
 }
 
 function collectInto(
@@ -618,11 +733,12 @@ function createTask(
   created: number,
   operation: Operation,
   origin: SourceRange | null = null,
+  opensBody = false,
 ): Task {
   // New work receives a new identity even if it shares a source range with its parent.
   // Copied pending work keeps its identity, qualified by the containing branch's ID.
   const source = operation.kind === "evaluate" ? (operation.expression.source ?? null) : origin;
-  return { id: state.nextTaskId++, created, operation, source, waiting: null };
+  return { id: state.nextTaskId++, created, operation, source, opensBody, waiting: null };
 }
 
 function nextStep(state: SearchState): MachineSnapshot["nextStep"] {
@@ -646,6 +762,7 @@ interface EventDetails {
   readonly internal?: boolean;
   readonly searchEvent?: StepEvent;
   readonly searchKind?: SearchKind;
+  readonly bodyStart?: boolean;
   /** Unbound cells before the step; any of them now bound is reported. */
   readonly unboundBefore?: ReadonlySet<number>;
 }
@@ -667,6 +784,7 @@ function recordEvent(state: SearchState, branch: Branch, details: EventDetails):
     bound: newlyBound(branch.store, details.unboundBefore),
     // Fork children inherit the parent's fork event as their last step.
     branchStart: branch.lastStep === null || branch.lastStep.branchId !== branch.id,
+    bodyStart: details.bodyStart ?? false,
     ...(details.searchEvent ? { searchEvent: details.searchEvent } : {}),
     ...(details.searchKind ? { searchKind: details.searchKind } : {}),
   };
