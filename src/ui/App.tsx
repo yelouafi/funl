@@ -11,6 +11,7 @@ import type { Command } from "./worker/protocol.ts";
 import { useMachine } from "./useMachine.ts";
 import { isKeyEvent } from "./eventSignificance.ts";
 import { nextStop, previousStop, stepBatch } from "./timeTravel.ts";
+import { AmbiguousNamesContext, ambiguousNames } from "./variableNames.ts";
 import type { StepEvent } from "../machine.ts";
 import styles from "./App.module.css";
 
@@ -179,7 +180,7 @@ function Workbench({
   }
 
   return (
-    <>
+    <AmbiguousNamesContext value={ambiguousNames(shown?.snapshot ?? null, machine.trace)}>
       <section className={styles.toolbar} aria-label="Execution controls">
         <div className={styles.exampleField}>
           <label htmlFor="example">Example</label>
@@ -385,6 +386,6 @@ function Workbench({
         onClearPreview={clearPreview}
         {...sourceInteractions}
       />
-    </>
+    </AmbiguousNamesContext>
   );
 }

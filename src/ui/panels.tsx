@@ -1,10 +1,11 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useContext, useEffect, useId, useRef, useState } from "react";
 import type { BranchSnapshot, StepEvent } from "../machine.ts";
 import type { SourceInteractions, SourceTarget } from "./sourceHighlight.ts";
 import { RuntimeText } from "./RuntimeText.tsx";
 import { innermostEvent, isKeyEvent } from "./eventSignificance.ts";
 import { BranchBadge, branchName } from "./branchLabels.tsx";
 import { SearchTree } from "./SearchTree.tsx";
+import { AmbiguousNamesContext } from "./variableNames.ts";
 import styles from "./App.module.css";
 
 type Binding = BranchSnapshot["bindings"][number];
@@ -18,6 +19,18 @@ function isKnown(bindings: ReadonlyMap<number, Binding>, id: number): boolean {
     binding = bindings.get(binding.aliasOf);
   }
   return binding !== undefined && binding.binding !== null;
+}
+
+/** A variable's name, with its id only when another variable shares the name. */
+function variableLabel(
+  bindings: ReadonlyMap<number, Binding>,
+  ambiguous: ReadonlySet<string>,
+  id: number,
+): string {
+  const name = bindings.get(id)?.name;
+  if (name === undefined) return `#${id}`;
+  if (name.startsWith("$")) return `intermediate value #${id}`;
+  return ambiguous.has(name) ? `${name} #${id}` : name;
 }
 
 /** Variables a suspended task named when it last waited, and whether each has a
@@ -96,6 +109,7 @@ export function Inspector({
   const bindings =
     branch?.bindings.filter((binding) => showInternal || !binding.name.startsWith("$")) ?? [];
   const bindingsById = new Map(branch?.bindings.map((binding) => [binding.id, binding]));
+  const ambiguous = useContext(AmbiguousNamesContext);
   // A search event's bindings belong to the inner store, shown by the search inspector.
   const justBound = new Set(
     recentEvents
@@ -150,7 +164,9 @@ export function Inspector({
                     >
                       <td>
                         <code>{binding.name}</code>
-                        <span className={styles.variableId}>#{binding.id}</span>
+                        {ambiguous.has(binding.name) && (
+                          <span className={styles.variableId}>#{binding.id}</span>
+                        )}
                         {binding.outerId !== undefined && (
                           <span
                             className={styles.outerVariable}
@@ -169,7 +185,9 @@ export function Inspector({
                           </code>
                         )}
                         {binding.aliasOf !== null && (
-                          <small className={styles.alias}>linked to #{binding.aliasOf}</small>
+                          <small className={styles.alias}>
+                            linked to {variableLabel(bindingsById, ambiguous, binding.aliasOf)}
+                          </small>
                         )}
                       </td>
                     </tr>

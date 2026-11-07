@@ -1,0 +1,89 @@
+import { createContext } from "react";
+import type { MachineSnapshot, StepEvent } from "../machine.ts";
+
+/** How the machine prints an unknown variable: `?name#id`. */
+export const variableToken = /\?([A-Za-z_$][A-Za-z0-9_$]*)#(\d+)/g;
+
+/**
+ * Names that more than one variable shares in some scope, so their `#id` is
+ * needed to tell them apart: a function called twice creates two `p`, for
+ * example. Other names are shown without their number.
+ *
+ * Each search has its own id space (an `all` imports outer variables as new
+ * local cells), so names are compared within a branch, its ancestors, and its
+ * search only. A name that needs its id somewhere shows it everywhere, so one
+ * variable is never printed in two ways.
+ */
+export function ambiguousNames(
+  snapshot: MachineSnapshot | null,
+  trace: readonly StepEvent[],
+): ReadonlySet<string> {
+  const ambiguous = new Set<string>();
+  if (snapshot) collectFromSnapshot(snapshot, ambiguous);
+  collectFromTrace(trace, ambiguous);
+  return ambiguous;
+}
+
+function collectFromSnapshot(snapshot: MachineSnapshot, ambiguous: Set<string>): void {
+  for (const branch of snapshot.branches) {
+    // A branch store holds every cell its ancestors created, so one store suffices.
+    const seen = new Set<string>();
+    for (const { name } of branch.bindings) {
+      if (seen.has(name)) ambiguous.add(name);
+      seen.add(name);
+    }
+    for (const search of branch.searches ?? []) collectFromSnapshot(search.snapshot, ambiguous);
+  }
+}
+
+/**
+ * The trace also mentions variables of branches and searches that no longer
+ * exist. Group mentions by scope: the chain of branch ids down to the event's
+ * own branch. A branch inherits its ancestors' cells, so a branch's mentions are
+ * compared with those of its ancestors within the same search.
+ */
+function collectFromTrace(trace: readonly StepEvent[], ambiguous: Set<string>): void {
+  const idsByScope = new Map<string, Map<string, Set<string>>>();
+  for (const event of trace) {
+    const { scope, innermost } = eventScope(event);
+    let names = idsByScope.get(scope);
+    if (names === undefined) {
+      names = new Map();
+      idsByScope.set(scope, names);
+    }
+    for (const match of innermost.message.matchAll(variableToken)) {
+      const [, name, id] = match;
+      if (name === undefined || id === undefined) continue;
+      names.set(name, (names.get(name) ?? new Set()).add(id));
+    }
+  }
+  for (const scope of idsByScope.keys()) {
+    const merged = new Map<string, Set<string>>();
+    for (const ancestor of ancestorScopes(scope)) {
+      for (const [name, ids] of idsByScope.get(ancestor) ?? []) {
+        merged.set(name, new Set([...(merged.get(name) ?? []), ...ids]));
+      }
+    }
+    for (const [name, ids] of merged) if (ids.size > 1) ambiguous.add(name);
+  }
+}
+
+function eventScope(event: StepEvent): { scope: string; innermost: StepEvent } {
+  const path = [event.branchId];
+  let innermost = event;
+  while (innermost.searchEvent) {
+    innermost = innermost.searchEvent;
+    path.push(innermost.branchId);
+  }
+  return { scope: path.join(">"), innermost };
+}
+
+/** The scope itself and its ancestor branches within the same search: `a>root.1.0` → `a>root.1`, `a>root`. */
+function ancestorScopes(scope: string): string[] {
+  const separator = scope.lastIndexOf(">");
+  const outer = scope.slice(0, separator + 1);
+  const parts = scope.slice(separator + 1).split(".");
+  return parts.map((_, index) => outer + parts.slice(0, index + 1).join("."));
+}
+
+export const AmbiguousNamesContext = createContext<ReadonlySet<string>>(new Set());

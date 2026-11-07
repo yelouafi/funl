@@ -1,9 +1,12 @@
+import { useContext } from "react";
 import type { ReactNode } from "react";
 import styles from "./App.module.css";
+import { AmbiguousNamesContext } from "./variableNames.ts";
 
 /** Render the machine's printable values without looking up today's bindings:
  * a trace entry must continue to show what was known when that step happened. */
 export function RuntimeText({ text }: { readonly text: string }) {
+  const ambiguous = useContext(AmbiguousNamesContext);
   const parts: ReactNode[] = [];
   let offset = 0;
   const tokens = /\?([A-Za-z_$][A-Za-z0-9_$]*)#(\d+)|(?<![\w#])(-?\d+)\b|(→)/g;
@@ -24,7 +27,7 @@ export function RuntimeText({ text }: { readonly text: string }) {
           data-variable-id={id}
         >
           <span aria-hidden="true">{name}</span>
-          <small aria-hidden="true">#{id}</small>
+          {ambiguous.has(name) && <small aria-hidden="true">#{id}</small>}
         </span>,
       );
     } else if (match[3] !== undefined) {
