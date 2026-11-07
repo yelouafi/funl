@@ -13,13 +13,12 @@ import type {
   VariableId,
 } from "./runtime.ts";
 import {
-  bindVariable,
   captureEnvironment,
   cloneStore,
   createStore,
-  dereference,
   formatValue,
   freshVariable,
+  answerImporter,
   importValue,
   resolveValue,
   refreshOuterBindings,
@@ -702,8 +701,10 @@ function decideInto(
   }
   const thenEnvironment = new Map(environment);
   const values: string[] = [];
+  // One importer for all condition variables keeps the sharing between them.
+  const importer = answerImporter(winner.store, store);
   for (const [name, innerId] of state.declared) {
-    const variable = copyOut(winner.store, store, innerId, name);
+    const variable = importer.importNamed(innerId, name);
     thenEnvironment.set(name, variable.id);
     values.push(`${name} = ${formatValue(store, variable)}`);
   }
@@ -720,17 +721,6 @@ function decideInto(
       },
     ],
   };
-}
-
-/** A condition variable as a cell of the enclosing branch, holding its value from the condition. */
-function copyOut(source: Store, destination: Store, id: VariableId, name: string): Variable {
-  // Import the value, not the cell: importing the cell itself would add a second cell named name.
-  const value = importValue(source, destination, dereference(source, { kind: "variable", id }));
-  // Still unknown: the imported cell (or the outer variable it is) is that variable.
-  if (value.kind === "variable") return value;
-  const variable = freshVariable(destination, name);
-  bindVariable(destination, variable, value);
-  return variable;
 }
 
 function collectInto(

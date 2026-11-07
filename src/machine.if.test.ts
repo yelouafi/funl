@@ -40,6 +40,30 @@ describe("if", () => {
     expect(result.answers.map((answer) => answer.text)).toEqual(answers);
   });
 
+  it.each([
+    // Variables the condition linked stay linked in then.
+    ["if (exists x, y { x = y; 1 }) then { x = 1; y = 2; (x, y) } else { 0 }", []],
+    ["if (exists x, y { x = y; 1 }) then { x = 1; (x, y) } else { 0 }", ["(1, 1)"]],
+    // Sharing through a tuple: x holds y's cell, not a copy of it.
+    ["if (exists x, y { x = (y, 1); 1 }) then { y = 5; x } else { 0 }", ["(5, 1)"]],
+    // Sharing through a closure capture.
+    ["if (exists f, y { f = (u => y); 1 }) then { y = 3; f(()) } else { 0 }", ["3"]],
+  ] satisfies [string, string[]][])(
+    "keeps sharing between condition variables: %s",
+    (source, answers) => {
+      const result = run(source);
+      expect(result.status).toBe("complete");
+      expect(result.answers.map((answer) => answer.text)).toEqual(answers);
+    },
+  );
+
+  it("gives each condition variable exactly one cell", () => {
+    const result = run("if (exists x, y { x = (1, 2); y = x; 1 }) then { (x, y) } else { 0 }");
+    expect(result.answers.map((answer) => answer.text)).toEqual(["((1, 2), (1, 2))"]);
+    const names = result.snapshot.branches[0]?.bindings.map((binding) => binding.name) ?? [];
+    expect(names.filter((name) => name === "x" || name === "y")).toEqual(["x", "y"]);
+  });
+
   it("waits for an outer input instead of taking else", () => {
     const result = run("exists x { if (x = 0) then { 10 } else { 20 } }");
     expect(result.status).toBe("stuck");

@@ -93,6 +93,15 @@ export function refreshOuterBindings(source: Store, destination: Store): boolean
 /** Move one search answer into its caller. Each answer gets fresh cells, while
  * aliases and closure captures within that answer keep their sharing. */
 export function importValue(source: Store, destination: Store, value: Value): Value {
+  return answerImporter(source, destination).importValue(value);
+}
+
+/**
+ * Imports several values from one answer with a single identity map, so cells
+ * the answer shares (aliases, tuple items, closure captures) stay shared after
+ * the move. Each source cell becomes at most one destination cell.
+ */
+export function answerImporter(source: Store, destination: Store) {
   const variables = new Map<VariableId, Variable>();
   function copyVariable(id: VariableId): Variable {
     const outerId = source.outerVariables.get(id);
@@ -107,7 +116,37 @@ export function importValue(source: Store, destination: Store, value: Value): Va
       bindVariable(destination, variable, mapVariables(cell.binding, copyVariable));
     return variable;
   }
-  return mapVariables(value, copyVariable);
+  return {
+    importValue: (value: Value): Value => mapVariables(value, copyVariable),
+    /**
+     * A named variable as one destination cell holding its value. Its chain of
+     * aliases collapses into that cell rather than being copied link by link, and
+     * every cell on the chain maps to it, so later imports referring to any of
+     * them share it.
+     */
+    importNamed(id: VariableId, name: string): Variable {
+      const chain: VariableId[] = [];
+      let current: Value = { kind: "variable", id };
+      while (current.kind === "variable" && !source.outerVariables.has(current.id)) {
+        const existing = variables.get(current.id);
+        if (existing) return remember(chain, existing);
+        chain.push(current.id);
+        const binding: Value | null = cellAt(source, current.id).binding;
+        if (binding === null) break;
+        current = binding;
+      }
+      // Unknown, or an outer variable: that cell is the variable.
+      if (current.kind === "variable") return remember(chain, copyVariable(current.id));
+      const variable = freshVariable(destination, name);
+      remember(chain, variable);
+      bindVariable(destination, variable, mapVariables(current, copyVariable));
+      return variable;
+    },
+  };
+  function remember(chain: readonly VariableId[], variable: Variable): Variable {
+    for (const id of chain) variables.set(id, variable);
+    return variable;
+  }
 }
 
 export function freshVariable(store: Store, name = "$temporary"): Variable {
