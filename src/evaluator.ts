@@ -271,7 +271,7 @@ function apply(store: Store, operation: Extract<Operation, { kind: "apply" }>): 
           expression: callee.body,
           environment,
           destination: operation.destination,
-          call,
+          frame: call,
         },
       );
     }

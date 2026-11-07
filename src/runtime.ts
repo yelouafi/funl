@@ -51,8 +51,11 @@ export type Operation =
       readonly expression: Expression;
       readonly environment: Environment;
       readonly destination: Value;
-      /** Set on a function body: the call it runs for, like `fact(2)`. */
-      readonly call?: string;
+      /**
+       * Starts a new frame for this work: a function body's call, like `fact(2)`,
+       * or one round of a for's body, like `for #2`.
+       */
+      readonly frame?: string;
     }
   | { readonly kind: "unify"; readonly left: Value; readonly right: Value }
   | {

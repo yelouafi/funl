@@ -47,6 +47,29 @@ describe("for", () => {
     expect(result.answers.map((answer) => answer.text)).toEqual(["((1, 1), (2, 2))"]);
   });
 
+  it("labels each round's variables, item and body work with the round", () => {
+    const machine = new Machine(parse("for (x := (10 | 20)) { y := x + 1; y }"));
+    // Step until the for has decided: its body tasks replace it.
+    const tasks = () => machine.snapshot().branches[0]?.work ?? [];
+    while (!tasks().some((task) => task.frame !== null) && machine.step() !== null);
+    expect(tasks().map((task) => task.frame)).toEqual(["for #1", "for #2", null]);
+    const result = machine.run(1000);
+    const bindings = result.snapshot.branches[0]?.bindings ?? [];
+    const framesOf = (name: string) =>
+      bindings.filter((binding) => binding.name === name).map((binding) => binding.frame);
+    expect(framesOf("x")).toEqual(["for #1", "for #2"]);
+    expect(framesOf("y")).toEqual(["for #1", "for #2"]);
+    expect(framesOf("$item1")).toEqual(["for #1"]);
+  });
+
+  it("nests a round's label inside its call", () => {
+    const result = run("f := n => for (x := (n | 5)) { x }; f(1)");
+    const bindings = result.snapshot.branches[0]?.bindings ?? [];
+    expect(
+      bindings.filter((binding) => binding.name === "x").map((binding) => binding.frame),
+    ).toEqual(["f(1) › for #1", "f(1) › for #2"]);
+  });
+
   it("waits for an outer input before counting successes", () => {
     const result = run("exists n { r := for (x := (1 | 2 | 3); x < n) { x }; n = 3; r }");
     expect(result.status).toBe("complete");

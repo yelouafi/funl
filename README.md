@@ -299,6 +299,8 @@ the whole `for`; only the condition filters. As with `if`, funl keeps `for` as
 its own construct: the debugger shows the condition's search (labelled `for`,
 its branches **Holds** or **Fails**, and `→ body ×2` once it has decided) and a **commit** event such as
 `Condition holds 2 times, so for runs (i, x) for each: i = 1, x = 8; i = 2, x = 9.`
+Each round's copied variables, item and body work are labelled like a call,
+`for #1`, `for #2`, and inside a call `fact(2) › for #1`.
 Departures: the body needs braces, and Verse's `for (x : xs)` iteration over a
 collection's elements is not supported; declare an index instead, as above.
 

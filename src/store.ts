@@ -102,9 +102,10 @@ export function importValue(source: Store, destination: Store, value: Value): Va
 /**
  * Imports several values from one answer with a single identity map, so cells
  * the answer shares (aliases, tuple items, closure captures) stay shared after
- * the move. Each source cell becomes at most one destination cell.
+ * the move. Each source cell becomes at most one destination cell. A `frame`
+ * labels every cell created, such as `for #2` for one success of a for.
  */
-export function answerImporter(source: Store, destination: Store) {
+export function answerImporter(source: Store, destination: Store, frame: string | null = null) {
   const variables = new Map<VariableId, Variable>();
   function copyVariable(id: VariableId): Variable {
     const outerId = source.outerVariables.get(id);
@@ -112,7 +113,7 @@ export function answerImporter(source: Store, destination: Store) {
     const existing = variables.get(id);
     if (existing) return existing;
     const cell = cellAt(source, id);
-    const variable = freshVariable(destination, cell.name, cell.frame);
+    const variable = freshVariable(destination, cell.name, frame ?? cell.frame);
     // Register before copying a binding: closures may capture themselves.
     variables.set(id, variable);
     if (cell.binding !== null)
@@ -140,7 +141,7 @@ export function answerImporter(source: Store, destination: Store) {
       }
       // Unknown, or an outer variable: that cell is the variable.
       if (current.kind === "variable") return remember(chain, copyVariable(current.id));
-      const variable = freshVariable(destination, name);
+      const variable = freshVariable(destination, name, frame);
       remember(chain, variable);
       bindVariable(destination, variable, mapVariables(current, copyVariable));
       return variable;

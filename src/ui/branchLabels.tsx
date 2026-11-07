@@ -67,7 +67,10 @@ export function BranchBadge({
 /** The function call some work belongs to: recursion repeats the same code with new variables. */
 export function CallFrame({ frame }: { readonly frame: string }) {
   return (
-    <span className={styles.callFrame} title="The function call this work belongs to">
+    <span
+      className={styles.callFrame}
+      title="The function call, or round of a for, this belongs to"
+    >
       <RuntimeText text={frame} />
     </span>
   );

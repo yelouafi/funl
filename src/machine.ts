@@ -426,7 +426,14 @@ function stepSearch(state: SearchState): StepEvent | null {
           transition = decideInto(search, branch.store, request, environment, destination);
           break;
         case "for":
-          transition = iterateInto(search, branch.store, request, environment, destination);
+          transition = iterateInto(
+            search,
+            branch.store,
+            request,
+            environment,
+            destination,
+            current.frame,
+          );
           break;
         case "one":
           transition = commitInto(search, branch.store, destination);
@@ -777,6 +784,7 @@ function iterateInto(
   request: Extract<SearchRequest, { kind: "for" }>,
   environment: Environment,
   destination: Value,
+  enclosingFrame: string | null,
 ): Extract<Transition, { kind: "progress" | "blocked" }> {
   if (state.branches.some((branch) => branch.status === "stuck")) {
     return {
@@ -801,8 +809,11 @@ function iterateInto(
   const operations: Operation[] = [];
   const rounds: string[] = [];
   for (const branch of successes) {
+    // One round per success: its variables, item and body work carry its label.
+    const round = `for #${items.length + 1}`;
+    const frame = enclosingFrame === null ? round : `${enclosingFrame} › ${round}`;
     // Each success has its own variables, so each gets its own importer.
-    const importer = answerImporter(branch.store, store);
+    const importer = answerImporter(branch.store, store, frame);
     const bodyEnvironment = new Map(environment);
     const values: string[] = [];
     for (const [name, innerId] of state.declared) {
@@ -810,7 +821,7 @@ function iterateInto(
       bodyEnvironment.set(name, variable.id);
       values.push(`${name} = ${formatValue(store, variable)}`);
     }
-    const item = freshVariable(store, `$item${items.length + 1}`);
+    const item = freshVariable(store, `$item${items.length + 1}`, frame);
     items.push(item);
     rounds.push(values.length > 0 ? values.join(", ") : `#${items.length}`);
     operations.push({
@@ -818,6 +829,7 @@ function iterateInto(
       expression: request.each,
       environment: bodyEnvironment,
       destination: item,
+      frame,
     });
   }
   operations.push({ kind: "unify", left: destination, right: { kind: "tuple", items } });
@@ -866,7 +878,7 @@ function createTask(
   const source =
     operation.kind === "evaluate" ? (operation.expression.source ?? null) : parent.source;
   // A function body starts a new frame; any other work stays in its parent's.
-  const frame = operation.kind === "evaluate" && operation.call ? operation.call : parent.frame;
+  const frame = operation.kind === "evaluate" && operation.frame ? operation.frame : parent.frame;
   return { id: state.nextTaskId++, created, operation, source, frame, opensBody, waiting: null };
 }
 
