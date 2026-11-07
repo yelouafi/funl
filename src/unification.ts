@@ -55,7 +55,7 @@ export function unify(store: Store, left: Value, right: Value): Transition {
   // Swap the original operands so outcome messages can still name them.
   if (second.kind === "variable") return unify(store, right, left);
 
-  if (first.kind === "closure" || second.kind === "closure") {
+  if (first.kind === "closure" && second.kind === "closure") {
     return {
       kind: "blocked",
       blocker: {
@@ -63,6 +63,16 @@ export function unify(store: Store, left: Value, right: Value): Transition {
         message: "Function equality is outside this subset.",
         variables: [],
       },
+    };
+  }
+
+  // As in VC, a function never equals data. Failing, rather than waiting,
+  // keeps failure independent of the order of unifications.
+  if (first.kind === "closure" || second.kind === "closure") {
+    const data = first.kind === "closure" ? second : first;
+    return {
+      kind: "failure",
+      message: `${shown(left)} does not match ${shown(right)}: a function is not ${data.kind === "integer" ? "an integer" : "a tuple"}.`,
     };
   }
 

@@ -402,6 +402,42 @@ export const forBodyFails: Expression = ast.forEach(
   ast.exists("x", ast.equal(x, ast.choice(int(1n), ast.choice(int(2n), int(3n))))),
   ast.sequence(ast.compare("<", x, int(3n)), x),
 );
+const ys = ast.variable("ys");
+const h = ast.variable("h");
+const t = ast.variable("t");
+const r = ast.variable("r");
+const append = ast.lambda(
+  ast.tuplePattern("xs", "ys"),
+  ast.choice(
+    ast.sequence(ast.equal(xs, ast.tuple()), ys),
+    ast.exists(
+      ["h", "t"],
+      ast.sequence(
+        ast.equal(xs, ast.tuple(h, t)),
+        ast.letIn("r", ast.apply(ast.variable("append"), ast.tuple(t, ys)), ast.tuple(h, r)),
+      ),
+    ),
+  ),
+);
+export const appendBackwards: Expression = ast.letIn(
+  "append",
+  append,
+  ast.letIn(
+    "rest",
+    ast.tuple(int(2n), ast.tuple()),
+    ast.letIn(
+      "w",
+      ast.tuple(int(1n), ast.variable("rest")),
+      ast.exists(
+        ["a", "b"],
+        ast.sequence(
+          ast.equal(ast.variable("w"), ast.apply(ast.variable("append"), ast.tuple(a, b))),
+          ast.tuple(a, b),
+        ),
+      ),
+    ),
+  ),
+);
 
 export const examples = {
   value,
@@ -451,4 +487,5 @@ export const examples = {
   forIndex,
   forBodyChoice,
   forBodyFails,
+  appendBackwards,
 } satisfies Record<string, Expression>;

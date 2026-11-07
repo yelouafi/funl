@@ -1,7 +1,7 @@
 import { freeVariables, unreachable, validateScope } from "./ast.ts";
 import { searchesCondition } from "./runtime.ts";
 import type { Expression } from "./ast.ts";
-import { executeOperation, mayChoose } from "./evaluator.ts";
+import { executeOperation, mayChoose, runsBeforeFork } from "./evaluator.ts";
 import type {
   Blocker,
   Environment,
@@ -491,6 +491,21 @@ function stepSearch(state: SearchState): StepEvent | null {
     }
 
     if (transition.kind === "fork") {
+      const doomed = failureAhead(branch, index);
+      if (doomed) {
+        branch.status = "failed";
+        branch.diagnostic = doomed.message;
+        return recordEvent(state, branch, {
+          kind: "failed",
+          operation: current.operation.kind,
+          resumed: previousWait !== null,
+          message: `Fork skipped: a later check fails in every alternative. ${doomed.message}`,
+          source: doomed.source,
+          taskId: current.id,
+          bodyStart: current.opensBody,
+          frame: current.frame,
+        });
+      }
       const event = recordEvent(state, branch, {
         kind: "fork",
         operation: current.operation.kind,
@@ -577,6 +592,55 @@ function stepSearch(state: SearchState): StepEvent | null {
     resumed: false,
     message: branch.diagnostic,
   });
+}
+
+/**
+ * Before a fork, try the later work that cannot fork, call a function or start
+ * a search on a scratch copy of the store. The fork would copy that work into
+ * every alternative, and alternatives only add bindings, so if it fails here
+ * it fails in each of them: the branch can fail now instead of exploring them.
+ * Without this, `w = append(a, b)` keeps unfolding the recursive call before
+ * reaching the check that rejects a list longer than w. The copy is discarded
+ * either way, so a passing check leaves the order of work exactly as it was.
+ */
+function failureAhead(
+  branch: Branch,
+  forkIndex: number,
+): { readonly message: string; readonly source: SourceRange | null } | null {
+  const store = cloneStore(branch.store);
+  type Item = { readonly operation: Operation; readonly source: SourceRange | null };
+  const ahead = (operation: Operation, source: SourceRange | null): Item[] =>
+    runsBeforeFork(operation)
+      ? [
+          {
+            operation,
+            source:
+              operation.kind === "evaluate" ? (operation.expression.source ?? source) : source,
+          },
+        ]
+      : [];
+  const pending = branch.work
+    .slice(forkIndex + 1)
+    .flatMap((task) => ahead(task.operation, task.source));
+  // Leftmost first, as the scheduler does; blocked work is retried after progress.
+  let progressed = true;
+  while (progressed) {
+    progressed = false;
+    for (const [position, item] of pending.entries()) {
+      const transition = executeOperation(store, item.operation, false);
+      if (transition.kind === "failure")
+        return { message: transition.message, source: item.source };
+      if (transition.kind === "blocked") continue;
+      const next =
+        transition.kind === "progress"
+          ? transition.operations.flatMap((operation) => ahead(operation, item.source))
+          : [];
+      pending.splice(position, 1, ...next);
+      progressed = true;
+      break;
+    }
+  }
+  return null;
 }
 
 function searchAnswers(state: SearchState): readonly Answer[] {

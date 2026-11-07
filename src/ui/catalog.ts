@@ -11,7 +11,8 @@ export type ExampleGroup =
   | "First result"
   | "Conditionals"
   | "Patterns and recursion"
-  | "Loops with for";
+  | "Loops with for"
+  | "Running backwards";
 
 export const exampleGroups: readonly ExampleGroup[] = [
   "Values and constraints",
@@ -24,6 +25,7 @@ export const exampleGroups: readonly ExampleGroup[] = [
   "Conditionals",
   "Patterns and recursion",
   "Loops with for",
+  "Running backwards",
 ];
 export const initialExampleId: ExampleId = "value";
 
@@ -711,6 +713,22 @@ for (exists i, x { x = xs[i]; x > 4 }) { (i, x) }`,
       "Only the condition filters. The body for x = 3 fails, and since every body runs in this branch, the whole for fails. Move x < 3 into the condition to skip 3 instead.",
     expectedStatus: "complete",
     expectedAnswers: [],
+  },
+  {
+    id: "appendBackwards",
+    group: "Running backwards",
+    title: "Split a list",
+    concept: "Unknown arguments, known result",
+    description: "Ask append which two lists join to make w.",
+    source: `append := (xs, ys) =>
+  (xs = (); ys) | (exists h, t { xs = (h, t); r := append(t, ys); (h, r) });
+rest := (2, ());
+w := (1, rest);
+exists a, b { w = append(a, b); (a, b) }`,
+    insight:
+      "A list is nested pairs ending in (). With a and b unknown, each call offers both shapes of xs. Before each fork the machine tries the pending checks, such as (h, r) meeting the known result, on a copy: once a split is longer than w they fail, so the fork is skipped instead of recursing forever.",
+    expectedStatus: "complete",
+    expectedAnswers: ["((), (1, (2, ())))", "((1, ()), (2, ()))", "((1, (2, ())), ())"],
   },
 ];
 

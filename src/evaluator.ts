@@ -388,6 +388,35 @@ export function mayChoose(operation: Operation): boolean {
   }
 }
 
+/**
+ * Work a fork's check may try ahead of it (see failureAhead in the machine). It
+ * never forks, calls a function or starts a search, so it finishes in a few
+ * steps, and a failure it finds is a failure under any further bindings.
+ */
+export function runsBeforeFork(operation: Operation): boolean {
+  switch (operation.kind) {
+    case "unify":
+    case "arithmetic":
+    case "compare":
+      return true;
+    case "choose":
+    case "apply":
+      return false;
+    case "evaluate":
+      switch (operation.expression.kind) {
+        case "one":
+        case "all":
+        case "if":
+        case "for":
+          return false;
+        default:
+          return true;
+      }
+    default:
+      return unreachable(operation);
+  }
+}
+
 function expressionMayChoose(expression: Expression): boolean {
   switch (expression.kind) {
     case "choice":

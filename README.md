@@ -79,6 +79,7 @@ examples by title, concept or description (arrow keys and Enter choose), and
 | 33–37    | if: failing condition; waiting; condition variables; body choices; no fallback  |
 | 38–42    | Parameter patterns; recursion; generators; infinite search with one and all     |
 | 43–47    | for: a body per success; filtering; tuple iteration; body choices; body failure |
+| 48       | Running a function backwards: split a list with append                          |
 
 Every example has at most four top-level branches and finishes, or intentionally
 gets stuck, within 150 raw transitions (including work inside searches); the
@@ -318,6 +319,45 @@ cases. A condition that never finishes means no body ever runs, so
 would fail at the first body. And a stuck condition holds back every body.
 Supporting effects, or failing early as above, would mean running each body as
 its success appears.
+
+## Running backwards
+
+A function's parameters are ordinary logical variables, so a call can receive
+unknowns and be constrained by a known result. With lists as nested pairs ending
+in `()`, `(1, (2, ()))` for [1, 2], append is
+
+```text
+append := (xs, ys) =>
+  (xs = (); ys) | (exists h, t { xs = (h, t); r := append(t, ys); (h, r) });
+```
+
+Forwards, `append((1, (2, ())), (3, ()))` is `(1, (2, (3, ())))`. Backwards,
+`exists a, b { w = append(a, b); (a, b) }` with `w = (1, (2, ()))` asks which
+two lists join to make `w`, and finds all three splits in order.
+
+This needs a scheduling choice. Each call forks over the two shapes of `xs`,
+and the check that rejects a split longer than `w`, the result `(h, r)` meeting
+the known destination, comes after the recursive call. Depth-first leftmost
+order would unfold that call, and fork again, before ever reaching the check,
+so the search never ends.
+
+So before a fork, the machine tries the later work that cannot fork, call a
+function or start a search (unifications, arithmetic, comparisons, and taking
+expressions apart) on a scratch copy of the branch. The fork would copy that
+work into every alternative, and alternatives only add bindings, so if it fails
+on the copy it fails in each of them: the branch fails at once, with a
+`Fork skipped: a later check fails in every alternative.` step. Otherwise the
+copy is discarded and the fork runs as before, so programs that never hit such
+a failure keep exactly the same trace. Applying that work for real instead
+would let its bindings wake earlier work, such as a waiting search, with values
+the alternatives never give it. VC's rewrite rules may apply in any order, so
+this is an admissible strategy rather than a departure; whether Verse's
+implementation does the same is not documented in our references.
+
+The check relies on failure not depending on the order of unifications. That
+led to one semantic fix: a function compared with an integer or a tuple now
+fails, as in VC, instead of waiting as unsupported. Comparing two functions
+still waits.
 
 ## Try a manual AST
 
