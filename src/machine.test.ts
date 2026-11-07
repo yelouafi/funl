@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import * as ast from "./ast.ts";
 import type { Expression } from "./ast.ts";
 import { constrainedSum, delayedFunctionChoice, reverseIndex, sharedChoice } from "./examples.ts";
+import { parse } from "./parser.ts";
 import { Machine } from "./machine.ts";
 
 const x = ast.variable("x");
@@ -381,7 +382,9 @@ describe("inspection and bounded execution", () => {
     const before = machine.snapshot();
     expect(machine.step()?.step).toBe(1);
     expect(before.steps).toBe(0);
-    expect(before.branches[0]?.work[0]?.description).toBe("Introduce variable x");
+    expect(before.branches[0]?.work[0]?.description).toMatch(
+      /^exists x \{ exists y \{ exists total \{ .*… → program result$/,
+    );
     const result = machine.run();
     expect(result.answers.map((answer) => answer.text)).toEqual(["(2, 10, 12)"]);
     expect(machine.step()).toBeNull();
@@ -416,5 +419,55 @@ describe("inspection and bounded execution", () => {
     expect(() => ast.integer(Number.MAX_SAFE_INTEGER + 1)).toThrow("safe integers");
     expect(() => new Machine(ast.integer(1)).run(-1)).toThrow("step budget");
     expect(new Machine(ast.integer(1)).run(0).status).toBe("limited");
+  });
+});
+
+describe("task descriptions", () => {
+  /** Descriptions of the visible pending tasks after each transition. */
+  function pendingAfterEachStep(source: string): string[][] {
+    const machine = new Machine(parse(source));
+    const states: string[][] = [];
+    do {
+      const branch = machine.snapshot().branches[0];
+      states.push(
+        branch?.work.filter((task) => !task.internal).map((task) => task.description) ?? [],
+      );
+    } while (machine.step() !== null);
+    return states;
+  }
+
+  it("shows each task's code and destination, so expansion is visible", () => {
+    expect(pendingAfterEachStep("x := 7; x + 1").slice(0, 4)).toEqual([
+      ["exists x { x = 7; x + 1 } → program result"],
+      ["x = 7; x + 1 → program result"],
+      ["x = 7 → unused result", "x + 1 → program result"],
+      ["7 → ?x#1", "x + 1 → program result"],
+    ]);
+  });
+
+  it("names a bound destination instead of showing only its value", () => {
+    const states = pendingAfterEachStep("x := 1; x = 2; x");
+    expect(states.flat()).toContain("2 → x (is 1)");
+  });
+
+  it("lists fork alternatives and shows tuple lookups as indexing", () => {
+    const choice = pendingAfterEachStep("x := (1 | 2 | 3); x").flat();
+    expect(choice).toContain("Fork: 1 | (2 | 3)");
+    const lookup = pendingAfterEachStep("exists i { 10 = (10, 20, 10)[i]; i }").flat();
+    expect(lookup).toContain("(10, 20, 10)[?i#1] → 10");
+    expect(lookup).toContain("Fork: ?i#1 = 0 | ?i#1 = 1 | ?i#1 = 2");
+  });
+
+  it("records the step that created each task", () => {
+    const machine = new Machine(parse("x := (1 | 2); x"));
+    expect(machine.snapshot().branches[0]?.work.map((task) => task.created)).toEqual([0]);
+    machine.run(4);
+    const fork = machine.peek();
+    expect(fork?.kind).toBe("fork");
+    machine.step();
+    // Children copy inherited work and receive the alternative's tasks at the fork step.
+    const child = machine.snapshot().branches[0];
+    expect(child?.work.map((task) => task.created)).toContain(fork?.step);
+    expect(Math.max(...(child?.work.map((task) => task.created) ?? []))).toBe(fork?.step);
   });
 });

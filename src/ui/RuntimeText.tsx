@@ -38,9 +38,10 @@ export function RuntimeText({ text }: { readonly text: string }) {
         <span
           key={match.index}
           className={styles.resultRelation}
-          title="The computed value must match this target; it does not overwrite it."
+          title="The value must match this destination (unification); it never overwrites it."
+          aria-label="must match"
         >
-          must match
+          →
         </span>,
       );
     }

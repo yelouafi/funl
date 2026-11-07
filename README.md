@@ -31,9 +31,11 @@ copy of the machine state. When nothing remains to run, the last step is shown
 in gray. Hovering or focusing a pending task or trace entry temporarily previews
 its source in purple. The label identifies the step/task and branch.
 Whole-branch completion and stuck events have no source highlight.
-When stepping, the executed task briefly flashes. A task removed by its transition
-appears temporarily as an **Executed** row, separate from the pending-task count.
-The same feedback works inside nested searches and respects reduced-motion settings.
+Each task reads `work → destination`: code still to run, or a primitive
+operation, and where its value goes. The arrow means the value must match the
+destination (unification), never that it overwrites it. A bound source variable
+appears as `x (is 1)`. Tasks created by the last Step are tagged **new**, which
+shows how running one task expands into others, inside nested searches too.
 **Step** executes the ▶ transition and the scheduling and wiring after it, then
 stops just _before_ the next key event: a source variable gets a value, a
 primitive computes or a function is entered, work waits or resumes, a choice

@@ -1,7 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { BranchSnapshot, StepEvent } from "../machine.ts";
 import type { SourceInteractions, SourceTarget } from "./sourceHighlight.ts";
-import { useTaskFlash } from "./useTaskFlash.ts";
 import { RuntimeText } from "./RuntimeText.tsx";
 import { innermostEvent, isKeyEvent } from "./eventSignificance.ts";
 import { BranchBadge, branchName } from "./branchLabels.tsx";
@@ -96,7 +95,6 @@ export function Inspector({
   const tasksId = useId();
   const bindings =
     branch?.bindings.filter((binding) => showInternal || !binding.name.startsWith("$")) ?? [];
-  const flash = useTaskFlash(branch, snapshotStep, showInternalSteps, recentEvents[0]);
   const bindingsById = new Map(branch?.bindings.map((binding) => [binding.id, binding]));
   // A search event's bindings belong to the inner store, shown by the search inspector.
   const justBound = new Set(
@@ -105,11 +103,14 @@ export function Inspector({
       .flatMap((event) => event.bound.map((variable) => variable.id)),
   );
   const nextHere = nextEvent?.branchId === branch?.id ? nextEvent : undefined;
-  const retiredTask =
-    flash &&
-    (flash.branchId !== branch?.id || !branch?.work.some((task) => task.id === flash.task.id))
-      ? flash.task
-      : null;
+  // Step numbers are local to this search level, like the events passed in.
+  const firstRecent = recentEvents[0]?.step;
+  const lastRecent = recentEvents.at(-1)?.step;
+  const isNew = (created: number): boolean =>
+    firstRecent !== undefined &&
+    lastRecent !== undefined &&
+    created >= firstRecent &&
+    created <= lastRecent;
   return (
     <section className={styles.inspector} aria-label="Branch inspector">
       <div className={styles.panelHeading}>
@@ -189,23 +190,6 @@ export function Inspector({
             {branch?.status === "failed" && (
               <p className={styles.halted}>Branch failed. Remaining tasks halted.</p>
             )}
-            {retiredTask && (
-              <div
-                className={`${styles.task} ${styles.retiredTask}`}
-                data-executed-task={retiredTask.id}
-              >
-                <span className={styles.taskFlash} key={flash?.step} aria-hidden="true" />
-                <span className={styles.executedLabel}>
-                  Executed
-                  {flash?.branchId !== branch?.id && flash
-                    ? ` in ${branchName(flash.branchId)}`
-                    : ""}
-                </span>
-                <code>
-                  <RuntimeText text={retiredTask.description} />
-                </code>
-              </div>
-            )}
             <ol className={styles.taskList}>
               {branch &&
                 branch.work.map((task, index) => (
@@ -222,11 +206,7 @@ export function Inspector({
                     title={
                       nextHere?.taskId === task.id ? "The next Step executes this task" : undefined
                     }
-                    data-executed-task={
-                      flash?.branchId === branch.id && flash?.task.id === task.id
-                        ? task.id
-                        : undefined
-                    }
+                    data-new={isNew(task.created) || undefined}
                     tabIndex={0}
                     onMouseEnter={() =>
                       onHoverSource({
@@ -249,9 +229,6 @@ export function Inspector({
                     }
                     onBlur={() => onFocusSource(null)}
                   >
-                    {flash?.branchId === branch.id && flash?.task.id === task.id && (
-                      <span className={styles.taskFlash} key={flash.step} aria-hidden="true" />
-                    )}
                     <span className={styles.taskNumber}>
                       {nextHere?.taskId === task.id ? "▶" : index + 1}
                     </span>
@@ -281,6 +258,11 @@ export function Inspector({
                         </p>
                       )}
                     </div>
+                    {isNew(task.created) && (
+                      <span className={styles.newTag} title="Created by the last Step">
+                        new
+                      </span>
+                    )}
                   </li>
                 ))}
             </ol>

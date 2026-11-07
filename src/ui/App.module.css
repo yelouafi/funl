@@ -565,13 +565,9 @@ button.treeRow:hover,
   font-variant-numeric: tabular-nums;
 }
 .resultRelation {
-  color: var(--muted);
-  font:
-    10px -apple-system,
-    BlinkMacSystemFont,
-    "Segoe UI",
-    sans-serif;
-  white-space: nowrap;
+  margin: 0 2px;
+  color: var(--accent);
+  cursor: help;
 }
 .alias {
   margin-left: 8px;
@@ -942,39 +938,15 @@ button.treeRow:hover,
   font-size: 10px;
 }
 
-.taskFlash {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background: var(--accent-soft);
-  box-shadow: inset 3px 0 var(--accent);
-  animation: executedTask 750ms ease-out both;
-}
-@keyframes executedTask {
-  0%,
-  25% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0;
-  }
-}
-.retiredTask {
-  color: var(--muted);
-  margin-bottom: 4px;
-}
-.retiredTask code {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.executedLabel {
+/* Tasks created by the last Step: shows how running a task expands it. */
+.newTag {
   flex: none;
-  font-size: 10px;
+  align-self: center;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--accent-soft);
   color: var(--accent);
-}
-@media (prefers-reduced-motion: reduce) {
-  .taskFlash {
-    animation: none;
-  }
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
 }

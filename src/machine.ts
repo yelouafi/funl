@@ -21,6 +21,8 @@ type BranchStatus = "running" | "succeeded" | "failed" | "stuck";
 
 interface Task {
   readonly id: number;
+  /** The step (in this search's numbering) whose transition created the task; 0 initially. */
+  readonly created: number;
   readonly operation: Operation;
   readonly source: SourceRange | null;
   waiting: { readonly revision: number; readonly blocker: Blocker } | null;
@@ -104,6 +106,7 @@ export interface BranchSnapshot {
   }[];
   readonly work: readonly {
     readonly id: number;
+    readonly created: number;
     readonly internal: boolean;
     readonly operation: Operation["kind"];
     readonly description: string;
@@ -208,7 +211,9 @@ function createSearch(
     choices: [],
     store,
     output,
-    work: [createTask(state, { kind: "evaluate", expression, environment, destination: output })],
+    work: [
+      createTask(state, 0, { kind: "evaluate", expression, environment, destination: output }),
+    ],
     revision: 0,
     status: "running",
     diagnostic: null,
@@ -383,7 +388,10 @@ function stepSearch(state: SearchState): StepEvent | null {
         output: branch.output,
         work: [
           ...branch.work.slice(0, index).map((pending) => ({ ...pending })),
-          ...alternative.map((operation) => createTask(state, operation, current.source)),
+          // The fork event is already recorded, so it carries the current step number.
+          ...alternative.map((operation) =>
+            createTask(state, event.step, operation, current.source),
+          ),
           ...branch.work.slice(index + 1).map((pending) => ({ ...pending })),
         ],
         // Every child must reconsider inherited suspension, including choice barriers.
@@ -400,7 +408,10 @@ function stepSearch(state: SearchState): StepEvent | null {
     branch.work.splice(
       index,
       1,
-      ...transition.operations.map((operation) => createTask(state, operation, current.source)),
+      // Recorded just below, as the next step.
+      ...transition.operations.map((operation) =>
+        createTask(state, state.steps + 1, operation, current.source),
+      ),
     );
     branch.revision++;
     return recordEvent(state, branch, {
@@ -470,6 +481,7 @@ function snapshotSearch(state: SearchState): MachineSnapshot {
       })),
       work: branch.work.map((pending) => ({
         id: pending.id,
+        created: pending.created,
         internal: isBookkeeping(branch.store, pending.operation),
         operation: pending.operation.kind,
         description: describeOperation(branch.store, pending.operation),
@@ -507,13 +519,14 @@ function collectInto(
 
 function createTask(
   state: SearchState,
+  created: number,
   operation: Operation,
   origin: SourceRange | null = null,
 ): Task {
   // New work receives a new identity even if it shares a source range with its parent.
   // Copied pending work keeps its identity, qualified by the containing branch's ID.
   const source = operation.kind === "evaluate" ? (operation.expression.source ?? null) : origin;
-  return { id: state.nextTaskId++, operation, source, waiting: null };
+  return { id: state.nextTaskId++, created, operation, source, waiting: null };
 }
 
 function nextStep(state: SearchState): MachineSnapshot["nextStep"] {

@@ -4,10 +4,21 @@ import { dereference, formatValue } from "./store.ts";
 import type { Store } from "./store.ts";
 import type { SourceRange } from "./source.ts";
 
-/** Small source-like previews, rather than AST kind names or entire nested bodies. */
-function expressionText(expression: Expression, depth = 0): string {
-  if (depth > 6) return "…";
-  const show = (child: Expression): string => expressionText(child, depth + 1);
+/** Long enough for most example lines, short enough for one task row. */
+const PREVIEW_LENGTH = 72;
+
+/** Core syntax as code, truncated at the end. Showing the whole expression,
+ * rather than a summary like "Introduce variable x", makes each expansion step
+ * visible: `exists x { x = 7; x + 1 }` becomes `x = 7; x + 1`, and so on. */
+function expressionText(expression: Expression): string {
+  const text = printExpression(expression, 0);
+  return text.length > PREVIEW_LENGTH ? `${text.slice(0, PREVIEW_LENGTH - 1)}…` : text;
+}
+
+function printExpression(expression: Expression, depth: number): string {
+  // Guard host-constructed deep ASTs; real examples stay far below this.
+  if (depth > 24) return "…";
+  const show = (child: Expression): string => printExpression(child, depth + 1);
   switch (expression.kind) {
     case "integer":
       return String(expression.value);
@@ -20,9 +31,9 @@ function expressionText(expression: Expression, depth = 0): string {
     case "all":
       return `all { ${show(expression.body)} }`;
     case "exists":
-      return `exists ${expression.name} { … }`;
+      return `exists ${expression.name} { ${show(expression.body)} }`;
     case "sequence":
-      return `${show(expression.first)}; …`;
+      return `${show(expression.first)}; ${show(expression.second)}`;
     case "equal":
       return `${show(expression.left)} = ${show(expression.right)}`;
     case "choice":
@@ -39,52 +50,25 @@ function expressionText(expression: Expression, depth = 0): string {
   }
 }
 
-function describeEvaluation(
-  store: Store,
-  operation: Extract<Operation, { kind: "evaluate" }>,
-): string {
-  const expression = operation.expression;
-  const preview = expressionText(expression);
-  switch (expression.kind) {
-    case "all":
-      return "Collect all search results";
-    case "exists":
-      return `Introduce variable ${expression.name}`;
-    case "sequence":
-      return `Continue with ${preview}`;
-    case "equal":
-    case "compare":
-      return `Check ${preview}`;
-    case "choice":
-      return `Explore alternatives ${preview}`;
-    case "arithmetic":
-      return `Compute ${preview}`;
-    case "apply":
-      return expression.callee.kind === "tuple" ? `Look up ${preview}` : `Call ${preview}`;
-    case "fail":
-      return "Fail this branch";
-    case "integer":
-    case "variable":
-    case "tuple":
-    case "lambda": {
-      const destination = operation.destination;
-      if (destination.kind === "variable") {
-        const name = store.cells.get(destination.id)?.name;
-        if (name === "$result") return `Produce result ${preview}`;
-        // Discarding the value still runs the expression, including its constraints.
-        if (name?.startsWith("$")) return `Evaluate ${preview}`;
-        if (name !== undefined) return `Match ${name} with ${preview}`;
-      }
-      return `Match ${formatValue(store, destination, { showInternalNames: false })} with ${preview}`;
-    }
-  }
+/** Where a task's value goes. A bound source variable keeps its name, so `x = 2`
+ * after `x = 1` reads `2 → x (is 1)` rather than the puzzling `2 → 1`. */
+function showDestination(store: Store, destination: Value): string {
+  const shown = formatValue(store, destination, { showInternalNames: false });
+  if (destination.kind !== "variable") return shown;
+  const name = store.cells.get(destination.id)?.name;
+  if (name === undefined || name.startsWith("$")) return shown;
+  return dereference(store, destination).kind === "variable" ? shown : `${name} (is ${shown})`;
 }
 
 export function describeOperation(store: Store, operation: Operation): string {
   const show = (value: Value): string => formatValue(store, value, { showInternalNames: false });
+  const to = (destination: Value): string => showDestination(store, destination);
   switch (operation.kind) {
     case "evaluate":
-      return describeEvaluation(store, operation);
+      // Code still to run, and where its value goes. Every task, code or
+      // primitive, reads `work → destination`; the destination is unified with
+      // the value, never overwritten.
+      return `${expressionText(operation.expression)} → ${to(operation.destination)}`;
     case "unify": {
       const left = dereference(store, operation.left);
       const right = dereference(store, operation.right);
@@ -104,11 +88,19 @@ export function describeOperation(store: Store, operation: Operation): string {
     }
     case "arithmetic":
     case "compare":
-      return `${show(operation.left)} ${operation.operator} ${show(operation.right)} → ${show(operation.destination)}`;
-    case "apply":
-      return `${show(operation.callee)}(${show(operation.argument)}) → ${show(operation.destination)}`;
+      return `${show(operation.left)} ${operation.operator} ${show(operation.right)} → ${to(operation.destination)}`;
+    case "apply": {
+      const callee = dereference(store, operation.callee);
+      const call =
+        callee.kind === "tuple"
+          ? `${show(callee)}[${show(operation.argument)}]`
+          : `${show(callee)}(${show(operation.argument)})`;
+      return `${call} → ${to(operation.destination)}`;
+    }
     case "choose":
-      return `Explore ${operation.alternatives.length} alternatives in order`;
+      return `Fork: ${operation.alternatives
+        .map((alternative) => describeAlternative(store, alternative).label)
+        .join(" | ")}`;
   }
 }
 

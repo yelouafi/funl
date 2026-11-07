@@ -84,7 +84,7 @@ describe("debugger session", () => {
     expect(first.events.map((event) => event.step)).toEqual([1, 2, 3, 4]);
     expect(first.next?.kind).toBe("fork");
     const pending = first.snapshot.branches[0]?.work.find((task) => task.id === first.next?.taskId);
-    expect(pending?.description).toBe("Explore 2 alternatives in order");
+    expect(pending?.description).toBe("Fork: 1 | (2 | 3)");
     const second = session.execute({ kind: "step", granularity: "key" });
     expect(second.events[0]?.kind).toBe("fork");
     expect(second.next?.bound).toEqual([{ id: 1, name: "x" }]);

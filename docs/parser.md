@@ -125,21 +125,21 @@ fork event, including its parent branch identity. Whole-branch `succeeded` and
 `stuck` events have `source: null`; manual ASTs without source metadata also
 produce null origins.
 
-The debugger highlights the selected branch's last step. By default it follows
-the scheduler's next branch, falling back to the last affected branch when no
-work remains. Manual selection allows inspection while paused; Step and Run
-resume following the scheduler. Hovering
-or keyboard-focusing a task or trace entry previews that entry's source, including
-entries from other branches. Leaving the preview restores the last step. These
-are execution origins, not predictions of which expression will run next.
+The debugger highlights the source of the next transition, which the worker
+knows exactly from a lookahead on a copy of the machine; once nothing remains to
+run, it shows the selected branch's last step instead. By default it follows the
+branch of the next transition. Manual selection allows inspection while paused;
+Step and Run resume following the scheduler. Hovering or keyboard-focusing a task
+or trace entry previews that entry's source, including entries from other
+branches. Leaving the preview restores the default highlight.
 
 Tasks also carry an `id`, and events carry `taskId` (null for branch-wide events).
 IDs survive suspension and copying into child branches; qualify them with the
 branch ID. Replacements receive new IDs even when they share the same source
 range, so execution feedback never mistakes newly generated work for the task
-that created it. The UI briefly flashes surviving tasks or displays a removed
-task as an outgoing Executed row. Branch selection and visibility changes do
-not replay execution feedback.
+that created it. Each task also records `created`, the step (in its search's
+numbering) whose transition created it; the UI tags tasks created by the last
+Step as new.
 
 `MachineSnapshot.nextStep` describes the scheduler's next action: an `attempt`
 with branch/task IDs, a branch `complete`/`stuck` transition, or null when finished.
