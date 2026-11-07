@@ -19,6 +19,7 @@ the manual AST examples remain independent references for testing.
 | `first; second`                             | Evaluate both; return the second result                              |
 | `left \| right`                             | Ordered choice, retaining duplicate results                          |
 | `all { expression }`                        | Collect a local search into one tuple                                |
+| `one { expression }`                        | Return the first successful value and prune later alternatives       |
 | `fail`                                      | Explicit failure                                                     |
 | `atom + atom`, `atom - atom`, `atom * atom` | Integer arithmetic                                                   |
 | `atom < atom`, `<=`, `>`, `>=`              | Filter; return the left operand on success                           |
@@ -28,7 +29,7 @@ the manual AST examples remain independent references for testing.
 | `{ first; second }`                         | Group an expression or sequence, including function bodies           |
 | `// comment`                                | Line comment                                                         |
 
-`exists`, `fail`, and `all` are reserved. Whitespace and newlines separate tokens but do
+`exists`, `fail`, `all`, and `one` are reserved. Whitespace and newlines separate tokens but do
 not sequence expressions. Use semicolons. A final semicolon is optional in a
 program or parenthesized/braced expression. Tuple lists allow a trailing comma.
 There are no strings, Boolean literals, division, or general unary negation yet.
@@ -68,14 +69,15 @@ scope in both the value and the body, just as with the manual `ast.letIn` helper
 Declarations require a following body and scope over the rest of their enclosing
 sequence. Nested bindings may shadow earlier names.
 
-`all { expression }` is a core expression, not an atom or a desugaring. Name its
-result before using it in an arithmetic operand, tuple, or application position.
-The parser requires braces and preserves separate ranges for the `all` boundary
+`all { expression }` and `one { expression }` are core expressions, not atoms
+or desugarings. Name their result before using it in an arithmetic operand, tuple, or application position.
+The parser requires braces and preserves separate ranges for the search boundary
 and its body. Its body has ordinary lexical access to enclosing variables;
 local declarations may shadow those names. At runtime, outer unknowns are rigid
 inside the search: an inner equation can check their values or wait for them,
 but cannot supply their bindings. This also applies through aliases, tuples,
-and function captures. Each nested `all` establishes its own boundary.
+and function captures. Each nested `all` or `one` establishes its own boundary. `one` returns the first
+successful value and prunes later alternatives; it fails if none succeeds.
 
 Parsing checks syntax and the core's atom restrictions. `Machine` separately
 checks for unbound variables, including inside function bodies. Thus
@@ -156,8 +158,9 @@ unification, evaluation, choices, and suspension remain visible. Branch snapshot
 retain `lastVisibleStep` as well as `lastStep`, so filtering does not leave source
 highlighting or task markers pointing at hidden bookkeeping.
 
-The core `step()` and `run()` APIs remain raw. The browser's default Step advances
-until a non-internal transition, retaining all intermediate events. Automatic
+The core `step()` and `run()` APIs remain raw. The browser's default Step executes the pending transition, then stops before
+the next key event (including commitment). Small step stops before the next
+shown transition. Both retain all intermediate events. Automatic
 skipping is bounded at 10,000 transitions per request. Run budgets and transition
 numbers still count every raw transition; filtering never deletes execution.
 
@@ -168,7 +171,9 @@ EOF. Parsing stops at the first error; editor recovery is not implemented yet.
 
 Inner transitions are wrapped as `search` events with a `searchEvent` containing
 the child's local event. The wrapper has a global step number, the enclosing
-branch/task IDs, the child's source range, and the child's bookkeeping flag.
+branch/task IDs, the child's source range, its bookkeeping flag, and the
+`all`/`one` search kind.
 Each branch snapshot retains its `searches`, keyed by the owning task ID, with
-recursive snapshots for local inspection even after collection. Branch and task
+the search kind and recursive snapshots for local inspection even after
+collection or commitment. Pruned branches retain their pending work. Branch and task
 IDs inside a search belong to that search, not the enclosing machine.

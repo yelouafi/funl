@@ -237,6 +237,11 @@ export function Inspector({
             {branch?.status === "failed" && (
               <p className={styles.halted}>Branch failed. Remaining tasks halted.</p>
             )}
+            {branch?.status === "pruned" && (
+              <p className={styles.halted} data-status="pruned">
+                Branch pruned. Remaining tasks will not run.
+              </p>
+            )}
             <ol className={styles.taskList}>
               {branch &&
                 branch.work.map((task, index) => (
@@ -334,7 +339,9 @@ export function Inspector({
       {branch?.diagnostic && (
         <p className={styles.diagnostic} data-status={branch.status}>
           {branch.diagnostic}
-          {waitingForOuter && " The enclosing branch retries this search when its inputs change."}
+          {branch.status === "stuck" &&
+            waitingForOuter &&
+            " The enclosing branch retries this search when its inputs change."}
         </p>
       )}
       {branch?.status === "succeeded" && (

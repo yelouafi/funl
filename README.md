@@ -6,7 +6,7 @@ https://github.com/augustss/verse-semantics
 
 ## Browser debugger
 
-The React debugger uses CSS Modules. Choose from 26 numbered examples, then Step
+The React debugger uses CSS Modules. Choose from 32 numbered examples, then Step
 through execution or Run with a bounded step budget. It starts with a single
 value and builds toward suspension and ordered search. Collapsed **Example notes**
 give a teaching point and expected answers without crowding the workspace.
@@ -63,13 +63,15 @@ Reset terminates and recreates the worker. Run budgets are resumable.
 
 The example selector follows this progression:
 
-| Examples | Focus                                                                      |
-| -------- | -------------------------------------------------------------------------- |
-| 01–04    | A value; bind and calculate; conflicting bindings; tuple matching          |
-| 05–08    | Ordered alternatives; shared choice; independent choices; filtering        |
-| 09–12    | Linked unknowns; waiting and resuming; missing input; function calls       |
-| 13–16    | Tuple indexing; reverse indexing; constrained sum; delayed function choice |
-| 17–21    | Collect a search; duplicates; empty search; nested searches; stuck search  |
+| Examples | Focus                                                                       |
+| -------- | --------------------------------------------------------------------------- |
+| 01–04    | A value; bind and calculate; conflicting bindings; tuple matching           |
+| 05–08    | Ordered alternatives; shared choice; independent choices; filtering         |
+| 09–12    | Linked unknowns; waiting and resuming; missing input; function calls        |
+| 13–16    | Tuple indexing; reverse indexing; constrained sum; delayed function choice  |
+| 17–21    | Collect a search; duplicates; empty search; nested searches; stuck search   |
+| 22–26    | Outer inputs; suspension; rigid checks; outer choices; tuple mapping        |
+| 27–32    | First answer; empty search; commitment; waiting; unresolved choice; pruning |
 
 Every example has at most four branches and finishes, or intentionally gets stuck,
 within 60 raw transitions (including work inside searches). “An input never arrives” contrasts suspension with the
@@ -80,7 +82,7 @@ limit. The original four examples retain their IDs and behavior.
 
 The interpreter runs parsed source or manually constructed core ASTs. It supports ordered choice,
 failure, logical variables, tuple unification, suspension, integer primitives,
-closures, tuple indexing with unknown indices, and `all` searches with rigid outer variables. The runtime has no Node or DOM
+closures, tuple indexing with unknown indices, and `all`/`one` searches with rigid outer variables. The runtime has no Node or DOM
 dependencies and can also run independently of the browser debugger.
 
 Use Node 24.11+ (Node 22.18+ is also supported) and npm:
@@ -163,6 +165,37 @@ inner transitions too. Source previews work inside nested searches. A search
 copies outer values in only when its task runs again; until then an `outer` row
 also shows the value outside, and a search blocked on outer input is labelled
 waiting rather than stuck while the enclosing branch can still run.
+
+## First result with `one`
+
+```text
+one {
+  x := (1 | 2 | 3);
+  x > 1;
+  x
+}
+```
+
+This returns `2`. The first alternative fails, the second succeeds, and `one`
+commits to that answer. Remaining alternatives become **Pruned** in the search
+tree and stay inspectable, including their pending tasks. A pruned branch did
+not fail a constraint; its work is no longer needed. The trace records a separate
+**commit** event, and history navigation shows the state before or after pruning.
+
+`one { fail }` fails rather than returning `()`. Constraints outside `one` cannot
+reopen discarded choices: `x := one { 1 | 2 }; x = 2; x` fails. Put the constraint
+inside the search if it should decide which answer wins.
+
+Outer variables are rigid here too. In
+`exists x { a := one { (x = 1; 10) | 99 }; x = 2; a }`, the first alternative
+waits, then fails once the outer equation supplies 2; the fallback returns 99.
+Without the outer equation the search stays stuck. A ready later answer cannot
+overtake an unresolved earlier one. Conversely, `one { 42 | (exists x { x + 1 }) }`
+returns 42 without running the second alternative. A divergent later alternative
+is skipped as well; a divergent earlier alternative still consumes the step budget.
+
+Examples 27–32 explore these cases. This follows the Verse calculus, sections
+2.5–2.6, within our existing sequential scheduling model.
 
 ## Try a manual AST
 

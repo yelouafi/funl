@@ -209,6 +209,37 @@ export const collectMapTuple: Expression = ast.letIn(
   ),
 );
 
+export const firstMatching: Expression = ast.one(
+  ast.letIn(
+    "x",
+    ast.choice(ast.integer(1), ast.choice(ast.integer(2), ast.integer(3))),
+    ast.sequence(ast.compare(">", x, ast.integer(1)), x),
+  ),
+);
+export const firstEmpty: Expression = ast.one(ast.fail);
+export const firstCommitted: Expression = ast.letIn(
+  "x",
+  ast.one(ast.choice(ast.integer(1), ast.integer(2))),
+  ast.sequence(ast.compare(">", x, ast.integer(1)), x),
+);
+export const firstWaitForOuter: Expression = ast.exists(
+  "x",
+  ast.letIn(
+    "answer",
+    ast.one(
+      ast.choice(ast.sequence(ast.equal(x, ast.integer(1)), ast.integer(10)), ast.integer(99)),
+    ),
+    ast.sequence(ast.equal(x, ast.integer(2)), ast.variable("answer")),
+  ),
+);
+export const firstStuck: Expression = ast.exists(
+  "x",
+  ast.one(ast.choice(ast.sequence(ast.equal(x, ast.integer(1)), ast.integer(10)), ast.integer(99))),
+);
+export const firstShortCircuit: Expression = ast.one(
+  ast.choice(ast.integer(42), ast.exists("x", ast.arithmetic("+", x, ast.integer(1)))),
+);
+
 export const examples = {
   value,
   binding,
@@ -236,4 +267,10 @@ export const examples = {
   collectCheckOuter,
   collectOuterChoices,
   collectMapTuple,
+  firstMatching,
+  firstEmpty,
+  firstCommitted,
+  firstWaitForOuter,
+  firstStuck,
+  firstShortCircuit,
 } satisfies Record<string, Expression>;

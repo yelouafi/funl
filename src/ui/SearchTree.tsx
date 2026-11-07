@@ -17,6 +17,8 @@ function leafSummary(
   switch (branch.status) {
     case "succeeded":
       return { text: branch.output, runtime: true };
+    case "pruned":
+      return { text: "Discarded by one", runtime: false };
     case "failed":
       return { text: branch.diagnostic ?? "", runtime: true };
     case "stuck":
@@ -205,9 +207,12 @@ function TreeItem({
                 key={search.taskId}
                 branches={search.snapshot.branches}
                 level={{
-                  searchPath: [...level.searchPath, { branchId: branch.id, taskId: search.taskId }],
+                  searchPath: [
+                    ...level.searchPath,
+                    { branchId: branch.id, taskId: search.taskId, kind: search.kind },
+                  ],
                   resultNumbers: resultNumbers(search.snapshot.branches),
-                  rootLabel: "all",
+                  rootLabel: search.kind,
                   rootNote: searchNote(search.snapshot.branches),
                   enclosingRunning: branch.status === "running",
                 }}

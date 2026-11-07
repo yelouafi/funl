@@ -949,3 +949,23 @@ button.treeRow:hover,
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
+
+/* Pruning is a successful search decision, not a failed constraint. */
+.treeRow[data-status="pruned"] {
+  color: var(--muted);
+}
+.treeRow[data-status="pruned"] .treeEdge {
+  text-decoration: line-through;
+}
+.badge[data-status="pruned"] {
+  color: var(--muted);
+}
+.eventKind[data-kind="commit"] {
+  color: var(--green);
+}
+
+.halted[data-status="pruned"],
+.diagnostic[data-status="pruned"] {
+  background: var(--surface);
+  color: var(--muted);
+}

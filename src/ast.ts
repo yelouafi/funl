@@ -24,7 +24,7 @@ export type Expression = SourceNode &
     | { readonly kind: "equal"; readonly left: Atom; readonly right: Expression }
     | { readonly kind: "sequence"; readonly first: Expression; readonly second: Expression }
     | { readonly kind: "choice"; readonly left: Expression; readonly right: Expression }
-    | { readonly kind: "all"; readonly body: Expression }
+    | { readonly kind: "all" | "one"; readonly body: Expression }
     | { readonly kind: "fail" }
     | {
         readonly kind: "arithmetic";
@@ -105,6 +105,10 @@ export function all(body: Expression): Expression {
   return { kind: "all", body };
 }
 
+export function one(body: Expression): Expression {
+  return { kind: "one", body };
+}
+
 export const fail: Expression = { kind: "fail" };
 
 export function unreachable(value: never): never {
@@ -132,6 +136,7 @@ export function freeVariables(expression: Expression): ReadonlySet<string> {
         visit(node.body, new Set([...bound, node.name]));
         return;
       case "all":
+      case "one":
         visit(node.body, bound);
         return;
       case "sequence":

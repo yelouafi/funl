@@ -17,6 +17,7 @@ function children(expression: Expression): readonly Expression[] {
     case "tuple":
       return expression.items;
     case "lambda":
+    case "one":
     case "all":
     case "exists":
       return [expression.body];

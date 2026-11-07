@@ -34,7 +34,7 @@ export function unify(store: Store, left: Value, right: Value): Transition {
         kind: "blocked",
         blocker: {
           reason: "rigid",
-          message: `Outer variable ${formatValue(store, first)} can be checked but not bound inside all; waiting for the enclosing branch to supply it.`,
+          message: `Outer variable ${formatValue(store, first)} can be checked but not bound inside this search; waiting for the enclosing branch to supply it.`,
           variables: [first.id, ...(second.kind === "variable" ? [second.id] : [])],
         },
       };

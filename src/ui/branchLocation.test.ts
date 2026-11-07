@@ -14,6 +14,13 @@ import {
 } from "./branchLocation.ts";
 
 describe("branch locations", () => {
+  it("names mixed one/all paths from execution events", () => {
+    const machine = new Machine(parse("one { all { 1 | 2 } | 3 }"));
+    const event = machine.run().events.find((item) => eventLocation(item).searchPath.length === 2);
+    if (!event) throw new Error("Expected a mixed nested event");
+    expect(locationName(eventLocation(event))).toBe("Root › one › 0 › all");
+  });
+
   it("addresses a branch inside nested searches through their tasks", () => {
     const machine = new Machine(parse(findExample("collectNested").source));
     // Run until an event happens two searches deep.
@@ -24,7 +31,7 @@ describe("branch locations", () => {
     const snapshot = machine.snapshot();
     expect(findBranch(snapshot, location)?.id).toBe(location.branchId);
     expect(eventAt(event, location.searchPath)?.branchId).toBe(location.branchId);
-    expect(eventAt(event, [{ branchId: "elsewhere", taskId: 0 }])).toBeUndefined();
+    expect(eventAt(event, [{ branchId: "elsewhere", taskId: 0, kind: "all" }])).toBeUndefined();
     expect(locationName(location)).toMatch(/^Root › all › .*all/);
     const outer = { searchPath: [], branchId: location.searchPath[0]?.branchId ?? "" };
     expect(isInside(location, outer)).toBe(true);
@@ -32,7 +39,10 @@ describe("branch locations", () => {
   });
 
   it("names a search's root branch after the all itself", () => {
-    const inner = { searchPath: [{ branchId: "root", taskId: 3 }], branchId: "root" };
+    const inner = {
+      searchPath: [{ branchId: "root", taskId: 3, kind: "all" as const }],
+      branchId: "root",
+    };
     expect(locationName(inner)).toBe("Root › all");
     expect(locationName({ ...inner, branchId: "root.1.0" })).toBe("Root › all › 1.0");
     expect(locationName({ searchPath: [], branchId: "root" })).toBe("Root");
@@ -41,7 +51,10 @@ describe("branch locations", () => {
 
   it("does not treat a branch with a longer id as inside a shorter one", () => {
     const short = { searchPath: [], branchId: "root.1" };
-    const long = { searchPath: [{ branchId: "root.10", taskId: 2 }], branchId: "root" };
+    const long = {
+      searchPath: [{ branchId: "root.10", taskId: 2, kind: "all" as const }],
+      branchId: "root",
+    };
     expect(isInside(long, short)).toBe(false);
   });
 
@@ -60,7 +73,7 @@ describe("branch locations", () => {
     if (!outer || !search || !copy || copy.outerId === undefined) {
       throw new Error("Expected an outer copy of x inside the search");
     }
-    const searchPath = [{ branchId: outer.id, taskId: search.taskId }];
+    const searchPath = [{ branchId: outer.id, taskId: search.taskId, kind: search.kind }];
     expect(copy.binding).toBeNull();
     expect(outerValue(snapshot, searchPath, copy.outerId)).toBe("10");
     expect(enclosingBranch(snapshot, searchPath)?.status).toBe("running");

@@ -1,11 +1,12 @@
 import type { BranchSnapshot, MachineSnapshot, StepEvent } from "../machine.ts";
 import type { SourceRange } from "../source.ts";
+import type { SearchSegment } from "./branchLocation.ts";
 import { eventLocation, locationName } from "./branchLocation.ts";
 
 export type SourceTarget =
   | {
       readonly kind: "task";
-      readonly searchPath?: readonly { readonly branchId: string; readonly taskId: number }[];
+      readonly searchPath?: readonly SearchSegment[];
       readonly branchId: string;
       readonly snapshotStep: number;
       readonly index: number;

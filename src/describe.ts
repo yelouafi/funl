@@ -33,8 +33,9 @@ function printExpression(expression: Expression, depth: number): string {
       return `(${expression.items.map(show).join(", ")}${expression.items.length === 1 ? "," : ""})`;
     case "lambda":
       return `(${expression.parameter} => ${show(expression.body)})`;
+    case "one":
     case "all":
-      return `all { ${show(expression.body)} }`;
+      return `${expression.kind} { ${show(expression.body)} }`;
     case "exists":
       return `exists ${expression.name} { ${show(expression.body)} }`;
     case "sequence":

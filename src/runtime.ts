@@ -1,5 +1,7 @@
 import type { ArithmeticOperator, ComparisonOperator, Expression } from "./ast.ts";
 
+export type SearchKind = "all" | "one";
+
 export type VariableId = number;
 export type Environment = ReadonlyMap<string, VariableId>;
 export type Variable = { readonly kind: "variable"; readonly id: VariableId };
@@ -54,6 +56,7 @@ export interface Blocker {
 export type Transition =
   | {
       readonly kind: "collect";
+      readonly searchKind: SearchKind;
       readonly body: Expression;
       readonly environment: Environment;
       readonly destination: Value;

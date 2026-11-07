@@ -5,7 +5,13 @@ export function branchName(id: string): string {
   return id === "root" ? "Root" : id.replace("root.", "");
 }
 
-const branchLabels = { running: "Open", succeeded: "Succeeded", failed: "Failed", stuck: "Stuck" };
+const branchLabels = {
+  running: "Open",
+  succeeded: "Succeeded",
+  failed: "Failed",
+  stuck: "Stuck",
+  pruned: "Pruned",
+};
 
 /**
  * A stuck branch inside a search is only stuck for now while the enclosing

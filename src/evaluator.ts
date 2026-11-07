@@ -92,9 +92,16 @@ function evaluate(
           { kind: "evaluate", expression: alternative, environment, destination },
         ]),
       });
+    case "one":
     case "all":
       // The machine owns and budgets the nested search.
-      return { kind: "collect", body: expression.body, environment, destination };
+      return {
+        kind: "collect",
+        searchKind: expression.kind,
+        body: expression.body,
+        environment,
+        destination,
+      };
     case "fail":
       return { kind: "failure", message: "fail: this branch has no result." };
     case "arithmetic":
@@ -328,6 +335,7 @@ function expressionMayChoose(expression: Expression): boolean {
       return expressionMayChoose(expression.right);
     case "sequence":
       return expressionMayChoose(expression.first) || expressionMayChoose(expression.second);
+    case "one":
     case "all": // Inner alternatives never split the enclosing search.
     case "integer":
     case "variable":

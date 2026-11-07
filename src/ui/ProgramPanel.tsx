@@ -5,11 +5,11 @@ import type { SourceHighlight } from "./sourceHighlight.ts";
 import styles from "./App.module.css";
 
 function Syntax({ text }: { readonly text: string }) {
-  return text.split(/(\bexists\b|\bfail\b|\ball\b|\b\d+\b|\|)/g).map((token, index) => (
+  return text.split(/(\bexists\b|\bfail\b|\ball\b|\bone\b|\b\d+\b|\|)/g).map((token, index) => (
     <span
       key={index}
       data-token={
-        token === "exists" || token === "fail" || token === "all"
+        token === "exists" || token === "fail" || token === "all" || token === "one"
           ? "keyword"
           : token === "|"
             ? "choice"

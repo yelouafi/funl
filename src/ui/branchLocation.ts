@@ -1,10 +1,12 @@
 import type { BranchSnapshot, MachineSnapshot, StepEvent } from "../machine.ts";
+import type { SearchKind } from "../runtime.ts";
 import { branchName } from "./branchLabels.tsx";
 
-/** One `all` search on the way down: the enclosing branch and its search task. */
+/** One nested search on the way down: the enclosing branch and its search task. */
 export interface SearchSegment {
   readonly branchId: string;
   readonly taskId: number;
+  readonly kind: SearchKind;
 }
 
 /**
@@ -27,9 +29,9 @@ export function isInside(inner: BranchLocation, outer: BranchLocation): boolean 
   return locationKey(inner).startsWith(`${locationKey(outer)}@`);
 }
 
-/** `Root › all › 1.0`: a search's own root branch is the `all` itself. */
+/** `Root › all › 1.0`: a search's own root branch is the search itself. */
 export function locationName({ searchPath, branchId }: BranchLocation): string {
-  const parts = searchPath.flatMap((segment) => [branchName(segment.branchId), "all"]);
+  const parts = searchPath.flatMap((segment) => [branchName(segment.branchId), segment.kind]);
   if (branchId !== "root" || parts.length === 0) parts.push(branchName(branchId));
   return parts.join(" › ");
 }
@@ -39,7 +41,11 @@ export function eventLocation(event: StepEvent): BranchLocation {
   const searchPath: SearchSegment[] = [];
   let current = event;
   while (current.searchEvent && current.taskId !== null) {
-    searchPath.push({ branchId: current.branchId, taskId: current.taskId });
+    searchPath.push({
+      branchId: current.branchId,
+      taskId: current.taskId,
+      kind: current.searchKind ?? "all",
+    });
     current = current.searchEvent;
   }
   return { searchPath, branchId: current.branchId };

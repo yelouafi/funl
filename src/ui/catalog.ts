@@ -7,7 +7,8 @@ export type ExampleGroup =
   | "Information and functions"
   | "Putting it together"
   | "Local search"
-  | "Outer variables";
+  | "Outer variables"
+  | "First result";
 
 export const exampleGroups: readonly ExampleGroup[] = [
   "Values and constraints",
@@ -16,6 +17,7 @@ export const exampleGroups: readonly ExampleGroup[] = [
   "Putting it together",
   "Local search",
   "Outer variables",
+  "First result",
 ];
 export const initialExampleId: ExampleId = "value";
 
@@ -417,6 +419,92 @@ map((n => n * 10), (2, 4))`,
       "f and xs are inputs from outside all. Its local unknown i enumerates the tuple positions; each call produces a value that all collects in order.",
     expectedStatus: "complete",
     expectedAnswers: ["(20, 40)"],
+  },
+  {
+    id: "firstMatching",
+    group: "First result",
+    title: "First matching answer",
+    concept: "Ordered early commitment",
+    description: "Keep the first successful alternative and prune the rest.",
+    source: `one {
+  x := (1 | 2 | 3);
+  x > 1;
+  x
+}`,
+    insight:
+      "1 fails the comparison. 2 succeeds, so one returns 2 and prunes the alternative 3. Unlike all, the result is a value rather than a tuple.",
+    expectedStatus: "complete",
+    expectedAnswers: ["2"],
+  },
+  {
+    id: "firstEmpty",
+    group: "First result",
+    title: "No successful answer",
+    concept: "Failure crosses the search boundary",
+    description: "An exhausted one search fails its enclosing branch.",
+    source: "one { fail }",
+    insight:
+      "There is no answer to choose. one fails; all { fail } would instead succeed with the empty tuple ().",
+    expectedStatus: "complete",
+    expectedAnswers: [],
+  },
+  {
+    id: "firstCommitted",
+    group: "First result",
+    title: "Commit before a later constraint",
+    concept: "Discarded choices cannot reopen",
+    description: "A later failure cannot ask one for its next answer.",
+    source: `x := one { 1 | 2 };
+x > 1;
+x`,
+    insight:
+      "one commits to 1 and prunes 2. The later comparison fails the program; it cannot retry the discarded answer. Move the comparison inside one to make it part of the search.",
+    expectedStatus: "complete",
+    expectedAnswers: [],
+  },
+  {
+    id: "firstWaitForOuter",
+    group: "First result",
+    title: "Wait before taking a fallback",
+    concept: "An earlier answer has priority",
+    description: "Wait for an outer input before deciding which answer wins.",
+    source: `exists x {
+  answer := one { (x = 1; 10) | 99 };
+  x = 2;
+  answer
+}`,
+    insight:
+      "The first alternative waits because x is rigid. The enclosing equation supplies 2, so x = 1 fails and the fallback 99 wins. Supplying 1 instead would select 10 and prune 99.",
+    expectedStatus: "complete",
+    expectedAnswers: ["99"],
+  },
+  {
+    id: "firstStuck",
+    group: "First result",
+    title: "An unresolved first alternative",
+    concept: "Waiting is not failure",
+    description: "A ready fallback cannot overtake an earlier unknown.",
+    source: `exists x {
+  one { (x = 1; 10) | 99 }
+}`,
+    insight:
+      "No equation supplies x, so the earlier alternative stays unresolved. one cannot select 99 or prune either alternative. This is stuck computation, not an empty search.",
+    expectedStatus: "stuck",
+    expectedAnswers: [],
+  },
+  {
+    id: "firstShortCircuit",
+    group: "First result",
+    title: "Skip an unfinished alternative",
+    concept: "The remaining search is unnecessary",
+    description: "Return the first answer without evaluating the rest.",
+    source: `one {
+  42 | (exists x { x + 1 })
+}`,
+    insight:
+      "42 wins before the second alternative runs. The pruned branch retains its pending task for inspection. With all, the unknown x would block collection; one would also skip a divergent later alternative.",
+    expectedStatus: "complete",
+    expectedAnswers: ["42"],
   },
 ];
 

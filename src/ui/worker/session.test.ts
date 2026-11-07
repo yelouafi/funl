@@ -175,6 +175,21 @@ describe("debugger session", () => {
     expect(() => new DebuggerSession().inspect(0)).toThrow("Select an example");
   });
 
+  it("replays pruning without rewinding the committed live search", () => {
+    const session = new DebuggerSession();
+    session.execute({ kind: "reset", exampleId: "firstMatching" });
+    const result = session.execute({ kind: "run", budget: 100 });
+    const commit = result.events.find((event) => event.kind === "commit");
+    if (!commit) throw new Error("Expected a commitment event");
+    const before = session.inspect(commit.step - 1);
+    const after = session.inspect(commit.step);
+    const states = (state: typeof before) =>
+      state.snapshot.branches[0]?.searches?.[0]?.snapshot.branches.map((b) => b.status);
+    expect(states(before)).toEqual(["failed", "succeeded", "running"]);
+    expect(states(after)).toEqual(["failed", "succeeded", "pruned"]);
+    expect(session.inspect(result.snapshot.steps).snapshot).toEqual(result.snapshot);
+  });
+
   it("rejects execution without initialization and invalid budgets", () => {
     const session = new DebuggerSession();
     expect(() => session.execute({ kind: "step" })).toThrow("Select an example");

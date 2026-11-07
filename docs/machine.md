@@ -16,7 +16,7 @@ expression ::= atom
              | atom = expression
              | expression ; expression
              | expression | expression
-             | all { expression }
+             | all { expression } | one { expression }
              | fail
              | arithmetic(operator, atom, atom)
              | compare(operator, atom, atom)
@@ -211,11 +211,39 @@ The scheduler remains leftmost: a divergent inner search can starve later outer
 work, as ordinary divergent application already can. This slice does not claim a
 normalizing strategy or full equivalence to VC.
 
+## Ordered commitment with `one`
+
+`one { e }` shares the isolated stores, rigid captures, result copying, and
+bounded stepping of `all`, but returns the first successful value directly.
+All preceding alternatives must have failed. If every alternative fails, `one`
+fails the enclosing branch. This follows the paper's sections 2.5–2.6.
+
+A `one` search schedules only its first unresolved alternative. If that branch
+is stuck, the search suspends and enclosing work can supply outer input. It does
+not run a later alternative while waiting, so even a divergent fallback cannot
+prevent the enclosing binding from arriving. This is a sequential strategy, not
+a claim to implement the paper's unrestricted rewrite system. A divergent first
+alternative still consumes the budget; neither suspension nor a budget limit is
+converted into failure.
+
+After the winning branch succeeds, a separate `commit` event imports its value
+and marks all remaining alternatives `pruned`. Their stores, choices, and pending
+tasks remain available for inspection, but cannot run or receive refreshed input.
+Any still-active nested work under a discarded branch is pruned too. Failed
+alternatives keep their failed status. Unexpanded choices remain one pruned leaf;
+the debugger does not execute them merely to display all possible descendants.
+
+The imported value is unified with the caller's destination only after commitment.
+If that or a later constraint fails, discarded alternatives never reopen. Returned
+unknowns and closure captures use the same sharing rules as `all`. Search snapshots
+carry their `all`/`one` kind, and wrapped events carry `searchKind` so tree labels,
+source previews, and history preserve mixed search paths.
+
 ## Deliberate boundaries
 
-There is no `one`, conditional syntax, static type system, division,
+There is no conditional syntax, static type system, division,
 mutable language state, function equality, or general constraint solver. The
-top-level answer collector remains a host API distinct from language-level `all`.
+top-level answer collector remains a host API distinct from language-level `all` and `one`.
 Limits bound
 machine transitions, not the cost of one very large bigint operation or a deeply
 nested host-constructed AST.

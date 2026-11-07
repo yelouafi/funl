@@ -101,7 +101,7 @@ describe("nested search previews", () => {
       snapshotStep: snapshot.steps,
       index: 0,
       taskId: task.id,
-      searchPath: [{ branchId: outer.id, taskId: search.taskId }],
+      searchPath: [{ branchId: outer.id, taskId: search.taskId, kind: search.kind }],
     } as const;
     const preview = previewHighlight(target, snapshot, snapshot.steps, []);
     expect(preview?.source).toEqual(task.source);
@@ -111,7 +111,7 @@ describe("nested search previews", () => {
     expect(previewHighlight({ ...target, taskId: -1 }, snapshot, snapshot.steps, [])).toBeNull();
     expect(
       previewHighlight(
-        { ...target, searchPath: [{ branchId: outer.id, taskId: -1 }] },
+        { ...target, searchPath: [{ branchId: outer.id, taskId: -1, kind: "all" }] },
         snapshot,
         snapshot.steps,
         [],
