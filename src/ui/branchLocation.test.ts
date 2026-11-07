@@ -40,6 +40,22 @@ describe("branch locations", () => {
     expect(enclosingBranch(result.snapshot, location.searchPath)?.id).toBe("root.0.0");
   });
 
+  it("does not resolve a search still running when its branch forked", () => {
+    const machine = new Machine(parse(findExample("collectOuterChoices").source));
+    // Find an event inside the all while root has not forked yet.
+    let event = machine.step();
+    while (event && eventLocation(event).searchPath.length === 0) event = machine.step();
+    if (!event) throw new Error("Expected an event inside the search");
+    const location = eventLocation(event);
+    expect(location.searchPath[0]?.branchId).toBe("root");
+    expect(findBranch(machine.snapshot(), location)).toBeDefined();
+    // After the fork each alternative runs its own copy; "root" names neither.
+    const result = machine.run(1000);
+    expect(result.snapshot.branches.length).toBeGreaterThan(1);
+    expect(findBranch(result.snapshot, location)).toBeUndefined();
+    expect(enclosingBranch(result.snapshot, location.searchPath)).toBeUndefined();
+  });
+
   it("names mixed one/all paths from execution events", () => {
     const machine = new Machine(parse("one { all { 1 | 2 } | 3 }"));
     const event = machine.run().events.find((item) => eventLocation(item).searchPath.length === 2);

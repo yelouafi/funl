@@ -68,17 +68,24 @@ export function eventAt(
 
 /**
  * The branch that runs a segment's search. The machine keeps only leaves, so a
- * search that ran before its branch forked (and that its alternatives inherit
- * unchanged) is named by the forked branch's id and read from its first leaf.
+ * search decided before its branch forked, which every alternative inherits
+ * unchanged, is named by the forked branch's id and read from its first leaf.
+ * A search still running at the fork continues separately in each alternative;
+ * the forked id no longer names any one of those copies.
  */
 function searchOwner(
   branches: readonly BranchSnapshot[],
-  branchId: string,
+  segment: Pick<SearchSegment, "branchId" | "taskId">,
 ): BranchSnapshot | undefined {
-  return (
-    branches.find((branch) => branch.id === branchId) ??
-    branches.find((branch) => branch.id.startsWith(`${branchId}.`))
-  );
+  const exact = branches.find((branch) => branch.id === segment.branchId);
+  if (exact) return exact;
+  const leaf = branches.find((branch) => branch.id.startsWith(`${segment.branchId}.`));
+  // Ids are paths of choices from root, so the fork has the forked id's depth.
+  const fork = leaf?.choices[segment.branchId.split(".").length - 1];
+  const decidedAt = leaf?.searches?.find((search) => search.taskId === segment.taskId)?.decidedAt;
+  return fork && decidedAt !== undefined && decidedAt !== null && decidedAt < fork.step
+    ? leaf
+    : undefined;
 }
 
 /** The branches of the search that `searchPath` names; the top level for an empty path. */
@@ -88,7 +95,7 @@ export function branchesAt(
 ): readonly BranchSnapshot[] {
   let branches = snapshot?.branches ?? [];
   for (const segment of searchPath) {
-    const branch = searchOwner(branches, segment.branchId);
+    const branch = searchOwner(branches, segment);
     const search = branch?.searches?.find((item) => item.taskId === segment.taskId);
     if (search === undefined) return [];
     branches = search.snapshot.branches;
@@ -118,7 +125,7 @@ export function outerValue(
   const segment = searchPath.at(-1);
   if (segment === undefined) return null;
   const parentPath = searchPath.slice(0, -1);
-  const parent = searchOwner(branchesAt(snapshot, parentPath), segment.branchId);
+  const parent = searchOwner(branchesAt(snapshot, parentPath), segment);
   const bindings = new Map(parent?.bindings.map((binding) => [binding.id, binding]));
   const seen = new Set<number>();
   let binding = bindings.get(outerId);
@@ -137,7 +144,5 @@ export function enclosingBranch(
   searchPath: readonly SearchSegment[],
 ): BranchSnapshot | undefined {
   const segment = searchPath.at(-1);
-  return segment
-    ? searchOwner(branchesAt(snapshot, searchPath.slice(0, -1)), segment.branchId)
-    : undefined;
+  return segment ? searchOwner(branchesAt(snapshot, searchPath.slice(0, -1)), segment) : undefined;
 }
