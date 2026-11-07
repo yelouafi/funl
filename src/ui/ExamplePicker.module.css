@@ -1,0 +1,207 @@
+.picker {
+  display: inline-flex;
+  align-items: stretch;
+  min-width: 0;
+}
+.stepButton,
+.trigger {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  height: 29px;
+}
+.stepButton {
+  width: 24px;
+  padding: 0;
+  font-size: 15px;
+  line-height: 1;
+  color: var(--muted);
+}
+.stepButton:first-child {
+  border-radius: 3px 0 0 3px;
+}
+.stepButton:last-child {
+  border-radius: 0 3px 3px 0;
+}
+.stepButton:hover:not(:disabled),
+.trigger:hover {
+  background: #e3eaf5;
+}
+.stepButton:disabled {
+  color: var(--line);
+}
+.trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: 240px;
+  min-width: 0;
+  margin: 0 -1px;
+  padding: 0 26px 0 8px;
+  position: relative;
+  text-align: left;
+  font-size: 12px;
+}
+.trigger[data-popup-open] {
+  border-color: #98afd3;
+  z-index: 1;
+}
+.triggerNumber {
+  flex: none;
+  font: 11px var(--mono);
+  color: var(--muted);
+}
+.triggerTitle {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.chevron {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  width: 6px;
+  height: 6px;
+  border-right: 1px solid var(--muted);
+  border-bottom: 1px solid var(--muted);
+  transform: translateY(-70%) rotate(45deg);
+}
+
+.positioner {
+  z-index: 20;
+}
+.popup {
+  display: flex;
+  flex-direction: column;
+  width: min(620px, calc(100vw - 32px));
+  max-height: min(72vh, 520px);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  box-shadow: 0 8px 28px rgba(20, 30, 50, 0.16);
+  overflow: hidden;
+}
+.popup:focus-visible {
+  outline: none;
+}
+.filter {
+  flex: none;
+  margin: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--surface);
+  color: var(--ink);
+}
+.filter:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.columns {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 180px 1fr;
+  border-top: 1px solid var(--line);
+}
+.groups,
+.examples {
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+  overflow-y: auto;
+}
+.groups {
+  border-right: 1px solid var(--line);
+  background: #f7f8fa;
+}
+.group {
+  display: block;
+  width: 100%;
+  padding: 5px 12px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  text-align: left;
+  font-size: 11px;
+}
+.group:hover {
+  background: #e9edf3;
+}
+.group[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: #214d95;
+  font-weight: 600;
+}
+.group[data-current]::after {
+  content: " •";
+  color: var(--accent);
+}
+.example {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 5px 12px;
+  cursor: pointer;
+}
+.example[data-active] {
+  background: #e9eef7;
+}
+.exampleNumber {
+  flex: none;
+  font: 11px var(--mono);
+  color: var(--muted);
+}
+.exampleText {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.exampleTitle {
+  font-size: 12px;
+}
+.example[aria-selected="true"] .exampleTitle {
+  font-weight: 600;
+}
+.exampleConcept {
+  font-size: 10px;
+  color: var(--muted);
+}
+.check {
+  flex: none;
+  color: var(--accent);
+}
+.empty {
+  padding: 8px 12px;
+  color: var(--muted);
+}
+
+/* Narrow screens: the groups become a wrapping row above the examples. */
+@media (max-width: 560px) {
+  .columns {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr;
+  }
+  .groups {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    padding: 6px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .group {
+    width: auto;
+    padding: 3px 7px;
+    border-radius: 3px;
+  }
+  .trigger {
+    flex: 1;
+    width: auto;
+  }
+  .picker {
+    flex: 1;
+  }
+}

@@ -63,7 +63,9 @@ Transition numbers and Run budgets always count raw machine steps.
 Execution happens in a Web Worker, so the UI stays separate from machine state.
 Reset terminates and recreates the worker. Run budgets are resumable.
 
-The example selector follows this progression:
+The example picker opens on the current example's group; typing filters all
+examples by title, concept or description (arrow keys and Enter choose), and
+‹ › step to the previous or next example. The examples follow this progression:
 
 | Examples | Focus                                                                          |
 | -------- | ------------------------------------------------------------------------------ |

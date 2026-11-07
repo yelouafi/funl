@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { catalog, exampleGroups, findExample, initialExampleId } from "./catalog.ts";
+import { findExample, initialExampleId } from "./catalog.ts";
+import { ExamplePicker } from "./ExamplePicker.tsx";
 import type { ExampleId, ExampleInfo } from "./catalog.ts";
 import { Inspector, TracePanel } from "./panels.tsx";
 import { SearchTree } from "./SearchTree.tsx";
@@ -207,26 +208,8 @@ function Workbench({
     <AmbiguousNamesContext value={ambiguousNames(shown?.snapshot ?? null, machine.trace)}>
       <section className={styles.toolbar} aria-label="Execution controls">
         <div className={styles.exampleField}>
-          <label htmlFor="example">Example</label>
-          <span className={styles.selectControl}>
-            <select
-              id="example"
-              value={example.id}
-              onChange={(event) => onExampleChange(findExample(event.target.value).id)}
-            >
-              {exampleGroups.map((group) => (
-                <optgroup key={group} label={group}>
-                  {catalog.map((item, index) =>
-                    item.group === group ? (
-                      <option key={item.id} value={item.id}>
-                        {String(index + 1).padStart(2, "0")} · {item.title}
-                      </option>
-                    ) : null,
-                  )}
-                </optgroup>
-              ))}
-            </select>
-          </span>
+          <span className={styles.fieldLabel}>Example</span>
+          <ExamplePicker example={example} onChange={onExampleChange} />
         </div>
         <div className={styles.actions}>
           <button
