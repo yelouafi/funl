@@ -1,0 +1,69 @@
+import { describe, expect, it } from "vite-plus/test";
+import { Machine } from "../machine.ts";
+import { parse } from "../parser.ts";
+import { findExample } from "./catalog.ts";
+import {
+  eventAt,
+  eventLocation,
+  findBranch,
+  enclosingBranch,
+  isInside,
+  locationKey,
+  locationName,
+  outerValue,
+} from "./branchLocation.ts";
+
+describe("branch locations", () => {
+  it("addresses a branch inside nested searches through their tasks", () => {
+    const machine = new Machine(parse(findExample("collectNested").source));
+    // Run until an event happens two searches deep.
+    let event = machine.step();
+    while (event && eventLocation(event).searchPath.length < 2) event = machine.step();
+    if (!event) throw new Error("Expected a doubly nested event");
+    const location = eventLocation(event);
+    const snapshot = machine.snapshot();
+    expect(findBranch(snapshot, location)?.id).toBe(location.branchId);
+    expect(eventAt(event, location.searchPath)?.branchId).toBe(location.branchId);
+    expect(eventAt(event, [{ branchId: "elsewhere", taskId: 0 }])).toBeUndefined();
+    expect(locationName(location)).toMatch(/^Root › all › .*all/);
+    const outer = { searchPath: [], branchId: location.searchPath[0]?.branchId ?? "" };
+    expect(isInside(location, outer)).toBe(true);
+    expect(isInside(outer, location)).toBe(false);
+  });
+
+  it("names a search's root branch after the all itself", () => {
+    const inner = { searchPath: [{ branchId: "root", taskId: 3 }], branchId: "root" };
+    expect(locationName(inner)).toBe("Root › all");
+    expect(locationName({ ...inner, branchId: "root.1.0" })).toBe("Root › all › 1.0");
+    expect(locationName({ searchPath: [], branchId: "root" })).toBe("Root");
+    expect(locationKey(inner)).toBe("root@3>root");
+  });
+
+  it("does not treat a branch with a longer id as inside a shorter one", () => {
+    const short = { searchPath: [], branchId: "root.1" };
+    const long = { searchPath: [{ branchId: "root.10", taskId: 2 }], branchId: "root" };
+    expect(isInside(long, short)).toBe(false);
+  });
+
+  it("finds an outer value that the search has not copied in yet", () => {
+    const machine = new Machine(parse(findExample("collectWaitForOuter").source));
+    // Stop right after the outer branch binds x, before the search resumes.
+    let event = machine.step();
+    while (event && !(event.searchEvent === undefined && event.bound.some((v) => v.name === "x"))) {
+      event = machine.step();
+    }
+    const snapshot = machine.snapshot();
+    const outer = snapshot.branches[0];
+    const search = outer?.searches?.[0];
+    const inner = search?.snapshot.branches[0];
+    const copy = inner?.bindings.find((binding) => binding.name === "x");
+    if (!outer || !search || !copy || copy.outerId === undefined) {
+      throw new Error("Expected an outer copy of x inside the search");
+    }
+    const searchPath = [{ branchId: outer.id, taskId: search.taskId }];
+    expect(copy.binding).toBeNull();
+    expect(outerValue(snapshot, searchPath, copy.outerId)).toBe("10");
+    expect(enclosingBranch(snapshot, searchPath)?.status).toBe("running");
+    expect(outerValue(snapshot, [], copy.outerId)).toBeNull();
+  });
+});

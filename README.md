@@ -154,10 +154,15 @@ the resumed inner check fails. Changing the outer equation to `x = 1` returns
 branch isolation, and a `map` function over a supplied tuple. See
 [the machine design](docs/machine.md#local-search-and-outer-variables).
 
-Examples 17–21 introduce these cases. The **all search** inspector keeps local
-branches, bindings, and tasks separate from the enclosing branch, and remains
-available after collection. Step follows the inner scheduler; Run budgets count
-inner transitions too. Source previews work inside nested searches.
+Examples 17–21 introduce these cases. The search tree shows each `all` as a
+subtree under the branch that runs it, and remains available after collection.
+One inspector shows the selected branch at any depth, named by its path such as
+`Root › all › 1`; inner branches have their own bindings and tasks. Step follows
+the inner scheduler and selects the branch that runs next; Run budgets count
+inner transitions too. Source previews work inside nested searches. A search
+copies outer values in only when its task runs again; until then an `outer` row
+also shows the value outside, and a search blocked on outer input is labelled
+waiting rather than stuck while the enclosing branch can still run.
 
 ## Try a manual AST
 

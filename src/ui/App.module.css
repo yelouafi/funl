@@ -352,7 +352,8 @@
 }
 /* Search tree: one row per fork or leaf; nesting follows the machine's forks. */
 .treeScroll {
-  max-height: 210px;
+  /* Nested searches add rows; the single inspector below needs less room. */
+  max-height: min(42vh, 360px);
   overflow: auto;
   padding: 6px 10px 8px;
 }
@@ -404,6 +405,14 @@ button.treeRow:hover,
   text-decoration: line-through;
   text-decoration-color: #c99;
 }
+/* An all search nested under the branch that runs it. */
+.treeChildren[data-search="true"] {
+  border-left: 2px solid var(--accent);
+}
+.treeNote {
+  color: var(--muted);
+  font-size: 10px;
+}
 .treeFork {
   font-size: 10px;
   color: #7340a0;
@@ -416,6 +425,9 @@ button.treeRow:hover,
   white-space: nowrap;
   font: 10px var(--mono);
   color: var(--muted);
+}
+.treePartial {
+  color: var(--ink);
 }
 .treeRow[data-status="succeeded"] .treeSummary {
   color: var(--ink);
@@ -438,6 +450,9 @@ button.treeRow:hover,
 }
 .badge[data-status="stuck"] {
   color: var(--amber);
+}
+.badge[data-status="waiting"] {
+  color: var(--muted);
 }
 /* Keep both views visible, with independent scrolling on wide inspectors. */
 .inspectorColumns {
@@ -754,7 +769,7 @@ button.treeRow:hover,
 }
 .traceRow {
   display: grid;
-  grid-template-columns: 30px 65px 75px minmax(0, 1fr);
+  grid-template-columns: 30px 90px 75px minmax(0, 1fr);
   gap: 10px;
   align-items: baseline;
   padding: 5px 12px;
@@ -907,29 +922,11 @@ button.treeRow:hover,
     display: none;
   }
   .traceRow {
-    grid-template-columns: 22px 35px 58px minmax(0, 1fr);
+    grid-template-columns: 22px 60px 58px minmax(0, 1fr);
     gap: 6px;
     padding: 6px 10px;
     font-size: 10px;
   }
-}
-
-.searchInspector {
-  min-width: 0;
-  margin: 0.65rem;
-  border-left: 2px solid var(--accent);
-}
-.searchInspector > summary {
-  padding: 0.5rem 0.65rem;
-  cursor: pointer;
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-.searchContents {
-  display: grid;
-  gap: 0.5rem;
-  min-width: 0;
-  padding: 0 0.5rem 0.5rem;
 }
 
 .outerVariable {

@@ -38,10 +38,12 @@ describe("source preview selection", () => {
     const result = machine.run(2);
     const branch = result.snapshot.branches[0];
     const target = { kind: "task", branchId: "root", snapshotStep: 2, index: 0 } as const;
-    expect(previewHighlight(target, branch, 2, [])?.source).toEqual(branch?.work[0]?.source);
-    expect(previewHighlight(target, branch, 3, [])).toBeNull();
+    expect(previewHighlight(target, result.snapshot, 2, [])?.source).toEqual(
+      branch?.work[0]?.source,
+    );
+    expect(previewHighlight(target, result.snapshot, 3, [])).toBeNull();
     expect(previewHighlight(target, undefined, 2, [])).toBeNull();
-    expect(previewHighlight({ ...target, branchId: "root.0" }, branch, 2, [])).toBeNull();
+    expect(previewHighlight({ ...target, branchId: "root.0" }, result.snapshot, 2, [])).toBeNull();
   });
 
   it("keeps the branch's last step even without retained trace entries", () => {
@@ -52,7 +54,12 @@ describe("source preview selection", () => {
     const oldEvent = result.events[0];
     if (!oldEvent) throw new Error("Expected events");
     expect(
-      previewHighlight({ kind: "trace", step: oldEvent.step }, failed, result.snapshot.steps, []),
+      previewHighlight(
+        { kind: "trace", step: oldEvent.step },
+        result.snapshot,
+        result.snapshot.steps,
+        [],
+      ),
     ).toBeNull();
   });
 
@@ -62,7 +69,7 @@ describe("source preview selection", () => {
     if (!last) throw new Error("Expected events");
     const preview = previewHighlight(
       { kind: "trace", step: last.step },
-      result.snapshot.branches[0],
+      result.snapshot,
       result.snapshot.steps,
       result.events,
     );
@@ -96,16 +103,16 @@ describe("nested search previews", () => {
       taskId: task.id,
       searchPath: [{ branchId: outer.id, taskId: search.taskId }],
     } as const;
-    const preview = previewHighlight(target, outer, snapshot.steps, []);
+    const preview = previewHighlight(target, snapshot, snapshot.steps, []);
     expect(preview?.source).toEqual(task.source);
     expect(preview?.description).toBe(task.description);
     expect(preview?.label).toContain("all");
-    expect(previewHighlight(target, outer, snapshot.steps + 1, [])).toBeNull();
-    expect(previewHighlight({ ...target, taskId: -1 }, outer, snapshot.steps, [])).toBeNull();
+    expect(previewHighlight(target, snapshot, snapshot.steps + 1, [])).toBeNull();
+    expect(previewHighlight({ ...target, taskId: -1 }, snapshot, snapshot.steps, [])).toBeNull();
     expect(
       previewHighlight(
         { ...target, searchPath: [{ branchId: outer.id, taskId: -1 }] },
-        outer,
+        snapshot,
         snapshot.steps,
         [],
       ),

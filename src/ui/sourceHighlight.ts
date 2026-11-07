@@ -1,5 +1,6 @@
 import type { BranchSnapshot, MachineSnapshot, StepEvent } from "../machine.ts";
 import type { SourceRange } from "../source.ts";
+import { eventLocation, locationName } from "./branchLocation.ts";
 
 export type SourceTarget =
   | {
@@ -62,7 +63,6 @@ export function nextHighlight(
   snapshot: MachineSnapshot | undefined,
 ): SourceHighlight | null {
   if (event === null) return null;
-  const inner = event.searchEvent ? "all · " : "";
   const description =
     event.taskId === null
       ? event.kind === "succeeded"
@@ -72,7 +72,7 @@ export function nextHighlight(
   return {
     kind: "next",
     source: event.source,
-    label: `Next · ${inner}${event.branchId}`,
+    label: `Next · ${locationName(eventLocation(event))}`,
     description,
   };
 }
@@ -80,7 +80,7 @@ export function nextHighlight(
 /** Resolve against current data so removed tasks and trimmed trace entries cannot linger. */
 export function previewHighlight(
   target: SourceTarget | null,
-  branch: BranchSnapshot | undefined,
+  snapshot: MachineSnapshot | undefined,
   snapshotStep: number,
   events: readonly StepEvent[],
 ): SourceHighlight | null {
@@ -106,6 +106,8 @@ export function previewHighlight(
   }
   if (snapshotStep !== target.snapshotStep) return null;
   const path = target.searchPath ?? [];
+  const topId = path[0]?.branchId ?? target.branchId;
+  let branch = snapshot?.branches.find((item) => item.id === topId);
   for (const [index, entry] of path.entries()) {
     if (branch?.id !== entry.branchId) return null;
     const search = branch.searches?.find((item) => item.taskId === entry.taskId);
@@ -121,7 +123,7 @@ export function previewHighlight(
     ? {
         kind: "preview",
         source: task.source,
-        label: `${path.length > 0 ? "all · " : ""}Task ${target.index + 1} · ${branch.id}`,
+        label: `Task ${target.index + 1} · ${locationName({ searchPath: path, branchId: branch.id })}`,
         description: task.description,
       }
     : null;

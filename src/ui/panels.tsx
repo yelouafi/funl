@@ -1,24 +1,39 @@
 import { useContext, useEffect, useId, useRef, useState } from "react";
 import type { BranchSnapshot, StepEvent } from "../machine.ts";
-import type { SourceInteractions, SourceTarget } from "./sourceHighlight.ts";
+import type { SourceInteractions } from "./sourceHighlight.ts";
+import { eventLocation, locationName } from "./branchLocation.ts";
+import type { SearchSegment } from "./branchLocation.ts";
 import { RuntimeText } from "./RuntimeText.tsx";
 import { innermostEvent, isKeyEvent } from "./eventSignificance.ts";
-import { BranchBadge, branchName } from "./branchLabels.tsx";
-import { SearchTree } from "./SearchTree.tsx";
+import { BranchBadge } from "./branchLabels.tsx";
 import { AmbiguousNamesContext } from "./variableNames.ts";
 import styles from "./App.module.css";
 
 type Binding = BranchSnapshot["bindings"][number];
 
-/** Follow alias links: a variable linked to an unknown is still unknown. */
-function isKnown(bindings: ReadonlyMap<number, Binding>, id: number): boolean {
+/** Looks up an outer variable's value in the enclosing branch; null if unknown there too. */
+type OuterValue = (outerId: number) => string | null;
+
+/**
+ * A variable's value if anything knows it: its own binding, following alias
+ * links, or for an outer copy the enclosing branch, whose value the search has
+ * not copied in yet. A variable linked to an unknown is still unknown.
+ */
+function knownValue(
+  bindings: ReadonlyMap<number, Binding>,
+  id: number,
+  outer: OuterValue,
+): { readonly text: string; readonly pending: boolean } | null {
   const seen = new Set<number>();
   let binding = bindings.get(id);
   while (binding && binding.aliasOf !== null && !seen.has(binding.id)) {
     seen.add(binding.id);
     binding = bindings.get(binding.aliasOf);
   }
-  return binding !== undefined && binding.binding !== null;
+  if (binding === undefined) return null;
+  if (binding.binding !== null) return { text: binding.binding, pending: false };
+  const fromOuter = binding.outerId === undefined ? null : outer(binding.outerId);
+  return fromOuter === null ? null : { text: fromOuter, pending: true };
 }
 
 /** A variable's name, with its id only when another variable shares the name. */
@@ -38,44 +53,39 @@ function variableLabel(
 function WaitingOn({
   variables,
   bindings,
+  outer,
 }: {
   readonly variables: readonly number[];
   readonly bindings: ReadonlyMap<number, Binding>;
+  readonly outer: OuterValue;
 }) {
   return (
     <span className={styles.waitingOn}>
       {variables.map((id) => {
         const binding = bindings.get(id);
         const name = binding?.name ?? `#${id}`;
-        const known = isKnown(bindings, id);
+        const known = knownValue(bindings, id, outer);
         const label = name.startsWith("$") ? "intermediate value" : name;
         return (
           <span
             key={id}
             className={styles.waitVariable}
-            data-known={known}
+            data-known={known !== null}
             title={
-              known
-                ? `${label} now has a value: ${binding?.binding ?? ""}`
-                : `${label} is still unknown`
+              known === null
+                ? `${label} is still unknown`
+                : known.pending
+                  ? `${label} has a value outside: ${known.text}; the search copies it in when it resumes`
+                  : `${label} now has a value: ${known.text}`
             }
           >
             {label}
-            {known && binding?.binding ? ` = ${binding.binding}` : ""}
+            {known ? ` = ${known.text}` : ""}
           </span>
         );
       })}
     </span>
   );
-}
-
-/** The part of an outer event that happened inside one branch's `all` search. */
-function eventInSearch(
-  event: StepEvent | undefined,
-  branchId: string,
-  taskId: number,
-): StepEvent | undefined {
-  return event?.branchId === branchId && event.taskId === taskId ? event.searchEvent : undefined;
 }
 
 function nextNote(event: StepEvent): string {
@@ -86,22 +96,29 @@ function nextNote(event: StepEvent): string {
 
 export function Inspector({
   branch,
+  searchPath,
   snapshotStep,
   recentEvents,
   nextEvent,
   hiddenTaskCount,
-  showInternalSteps,
+  outerValue,
+  waitingForOuter,
   onHoverSource,
   onFocusSource,
 }: SourceInteractions & {
   readonly branch: BranchSnapshot | undefined;
+  /** The searches containing the branch; empty at the top level. */
+  readonly searchPath: readonly SearchSegment[];
   readonly snapshotStep: number;
   /** Transitions the last Step ran at this search level, the executed task first. */
   readonly recentEvents: readonly StepEvent[];
   /** What the next Step executes first, at this search level. */
   readonly nextEvent: StepEvent | undefined;
   readonly hiddenTaskCount: number;
-  readonly showInternalSteps: boolean;
+  /** For a branch inside a search: values its outer variables already have outside. */
+  readonly outerValue: OuterValue;
+  /** A stuck branch whose search the enclosing branch will retry with new input. */
+  readonly waitingForOuter: boolean;
 }) {
   const [showInternal, setShowInternal] = useState(false);
   const bindingsId = useId();
@@ -110,7 +127,7 @@ export function Inspector({
     branch?.bindings.filter((binding) => showInternal || !binding.name.startsWith("$")) ?? [];
   const bindingsById = new Map(branch?.bindings.map((binding) => [binding.id, binding]));
   const ambiguous = useContext(AmbiguousNamesContext);
-  // A search event's bindings belong to the inner store, shown by the search inspector.
+  // A search event's bindings belong to the inner store, shown when its branch is selected.
   const justBound = new Set(
     recentEvents
       .filter((event) => event.branchId === branch?.id && !event.searchEvent)
@@ -129,9 +146,9 @@ export function Inspector({
     <section className={styles.inspector} aria-label="Branch inspector">
       <div className={styles.panelHeading}>
         <h2>
-          Branch <code>{branch ? branchName(branch.id) : "—"}</code>
+          Branch <code>{branch ? locationName({ searchPath, branchId: branch.id }) : "—"}</code>
         </h2>
-        {branch && <BranchBadge status={branch.status} />}
+        {branch && <BranchBadge status={branch.status} waitingForOuter={waitingForOuter} />}
       </div>
       <div className={styles.inspectorColumns}>
         <section className={styles.inspectorPane} aria-labelledby={bindingsId}>
@@ -178,7 +195,19 @@ export function Inspector({
                       </td>
                       <td>
                         {binding.binding === null ? (
-                          <span className={styles.unknown}>unknown</span>
+                          <>
+                            <span className={styles.unknown}>unknown</span>
+                            {binding.outerId !== undefined &&
+                              outerValue(binding.outerId) !== null && (
+                                <small
+                                  className={styles.alias}
+                                  title="A search copies outer values in when its task runs again."
+                                >
+                                  outside: <RuntimeText text={outerValue(binding.outerId) ?? ""} />,
+                                  copied in when the search resumes
+                                </small>
+                              )}
+                          </>
                         ) : (
                           <code>
                             <RuntimeText text={binding.binding} />
@@ -216,7 +245,9 @@ export function Inspector({
                     key={`${branch.id}:${task.id}`}
                     data-waiting={task.waiting !== null}
                     data-input-arrived={
-                      task.waiting?.variables.some((id) => isKnown(bindingsById, id)) || undefined
+                      task.waiting?.variables.some(
+                        (id) => knownValue(bindingsById, id, outerValue) !== null,
+                      ) || undefined
                     }
                     data-task-id={task.id}
                     data-next={nextHere?.taskId === task.id || undefined}
@@ -229,6 +260,7 @@ export function Inspector({
                     onMouseEnter={() =>
                       onHoverSource({
                         kind: "task",
+                        searchPath,
                         branchId: branch.id,
                         snapshotStep,
                         index,
@@ -239,6 +271,7 @@ export function Inspector({
                     onFocus={() =>
                       onFocusSource({
                         kind: "task",
+                        searchPath,
                         branchId: branch.id,
                         snapshotStep,
                         index,
@@ -259,7 +292,9 @@ export function Inspector({
                       {task.waiting && (
                         <p className={styles.waitReason}>
                           <span>
-                            {task.waiting.variables.some((id) => isKnown(bindingsById, id))
+                            {task.waiting.variables.some(
+                              (id) => knownValue(bindingsById, id, outerValue) !== null,
+                            )
                               ? "Input arrived · "
                               : "Waiting · "}
                           </span>
@@ -270,6 +305,7 @@ export function Inspector({
                               <WaitingOn
                                 variables={task.waiting.variables}
                                 bindings={bindingsById}
+                                outer={outerValue}
                               />
                             </>
                           )}
@@ -295,22 +331,10 @@ export function Inspector({
           </div>
         </section>
       </div>
-      {branch?.searches?.map((search) => (
-        <SearchInspector
-          key={`${branch.id}:${search.taskId}`}
-          search={search}
-          parentBranchId={branch.id}
-          snapshotStep={snapshotStep}
-          parentRecent={recentEvents}
-          parentNext={nextEvent}
-          showInternalSteps={showInternalSteps}
-          onHoverSource={onHoverSource}
-          onFocusSource={onFocusSource}
-        />
-      ))}
       {branch?.diagnostic && (
         <p className={styles.diagnostic} data-status={branch.status}>
           {branch.diagnostic}
+          {waitingForOuter && " The enclosing branch retries this search when its inputs change."}
         </p>
       )}
       {branch?.status === "succeeded" && (
@@ -415,7 +439,7 @@ export function TracePanel({
                 onBlur={() => onFocusSource(null)}
               >
                 <span className={styles.traceStep}>{String(event.step).padStart(2, "0")}</span>
-                <code className={styles.traceBranch}>{branchName(event.branchId)}</code>
+                <code className={styles.traceBranch}>{locationName(eventLocation(event))}</code>
                 <span
                   className={styles.eventKind}
                   data-kind={event.resumed ? "resumed" : innermostEvent(event).kind}
@@ -424,7 +448,7 @@ export function TracePanel({
                   {event.resumed ? "resumed" : innermostEvent(event).kind}
                 </span>
                 <span className={styles.traceMessage}>
-                  <RuntimeText text={event.message} />
+                  <RuntimeText text={innermostEvent(event).message} />
                 </span>
               </li>
             ))}
@@ -432,100 +456,5 @@ export function TracePanel({
         )}
       </div>
     </section>
-  );
-}
-
-/** The same branch inspector works inside a search, but selection and variable
- * IDs are local to that search. Step resumes following its scheduler. */
-function SearchInspector({
-  search,
-  parentBranchId,
-  snapshotStep,
-  parentRecent,
-  parentNext,
-  showInternalSteps,
-  onHoverSource,
-  onFocusSource,
-}: SourceInteractions & {
-  readonly search: NonNullable<BranchSnapshot["searches"]>[number];
-  readonly parentBranchId: string;
-  readonly snapshotStep: number;
-  readonly parentRecent: readonly StepEvent[];
-  readonly parentNext: StepEvent | undefined;
-  readonly showInternalSteps: boolean;
-}) {
-  const [selection, setSelection] = useState<{ id: string; step: number } | null>(null);
-  const snapshot = search.snapshot;
-  const branches = snapshot.branches;
-  const latest = branches.reduce<BranchSnapshot | undefined>(
-    (previous, branch) =>
-      (branch.lastStep?.step ?? -1) > (previous?.lastStep?.step ?? -1) ? branch : previous,
-    undefined,
-  );
-  const next = eventInSearch(parentNext, parentBranchId, search.taskId);
-  const recent = parentRecent.flatMap((event) => {
-    const inner = eventInSearch(event, parentBranchId, search.taskId);
-    return inner ? [inner] : [];
-  });
-  const selected =
-    branches.find((branch) => selection?.step === snapshotStep && branch.id === selection.id) ??
-    branches.find((branch) => branch.id === next?.branchId) ??
-    branches.find((branch) => branch.id === snapshot.nextStep?.branchId) ??
-    latest ??
-    branches[0];
-  const visible = selected
-    ? {
-        ...selected,
-        lastStep: showInternalSteps ? selected.lastStep : selected.lastVisibleStep,
-        work: selected.work.filter((task) => showInternalSteps || !task.internal),
-      }
-    : undefined;
-  const status = branches.some((branch) => branch.status === "running")
-    ? "Searching"
-    : branches.some((branch) => branch.status === "stuck")
-      ? "Stuck"
-      : "Complete";
-  const count = branches.filter((branch) => branch.status === "succeeded").length;
-  function selectBranch(id: string): void {
-    onHoverSource(null);
-    onFocusSource(null);
-    setSelection({ id, step: snapshotStep });
-  }
-  function targetInSearch(target: SourceTarget | null): SourceTarget | null {
-    if (!target || target.kind !== "task") return target;
-    return {
-      ...target,
-      searchPath: [
-        { branchId: parentBranchId, taskId: search.taskId },
-        ...(target.searchPath ?? []),
-      ],
-    };
-  }
-  return (
-    <details className={styles.searchInspector} open>
-      <summary>
-        all search · {status} · {count} {count === 1 ? "result" : "results"}
-      </summary>
-      <div className={styles.searchContents}>
-        <SearchTree
-          branches={branches}
-          selectedId={selected?.id}
-          nextBranchId={next?.branchId}
-          onSelect={selectBranch}
-          onHoverSource={onHoverSource}
-          onFocusSource={onFocusSource}
-        />
-        <Inspector
-          branch={visible}
-          snapshotStep={snapshotStep}
-          recentEvents={recent}
-          nextEvent={next}
-          showInternalSteps={showInternalSteps}
-          hiddenTaskCount={(selected?.work.length ?? 0) - (visible?.work.length ?? 0)}
-          onHoverSource={(target) => onHoverSource(targetInSearch(target))}
-          onFocusSource={(target) => onFocusSource(targetInSearch(target))}
-        />
-      </div>
-    </details>
   );
 }

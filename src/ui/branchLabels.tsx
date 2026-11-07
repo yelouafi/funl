@@ -7,10 +7,25 @@ export function branchName(id: string): string {
 
 const branchLabels = { running: "Open", succeeded: "Succeeded", failed: "Failed", stuck: "Stuck" };
 
-export function BranchBadge({ status }: { readonly status: BranchSnapshot["status"] }) {
+/**
+ * A stuck branch inside a search is only stuck for now while the enclosing
+ * branch can still run: new outer input makes it retry the search.
+ */
+export function BranchBadge({
+  status,
+  waitingForOuter = false,
+}: {
+  readonly status: BranchSnapshot["status"];
+  readonly waitingForOuter?: boolean;
+}) {
+  const waiting = status === "stuck" && waitingForOuter;
   return (
-    <span className={styles.badge} data-status={status}>
-      {branchLabels[status]}
+    <span
+      className={styles.badge}
+      data-status={waiting ? "waiting" : status}
+      title={waiting ? "Stuck until the enclosing branch supplies more input" : undefined}
+    >
+      {waiting ? "Waiting" : branchLabels[status]}
     </span>
   );
 }

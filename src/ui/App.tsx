@@ -9,10 +9,19 @@ import { lastStepHighlight, nextHighlight, previewHighlight } from "./sourceHigh
 import type { SourceTarget } from "./sourceHighlight.ts";
 import type { Command } from "./worker/protocol.ts";
 import { useMachine } from "./useMachine.ts";
-import { isKeyEvent } from "./eventSignificance.ts";
+import { innermostEvent, isKeyEvent } from "./eventSignificance.ts";
 import { nextStop, previousStop, stepBatch } from "./timeTravel.ts";
 import { AmbiguousNamesContext, ambiguousNames } from "./variableNames.ts";
-import type { StepEvent } from "../machine.ts";
+import type { BranchSnapshot, StepEvent } from "../machine.ts";
+import {
+  enclosingBranch,
+  eventAt,
+  eventLocation,
+  findBranch,
+  locationName,
+  outerValue,
+} from "./branchLocation.ts";
+import type { BranchLocation } from "./branchLocation.ts";
 import styles from "./App.module.css";
 
 function ControlIcon({ kind }: { readonly kind: "back" | "step" | "run" | "reset" }) {
@@ -76,7 +85,7 @@ function Workbench({
   readonly onInternalStepsChange: (show: boolean) => void;
 }) {
   const machine = useMachine(example.id);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selection, setSelection] = useState<BranchLocation | null>(null);
   const [budget, setBudget] = useState(1000);
   const [hoveredSource, setHoveredSource] = useState<SourceTarget | null>(null);
   const [focusedSource, setFocusedSource] = useState<SourceTarget | null>(null);
@@ -90,11 +99,12 @@ function Workbench({
   const viewingHistory = machine.history !== null;
   const steps = shown?.snapshot.steps ?? 0;
   const liveSteps = current?.snapshot.steps ?? 0;
-  const branches = (shown?.snapshot.branches ?? []).map((branch) => ({
+  const snapshot = shown?.snapshot;
+  const visible = (branch: BranchSnapshot): BranchSnapshot => ({
     ...branch,
     lastStep: showInternalSteps ? branch.lastStep : branch.lastVisibleStep,
     work: branch.work.filter((task) => showInternalSteps || !task.internal),
-  }));
+  });
   const visibleTrace = machine.trace.filter((event) => showInternalSteps || !event.internal);
   const latest = visibleTrace.filter((event) => event.step <= steps).at(-1);
   const keyStop = isKeyEvent;
@@ -104,16 +114,30 @@ function Workbench({
   const batch = stepBatch(machine.trace, steps, granularity === "key" ? keyStop : shownStop);
   const headline = batch[0];
   const next = shown?.next ?? null;
-  const selected =
-    branches.find((branch) => branch.id === selectedId) ??
-    branches.find((branch) => branch.id === next?.branchId) ??
-    branches.find((branch) => branch.id === latest?.branchId) ??
-    branches.find((branch) => branch.status === "running") ??
-    branches.find((branch) => branch.status === "succeeded") ??
-    branches[0];
+  const headlineEvent = headline ?? latest;
+  const headlineText = headlineEvent
+    ? `${locationName(eventLocation(headlineEvent))}: ${innermostEvent(headlineEvent).message}`
+    : "—";
+  // Follow the branch that runs next, into nested searches too, unless the user
+  // picked one. Fall back to where the last transition happened.
+  const topLevel = snapshot?.branches ?? [];
+  const fallback =
+    topLevel.find((branch) => branch.status === "running") ??
+    topLevel.find((branch) => branch.status === "succeeded") ??
+    topLevel[0];
+  const location =
+    [
+      selection,
+      next ? eventLocation(next) : null,
+      latest ? eventLocation(latest) : null,
+      fallback ? { searchPath: [], branchId: fallback.id } : null,
+    ].find((candidate) => candidate && findBranch(snapshot, candidate)) ?? undefined;
+  const selectedRaw = location && findBranch(snapshot, location);
+  const selected = selectedRaw && visible(selectedRaw);
+  const searchPath = location?.searchPath ?? [];
   const highlight =
-    previewHighlight(hoveredSource, selected, steps, visibleTrace) ??
-    previewHighlight(focusedSource, selected, steps, visibleTrace) ??
+    previewHighlight(hoveredSource, snapshot, steps, visibleTrace) ??
+    previewHighlight(focusedSource, snapshot, steps, visibleTrace) ??
     nextHighlight(next, shown?.snapshot) ??
     lastStepHighlight(selected);
   const sourceInteractions = { onHoverSource: setHoveredSource, onFocusSource: setFocusedSource };
@@ -140,7 +164,7 @@ function Workbench({
 
   function reset(): void {
     clearPreview();
-    setSelectedId(null);
+    setSelection(null);
     machine.reset();
   }
 
@@ -152,7 +176,7 @@ function Workbench({
   function send(command: Command): void {
     clearPreview();
     // Manual inspection lasts until execution resumes; follow the scheduler again.
-    setSelectedId(null);
+    setSelection(null);
     machine.send(command);
   }
 
@@ -160,7 +184,7 @@ function Workbench({
   function inspect(step: number, by: "key" | "single" = "single"): void {
     setGranularity(by);
     clearPreview();
-    setSelectedId(null);
+    setSelection(null);
     machine.inspect(step);
   }
 
@@ -174,9 +198,9 @@ function Workbench({
     inspect(target ?? liveSteps, by);
   }
 
-  function selectBranch(id: string): void {
+  function selectBranch(picked: BranchLocation): void {
     clearPreview();
-    setSelectedId(id);
+    setSelection(picked);
   }
 
   return (
@@ -292,11 +316,9 @@ function Workbench({
           className={styles.latestEvent}
           aria-live="polite"
           aria-atomic="true"
-          title={(headline ?? latest)?.message}
+          title={headlineText}
         >
-          <RuntimeText
-            text={steps === 0 ? "Initial state" : ((headline ?? latest)?.message ?? "—")}
-          />
+          <RuntimeText text={steps === 0 ? "Initial state" : headlineText} />
         </span>
         {viewingHistory && (
           <button
@@ -355,22 +377,21 @@ function Workbench({
         </div>
         <div className={styles.rightColumn}>
           <SearchTree
-            branches={branches}
-            selectedId={selected?.id}
-            nextBranchId={next?.branchId}
+            branches={topLevel.map(visible)}
+            selected={location}
+            next={next ? eventLocation(next) : undefined}
             onSelect={selectBranch}
             {...sourceInteractions}
           />
           <Inspector
-            showInternalSteps={showInternalSteps}
             branch={selected}
+            searchPath={searchPath}
             snapshotStep={steps}
-            recentEvents={batch}
-            nextEvent={next ?? undefined}
-            hiddenTaskCount={
-              (shown?.snapshot.branches.find((branch) => branch.id === selected?.id)?.work.length ??
-                0) - (selected?.work.length ?? 0)
-            }
+            recentEvents={batch.flatMap((event) => eventAt(event, searchPath) ?? [])}
+            nextEvent={eventAt(next ?? undefined, searchPath)}
+            hiddenTaskCount={(selectedRaw?.work.length ?? 0) - (selected?.work.length ?? 0)}
+            outerValue={(outerId) => outerValue(snapshot, searchPath, outerId)}
+            waitingForOuter={enclosingBranch(snapshot, searchPath)?.status === "running"}
             {...sourceInteractions}
           />
         </div>
