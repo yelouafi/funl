@@ -306,6 +306,15 @@
   background: #d7e5ff;
   border-bottom: 1px solid #8eaee0;
 }
+/* After execution ends there is no next task; the last step is shown quietly. */
+.code[data-highlight-kind="last"] .codeLine[data-highlighted="true"] {
+  background: #f1f3f6;
+  box-shadow: inset 2px 0 #9aa3b0;
+}
+.code[data-highlight-kind="last"] .sourceMark {
+  background: #e3e7ed;
+  border-bottom-color: #aab3bf;
+}
 .code[data-highlight-kind="preview"] .codeLine[data-highlighted="true"] {
   background: #f5effa;
   box-shadow: inset 2px 0 #8651a4;
@@ -582,6 +591,20 @@ button.treeRow:hover,
   gap: 10px;
   padding: 8px;
   border-bottom: 1px solid #edf0f4;
+}
+/* The task the next Step executes, as in a conventional debugger. */
+.task[data-next="true"] {
+  box-shadow: inset 2px 0 var(--accent);
+}
+.task[data-next="true"] .taskNumber {
+  color: var(--accent);
+  font-weight: 600;
+}
+.nextNote {
+  flex: none;
+  padding: 6px 12px;
+  font-size: 11px;
+  color: var(--accent);
 }
 .task[data-waiting="true"] {
   background: var(--amber-soft);

@@ -22,6 +22,7 @@ export class DebuggerSession {
         exampleId: this.exampleId,
         status: "ready",
         snapshot: this.machine.snapshot(),
+        next: this.machine.peek(),
         events: [],
         answers: [],
       };
@@ -40,17 +41,20 @@ export class DebuggerSession {
       result = this.machine.run(command.budget);
     } else {
       const events: StepEvent[] = [];
-      const stopsAt = (event: StepEvent): boolean =>
+      const stopsBefore = (event: StepEvent): boolean =>
         command.granularity === "key"
           ? isKeyEvent(event)
           : command.showInternalSteps === true || !event.internal;
-      // Keep every raw event for inspection, but stop at the requested transition.
+      // Like a conventional debugger, stop *before* the transition of interest, so
+      // the next pending task is the one the following Step executes. Always run
+      // the pending transition, then continue while the next one is not a stop.
       // Bound automatic work so a Step remains interruptible via worker reset.
       for (let count = 0; count < 10_000; count++) {
         const event = this.machine.step();
         if (event === null) break;
         events.push(event);
-        if (stopsAt(event)) break;
+        const next = this.machine.peek();
+        if (next === null || stopsBefore(next)) break;
         if (count === 9_999) skipLimitReached = true;
       }
       result = { ...this.machine.run(0), events };
@@ -62,6 +66,7 @@ export class DebuggerSession {
           ? "paused"
           : result.status,
       snapshot: result.snapshot,
+      next: this.machine.peek(),
       events: result.events,
       answers: result.answers.map(({ branchId, text }) => ({ branchId, text })),
     };
@@ -80,8 +85,10 @@ export class DebuggerSession {
     if (!Number.isSafeInteger(step) || step < 0 || step > live) {
       throw new Error(`History step must be between 0 and ${live}.`);
     }
-    const replay = new Machine(this.program).run(step);
+    const machine = new Machine(this.program);
+    const replay = machine.run(step);
     return {
+      next: machine.peek(),
       exampleId: this.exampleId,
       status: replay.status === "limited" ? (step === 0 ? "ready" : "paused") : replay.status,
       snapshot: replay.snapshot,

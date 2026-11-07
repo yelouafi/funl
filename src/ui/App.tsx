@@ -5,12 +5,12 @@ import { Inspector, TracePanel } from "./panels.tsx";
 import { SearchTree } from "./SearchTree.tsx";
 import { ProgramPanel } from "./ProgramPanel.tsx";
 import { RuntimeText } from "./RuntimeText.tsx";
-import { lastStepHighlight, previewHighlight } from "./sourceHighlight.ts";
+import { lastStepHighlight, nextHighlight, previewHighlight } from "./sourceHighlight.ts";
 import type { SourceTarget } from "./sourceHighlight.ts";
 import type { Command } from "./worker/protocol.ts";
 import { useMachine } from "./useMachine.ts";
 import { isKeyEvent } from "./eventSignificance.ts";
-import { nextStop, previousStop } from "./timeTravel.ts";
+import { nextStop, previousStop, stepBatch } from "./timeTravel.ts";
 import type { StepEvent } from "../machine.ts";
 import styles from "./App.module.css";
 
@@ -80,6 +80,9 @@ function Workbench({
   const [hoveredSource, setHoveredSource] = useState<SourceTarget | null>(null);
   const [focusedSource, setFocusedSource] = useState<SourceTarget | null>(null);
   const [keyOnly, setKeyOnly] = useState(false);
+  // Which kind of Step produced the displayed state; it decides what counts as
+  // the batch of transitions to highlight. Trace clicks show a single transition.
+  const [granularity, setGranularity] = useState<"key" | "single">("key");
   const current = machine.current;
   // Everything below the controls shows either the live state or a replayed past one.
   const shown = machine.history ?? current;
@@ -93,11 +96,16 @@ function Workbench({
   }));
   const visibleTrace = machine.trace.filter((event) => showInternalSteps || !event.internal);
   const latest = visibleTrace.filter((event) => event.step <= steps).at(-1);
-  // The transition that produced the displayed state, for change highlighting.
-  const currentEvent = machine.trace.find((event) => event.step === steps);
+  const keyStop = isKeyEvent;
+  const shownStop = (event: StepEvent): boolean => showInternalSteps || !event.internal;
+  // The transitions the last Step ran: the formerly next transition first, then
+  // the wiring after it. Change highlighting and the executed flash use these.
+  const batch = stepBatch(machine.trace, steps, granularity === "key" ? keyStop : shownStop);
+  const headline = batch[0];
+  const next = shown?.next ?? null;
   const selected =
     branches.find((branch) => branch.id === selectedId) ??
-    branches.find((branch) => branch.id === shown?.snapshot.nextStep?.branchId) ??
+    branches.find((branch) => branch.id === next?.branchId) ??
     branches.find((branch) => branch.id === latest?.branchId) ??
     branches.find((branch) => branch.status === "running") ??
     branches.find((branch) => branch.status === "succeeded") ??
@@ -105,6 +113,7 @@ function Workbench({
   const highlight =
     previewHighlight(hoveredSource, selected, steps, visibleTrace) ??
     previewHighlight(focusedSource, selected, steps, visibleTrace) ??
+    nextHighlight(next, shown?.snapshot) ??
     lastStepHighlight(selected);
   const sourceInteractions = { onHoverSource: setHoveredSource, onFocusSource: setFocusedSource };
   const terminal = current?.status === "complete" || current?.status === "stuck";
@@ -146,23 +155,22 @@ function Workbench({
     machine.send(command);
   }
 
-  const keyStop = isKeyEvent;
-  const shownStop = (event: StepEvent): boolean => showInternalSteps || !event.internal;
-
   /** Show the state after `step`; the live step returns to following execution. */
-  function inspect(step: number): void {
+  function inspect(step: number, by: "key" | "single" = "single"): void {
+    setGranularity(by);
     clearPreview();
     setSelectedId(null);
     machine.inspect(step);
   }
 
-  function stepForward(granularity: "key" | "single"): void {
+  function stepForward(by: "key" | "single"): void {
+    setGranularity(by);
     if (!viewingHistory) {
-      send({ kind: "step", granularity, showInternalSteps });
+      send({ kind: "step", granularity: by, showInternalSteps });
       return;
     }
-    const next = nextStop(machine.trace, steps, granularity === "key" ? keyStop : shownStop);
-    inspect(next ?? liveSteps);
+    const target = nextStop(machine.trace, steps, by === "key" ? keyStop : shownStop);
+    inspect(target ?? liveSteps, by);
   }
 
   function selectBranch(id: string): void {
@@ -201,7 +209,7 @@ function Workbench({
             className={styles.button}
             disabled={blocked || steps === 0}
             title="Show the state at the previous key event. History is read-only; the machine is not rewound."
-            onClick={() => inspect(previousStop(machine.trace, steps, keyStop))}
+            onClick={() => inspect(previousStop(machine.trace, steps, keyStop), "key")}
           >
             <ControlIcon kind="back" /> Back
           </button>
@@ -283,9 +291,11 @@ function Workbench({
           className={styles.latestEvent}
           aria-live="polite"
           aria-atomic="true"
-          title={latest?.message}
+          title={(headline ?? latest)?.message}
         >
-          <RuntimeText text={steps === 0 ? "Initial state" : (latest?.message ?? "—")} />
+          <RuntimeText
+            text={steps === 0 ? "Initial state" : ((headline ?? latest)?.message ?? "—")}
+          />
         </span>
         {viewingHistory && (
           <button
@@ -346,7 +356,7 @@ function Workbench({
           <SearchTree
             branches={branches}
             selectedId={selected?.id}
-            nextBranchId={shown?.snapshot.nextStep?.branchId}
+            nextBranchId={next?.branchId}
             onSelect={selectBranch}
             {...sourceInteractions}
           />
@@ -354,7 +364,8 @@ function Workbench({
             showInternalSteps={showInternalSteps}
             branch={selected}
             snapshotStep={steps}
-            currentEvent={currentEvent}
+            recentEvents={batch}
+            nextEvent={next ?? undefined}
             hiddenTaskCount={
               (shown?.snapshot.branches.find((branch) => branch.id === selected?.id)?.work.length ??
                 0) - (selected?.work.length ?? 0)

@@ -23,6 +23,8 @@ export interface DebuggerState {
   readonly exampleId: ExampleId;
   readonly status: "ready" | "paused" | "complete" | "stuck" | "limited";
   readonly snapshot: MachineSnapshot;
+  /** What the next transition will do, from a lookahead on a copy; null when done. */
+  readonly next: StepEvent | null;
   readonly events: readonly StepEvent[];
   readonly answers: readonly { readonly branchId: string; readonly text: string }[];
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { Machine } from "./machine.ts";
 import { parse } from "./parser.ts";
-import { findExample } from "./ui/catalog.ts";
+import { catalog, findExample } from "./ui/catalog.ts";
 
 function sumMachine(): Machine {
   return new Machine(parse(findExample("constrainedSum").source));
@@ -112,5 +112,17 @@ describe("scheduler inspection", () => {
     const failed = new Machine(parse("exists x { (x, 1) = (2, 3); x }")).run();
     expect(failed.events.at(-1)?.kind).toBe("failed");
     expect(failed.events.at(-1)?.bound).toEqual([]);
+  });
+
+  it.each(catalog)("peeks exactly the next transition of $id without changing state", (example) => {
+    const machine = new Machine(parse(example.source));
+    for (let count = 0; count < 200; count++) {
+      const before = machine.snapshot();
+      const peeked = machine.peek();
+      expect(machine.snapshot()).toEqual(before);
+      const event = machine.step();
+      expect(event).toEqual(peeked);
+      if (event === null) break;
+    }
   });
 });

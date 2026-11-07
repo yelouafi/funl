@@ -57,10 +57,26 @@ function WaitingOn({
   );
 }
 
+/** The part of an outer event that happened inside one branch's `all` search. */
+function eventInSearch(
+  event: StepEvent | undefined,
+  branchId: string,
+  taskId: number,
+): StepEvent | undefined {
+  return event?.branchId === branchId && event.taskId === taskId ? event.searchEvent : undefined;
+}
+
+function nextNote(event: StepEvent): string {
+  return event.kind === "succeeded"
+    ? "Next: the branch completes; no pending work remains."
+    : "Next: no task can run, so the branch gets stuck.";
+}
+
 export function Inspector({
   branch,
   snapshotStep,
-  currentEvent,
+  recentEvents,
+  nextEvent,
   hiddenTaskCount,
   showInternalSteps,
   onHoverSource,
@@ -68,8 +84,10 @@ export function Inspector({
 }: SourceInteractions & {
   readonly branch: BranchSnapshot | undefined;
   readonly snapshotStep: number;
-  /** The transition that produced this state at this search level, if any. */
-  readonly currentEvent: StepEvent | undefined;
+  /** Transitions the last Step ran at this search level, the executed task first. */
+  readonly recentEvents: readonly StepEvent[];
+  /** What the next Step executes first, at this search level. */
+  readonly nextEvent: StepEvent | undefined;
   readonly hiddenTaskCount: number;
   readonly showInternalSteps: boolean;
 }) {
@@ -78,14 +96,15 @@ export function Inspector({
   const tasksId = useId();
   const bindings =
     branch?.bindings.filter((binding) => showInternal || !binding.name.startsWith("$")) ?? [];
-  const flash = useTaskFlash(branch, snapshotStep, showInternalSteps);
+  const flash = useTaskFlash(branch, snapshotStep, showInternalSteps, recentEvents[0]);
   const bindingsById = new Map(branch?.bindings.map((binding) => [binding.id, binding]));
   // A search event's bindings belong to the inner store, shown by the search inspector.
   const justBound = new Set(
-    currentEvent && currentEvent.branchId === branch?.id && !currentEvent.searchEvent
-      ? currentEvent.bound.map((variable) => variable.id)
-      : [],
+    recentEvents
+      .filter((event) => event.branchId === branch?.id && !event.searchEvent)
+      .flatMap((event) => event.bound.map((variable) => variable.id)),
   );
+  const nextHere = nextEvent?.branchId === branch?.id ? nextEvent : undefined;
   const retiredTask =
     flash &&
     (flash.branchId !== branch?.id || !branch?.work.some((task) => task.id === flash.task.id))
@@ -198,6 +217,11 @@ export function Inspector({
                       task.waiting?.variables.some((id) => isKnown(bindingsById, id)) || undefined
                     }
                     data-task-id={task.id}
+                    data-next={nextHere?.taskId === task.id || undefined}
+                    aria-current={nextHere?.taskId === task.id ? "step" : undefined}
+                    title={
+                      nextHere?.taskId === task.id ? "The next Step executes this task" : undefined
+                    }
                     data-executed-task={
                       flash?.branchId === branch.id && flash?.task.id === task.id
                         ? task.id
@@ -228,7 +252,9 @@ export function Inspector({
                     {flash?.branchId === branch.id && flash?.task.id === task.id && (
                       <span className={styles.taskFlash} key={flash.step} aria-hidden="true" />
                     )}
-                    <span className={styles.taskNumber}>{index + 1}</span>
+                    <span className={styles.taskNumber}>
+                      {nextHere?.taskId === task.id ? "▶" : index + 1}
+                    </span>
                     <div className={styles.taskContent}>
                       <div className={styles.taskHeading}>
                         <code>
@@ -258,6 +284,9 @@ export function Inspector({
                   </li>
                 ))}
             </ol>
+            {nextHere && nextHere.taskId === null && (
+              <p className={styles.nextNote}>{nextNote(nextHere)}</p>
+            )}
             {branch?.work.length === 0 && (
               <p className={styles.empty}>
                 {hiddenTaskCount > 0 ? "Only internal tasks remain." : "No pending tasks."}
@@ -272,7 +301,8 @@ export function Inspector({
           search={search}
           parentBranchId={branch.id}
           snapshotStep={snapshotStep}
-          parentEvent={currentEvent}
+          parentRecent={recentEvents}
+          parentNext={nextEvent}
           showInternalSteps={showInternalSteps}
           onHoverSource={onHoverSource}
           onFocusSource={onFocusSource}
@@ -411,7 +441,8 @@ function SearchInspector({
   search,
   parentBranchId,
   snapshotStep,
-  parentEvent,
+  parentRecent,
+  parentNext,
   showInternalSteps,
   onHoverSource,
   onFocusSource,
@@ -419,7 +450,8 @@ function SearchInspector({
   readonly search: NonNullable<BranchSnapshot["searches"]>[number];
   readonly parentBranchId: string;
   readonly snapshotStep: number;
-  readonly parentEvent: StepEvent | undefined;
+  readonly parentRecent: readonly StepEvent[];
+  readonly parentNext: StepEvent | undefined;
   readonly showInternalSteps: boolean;
 }) {
   const [selection, setSelection] = useState<{ id: string; step: number } | null>(null);
@@ -430,8 +462,14 @@ function SearchInspector({
       (branch.lastStep?.step ?? -1) > (previous?.lastStep?.step ?? -1) ? branch : previous,
     undefined,
   );
+  const next = eventInSearch(parentNext, parentBranchId, search.taskId);
+  const recent = parentRecent.flatMap((event) => {
+    const inner = eventInSearch(event, parentBranchId, search.taskId);
+    return inner ? [inner] : [];
+  });
   const selected =
     branches.find((branch) => selection?.step === snapshotStep && branch.id === selection.id) ??
+    branches.find((branch) => branch.id === next?.branchId) ??
     branches.find((branch) => branch.id === snapshot.nextStep?.branchId) ??
     latest ??
     branches[0];
@@ -472,7 +510,7 @@ function SearchInspector({
         <SearchTree
           branches={branches}
           selectedId={selected?.id}
-          nextBranchId={snapshot.nextStep?.branchId}
+          nextBranchId={next?.branchId}
           onSelect={selectBranch}
           onHoverSource={onHoverSource}
           onFocusSource={onFocusSource}
@@ -480,11 +518,8 @@ function SearchInspector({
         <Inspector
           branch={visible}
           snapshotStep={snapshotStep}
-          currentEvent={
-            parentEvent?.branchId === parentBranchId && parentEvent.taskId === search.taskId
-              ? parentEvent.searchEvent
-              : undefined
-          }
+          recentEvents={recent}
+          nextEvent={next}
           showInternalSteps={showInternalSteps}
           hiddenTaskCount={(selected?.work.length ?? 0) - (visible?.work.length ?? 0)}
           onHoverSource={(target) => onHoverSource(targetInSearch(target))}

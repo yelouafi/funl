@@ -1,4 +1,4 @@
-import type { BranchSnapshot, StepEvent } from "../machine.ts";
+import type { BranchSnapshot, MachineSnapshot, StepEvent } from "../machine.ts";
 import type { SourceRange } from "../source.ts";
 
 export type SourceTarget =
@@ -20,7 +20,7 @@ export type SourceTarget =
     };
 
 export interface SourceHighlight {
-  readonly kind: "last" | "preview";
+  readonly kind: "next" | "last" | "preview";
   readonly source: SourceRange | null;
   readonly label: string;
   readonly description: string;
@@ -39,6 +39,41 @@ export function lastStepHighlight(branch: BranchSnapshot | undefined): SourceHig
     source: event.source,
     label: `Step ${event.step} · ${event.branchId}`,
     description: event.message,
+  };
+}
+
+/** The task the next event executes, following search events into their searches. */
+function nextTaskDescription(
+  event: StepEvent,
+  snapshot: MachineSnapshot | undefined,
+): string | undefined {
+  const branch = snapshot?.branches.find((item) => item.id === event.branchId);
+  if (event.searchEvent) {
+    const search = branch?.searches?.find((item) => item.taskId === event.taskId);
+    return nextTaskDescription(event.searchEvent, search?.snapshot);
+  }
+  return branch?.work.find((task) => task.id === event.taskId)?.description;
+}
+
+/** Like a conventional debugger, mark what runs next rather than what just ran.
+ * The text names the pending task, not the outcome the lookahead already knows. */
+export function nextHighlight(
+  event: StepEvent | null,
+  snapshot: MachineSnapshot | undefined,
+): SourceHighlight | null {
+  if (event === null) return null;
+  const inner = event.searchEvent ? "all · " : "";
+  const description =
+    event.taskId === null
+      ? event.kind === "succeeded"
+        ? "The branch completes with no pending work."
+        : "No task can run; the branch is stuck."
+      : (nextTaskDescription(event, snapshot) ?? "");
+  return {
+    kind: "next",
+    source: event.source,
+    label: `Next · ${inner}${event.branchId}`,
+    description,
   };
 }
 

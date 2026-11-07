@@ -24,18 +24,23 @@ npm run dev
 ```
 
 Open the local URL printed by Vite+. The debugger parses the displayed example
-source on reset. The source view is still read-only. It highlights the selected
-branch's last step in blue; hovering or focusing a pending task or trace entry
-temporarily previews its source in purple. The label identifies the step/task
-and branch. Whole-branch completion and stuck events have no source highlight.
+source on reset. The source view is still read-only. As in a conventional debugger,
+it highlights in blue what runs next, and the pending task the next Step executes
+is marked ▶. The worker knows this exactly by running the next transition on a
+copy of the machine state. When nothing remains to run, the last step is shown
+in gray. Hovering or focusing a pending task or trace entry temporarily previews
+its source in purple. The label identifies the step/task and branch.
+Whole-branch completion and stuck events have no source highlight.
 When stepping, the executed task briefly flashes. A task removed by its transition
 appears temporarily as an **Executed** row, separate from the pending-task count.
 The same feedback works inside nested searches and respects reduced-motion settings.
-**Step** runs to the next key event: a source variable gets a value, a primitive
-computes or a function is entered, work waits or resumes, a choice forks, or a
-branch ends. **Small step** stops at the next shown transition, including
-scheduling and wiring. **Key events only** filters the trace with the same rule.
-Variables bound by the last transition are highlighted. A waiting task lists the
+**Step** executes the ▶ transition and the scheduling and wiring after it, then
+stops just _before_ the next key event: a source variable gets a value, a
+primitive computes or a function is entered, work waits or resumes, a choice
+forks, or a branch ends. Because evaluation expands tasks into new tasks, the
+forking or binding task usually does not exist until this wiring creates it.
+**Small step** stops before the next shown transition instead. **Key events only** filters the trace with the same rule.
+Variables bound by the last Step are highlighted. A waiting task lists the
 variables it named at its last scheduler check; once one has a value, the task
 shows **Input arrived** until the scheduler retries it.
 **Back**, or clicking a trace row, shows the state after an earlier step: the

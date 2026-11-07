@@ -153,6 +153,15 @@ export class Machine {
     return stepSearch(this.state);
   }
 
+  /**
+   * The event the next step() would produce, computed on a copy of the state.
+   * Execution is deterministic, so this is exactly what will happen next; the
+   * copy uses the same cloning as forks, so the real state is untouched.
+   */
+  peek(): StepEvent | null {
+    return stepSearch(cloneSearch(this.state));
+  }
+
   /** The budget is additional steps for this call; a limited machine can resume. */
   run(maxSteps = 10_000): RunResult {
     if (!Number.isSafeInteger(maxSteps) || maxSteps < 0) {

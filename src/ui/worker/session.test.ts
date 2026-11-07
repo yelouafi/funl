@@ -1,21 +1,24 @@
 import { describe, expect, it } from "vite-plus/test";
 import { DebuggerSession } from "./session.ts";
+import type { Command } from "./protocol.ts";
 import { Machine } from "../../machine.ts";
 import type { StepEvent } from "../../machine.ts";
 import { parse } from "../../parser.ts";
-import { catalog } from "../catalog.ts";
+import { catalog, findExample } from "../catalog.ts";
 import { isKeyEvent } from "../eventSignificance.ts";
 
 describe("debugger session", () => {
-  it("skips bookkeeping by default and preserves it for detailed inspection", () => {
+  it("hides bookkeeping by default and preserves it for detailed inspection", () => {
     const session = new DebuggerSession();
     session.execute({ kind: "reset", exampleId: "constrainedSum" });
-    for (let index = 0; index < 7; index++) session.execute({ kind: "step" });
+    for (let index = 0; index < 6; index++) session.execute({ kind: "step" });
+    // The shown transition 7 runs, then hidden transition 8, stopping before 9.
     const visible = session.execute({ kind: "step" });
     expect(visible.events.map((event) => [event.step, event.internal])).toEqual([
+      [7, false],
       [8, true],
-      [9, false],
     ]);
+    expect(visible.next?.step).toBe(9);
     expect(visible.status).toBe("paused");
     session.execute({ kind: "reset", exampleId: "constrainedSum" });
     for (let index = 0; index < 7; index++)
@@ -27,69 +30,64 @@ describe("debugger session", () => {
     expect(session.execute({ kind: "step" }).events.map((event) => event.step)).toEqual([9]);
   });
 
-  it.each(catalog)(
-    "preserves every transition and ordered result when stepping $id in either mode",
-    (example) => {
-      const expected = new Machine(parse(example.source)).run();
-      for (const showInternalSteps of [false, true]) {
-        const session = new DebuggerSession();
-        let state = session.execute({ kind: "reset", exampleId: example.id });
-        const events: StepEvent[] = [];
-        for (
-          let count = 0;
-          count < 200 && state.status !== "complete" && state.status !== "stuck";
-          count++
-        ) {
-          state = session.execute({ kind: "step", showInternalSteps });
-          events.push(...state.events);
-          if (!showInternalSteps) expect(state.events.at(-1)?.internal).toBe(false);
-          else expect(state.events).toHaveLength(1);
-        }
-        expect(state.status).toBe(expected.status);
-        expect(events).toEqual(expected.events);
-        expect(state.snapshot).toEqual(expected.snapshot);
-        expect(state.answers.map((answer) => answer.text)).toEqual(
-          expected.answers.map((answer) => answer.text),
-        );
-      }
-    },
-  );
-
-  it.each(catalog)("stops only at key events when stepping $id by key event", (example) => {
-    const expected = new Machine(parse(example.source)).run();
+  /** Step runs one transition, then continues while the next is not a stop. */
+  function expectStopsBefore(
+    exampleId: (typeof catalog)[number]["id"],
+    command: Extract<Command, { kind: "step" }>,
+    isStop: (event: StepEvent) => boolean,
+  ): void {
+    const expected = new Machine(parse(findExample(exampleId).source)).run();
     const session = new DebuggerSession();
-    let state = session.execute({ kind: "reset", exampleId: example.id });
+    let state = session.execute({ kind: "reset", exampleId });
+    expect(state.next).toEqual(expected.events[0] ?? null);
     const events: StepEvent[] = [];
     for (
       let count = 0;
       count < 200 && state.status !== "complete" && state.status !== "stuck";
       count++
     ) {
-      state = session.execute({ kind: "step", granularity: "key" });
+      const pending = state.next;
+      state = session.execute(command);
+      // The transition shown as next is exactly the one the Step executes first,
+      // and the Step stops just before the next stop.
+      expect(state.events[0]).toEqual(pending);
+      expect(state.events.slice(1).some(isStop)).toBe(false);
+      expect(state.next === null || isStop(state.next)).toBe(true);
       events.push(...state.events);
-      const last = state.events.at(-1);
-      // Every Step lands on a key event, and no key event is skipped over.
-      expect(last && isKeyEvent(last)).toBe(true);
-      expect(state.events.slice(0, -1).some(isKeyEvent)).toBe(false);
     }
     expect(events).toEqual(expected.events);
     expect(state.status).toBe(expected.status);
+    expect(state.snapshot).toEqual(expected.snapshot);
+    expect(state.next).toBeNull();
+    expect(state.answers.map((answer) => answer.text)).toEqual(
+      expected.answers.map((answer) => answer.text),
+    );
+  }
+
+  it.each(catalog)("stops before each key event when stepping $id", (example) => {
+    expectStopsBefore(example.id, { kind: "step", granularity: "key" }, isKeyEvent);
   });
 
-  it("groups wiring around the bindings, waits, and forks of a constrained sum", () => {
+  it.each(catalog)("stops before each shown transition when small-stepping $id", (example) => {
+    expectStopsBefore(example.id, { kind: "step", granularity: "single" }, (e) => !e.internal);
+    expectStopsBefore(
+      example.id,
+      { kind: "step", granularity: "single", showInternalSteps: true },
+      () => true,
+    );
+  });
+
+  it("pauses before the choice of a filtered search, then forks", () => {
     const session = new DebuggerSession();
-    session.execute({ kind: "reset", exampleId: "constrainedSum" });
-    const landed = Array.from({ length: 5 }, () => {
-      const event = session.execute({ kind: "step", granularity: "key" }).events.at(-1);
-      return [event?.step, event?.kind, event?.bound.map((variable) => variable.name)];
-    });
-    expect(landed).toEqual([
-      [7, "suspend", []],
-      [12, "progress", ["total"]],
-      [17, "fork", []],
-      [20, "progress", ["x"]],
-      [21, "progress", ["y"]],
-    ]);
+    session.execute({ kind: "reset", exampleId: "filteredChoice" });
+    const first = session.execute({ kind: "step", granularity: "key" });
+    expect(first.events.map((event) => event.step)).toEqual([1, 2, 3, 4]);
+    expect(first.next?.kind).toBe("fork");
+    const pending = first.snapshot.branches[0]?.work.find((task) => task.id === first.next?.taskId);
+    expect(pending?.description).toBe("Explore 2 alternatives in order");
+    const second = session.execute({ kind: "step", granularity: "key" });
+    expect(second.events[0]?.kind).toBe("fork");
+    expect(second.next?.bound).toEqual([{ id: 1, name: "x" }]);
   });
 
   it("starts at step zero and emits only new events for each command", () => {

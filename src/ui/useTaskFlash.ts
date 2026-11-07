@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { BranchSnapshot } from "../machine.ts";
+import type { BranchSnapshot, StepEvent } from "../machine.ts";
 
 type Task = BranchSnapshot["work"][number];
 
@@ -10,11 +10,14 @@ interface TaskFlash {
 }
 
 /** Keep the pre-transition task long enough to show what ran, even when the
- * machine replaced it. Selection and visibility changes are not execution. */
+ * machine replaced it. `headline` is the transition a Step executed first: the
+ * task marked as next before the Step. Selection and visibility changes are not
+ * execution. */
 export function useTaskFlash(
   branch: BranchSnapshot | undefined,
   snapshotStep: number,
   showInternalSteps: boolean,
+  headline: StepEvent | undefined,
 ): TaskFlash | null {
   const [frame, setFrame] = useState({ branch, snapshotStep, showInternalSteps });
   const [flash, setFlash] = useState<TaskFlash | null>(null);
@@ -23,15 +26,16 @@ export function useTaskFlash(
     frame.branch?.id !== branch?.id ||
     frame.showInternalSteps !== showInternalSteps
   ) {
-    const event = branch?.lastStep;
+    const event = headline;
     const task =
       snapshotStep > frame.snapshotStep &&
       showInternalSteps === frame.showInternalSteps &&
       event?.branchId === frame.branch?.id &&
       event !== null &&
       event !== undefined &&
+      // Inner search events count steps locally, so compare within the same branch.
       event.step > (frame.branch?.lastStep?.step ?? -1)
-        ? frame.branch?.work.find((item) => item.id === event?.taskId)
+        ? frame.branch?.work.find((item) => item.id === event.taskId)
         : undefined;
     setFrame({ branch, snapshotStep, showInternalSteps });
     setFlash(task && event ? { step: snapshotStep, branchId: event.branchId, task } : null);
