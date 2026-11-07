@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef } from "react";
 import type { BranchSnapshot, ChoiceStep } from "../machine.ts";
+import type { SearchKind } from "../runtime.ts";
 import { buildSearchTree } from "./buildSearchTree.ts";
 import type { TreeNode } from "./buildSearchTree.ts";
 import { BranchBadge, branchName } from "./branchLabels.tsx";
@@ -12,13 +13,18 @@ import styles from "./App.module.css";
 function leafSummary(
   branch: BranchSnapshot,
   location: BranchLocation,
+  level: Level,
   next: BranchLocation | undefined,
 ): { readonly text: string; readonly runtime: boolean } {
   switch (branch.status) {
     case "succeeded":
       return { text: branch.output, runtime: true };
     case "pruned":
-      return { text: "Discarded by one", runtime: false };
+      // Fork children inherit the fork event, so a branch that ran has its own last step.
+      return {
+        text: branch.lastStep?.branchId === branch.id ? "cut short" : "never ran",
+        runtime: false,
+      };
     case "failed":
       return { text: branch.diagnostic ?? "", runtime: true };
     case "stuck":
@@ -29,6 +35,10 @@ function leafSummary(
       }
       // The branch's own next task is an `all` whose search runs next.
       if (next && isInside(next, location)) return { text: "Searching", runtime: false };
+      // one never runs a later alternative while an earlier one is unresolved.
+      if (level.behindEarlier.has(branch.id)) {
+        return { text: "behind an earlier alternative", runtime: false };
+      }
       return { text: "Waits its turn", runtime: false };
   }
 }
@@ -47,7 +57,12 @@ function blockedOn(branch: BranchSnapshot): string {
     (name): name is string => name !== undefined && !name.startsWith("$"),
   );
   if (shown.length > 0) return `waits on ${shown.join(", ")}`;
-  return waitedOn.size > 0 ? "waits on an intermediate value" : "blocked";
+  if (waitedOn.size > 0) return "waits on an intermediate value";
+  // A task waiting on its own nested search names no variables.
+  const search = branch.searches?.find((item) =>
+    branch.work.some((task) => task.id === item.taskId && task.waiting !== null),
+  );
+  return search ? `waits on its ${search.kind} search` : "blocked";
 }
 
 /** An open branch's result once any of it is known, e.g. `11` or `(1, y)`. */
@@ -63,10 +78,13 @@ interface TreeProps extends SourceInteractions {
   readonly onSelect: (location: BranchLocation) => void;
 }
 
-/** What differs between the top-level search and an `all` nested in a branch. */
+/** What differs between the top-level search and a search nested in a branch. */
 interface Level {
   readonly searchPath: readonly SearchSegment[];
-  readonly resultNumbers: ReadonlyMap<string, number>;
+  /** `#1`, `#2`… in result order, or `chosen` for the alternative one commits to. */
+  readonly resultTags: ReadonlyMap<string, { readonly text: string; readonly title: string }>;
+  /** Open alternatives of one that cannot run before an earlier one resolves. */
+  readonly behindEarlier: ReadonlySet<string>;
   /** How the search root is named: the program, or the `all` itself. */
   readonly rootLabel: string;
   /** Shown beside the root label, such as the result count of a forked search. */
@@ -75,21 +93,48 @@ interface Level {
   readonly enclosingRunning: boolean;
 }
 
-function resultNumbers(branches: readonly BranchSnapshot[]): ReadonlyMap<string, number> {
-  // Number successes in result order. Results only publish the completed prefix,
-  // but a later success already has its position.
-  return new Map(
-    branches
-      .filter((branch) => branch.status === "succeeded")
-      .map((branch, index) => [branch.id, index + 1]),
-  );
-}
-
-/** A forked search counts its results; a single branch's badge already says it all. */
-function searchNote(branches: readonly BranchSnapshot[]): string | null {
-  if (branches.length < 2) return null;
-  const count = branches.filter((branch) => branch.status === "succeeded").length;
-  return `${count} ${count === 1 ? "result" : "results"}`;
+/**
+ * Per-search details. all numbers its successes in result order (results only
+ * publish the completed prefix, but a later success already has its position).
+ * one returns the first alternative that has not failed or been pruned, once it
+ * succeeds; it never runs the alternatives after that one first.
+ */
+export function levelDetails(
+  branches: readonly BranchSnapshot[],
+  kind: SearchKind | null,
+): Pick<Level, "resultTags" | "behindEarlier" | "rootNote"> {
+  if (kind === "one") {
+    const first = branches.find(
+      (branch) => branch.status !== "failed" && branch.status !== "pruned",
+    );
+    const chosen = first?.status === "succeeded" ? first : undefined;
+    return {
+      resultTags: new Map(
+        chosen ? [[chosen.id, { text: "chosen", title: "one returns this result" }]] : [],
+      ),
+      behindEarlier: new Set(
+        branches
+          .filter((branch) => branch !== first && branch.status === "running")
+          .map((branch) => branch.id),
+      ),
+      rootNote: chosen ? `picks ${chosen.output}` : null,
+    };
+  }
+  const successes = branches.filter((branch) => branch.status === "succeeded");
+  return {
+    resultTags: new Map(
+      successes.map((branch, index) => [
+        branch.id,
+        { text: `#${index + 1}`, title: `Result ${index + 1} in order` },
+      ]),
+    ),
+    behindEarlier: new Set(),
+    // A single branch's badge already says it all.
+    rootNote:
+      kind === "all" && branches.length > 1
+        ? `${successes.length} ${successes.length === 1 ? "result" : "results"}`
+        : null,
+  };
 }
 
 function sourceHandlers(target: SourceTarget | null, props: SourceInteractions) {
@@ -112,7 +157,11 @@ function EdgeLabel({
     return (
       <>
         <span className={styles.treeEdge}>{level.rootLabel}</span>
-        {level.rootNote && <span className={styles.treeNote}>{level.rootNote}</span>}
+        {level.rootNote && (
+          <span className={styles.treeNote}>
+            <RuntimeText text={level.rootNote} />
+          </span>
+        )}
       </>
     );
   }
@@ -121,6 +170,16 @@ function EdgeLabel({
       <RuntimeText text={choice.label} />
     </code>
   );
+}
+
+/**
+ * The branch's name, as the inspector header and trace show it. Rows are
+ * labelled by their alternative's code, which does not say which branch it is.
+ * A search's own root is labelled by the search itself.
+ */
+function BranchNumber({ id }: { readonly id: string }) {
+  if (id === "root") return null;
+  return <span className={styles.treeBranchId}>{branchName(id)}</span>;
 }
 
 /** A search's tree, rooted under the branch that runs it (or at the top level). */
@@ -154,8 +213,8 @@ function TreeItem({
   if (node.kind === "leaf") {
     const branch = node.branch;
     const location = { searchPath: level.searchPath, branchId: branch.id };
-    const summary = leafSummary(branch, location, props.next);
-    const result = level.resultNumbers.get(branch.id);
+    const summary = leafSummary(branch, location, level, props.next);
+    const result = level.resultTags.get(branch.id);
     const partial = partialResult(branch);
     return (
       <li>
@@ -180,6 +239,7 @@ function TreeItem({
             props,
           )}
         >
+          <BranchNumber id={branch.id} />
           <EdgeLabel choice={choice} level={level} />
           <BranchBadge status={branch.status} waitingForOuter={level.enclosingRunning} />
           <span className={styles.treeSummary} title={summary.text}>
@@ -195,8 +255,8 @@ function TreeItem({
             )}
           </span>
           {result !== undefined && (
-            <span className={styles.treeResult} title={`Result ${result} in order`}>
-              #{result}
+            <span className={styles.treeResult} title={result.title}>
+              {result.text}
             </span>
           )}
         </button>
@@ -211,9 +271,8 @@ function TreeItem({
                     ...level.searchPath,
                     { branchId: branch.id, taskId: search.taskId, kind: search.kind },
                   ],
-                  resultNumbers: resultNumbers(search.snapshot.branches),
+                  ...levelDetails(search.snapshot.branches, search.kind),
                   rootLabel: search.kind,
-                  rootNote: searchNote(search.snapshot.branches),
                   enclosingRunning: branch.status === "running",
                 }}
                 props={props}
@@ -240,6 +299,7 @@ function TreeItem({
           props,
         )}
       >
+        <BranchNumber id={node.id} />
         <EdgeLabel choice={choice} level={level} />
         <span className={styles.treeFork}>
           fork @{node.step} · {node.count} alternatives
@@ -287,9 +347,8 @@ export function SearchTree({
               branches={branches}
               level={{
                 searchPath: [],
-                resultNumbers: resultNumbers(branches),
+                ...levelDetails(branches, null),
                 rootLabel: "Root",
-                rootNote: null,
                 enclosingRunning: false,
               }}
               props={props}

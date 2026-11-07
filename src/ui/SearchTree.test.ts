@@ -1,0 +1,38 @@
+import { describe, expect, it } from "vite-plus/test";
+import { Machine } from "../machine.ts";
+import { parse } from "../parser.ts";
+import { findExample } from "./catalog.ts";
+import { levelDetails } from "./SearchTree.tsx";
+
+function innerSearch(exampleId: string) {
+  const snapshot = new Machine(parse(findExample(exampleId).source)).run().snapshot;
+  const search = snapshot.branches[0]?.searches?.[0];
+  if (!search) throw new Error("Expected a nested search");
+  return search;
+}
+
+describe("search tree levels", () => {
+  it("tags the alternative one commits to instead of numbering results", () => {
+    const search = innerSearch("firstMatching");
+    const details = levelDetails(search.snapshot.branches, search.kind);
+    expect([...details.resultTags.entries()]).toEqual([
+      ["root.1.0", { text: "chosen", title: "one returns this result" }],
+    ]);
+    expect(details.rootNote).toBe("picks 2");
+  });
+
+  it("marks later alternatives of one as blocked behind an unresolved one", () => {
+    const search = innerSearch("firstStuck");
+    const details = levelDetails(search.snapshot.branches, search.kind);
+    expect([...details.behindEarlier]).toEqual(["root.1"]);
+    expect(details.rootNote).toBeNull();
+  });
+
+  it("keeps numbering all results in order", () => {
+    const search = innerSearch("collectResults");
+    const details = levelDetails(search.snapshot.branches, search.kind);
+    expect([...details.resultTags.values()].map((tag) => tag.text)).toEqual(["#1", "#2"]);
+    expect(details.rootNote).toBe("2 results");
+    expect(details.behindEarlier.size).toBe(0);
+  });
+});

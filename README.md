@@ -179,8 +179,13 @@ one {
 This returns `2`. The first alternative fails, the second succeeds, and `one`
 commits to that answer. Remaining alternatives become **Pruned** in the search
 tree and stay inspectable, including their pending tasks. A pruned branch did
-not fail a constraint; its work is no longer needed. The trace records a separate
-**commit** event, and history navigation shows the state before or after pruning.
+not fail a constraint; its work is no longer needed. Its row says whether it
+never ran or was cut short. The tree tags the winner **chosen** and the `one` row
+reads `picks 2`; while an earlier alternative is unresolved, later ones read
+*behind an earlier alternative*. The trace records a separate **commit** event
+naming the pruned code (`one commits to 2; prunes 3.`), and history navigation
+shows the state before or after pruning. Tree rows show branch numbers (`1.0`),
+matching the inspector header and trace.
 
 `one { fail }` fails rather than returning `()`. Constraints outside `one` cannot
 reopen discarded choices: `x := one { 1 | 2 }; x = 2; x` fails. Put the constraint

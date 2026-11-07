@@ -409,6 +409,12 @@ button.treeRow:hover,
 .treeChildren[data-search="true"] {
   border-left: 2px solid var(--accent);
 }
+.treeBranchId {
+  flex: none;
+  min-width: 2ch;
+  color: var(--muted);
+  font: 10px var(--mono);
+}
 .treeNote {
   color: var(--muted);
   font-size: 10px;

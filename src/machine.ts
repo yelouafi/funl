@@ -550,6 +550,13 @@ function pruneBranch(branch: Branch): void {
   }
 }
 
+/** Name discarded alternatives by their code: `; prunes 3` or `; prunes 2, 3`. */
+function prunedLabels(discarded: readonly Branch[]): string {
+  if (discarded.length === 0) return "";
+  const labels = discarded.map((branch) => branch.choices.at(-1)?.label ?? branch.id);
+  return `; prunes ${labels.join(", ")}`;
+}
+
 function commitInto(
   state: SearchState,
   store: Store,
@@ -574,7 +581,7 @@ function commitInto(
   for (const branch of discarded) pruneBranch(branch);
   return {
     kind: "progress",
-    message: `one commits to ${formatValue(winner.store, winner.output)}.${discarded.length > 0 ? ` Prune ${discarded.length} remaining alternative${discarded.length === 1 ? "" : "s"}.` : ""}`,
+    message: `one commits to ${formatValue(winner.store, winner.output)}${prunedLabels(discarded)}.`,
     operations: [
       { kind: "unify", left: destination, right: importValue(winner.store, store, winner.output) },
     ],
