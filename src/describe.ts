@@ -10,9 +10,14 @@ const PREVIEW_LENGTH = 72;
 /** Core syntax as code, truncated at the end. Showing the whole expression,
  * rather than a summary like "Introduce variable x", makes each expansion step
  * visible: `exists x { x = 7; x + 1 }` becomes `x = 7; x + 1`, and so on. */
-function expressionText(expression: Expression): string {
+export function expressionText(expression: Expression, maxLength = PREVIEW_LENGTH): string {
   const text = printExpression(expression, 0);
-  return text.length > PREVIEW_LENGTH ? `${text.slice(0, PREVIEW_LENGTH - 1)}…` : text;
+  return text.length > maxLength ? `${text.slice(0, maxLength - 1)}…` : text;
+}
+
+/** Trace messages quote code inline, so they use a shorter budget than task rows. */
+export function codeSnippet(expression: Expression): string {
+  return expressionText(expression, 32);
 }
 
 function printExpression(expression: Expression, depth: number): string {
@@ -52,7 +57,7 @@ function printExpression(expression: Expression, depth: number): string {
 
 /** Where a task's value goes. A bound source variable keeps its name, so `x = 2`
  * after `x = 1` reads `2 → x (is 1)` rather than the puzzling `2 → 1`. */
-function showDestination(store: Store, destination: Value): string {
+export function showDestination(store: Store, destination: Value): string {
   const shown = formatValue(store, destination, { showInternalNames: false });
   if (destination.kind !== "variable") return shown;
   const name = store.cells.get(destination.id)?.name;

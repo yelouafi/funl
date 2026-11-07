@@ -64,8 +64,8 @@ export function unify(store: Store, left: Value, right: Value): Transition {
 
   if (first.kind === "integer" && second.kind === "integer") {
     return first.value === second.value
-      ? { kind: "progress", operations: [], message: `Equal integers: ${first.value}.` }
-      : { kind: "failure", message: `Conflicting integers: ${first.value} and ${second.value}.` };
+      ? { kind: "progress", operations: [], message: `${first.value} matches ${second.value}.` }
+      : { kind: "failure", message: `${first.value} does not match ${second.value}.` };
   }
 
   if (first.kind === "tuple" && second.kind === "tuple") {
@@ -79,7 +79,7 @@ export function unify(store: Store, left: Value, right: Value): Transition {
         if (other === undefined) throw new Error("Equal-length tuples must have matching items.");
         return { kind: "unify", left: item, right: other };
       }),
-      message: "Unify corresponding tuple elements.",
+      message: `Match ${formatValue(store, first)} with ${formatValue(store, second)} element by element.`,
     };
   }
 

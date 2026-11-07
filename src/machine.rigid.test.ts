@@ -98,12 +98,11 @@ describe("outer variables in all", () => {
     expect(suspended?.searchEvent?.taskId).toBeDefined();
     expect(resumed?.searchEvent?.taskId).toBe(suspended?.searchEvent?.taskId);
     expect(
-      result.events.filter((event) => event.message === "Start a local all search."),
+      result.events.filter((event) => event.message.startsWith("Start search all {")),
     ).toHaveLength(1);
     expect(
       result.events.filter(
-        (event) =>
-          event.searchEvent?.message === "Schedule both expressions; retain the second result.",
+        (event) => event.searchEvent?.message === "Sequence: run x = 1 (value unused), then 99.",
       ),
     ).toHaveLength(1);
     expect(result.events.map((event) => event.step)).toEqual(

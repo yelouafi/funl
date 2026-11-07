@@ -1,7 +1,8 @@
 import { unreachable } from "./ast.ts";
 import type { ArithmeticOperator, Atom, ComparisonOperator, Expression } from "./ast.ts";
 import type { Environment, Operation, Transition, Value } from "./runtime.ts";
-import { dereference, freshVariable } from "./store.ts";
+import { codeSnippet, showDestination } from "./describe.ts";
+import { dereference, formatValue, freshVariable } from "./store.ts";
 import type { Store } from "./store.ts";
 import { unify } from "./unification.ts";
 
@@ -43,16 +44,21 @@ function evaluate(
     case "variable":
     case "tuple":
     case "lambda":
-      return progress("Deliver a value.", {
-        kind: "unify",
-        left: destination,
-        right: atomValue(expression, environment),
-      });
+      // Trace messages name the code a transition worked on, using the same
+      // printer as task descriptions, and say what it turned into.
+      return progress(
+        `Value ${codeSnippet(expression)} must match ${showDestination(store, destination)}.`,
+        {
+          kind: "unify",
+          left: destination,
+          right: atomValue(expression, environment),
+        },
+      );
     case "exists": {
       const variable = freshVariable(store, expression.name);
       const nested = new Map(environment);
       nested.set(expression.name, variable.id);
-      return progress(`Introduce ${expression.name}#${variable.id}.`, {
+      return progress(`Create unknown ${formatValue(store, variable)} for ${expression.name}.`, {
         kind: "evaluate",
         expression: expression.body,
         environment: nested,
@@ -63,14 +69,14 @@ function evaluate(
       const left = atomValue(expression.left, environment);
       // The RHS can supply or check the LHS. The result wire never cancels that work.
       return progress(
-        "Schedule an equation and its result.",
+        `Equation ${codeSnippet(expression)}: evaluate ${codeSnippet(expression.right)} into ${codeSnippet(expression.left)}.`,
         { kind: "evaluate", expression: expression.right, environment, destination: left },
         { kind: "unify", left: destination, right: left },
       );
     }
     case "sequence":
       return progress(
-        "Schedule both expressions; retain the second result.",
+        `Sequence: run ${codeSnippet(expression.first)} (value unused), then ${codeSnippet(expression.second)}.`,
         {
           kind: "evaluate",
           expression: expression.first,
@@ -80,7 +86,7 @@ function evaluate(
         { kind: "evaluate", expression: expression.second, environment, destination },
       );
     case "choice":
-      return progress("Expose an ordered choice.", {
+      return progress(`Choice ${codeSnippet(expression)} becomes a fork task.`, {
         kind: "choose",
         alternatives: [expression.left, expression.right].map((alternative) => [
           { kind: "evaluate", expression: alternative, environment, destination },
@@ -90,17 +96,17 @@ function evaluate(
       // The machine owns and budgets the nested search.
       return { kind: "collect", body: expression.body, environment, destination };
     case "fail":
-      return { kind: "failure", message: "Explicit failure." };
+      return { kind: "failure", message: "fail: this branch has no result." };
     case "arithmetic":
     case "compare":
-      return progress(`Schedule ${expression.operator}.`, {
+      return progress(`Resolve names in ${codeSnippet(expression)}.`, {
         ...expression,
         left: atomValue(expression.left, environment),
         right: atomValue(expression.right, environment),
         destination,
       });
     case "apply":
-      return progress("Schedule application.", {
+      return progress(`Resolve names in ${codeSnippet(expression)}.`, {
         kind: "apply",
         callee: atomValue(expression.callee, environment),
         argument: atomValue(expression.argument, environment),
@@ -181,11 +187,14 @@ function executePrimitive(
     };
   }
   // Like VC's gt, successful comparisons return their left operand, not a boolean.
-  return progress("Comparison succeeded; return its left operand.", {
-    kind: "unify",
-    left: operation.destination,
-    right: left,
-  });
+  return progress(
+    `${left.value} ${operation.operator} ${right.value} holds; its result is ${left.value}.`,
+    {
+      kind: "unify",
+      left: operation.destination,
+      right: left,
+    },
+  );
 }
 
 function apply(store: Store, operation: Extract<Operation, { kind: "apply" }>): Transition {
@@ -214,7 +223,7 @@ function apply(store: Store, operation: Extract<Operation, { kind: "apply" }>): 
       const environment = new Map(callee.environment);
       environment.set(callee.parameter, parameter.id);
       return progress(
-        `Enter function with fresh parameter ${callee.parameter}#${parameter.id}.`,
+        `Call function ${callee.parameter} => …: create parameter ${formatValue(store, parameter)}.`,
         { kind: "unify", left: parameter, right: operation.argument },
         {
           kind: "evaluate",
@@ -233,13 +242,13 @@ function apply(store: Store, operation: Extract<Operation, { kind: "apply" }>): 
         }
         const item = callee.items[Number(index.value)];
         if (item === undefined) throw new Error("A checked tuple index must exist.");
-        return progress("Select tuple element.", {
+        return progress(`Select item ${index.value} of ${formatValue(store, callee)}.`, {
           kind: "unify",
           left: operation.destination,
           right: item,
         });
       }
-      return progress("Enumerate tuple indices in order.", {
+      return progress(`Unknown index: fork over ${callee.items.length} positions in order.`, {
         kind: "choose",
         alternatives: callee.items.map((item, position) => [
           {

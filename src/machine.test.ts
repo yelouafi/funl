@@ -470,4 +470,22 @@ describe("task descriptions", () => {
     expect(child?.work.map((task) => task.created)).toContain(fork?.step);
     expect(Math.max(...(child?.work.map((task) => task.created) ?? []))).toBe(fork?.step);
   });
+
+  it("words trace messages in terms of the code each transition worked on", () => {
+    const messages = new Machine(parse("x := 7; x + 1")).run().events.map((event) => event.message);
+    expect(messages).toEqual([
+      "Create unknown ?x#1 for x.",
+      "Sequence: run x = 7 (value unused), then x + 1.",
+      "Equation x = 7: evaluate 7 into x.",
+      "Value 7 must match ?x#1.",
+      "Bind ?x#1 to 7.",
+      "Record unused result from 7.",
+      "Resolve names in x + 1.",
+      "Calculate 7 + 1 = 8.",
+      "Record program result from 8.",
+      "Branch succeeds with 8.",
+    ]);
+    const failed = new Machine(parse("x := 1; x = 2; x")).run().events.at(-1);
+    expect(failed?.message).toBe("1 does not match 2.");
+  });
 });

@@ -14,7 +14,7 @@ import {
 } from "./store.ts";
 import type { Store } from "./store.ts";
 import type { SourceRange } from "./source.ts";
-import { describeAlternative, describeOperation } from "./describe.ts";
+import { codeSnippet, describeAlternative, describeOperation } from "./describe.ts";
 import { isBookkeeping } from "./bookkeeping.ts";
 
 type BranchStatus = "running" | "succeeded" | "failed" | "stuck";
@@ -279,7 +279,7 @@ function stepSearch(state: SearchState): StepEvent | null {
       kind: "succeeded",
       operation: null,
       resumed: false,
-      message: `Return ${formatValue(branch.store, branch.output)}.`,
+      message: `Branch succeeds with ${formatValue(branch.store, branch.output)}.`,
     });
   }
 
@@ -308,7 +308,7 @@ function stepSearch(state: SearchState): StepEvent | null {
           kind: "progress",
           operation: "evaluate",
           resumed: false,
-          message: "Start a local all search.",
+          message: `Start search ${current.operation.kind === "evaluate" ? codeSnippet(current.operation.expression) : "all { … }"}.`,
           source: current.source,
           taskId: current.id,
         });
@@ -367,7 +367,9 @@ function stepSearch(state: SearchState): StepEvent | null {
         kind: "fork",
         operation: current.operation.kind,
         resumed: previousWait !== null,
-        message: `Fork into ${transition.alternatives.length} ordered alternatives.`,
+        message: `Fork into ${transition.alternatives
+          .map((alternative) => describeAlternative(branch.store, alternative).label)
+          .join(" | ")}.`,
         source: current.source,
         taskId: current.id,
       });
@@ -562,7 +564,8 @@ function recordEvent(state: SearchState, branch: Branch, details: EventDetails):
     kind: details.kind,
     operation: details.operation,
     resumed: details.resumed,
-    message: details.message,
+    // Truncated code at the end of a message already ends in an ellipsis.
+    message: details.message.replace(/…\.$/, "…"),
     source: details.source ?? null,
     taskId: details.taskId ?? null,
     internal,
