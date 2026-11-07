@@ -79,12 +79,12 @@ examples by title, concept or description (arrow keys and Enter choose), and
 | 33–37    | if: failing condition; waiting; condition variables; body choices; no fallback  |
 | 38–42    | Parameter patterns; recursion; generators; infinite search with one and all     |
 | 43–47    | for: a body per success; filtering; tuple iteration; body choices; body failure |
-| 48       | Running a function backwards: split a list with append                          |
+| 48–49    | Order of work: append run backwards; a loop that hides a failure                |
 
 Every example has at most four top-level branches and finishes, or intentionally
 gets stuck, within 150 raw transitions (including work inside searches); the
-recursive examples need the most. “Collecting an infinite search” intentionally
-never finishes. “An input never arrives” contrasts suspension with the
+recursive examples need the most. “Collecting an infinite search” and “A loop hides a
+failure” intentionally never finish. “An input never arrives” contrasts suspension with the
 failure in “Conflicting bindings”; neither should be mistaken for an execution
 limit. The original four examples retain their IDs and behavior.
 
@@ -320,7 +320,9 @@ would fail at the first body. And a stuck condition holds back every body.
 Supporting effects, or failing early as above, would mean running each body as
 its success appears.
 
-## Running backwards
+## Order of work
+
+### Running backwards
 
 A function's parameters are ordinary logical variables, so a call can receive
 unknowns and be constrained by a known result. With lists as nested pairs ending
@@ -358,6 +360,33 @@ The check relies on failure not depending on the order of unifications. That
 led to one semantic fix: a function compared with an integer or a tuple now
 fails, as in VC, instead of waiting as unsupported. Comparing two functions
 still waits.
+
+### What the scheduler cannot find
+
+The check above handles one pattern, not the general problem. VC's rewrite
+rules may fire in any order (§3.7); the paper calls a strategy _normalizing_ if
+it reaches a result whenever some order would, and conjectures that a _fair_
+strategy, taking turns between pending work so none starves, is normalizing.
+Its own example: `(loop⟨⟩; fail)` and `(fail; loop⟨⟩)` should both fail.
+
+funl's scheduler is not normalizing. Example 49 is
+
+```text
+loop := u => loop(u);
+loop(());
+fail
+```
+
+The leftmost task, `loop(())`, always makes progress, so `fail` never runs and
+the program stops at its step budget instead of failing; there is no fork for
+the check above to act on. With the lines swapped it fails at once. This is a
+deliberate trade-off. Leftmost-first runs work roughly in source order and
+follows one alternative to its end before the next, so each step is
+predictable from the code. A fair scheduler would interleave unrelated tasks,
+making traces correct but hard to follow. The cost is that the order of work,
+which VC leaves to the strategy, can decide whether a program fails or runs
+out of budget. A fair scheduler could later be added as a debugger option for
+comparison.
 
 ## Try a manual AST
 

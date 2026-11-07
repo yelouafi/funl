@@ -438,6 +438,12 @@ export const appendBackwards: Expression = ast.letIn(
     ),
   ),
 );
+// fail would end the program under a fair strategy, but loop(()) runs first forever.
+export const loopHidesFailure: Expression = ast.letIn(
+  "loop",
+  ast.lambda("u", ast.apply(ast.variable("loop"), ast.variable("u"))),
+  ast.sequence(ast.apply(ast.variable("loop"), ast.tuple()), ast.fail),
+);
 
 export const examples = {
   value,
@@ -488,4 +494,5 @@ export const examples = {
   forBodyChoice,
   forBodyFails,
   appendBackwards,
+  loopHidesFailure,
 } satisfies Record<string, Expression>;

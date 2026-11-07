@@ -12,7 +12,7 @@ export type ExampleGroup =
   | "Conditionals"
   | "Patterns and recursion"
   | "Loops with for"
-  | "Running backwards";
+  | "Order of work";
 
 export const exampleGroups: readonly ExampleGroup[] = [
   "Values and constraints",
@@ -25,7 +25,7 @@ export const exampleGroups: readonly ExampleGroup[] = [
   "Conditionals",
   "Patterns and recursion",
   "Loops with for",
-  "Running backwards",
+  "Order of work",
 ];
 export const initialExampleId: ExampleId = "value";
 
@@ -716,7 +716,7 @@ for (exists i, x { x = xs[i]; x > 4 }) { (i, x) }`,
   },
   {
     id: "appendBackwards",
-    group: "Running backwards",
+    group: "Order of work",
     title: "Split a list",
     concept: "Unknown arguments, known result",
     description: "Ask append which two lists join to make w.",
@@ -729,6 +729,26 @@ exists a, b { w = append(a, b); (a, b) }`,
       "A list is nested pairs ending in (). With a and b unknown, each call offers both shapes of xs. Before each fork the machine tries the pending checks, such as (h, r) meeting the known result, on a copy: once a split is longer than w they fail, so the fork is skipped instead of recursing forever.",
     expectedStatus: "complete",
     expectedAnswers: ["((), (1, (2, ())))", "((1, ()), (2, ()))", "((1, (2, ())), ())"],
+  },
+  {
+    id: "loopHidesFailure",
+    group: "Order of work",
+    title: "A loop hides a failure",
+    concept: "Order is a strategy, not semantics",
+    description: "A program that should fail, but whose failure our scheduler never reaches.",
+    source: `// In VC this program fails: rules may apply in
+// any order, and a fair strategy would reach
+// fail. This machine always runs the leftmost
+// task first, and loop(()) never finishes, so
+// fail never gets a turn: the run stops at its
+// step budget. Swap the two lines to see fail.
+loop := u => loop(u);
+loop(());
+fail`,
+    insight:
+      "Running out of budget is not failure. VC calls a strategy normalizing if it finds a result whenever some order would; a fair one, taking turns between pending tasks, would reach fail. Leftmost-first keeps traces in source order, at the cost of programs like this.",
+    expectedStatus: "limited",
+    expectedAnswers: [],
   },
 ];
 
