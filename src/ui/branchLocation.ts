@@ -66,6 +66,21 @@ export function eventAt(
   return current;
 }
 
+/**
+ * The branch that runs a segment's search. The machine keeps only leaves, so a
+ * search that ran before its branch forked (and that its alternatives inherit
+ * unchanged) is named by the forked branch's id and read from its first leaf.
+ */
+function searchOwner(
+  branches: readonly BranchSnapshot[],
+  branchId: string,
+): BranchSnapshot | undefined {
+  return (
+    branches.find((branch) => branch.id === branchId) ??
+    branches.find((branch) => branch.id.startsWith(`${branchId}.`))
+  );
+}
+
 /** The branches of the search that `searchPath` names; the top level for an empty path. */
 export function branchesAt(
   snapshot: MachineSnapshot | undefined,
@@ -73,7 +88,7 @@ export function branchesAt(
 ): readonly BranchSnapshot[] {
   let branches = snapshot?.branches ?? [];
   for (const segment of searchPath) {
-    const branch = branches.find((item) => item.id === segment.branchId);
+    const branch = searchOwner(branches, segment.branchId);
     const search = branch?.searches?.find((item) => item.taskId === segment.taskId);
     if (search === undefined) return [];
     branches = search.snapshot.branches;
@@ -103,7 +118,7 @@ export function outerValue(
   const segment = searchPath.at(-1);
   if (segment === undefined) return null;
   const parentPath = searchPath.slice(0, -1);
-  const parent = findBranch(snapshot, { searchPath: parentPath, branchId: segment.branchId });
+  const parent = searchOwner(branchesAt(snapshot, parentPath), segment.branchId);
   const bindings = new Map(parent?.bindings.map((binding) => [binding.id, binding]));
   const seen = new Set<number>();
   let binding = bindings.get(outerId);
@@ -123,6 +138,6 @@ export function enclosingBranch(
 ): BranchSnapshot | undefined {
   const segment = searchPath.at(-1);
   return segment
-    ? findBranch(snapshot, { searchPath: searchPath.slice(0, -1), branchId: segment.branchId })
+    ? searchOwner(branchesAt(snapshot, searchPath.slice(0, -1)), segment.branchId)
     : undefined;
 }

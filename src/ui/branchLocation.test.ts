@@ -28,6 +28,18 @@ describe("branch names", () => {
 });
 
 describe("branch locations", () => {
+  it("finds a search that ran before its branch forked through the forked branch", () => {
+    const result = new Machine(parse(findExample("forBodyChoice").source)).run();
+    // The for ran in root; root then forked, so only root's leaves remain.
+    const event = result.events.find((item) => item.searchEvent?.kind === "succeeded");
+    if (!event) throw new Error("Expected a condition alternative to succeed");
+    const location = eventLocation(event);
+    expect(location.searchPath[0]?.branchId).toBe("root");
+    expect(locationName(location)).toBe("Root › for › 0");
+    expect(findBranch(result.snapshot, location)?.status).toBe("succeeded");
+    expect(enclosingBranch(result.snapshot, location.searchPath)?.id).toBe("root.0.0");
+  });
+
   it("names mixed one/all paths from execution events", () => {
     const machine = new Machine(parse("one { all { 1 | 2 } | 3 }"));
     const event = machine.run().events.find((item) => eventLocation(item).searchPath.length === 2);

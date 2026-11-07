@@ -215,7 +215,80 @@ function SearchLevel({
   readonly props: TreeProps;
 }) {
   const root = buildSearchTree(branches);
-  return root ? <TreeItem node={root} choice={null} level={level} props={props} /> : null;
+  return root ? (
+    <TreeItem node={root} choice={null} level={level} props={props} drawn={new Set()} />
+  ) : null;
+}
+
+type Search = NonNullable<BranchSnapshot["searches"]>[number];
+
+/** The leaf a fork's first alternative leads to: the copy a hoisted search is shown from. */
+function firstLeaf(node: TreeNode): BranchSnapshot | null {
+  if (node.kind === "leaf") return node.branch;
+  const [first] = node.children;
+  return first ? firstLeaf(first.node) : null;
+}
+
+/**
+ * Searches decided before a fork are inherited unchanged by every alternative,
+ * so they are drawn once, under the fork, rather than under each alternative.
+ */
+function decidedBefore(node: ForkNode, drawn: ReadonlySet<number>) {
+  const leaf = firstLeaf(node);
+  const searches = (leaf?.searches ?? []).filter(
+    (search) =>
+      !drawn.has(search.taskId) && search.decidedAt !== null && search.decidedAt < node.step,
+  );
+  return { leaf, searches };
+}
+
+function withDrawn(drawn: ReadonlySet<number>, searches: readonly Search[]): ReadonlySet<number> {
+  return searches.length === 0
+    ? drawn
+    : new Set([...drawn, ...searches.map((search) => search.taskId)]);
+}
+
+/**
+ * The nested searches a branch runs, each as its own level under the branch's
+ * row. `ownerId` names the branch that ran them: a fork's id for searches
+ * decided before it, which `branch`, a leaf under that fork, inherited.
+ */
+function BranchSearches({
+  branch,
+  ownerId,
+  searches,
+  level,
+  props,
+}: {
+  readonly branch: BranchSnapshot;
+  readonly ownerId: string;
+  readonly searches: readonly Search[];
+  readonly level: Level;
+  readonly props: TreeProps;
+}) {
+  if (searches.length === 0) return null;
+  return (
+    <ul className={styles.treeChildren} data-search="true">
+      {searches.map((search) => (
+        <SearchLevel
+          key={search.taskId}
+          branches={search.snapshot.branches}
+          level={{
+            searchPath: [
+              ...level.searchPath,
+              { branchId: ownerId, taskId: search.taskId, kind: search.kind },
+            ],
+            ...levelDetails(search.snapshot.branches, search.kind, search.decidedAt !== null),
+            rootLabel: search.kind,
+            rootFrame: search.frame,
+            enclosingRunning: branch.status === "running",
+            condition: searchesCondition(search.kind),
+          }}
+          props={props}
+        />
+      ))}
+    </ul>
+  );
 }
 
 function TreeItem({
@@ -223,12 +296,15 @@ function TreeItem({
   choice,
   level,
   props,
+  drawn,
 }: {
   readonly node: TreeNode;
   /** The alternative leading here; null for the search root. */
   readonly choice: ChoiceStep | null;
   readonly level: Level;
   readonly props: TreeProps;
+  /** Searches already drawn under an enclosing fork. */
+  readonly drawn: ReadonlySet<number>;
 }) {
   const alternative =
     choice === null ? "" : `Alternative ${choice.alternative + 1} of ${choice.count}`;
@@ -286,40 +362,32 @@ function TreeItem({
             </span>
           )}
         </button>
-        {branch.searches && branch.searches.length > 0 && (
-          <ul className={styles.treeChildren} data-search="true">
-            {branch.searches.map((search) => (
-              <SearchLevel
-                key={search.taskId}
-                branches={search.snapshot.branches}
-                level={{
-                  searchPath: [
-                    ...level.searchPath,
-                    { branchId: branch.id, taskId: search.taskId, kind: search.kind },
-                  ],
-                  ...levelDetails(
-                    search.snapshot.branches,
-                    search.kind,
-                    // The search's task is replaced once it commits or collects.
-                    !branch.work.some((task) => task.id === search.taskId),
-                  ),
-                  rootLabel: search.kind,
-                  rootFrame: search.frame,
-                  enclosingRunning: branch.status === "running",
-                  condition: searchesCondition(search.kind),
-                }}
-                props={props}
-              />
-            ))}
-          </ul>
-        )}
+        <BranchSearches
+          branch={branch}
+          ownerId={branch.id}
+          searches={(branch.searches ?? []).filter((search) => !drawn.has(search.taskId))}
+          level={level}
+          props={props}
+        />
       </li>
     );
   }
+  const hoisted = decidedBefore(node, drawn);
   return (
     <li>
       <ForkRow node={node} choice={choice} level={level} props={props} />
-      <ul className={styles.treeChildren}>{forkChildren(node, level, props)}</ul>
+      {hoisted.leaf && (
+        <BranchSearches
+          branch={hoisted.leaf}
+          ownerId={node.id}
+          searches={hoisted.searches}
+          level={level}
+          props={props}
+        />
+      )}
+      <ul className={styles.treeChildren}>
+        {forkChildren(node, level, props, withDrawn(drawn, hoisted.searches))}
+      </ul>
     </li>
   );
 }
@@ -366,15 +434,30 @@ function ForkRow({
  * `a | (b | c)`, stays at this depth with its own alternatives: a recursive
  * generator forks once per call, which would otherwise indent once per call.
  */
-function forkChildren(node: ForkNode, level: Level, props: TreeProps): ReactNode[] {
+function forkChildren(
+  node: ForkNode,
+  level: Level,
+  props: TreeProps,
+  drawn: ReadonlySet<number>,
+): ReactNode[] {
   return node.children.flatMap((child, index) => {
     const last = index === node.children.length - 1;
     if (last && child.node.kind === "fork") {
+      const hoisted = decidedBefore(child.node, drawn);
       return [
         <li key={`${child.node.id}:fork`}>
           <ForkRow node={child.node} choice={child.choice} level={level} props={props} />
+          {hoisted.leaf && (
+            <BranchSearches
+              branch={hoisted.leaf}
+              ownerId={child.node.id}
+              searches={hoisted.searches}
+              level={level}
+              props={props}
+            />
+          )}
         </li>,
-        ...forkChildren(child.node, level, props),
+        ...forkChildren(child.node, level, props, withDrawn(drawn, hoisted.searches)),
       ];
     }
     return [
@@ -384,6 +467,7 @@ function forkChildren(node: ForkNode, level: Level, props: TreeProps): ReactNode
         choice={child.choice}
         level={level}
         props={props}
+        drawn={drawn}
       />,
     ];
   });

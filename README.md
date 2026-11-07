@@ -270,7 +270,9 @@ call starts. Bindings carry the same label, so the `n` of `fact(3)` and the `n`
 of `fact(2)` are told apart; a parameter belongs to the call it is created for.
 A fork whose last alternative forks again is drawn at the same depth, so a
 generator's tree stays flat, and repeated choices in branch names are counted:
-`1.1.1.1.0` is shown as `1⁴.0`.
+`1.1.1.1.0` is shown as `1⁴.0`. A search that finished before a fork is the same in
+every alternative, so it is drawn once, under that fork; a search each
+alternative runs for itself stays under each.
 
 ## Loops with `for`
 

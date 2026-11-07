@@ -72,6 +72,8 @@ interface Branch {
       /** The call whose work started the search, so nested searches can say which call they serve. */
       readonly frame: string | null;
       readonly state: SearchState;
+      /** The step at which the search's result replaced its task; null until then. */
+      decidedAt: number | null;
     }
   >;
   revision: number;
@@ -134,6 +136,8 @@ export interface BranchSnapshot {
     readonly kind: SearchKind;
     readonly source: SourceRange | null;
     readonly frame: string | null;
+    /** The step, in the enclosing search, at which this search's result replaced its task. */
+    readonly decidedAt: number | null;
     readonly snapshot: MachineSnapshot;
   }[];
   readonly bindings: readonly {
@@ -310,6 +314,7 @@ function cloneSearches(branch: Branch): Branch["searches"] {
         source: search.source,
         frame: search.frame,
         state: cloneSearch(search.state),
+        decidedAt: search.decidedAt,
       },
     ]),
   );
@@ -364,6 +369,7 @@ function stepSearch(state: SearchState): StepEvent | null {
     const internal = isBookkeeping(branch.store, current.operation);
     let committed = false;
     let selectsBody = false;
+    let decidedSearch: { decidedAt: number | null } | undefined;
     const firstNewCell = branch.store.nextId;
     let transition = executeOperation(branch.store, current.operation, choiceAllowed);
     if (transition.kind === "collect") {
@@ -372,6 +378,7 @@ function stepSearch(state: SearchState): StepEvent | null {
         branch.searches.set(current.id, {
           source: current.source,
           frame: current.frame,
+          decidedAt: null,
           state: createSearch(
             transition.search,
             branch.store,
@@ -430,6 +437,7 @@ function stepSearch(state: SearchState): StepEvent | null {
         default:
           unreachable(request);
       }
+      if (transition.kind === "progress") decidedSearch = branch.searches.get(current.id);
       committed = request.kind !== "all" && transition.kind === "progress";
       selectsBody = committed && searchesCondition(request.kind);
     }
@@ -527,7 +535,7 @@ function stepSearch(state: SearchState): StepEvent | null {
       ),
     );
     branch.revision++;
-    return recordEvent(state, branch, {
+    const event = recordEvent(state, branch, {
       kind: committed ? "commit" : "progress",
       operation: current.operation.kind,
       resumed: previousWait !== null,
@@ -539,6 +547,8 @@ function stepSearch(state: SearchState): StepEvent | null {
       internal,
       unboundBefore,
     });
+    if (decidedSearch) decidedSearch.decidedAt = event.step;
+    return event;
   }
 
   branch.status = "stuck";
@@ -586,6 +596,7 @@ function snapshotSearch(state: SearchState): MachineSnapshot {
               kind: search.state.kind,
               source: search.source,
               frame: search.frame,
+              decidedAt: search.decidedAt,
               snapshot: snapshotSearch(search.state),
             })),
           }),
