@@ -29,7 +29,7 @@ function printExpression(expression: Expression, depth: number): string {
     case "integer":
       return String(expression.value);
     case "variable":
-    case "type":
+    case "builtin":
       return expression.name;
     case "tuple":
       return `(${expression.items.map(show).join(", ")}${expression.items.length === 1 ? "," : ""})`;

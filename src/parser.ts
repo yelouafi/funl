@@ -1,4 +1,4 @@
-import { patternNames } from "./ast.ts";
+import { builtinNames, patternNames } from "./ast.ts";
 import type { Atom, Expression, Pattern } from "./ast.ts";
 import { tokenize } from "./lexer.ts";
 import type { Token } from "./lexer.ts";
@@ -69,7 +69,7 @@ class Parser {
       case "variable":
       case "tuple":
       case "lambda":
-      case "type":
+      case "builtin":
         return expression;
       default:
         return this.error(
@@ -289,9 +289,10 @@ class Parser {
       this.take();
       return { kind: "variable", name: token.text, source: token.range };
     }
-    if (token.text === "int" || token.text === "tuple") {
+    const builtin = builtinNames.find((name) => name === token.text);
+    if (builtin !== undefined) {
       this.take();
-      return { kind: "type", name: token.text, source: token.range };
+      return { kind: "builtin", name: builtin, source: token.range };
     }
     if (this.at("fail")) {
       this.take();

@@ -23,6 +23,21 @@ export type Pattern = SourceNode &
  */
 export type TypeName = "int" | "tuple";
 
+/**
+ * Updatable references, as in VC Appendix F: `alloc(v)` creates one holding v,
+ * `read(r)` returns its value, and `write(r, v)` replaces it, returning ().
+ */
+export type EffectName = "alloc" | "read" | "write";
+
+/** Built-in functions, reserved names whose values are applied like any function. */
+export type BuiltinName = TypeName | EffectName;
+
+export const builtinNames: readonly BuiltinName[] = ["int", "tuple", "alloc", "read", "write"];
+
+export function isTypeName(name: BuiltinName): name is TypeName {
+  return name === "int" || name === "tuple";
+}
+
 export type ArithmeticOperator = "+" | "-" | "*";
 export type ComparisonOperator = "<" | "<=" | ">" | ">=";
 
@@ -32,7 +47,7 @@ export type Atom = SourceNode &
     | { readonly kind: "variable"; readonly name: string }
     | { readonly kind: "tuple"; readonly items: readonly Atom[] }
     | { readonly kind: "lambda"; readonly parameter: Pattern; readonly body: Expression }
-    | { readonly kind: "type"; readonly name: TypeName }
+    | { readonly kind: "builtin"; readonly name: BuiltinName }
   );
 
 export type Expression = SourceNode &
@@ -95,9 +110,9 @@ export function lambda(parameter: string | Pattern, body: Expression): Atom {
   };
 }
 
-/** `int` or `tuple`: a function value, so it can be applied or passed around. */
-export function type(name: TypeName): Atom {
-  return { kind: "type", name };
+/** A built-in such as `int` or `write`: a function value, applied or passed around. */
+export function builtin(name: BuiltinName): Atom {
+  return { kind: "builtin", name };
 }
 
 export function tuplePattern(...items: (string | Pattern)[]): Pattern {
@@ -225,7 +240,7 @@ export function freeVariables(expression: Expression): ReadonlySet<string> {
   function visit(node: Expression, bound: ReadonlySet<string>): void {
     switch (node.kind) {
       case "integer":
-      case "type":
+      case "builtin":
       case "fail":
         return;
       case "variable":

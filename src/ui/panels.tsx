@@ -236,6 +236,33 @@ export function Inspector({
               </table>
             </div>
             {bindings.length === 0 && <p className={styles.empty}>No bindings.</p>}
+            {branch && branch.references.length > 0 && (
+              <div className={styles.tableScroll}>
+                {/* The heap belongs to the branch: a failed branch's writes vanish with it. */}
+                <table className={styles.bindings} aria-label="References">
+                  <thead>
+                    <tr>
+                      <th>Reference</th>
+                      <th>Holds</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {branch.references.map((reference) => (
+                      <tr key={reference.name}>
+                        <td>
+                          <code>{reference.name}</code>
+                        </td>
+                        <td>
+                          <code>
+                            <RuntimeText text={reference.value} />
+                          </code>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </section>
         <section className={styles.inspectorPane} aria-labelledby={tasksId}>

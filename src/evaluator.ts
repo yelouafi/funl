@@ -1,15 +1,24 @@
-import { patternText, splitCondition, unreachable } from "./ast.ts";
+import { isTypeName, patternText, splitCondition, unreachable } from "./ast.ts";
 import type {
   ArithmeticOperator,
   Atom,
   ComparisonOperator,
   Expression,
   Pattern,
+  EffectName,
   TypeName,
 } from "./ast.ts";
-import type { Environment, Operation, Transition, Value, Variable, VariableId } from "./runtime.ts";
+import type {
+  Environment,
+  Operation,
+  RefId,
+  Transition,
+  Value,
+  Variable,
+  VariableId,
+} from "./runtime.ts";
 import { codeSnippet, isMultiTuple, showDestination } from "./describe.ts";
-import { dereference, formatValue, freshVariable } from "./store.ts";
+import { dereference, formatValue, freshVariable, refName } from "./store.ts";
 import type { Store } from "./store.ts";
 import { unify } from "./unification.ts";
 
@@ -35,7 +44,7 @@ function atomValue(atom: Atom, environment: Environment): Value {
         body: atom.body,
         environment,
       };
-    case "type":
+    case "builtin":
       return atom;
     default:
       return unreachable(atom);
@@ -53,7 +62,7 @@ function evaluate(
     case "variable":
     case "tuple":
     case "lambda":
-    case "type":
+    case "builtin":
       // Trace messages name the code a transition worked on, using the same
       // printer as task descriptions, and say what it turned into.
       return progress(
@@ -241,7 +250,11 @@ function executePrimitive(
   );
 }
 
-function apply(store: Store, operation: Extract<Operation, { kind: "apply" }>): Transition {
+function apply(
+  store: Store,
+  operation: Extract<Operation, { kind: "apply" }>,
+  effectAllowed: boolean,
+): Transition {
   const callee = dereference(store, operation.callee);
   switch (callee.kind) {
     case "variable":
@@ -262,8 +275,19 @@ function apply(store: Store, operation: Extract<Operation, { kind: "apply" }>): 
           variables: [],
         },
       };
-    case "type":
-      return checkType(store, callee.name, operation);
+    case "builtin":
+      return isTypeName(callee.name)
+        ? checkType(store, callee.name, operation)
+        : useReference(store, callee.name, operation, effectAllowed);
+    case "ref":
+      return {
+        kind: "blocked",
+        blocker: {
+          reason: "unsupported",
+          message: "A reference cannot be applied as a function; read it first.",
+          variables: [],
+        },
+      };
     case "closure": {
       const environment = new Map(callee.environment);
       const created: Variable[] = [];
@@ -327,8 +351,10 @@ function kindOf(value: Exclude<Value, Variable>): string {
     case "tuple":
       return "a tuple";
     case "closure":
-    case "type":
+    case "builtin":
       return "a function";
+    case "ref":
+      return "a reference";
     default:
       return unreachable(value);
   }
@@ -369,6 +395,100 @@ function checkType(
   });
 }
 
+function waitFor(variable: Variable, message: string): Transition {
+  return { kind: "blocked", blocker: { reason: "unknown", message, variables: [variable.id] } };
+}
+
+function unsupported(message: string): Transition {
+  return { kind: "blocked", blocker: { reason: "unsupported", message, variables: [] } };
+}
+
+/**
+ * VC Appendix F's alloc, read and write. Like its store contexts, which let a
+ * store operation run only when no other one is to its left, the machine runs
+ * them in program order: one waits while earlier work may still use references.
+ * Values may contain unknowns; only the reference itself must be known.
+ */
+function useReference(
+  store: Store,
+  name: EffectName,
+  operation: Extract<Operation, { kind: "apply" }>,
+  effectAllowed: boolean,
+): Transition {
+  if (!effectAllowed) {
+    return {
+      kind: "blocked",
+      blocker: {
+        reason: "effect-order",
+        message: `${name} waits its turn: earlier work may still use references.`,
+        variables: [],
+      },
+    };
+  }
+  if (name !== "read" && store.effects === "read-only") {
+    return unsupported(
+      `${name} is not supported inside all or for conditions: Verse would pass each success's writes on to the next.`,
+    );
+  }
+  const show = (value: Value): string => formatValue(store, value, { showInternalNames: false });
+  // The reference's id, or why the operation cannot run yet.
+  const target = (value: Value): RefId | Transition => {
+    const resolved = dereference(store, value);
+    if (resolved.kind === "variable") {
+      return waitFor(resolved, `${name} waits until its reference is known.`);
+    }
+    if (resolved.kind !== "ref")
+      return unsupported(`${name} needs a reference, not ${show(resolved)}.`);
+    return resolved.id;
+  };
+  switch (name) {
+    case "alloc": {
+      const id = store.nextRef++;
+      store.heap.set(id, operation.argument);
+      store.writes++;
+      return progress(`Allocate ${refName(id)} holding ${show(operation.argument)}.`, {
+        kind: "unify",
+        left: operation.destination,
+        right: { kind: "ref", id },
+      });
+    }
+    case "read": {
+      const ref = target(operation.argument);
+      if (typeof ref !== "number") return ref;
+      const value = store.heap.get(ref);
+      if (value === undefined) throw new Error(`${refName(ref)} is missing from the heap.`);
+      return progress(`Read ${refName(ref)}: it holds ${show(value)}.`, {
+        kind: "unify",
+        left: operation.destination,
+        right: value,
+      });
+    }
+    case "write": {
+      const argument = dereference(store, operation.argument);
+      if (argument.kind === "variable") {
+        return waitFor(argument, "write waits until its argument is known.");
+      }
+      const [reference, value] = argument.kind === "tuple" ? argument.items : [];
+      if (argument.kind !== "tuple" || argument.items.length !== 2 || !reference || !value) {
+        return unsupported("write takes a reference and a value: write(r, v).");
+      }
+      const ref = target(reference);
+      if (typeof ref !== "number") return ref;
+      const old = store.heap.get(ref);
+      if (old === undefined) throw new Error(`${refName(ref)} is missing from the heap.`);
+      store.heap.set(ref, value);
+      store.writes++;
+      return progress(`Write ${show(value)} to ${refName(ref)}, replacing ${show(old)}.`, {
+        kind: "unify",
+        left: operation.destination,
+        right: { kind: "tuple", items: [] },
+      });
+    }
+    default:
+      return unreachable(name);
+  }
+}
+
 /** `fact(2)` or `add(1, 2)`: the callee's name and its argument when the call starts. */
 function callLabel(store: Store, operation: Extract<Operation, { kind: "apply" }>): string {
   const argument = formatValue(store, operation.argument, { showInternalNames: false });
@@ -398,10 +518,16 @@ function instantiatePattern(
   return variable;
 }
 
+/** Whether earlier, unfinished work may still fork, or use references. */
+export interface OrderBarriers {
+  readonly choiceAllowed: boolean;
+  readonly effectAllowed: boolean;
+}
+
 export function executeOperation(
   store: Store,
   operation: Operation,
-  choiceAllowed: boolean,
+  { choiceAllowed, effectAllowed }: OrderBarriers,
 ): Transition {
   switch (operation.kind) {
     case "evaluate":
@@ -412,7 +538,7 @@ export function executeOperation(
     case "compare":
       return executePrimitive(store, operation);
     case "apply":
-      return apply(store, operation);
+      return apply(store, operation, effectAllowed);
     case "choose":
       if (!choiceAllowed) {
         return {
@@ -433,9 +559,13 @@ export function executeOperation(
   }
 }
 
-/** Whether a call applies a type. Bindings only grow, so once true it stays true. */
-function isTypeCheck(store: Store, operation: Extract<Operation, { kind: "apply" }>): boolean {
-  return dereference(store, operation.callee).kind === "type";
+/** The built-in a call applies, once known. Bindings only grow, so it never changes. */
+function calledBuiltin(
+  store: Store,
+  operation: Extract<Operation, { kind: "apply" }>,
+): EffectName | TypeName | null {
+  const callee = dereference(store, operation.callee);
+  return callee.kind === "builtin" ? callee.name : null;
 }
 
 /** A conservative barrier preserves the order of choices hidden inside unresolved calls. */
@@ -444,9 +574,9 @@ export function mayChoose(store: Store, operation: Operation): boolean {
     case "choose":
       return true;
     case "apply":
-      // A type check never chooses, even through a name like `t := int`; any
+      // A built-in never chooses, even through a name like `t := int`; any
       // other callee, including one still unknown, might be a function that does.
-      return !isTypeCheck(store, operation);
+      return calledBuiltin(store, operation) === null;
     case "evaluate":
       return expressionMayChoose(operation.expression);
     case "unify":
@@ -459,9 +589,39 @@ export function mayChoose(store: Store, operation: Operation): boolean {
 }
 
 /**
+ * The same kind of barrier for references: work that may still allocate, read
+ * or write one, so later reference operations must wait for it. Reads count
+ * too, since a read moved past an earlier write would see the old value.
+ */
+export function mayUseReferences(store: Store, operation: Operation): boolean {
+  switch (operation.kind) {
+    case "choose":
+      return operation.alternatives.some((work) =>
+        work.some((alternative) => mayUseReferences(store, alternative)),
+      );
+    case "apply": {
+      const builtin = calledBuiltin(store, operation);
+      if (builtin !== null) return !isTypeName(builtin);
+      // A tuple lookup or an integer never runs code; a function might.
+      const callee = dereference(store, operation.callee);
+      return callee.kind === "closure" || callee.kind === "variable";
+    }
+    case "evaluate":
+      return expressionMayUseReferences(operation.expression);
+    case "unify":
+    case "arithmetic":
+    case "compare":
+      return false;
+    default:
+      return unreachable(operation);
+  }
+}
+
+/**
  * Work a fork's check may try ahead of it (see failureAhead in the machine). It
- * never forks, calls a function or starts a search, so it finishes in a few
- * steps, and a failure it finds is a failure under any further bindings.
+ * never forks, calls a function, starts a search or uses a reference, so it
+ * finishes in a few steps, and a failure it finds is a failure under any
+ * further bindings.
  */
 export function runsBeforeFork(store: Store, operation: Operation): boolean {
   switch (operation.kind) {
@@ -471,9 +631,11 @@ export function runsBeforeFork(store: Store, operation: Operation): boolean {
       return true;
     case "choose":
       return false;
-    case "apply":
+    case "apply": {
       // A type check is as simple as a comparison.
-      return isTypeCheck(store, operation);
+      const builtin = calledBuiltin(store, operation);
+      return builtin !== null && isTypeName(builtin);
+    }
     case "evaluate":
       switch (operation.expression.kind) {
         case "one":
@@ -494,7 +656,7 @@ function expressionMayChoose(expression: Expression): boolean {
     case "choice":
       return true;
     case "apply":
-      return expression.callee.kind !== "type";
+      return expression.callee.kind !== "builtin";
     case "exists":
       return expressionMayChoose(expression.body);
     case "if": // The selected body runs in this branch, so its choices split it.
@@ -511,7 +673,54 @@ function expressionMayChoose(expression: Expression): boolean {
     case "variable":
     case "tuple":
     case "lambda":
-    case "type":
+    case "builtin":
+    case "fail":
+    case "arithmetic":
+    case "compare":
+      return false;
+    default:
+      return unreachable(expression);
+  }
+}
+
+/** Searches count: one and if commit their winner's heap into this branch. */
+function expressionMayUseReferences(expression: Expression): boolean {
+  const visit = expressionMayUseReferences;
+  switch (expression.kind) {
+    case "apply":
+      switch (expression.callee.kind) {
+        case "builtin":
+          return !isTypeName(expression.callee.name);
+        case "integer":
+        case "tuple":
+          return false;
+        case "variable":
+        case "lambda":
+          return true;
+        default:
+          return unreachable(expression.callee);
+      }
+    case "exists":
+    case "one":
+    case "all":
+      return visit(expression.body);
+    case "if":
+      return (
+        visit(expression.condition) || visit(expression.thenBody) || visit(expression.elseBody)
+      );
+    case "for":
+      return visit(expression.condition) || visit(expression.body);
+    case "equal":
+      return visit(expression.right);
+    case "sequence":
+      return visit(expression.first) || visit(expression.second);
+    case "choice":
+      return visit(expression.left) || visit(expression.right);
+    case "integer":
+    case "variable":
+    case "tuple":
+    case "lambda":
+    case "builtin":
     case "fail":
     case "arithmetic":
     case "compare":

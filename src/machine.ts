@@ -1,7 +1,7 @@
 import { freeVariables, unreachable, validateScope } from "./ast.ts";
 import { searchesCondition } from "./runtime.ts";
 import type { Expression } from "./ast.ts";
-import { executeOperation, mayChoose, runsBeforeFork } from "./evaluator.ts";
+import { executeOperation, mayChoose, mayUseReferences, runsBeforeFork } from "./evaluator.ts";
 import type {
   Blocker,
   Environment,
@@ -22,8 +22,10 @@ import {
   freshVariable,
   answerImporter,
   assignFrame,
+  captureHeap,
   importValue,
   resolveValue,
+  refName,
   refreshOuterBindings,
 } from "./store.ts";
 import type { Store } from "./store.ts";
@@ -149,6 +151,8 @@ export interface BranchSnapshot {
     readonly decidedAt: number | null;
     readonly snapshot: MachineSnapshot;
   }[];
+  /** The branch's heap: each reference and its current value. */
+  readonly references: readonly { readonly name: string; readonly value: string }[];
   readonly bindings: readonly {
     readonly id: number;
     readonly name: string;
@@ -258,7 +262,14 @@ function createSearch(
 ): SearchState {
   const expression = request.body;
   const declaredNames = request.kind === "if" || request.kind === "for" ? request.declared : [];
-  const store = createStore();
+  // Only one and if commit a winner's heap; all and for conditions may only read.
+  const store = createStore(
+    outerStore === undefined ||
+      (outerStore.effects === "read-write" && (request.kind === "one" || request.kind === "if"))
+      ? "read-write"
+      : "read-only",
+  );
+  if (outerStore) captureHeap(outerStore, store);
   const output = freshVariable(store, "$result", frame);
   const names = freeVariables(expression);
   const captures = new Map(
@@ -368,10 +379,16 @@ function stepSearch(state: SearchState): StepEvent | null {
   // proxies are synchronized before this point, so only this step's work is reported.
   const unboundBefore = unboundCells(branch.store);
   let choiceAllowed = true;
+  let effectAllowed = true;
+  // Waiting work keeps later choices and reference operations in program order.
+  const passWaiting = (operation: Operation): void => {
+    choiceAllowed = choiceAllowed && !mayChoose(branch.store, operation);
+    effectAllowed = effectAllowed && !mayUseReferences(branch.store, operation);
+  };
   for (const [index, current] of branch.work.entries()) {
     const previousWait = current.waiting;
     if (!needsAttempt(current, branch.revision)) {
-      choiceAllowed = choiceAllowed && !mayChoose(branch.store, current.operation);
+      passWaiting(current.operation);
       continue;
     }
 
@@ -380,7 +397,26 @@ function stepSearch(state: SearchState): StepEvent | null {
     let selectsBody = false;
     let decidedSearch: { decidedAt: number | null } | undefined;
     const firstNewCell = branch.store.nextId;
-    let transition = executeOperation(branch.store, current.operation, choiceAllowed);
+    let transition = executeOperation(branch.store, current.operation, {
+      choiceAllowed,
+      effectAllowed,
+    });
+    if (
+      transition.kind === "collect" &&
+      !branch.searches.has(current.id) &&
+      !effectAllowed &&
+      mayUseReferences(branch.store, current.operation)
+    ) {
+      // A search starts from this branch's heap, so it must not start early either.
+      transition = {
+        kind: "blocked",
+        blocker: {
+          reason: "effect-order",
+          message: `${transition.search.kind} waits its turn: earlier work may still use references.`,
+          variables: [],
+        },
+      };
+    }
     if (transition.kind === "collect") {
       const search = branch.searches.get(current.id)?.state;
       if (!search) {
@@ -472,7 +508,7 @@ function stepSearch(state: SearchState): StepEvent | null {
           frame: current.frame,
         });
       }
-      choiceAllowed = choiceAllowed && !mayChoose(branch.store, current.operation);
+      passWaiting(current.operation);
       continue;
     }
 
@@ -633,7 +669,10 @@ function failureAhead(
     for (const [position, item] of pending.entries()) {
       // Until its callee is known to be a type, a kept call waits like blocked work.
       if (!runsBeforeFork(store, item.operation)) continue;
-      const transition = executeOperation(store, item.operation, false);
+      const transition = executeOperation(store, item.operation, {
+        choiceAllowed: false,
+        effectAllowed: false,
+      });
       if (transition.kind === "failure")
         return { message: transition.message, source: item.source };
       if (transition.kind === "blocked") continue;
@@ -688,6 +727,10 @@ function snapshotSearch(state: SearchState): MachineSnapshot {
               snapshot: snapshotSearch(search.state),
             })),
           }),
+      references: [...branch.store.heap].map(([id, value]) => ({
+        name: refName(id),
+        value: formatValue(branch.store, value),
+      })),
       bindings: [...branch.store.cells].map(([id, cell]) => ({
         id,
         name: cell.name,
@@ -755,6 +798,11 @@ function startMessage(request: SearchRequest): string {
   }
 }
 
+/** A committed alternative's allocations and writes become the enclosing branch's. */
+function keptWrites(winner: Branch): string {
+  return winner.store.writes > 0 ? ", keeping its writes" : "";
+}
+
 /** Name discarded alternatives by their code: `; prunes 3` or `; prunes 2, 3`. */
 function prunedLabels(discarded: readonly Branch[]): string {
   if (discarded.length === 0) return "";
@@ -784,12 +832,13 @@ function commitInto(
   for (const branch of discarded) {
     pruneBranch(branch, "Discarded after one committed to an earlier result.");
   }
+  const importer = answerImporter(winner.store, store);
+  const value = importer.importValue(winner.output);
+  if (winner.store.writes > 0) importer.commitHeap();
   return {
     kind: "progress",
-    message: `one commits to ${formatValue(winner.store, winner.output)}${prunedLabels(discarded)}.`,
-    operations: [
-      { kind: "unify", left: destination, right: importValue(winner.store, store, winner.output) },
-    ],
+    message: `one commits to ${formatValue(winner.store, winner.output)}${keptWrites(winner)}${prunedLabels(discarded)}.`,
+    operations: [{ kind: "unify", left: destination, right: value }],
   };
 }
 
@@ -809,9 +858,12 @@ function decideInto(
 ): Extract<Transition, { kind: "progress" | "blocked" }> {
   const winner = firstOpen(state);
   if (winner === undefined) {
+    const undone = state.branches.some((branch) => branch.store.writes > 0)
+      ? "; its writes are undone"
+      : "";
     return {
       kind: "progress",
-      message: `Condition fails, so if runs else: ${codeSnippet(request.elseBody)}.`,
+      message: `Condition fails${undone}, so if runs else: ${codeSnippet(request.elseBody)}.`,
       operations: [{ kind: "evaluate", expression: request.elseBody, environment, destination }],
     };
   }
@@ -837,10 +889,11 @@ function decideInto(
     thenEnvironment.set(name, variable.id);
     values.push(`${name} = ${formatValue(store, variable)}`);
   }
+  if (winner.store.writes > 0) importer.commitHeap();
   const holds = values.length > 0 ? `holds with ${values.join(", ")}` : "holds";
   return {
     kind: "progress",
-    message: `Condition ${holds}, so if runs then: ${codeSnippet(request.thenBody)}.`,
+    message: `Condition ${holds}${keptWrites(winner)}, so if runs then: ${codeSnippet(request.thenBody)}.`,
     operations: [
       {
         kind: "evaluate",

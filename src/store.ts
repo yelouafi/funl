@@ -1,5 +1,5 @@
 import { patternText, unreachable } from "./ast.ts";
-import type { Environment, Value, Variable, VariableId } from "./runtime.ts";
+import type { Environment, RefId, Value, Variable, VariableId } from "./runtime.ts";
 
 interface Cell {
   readonly name: string;
@@ -8,30 +8,56 @@ interface Cell {
   readonly frame: string | null;
 }
 
+/**
+ * Which reference operations a store permits. Inside all and for conditions
+ * references are read-only: Verse passes each success's writes on to the search
+ * for the next one, which isolated branches do not model (see the README).
+ */
+export type Effects = "read-write" | "read-only";
+
 /** Store ownership is per branch. Cells and values are immutable, so cloning the map is enough. */
 export interface Store {
   readonly cells: Map<VariableId, Cell>;
   /** Local proxy ID -> ID in the immediately enclosing search's store. */
   readonly outerVariables: Map<VariableId, VariableId>;
   nextId: number;
+  /**
+   * Each reference's current value. Like cells, the heap belongs to the branch:
+   * a fork copies it, so writes in a failing branch disappear with the branch.
+   */
+  readonly heap: Map<RefId, Value>;
+  nextRef: RefId;
+  /** Allocations and writes made in this store, so a search knows whether to commit its heap. */
+  writes: number;
+  readonly effects: Effects;
 }
 
-export function createStore(): Store {
-  return { cells: new Map(), outerVariables: new Map(), nextId: 0 };
+export function createStore(effects: Effects = "read-write"): Store {
+  return {
+    cells: new Map(),
+    outerVariables: new Map(),
+    nextId: 0,
+    heap: new Map(),
+    nextRef: 1,
+    writes: 0,
+    effects,
+  };
 }
 
 export function cloneStore(store: Store): Store {
   return {
+    ...store,
     cells: new Map(store.cells),
     outerVariables: new Map(store.outerVariables),
-    nextId: store.nextId,
+    heap: new Map(store.heap),
   };
 }
 
 function mapVariables(value: Value, variable: (id: VariableId) => Variable): Value {
   switch (value.kind) {
     case "integer":
-    case "type":
+    case "builtin":
+    case "ref":
       return value;
     case "variable":
       return variable(value.id);
@@ -90,6 +116,18 @@ export function captureEnvironment(
   return new Map([...environment].map(([name, id]) => [name, importer.copyVariable(id).id]));
 }
 
+/**
+ * A search starts from the enclosing branch's heap. Values move in like captured
+ * variables, as rigid proxies, and new references continue the outer numbering.
+ */
+export function captureHeap(source: Store, destination: Store): void {
+  const importer = outerImporter(source, destination);
+  for (const [id, value] of source.heap) {
+    destination.heap.set(id, mapVariables(value, importer.copyVariable));
+  }
+  destination.nextRef = source.nextRef;
+}
+
 export function refreshOuterBindings(source: Store, destination: Store): boolean {
   return outerImporter(source, destination).refresh();
 }
@@ -123,6 +161,18 @@ export function answerImporter(source: Store, destination: Store, frame: string 
   }
   return {
     importValue: (value: Value): Value => mapVariables(value, copyVariable),
+    /**
+     * Commit a search alternative's heap, as VC's st-split does: it replaces the
+     * enclosing branch's heap. Its values share cells with the answer's.
+     */
+    commitHeap(): void {
+      destination.heap.clear();
+      for (const [id, value] of source.heap) {
+        destination.heap.set(id, mapVariables(value, copyVariable));
+      }
+      destination.nextRef = source.nextRef;
+      destination.writes += source.writes;
+    },
     /**
      * A named variable as one destination cell holding its value. Its chain of
      * aliases collapses into that cell rather than being copied link by link, and
@@ -207,7 +257,8 @@ export function occursIn(store: Store, id: VariableId, value: Value): boolean {
       return resolved.items.some((item) => occursIn(store, id, item));
     case "integer":
     case "closure":
-    case "type":
+    case "builtin":
+    case "ref":
       return false;
     default:
       return unreachable(resolved);
@@ -245,8 +296,10 @@ export function formatValue(
     }
     case "closure":
       return `<function ${patternText(resolved.parameter)}>`;
-    case "type":
+    case "builtin":
       return resolved.name;
+    case "ref":
+      return refName(resolved.id);
     default:
       return unreachable(resolved);
   }
@@ -259,4 +312,9 @@ export function resolveValue(store: Store, value: Value): Value {
     return { kind: "tuple", items: resolved.items.map((item) => resolveValue(store, item)) };
   }
   return resolved;
+}
+
+/** `ref1`: how values, trace messages and the inspector name a reference. */
+export function refName(id: RefId): string {
+  return `ref${id}`;
 }

@@ -22,6 +22,7 @@ the manual AST examples remain independent references for testing.
 | `one { expression }`                        | Return the first successful value and prune later alternatives       |
 | `fail`                                      | Explicit failure                                                     |
 | `int`, `tuple`                              | Built-in types: functions returning their argument or failing        |
+| `alloc(v)`, `read(r)`, `write(r, v)`        | Create, read and update a reference                                  |
 | `atom + atom`, `atom - atom`, `atom * atom` | Integer arithmetic                                                   |
 | `atom < atom`, `<=`, `>`, `>=`              | Filter; return the left operand on success                           |
 | `parameter => expression`                   | A one-parameter function; use parentheses when embedded              |
@@ -30,8 +31,8 @@ the manual AST examples remain independent references for testing.
 | `{ first; second }`                         | Group an expression or sequence, including function bodies           |
 | `// comment`                                | Line comment                                                         |
 
-`exists`, `fail`, `all`, `one`, `if`, `then`, `else`, `for`, `int`, and `tuple`
-are reserved. Whitespace and newlines separate tokens but do
+`exists`, `fail`, `all`, `one`, `if`, `then`, `else`, `for`, `int`, `tuple`,
+`alloc`, `read`, and `write` are reserved. Whitespace and newlines separate tokens but do
 not sequence expressions. Use semicolons. A final semicolon is optional in a
 program or parenthesized/braced expression. Tuple lists allow a trailing comma.
 There are no strings, Boolean literals, division, or general unary negation yet.

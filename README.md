@@ -81,11 +81,12 @@ examples by title, concept or description (arrow keys and Enter choose), and
 | 43–47    | for: a body per success; filtering; tuple iteration; body choices; body failure |
 | 48–49    | Order of work: append run backwards; a loop that hides a failure                |
 | 50–53    | Types as checks: identity or failure; filtering; waiting; types as arguments    |
+| 54–60    | References: rollback in if and one; per-branch heaps; order; read-only searches |
 
 Every example has at most four top-level branches and finishes, or intentionally
 gets stuck, within 150 raw transitions (including work inside searches); the
 recursive examples need the most. “Collecting an infinite search” and “A loop hides a
-failure” intentionally never finish. “An input never arrives” contrasts suspension with the
+failure” intentionally never finish, and “Writes inside all” intentionally gets stuck. “An input never arrives” contrasts suspension with the
 failure in “Conflicting bindings”; neither should be mistaken for an execution
 limit. The original four examples retain their IDs and behavior.
 
@@ -427,6 +428,54 @@ gives `(3, -1, 5)` and `(3, 5)`. As with closures, a type never equals data, so
 Departures: Verse checks types statically and writes them in annotations such
 as `x:int`; funl has neither, only the run-time view. The names `int` and
 `tuple` are reserved.
+
+## References
+
+```text
+r := alloc(0);
+if (write(r, 1); fail) then { 1 } else { 2 };
+read(r)
+```
+
+This returns `0`. It is the example of VC Appendix F, which adds updatable
+references to the calculus: `alloc(v)` creates a reference holding `v`,
+`read(r)` returns its current value, and `write(r, v)` replaces it, returning
+`()`. A reference prints as `ref1`, equals only itself, and is not an integer, a
+tuple or a function. Logical variables still never change; a reference is a
+value whose contents can.
+
+Effects are transactional: when a computation fails, its writes are not visible
+outside the construct that handles the failure. Above, the condition writes `1`
+and fails, so `if` runs `else` and the write is gone. funl gets this almost for
+free. The heap belongs to each branch's store, like its bindings, and a fork
+copies it, so a failing branch's writes disappear with the branch. `one` and a
+holding `if` condition commit their winning alternative's heap into the
+enclosing branch, as VC's rule st-split does:
+`one { (write(r, 1); fail) | write(r, 2) }` leaves `r` holding `2`, and the
+trace says `one commits to (), keeping its writes`. The References table in the
+inspector shows each branch's heap.
+
+Order now matters, so reference operations run in program order. In VC a store
+operation runs only when no other one is to its left; funl uses a barrier like
+the one for choices. An operation waits while earlier work may still use a
+reference: a call to an unknown function, a waiting search whose code uses
+references, or an operation on an unknown reference. In example 59, `f(r)` waits
+for `f`, so `write(r, 1)` waits too, and the program reads `1`, not `5`. Type
+checks, comparisons and unifications never hold references back, and the check
+ahead of a fork never runs a reference operation. `for` bodies run one after
+another in the enclosing branch, so a body can accumulate into a reference.
+
+Departures. First, alternatives that both succeed: funl gives each its own heap,
+so `x := (1 | 2); write(r, x); read(r)` gives `1` and `2`. That is the familiar
+state-per-branch model (Haskell's `StateT s []`). Verse threads the store
+instead: inside `split`, on which `all` and `for` are built, the search for the
+next success sees the writes of the previous ones, and the paper gives a more
+elaborate desugaring of `for` for that reason. Second, funl does not model that
+threading yet, so inside `all` and `for` conditions references are read-only:
+a write or alloc there is refused and the search gets stuck, as example 60
+shows. The paper itself suggests equipping a store with its allowed operations.
+At the top level, where the paper's rules are preliminary, funl keeps branches
+isolated. Verse's surface syntax (`var`, `set`) is not supported.
 
 ## Try a manual AST
 

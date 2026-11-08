@@ -445,8 +445,8 @@ export const loopHidesFailure: Expression = ast.letIn(
   ast.sequence(ast.apply(ast.variable("loop"), ast.tuple()), ast.fail),
 );
 
-const intType = ast.type("int");
-const tupleType = ast.type("tuple");
+const intType = ast.builtin("int");
+const tupleType = ast.builtin("tuple");
 export const typeIsFunction: Expression = ast.choice(
   ast.apply(intType, int(3n)),
   ast.choice(
@@ -492,6 +492,73 @@ export const typeAsArgument: Expression = ast.letIn(
       ),
     ),
   ),
+);
+
+const alloc = (value: ast.Atom): Expression => ast.apply(ast.builtin("alloc"), value);
+const read = (reference: ast.Atom): Expression => ast.apply(ast.builtin("read"), reference);
+const write = (reference: ast.Atom, value: ast.Atom): Expression =>
+  ast.apply(ast.builtin("write"), ast.tuple(reference, value));
+export const refBasics: Expression = ast.letIn(
+  "r",
+  alloc(int(1n)),
+  ast.letIn(
+    "x",
+    read(r),
+    ast.letIn("y", ast.arithmetic("+", x, int(1n)), ast.sequence(write(r, y), read(r))),
+  ),
+);
+// The VC paper's example (Appendix F): the failing condition's write is undone.
+export const refIfRollback: Expression = ast.letIn(
+  "r",
+  alloc(int(0n)),
+  ast.sequence(
+    ast.conditional(ast.sequence(write(r, int(1n)), ast.fail), int(1n), int(2n)),
+    read(r),
+  ),
+);
+export const refOneCommits: Expression = ast.letIn(
+  "r",
+  alloc(int(0n)),
+  ast.sequence(
+    ast.one(ast.choice(ast.sequence(write(r, int(1n)), ast.fail), write(r, int(2n)))),
+    read(r),
+  ),
+);
+export const refBranches: Expression = ast.letIn(
+  "r",
+  alloc(int(0n)),
+  ast.letIn("x", ast.choice(int(1n), int(2n)), ast.sequence(write(r, x), read(r))),
+);
+const z = ast.variable("z");
+export const refForBody: Expression = ast.letIn(
+  "r",
+  alloc(int(0n)),
+  ast.sequence(
+    ast.forEach(
+      ast.exists("x", ast.equal(x, ast.choice(int(1n), ast.choice(int(2n), int(3n))))),
+      ast.letIn("y", read(r), ast.letIn("z", ast.arithmetic("+", y, x), write(r, z))),
+    ),
+    read(r),
+  ),
+);
+// f(r) waits for f, and the write after it waits for f(r): f might write too.
+export const refEffectOrder: Expression = ast.exists(
+  "f",
+  ast.letIn(
+    "r",
+    alloc(int(0n)),
+    ast.sequence(
+      ast.apply(f, r),
+      write(r, int(1n)),
+      ast.equal(f, ast.lambda("q", write(ast.variable("q"), int(5n)))),
+      read(r),
+    ),
+  ),
+);
+export const refReadOnlySearch: Expression = ast.letIn(
+  "r",
+  alloc(int(0n)),
+  ast.all(ast.choice(write(r, int(1n)), int(2n))),
 );
 
 export const examples = {
@@ -548,4 +615,11 @@ export const examples = {
   typeFilters,
   typeWaits,
   typeAsArgument,
+  refBasics,
+  refIfRollback,
+  refOneCommits,
+  refBranches,
+  refForBody,
+  refEffectOrder,
+  refReadOnlySearch,
 } satisfies Record<string, Expression>;

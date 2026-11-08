@@ -13,7 +13,8 @@ export type ExampleGroup =
   | "Patterns and recursion"
   | "Loops with for"
   | "Order of work"
-  | "Types as checks";
+  | "Types as checks"
+  | "References";
 
 export const exampleGroups: readonly ExampleGroup[] = [
   "Values and constraints",
@@ -28,6 +29,7 @@ export const exampleGroups: readonly ExampleGroup[] = [
   "Loops with for",
   "Order of work",
   "Types as checks",
+  "References",
 ];
 export const initialExampleId: ExampleId = "value";
 
@@ -804,6 +806,110 @@ keep(int, mixed) | keep(nat, mixed)`,
       "int is a value, so keep can take it as t. nat is an ordinary function that returns n or fails, so it is a type too, and keep cannot tell the two apart. A type is whatever checks a value and returns it.",
     expectedStatus: "complete",
     expectedAnswers: ["(3, -1, 5)", "(3, 5)"],
+  },
+  {
+    id: "refBasics",
+    group: "References",
+    title: "A reference",
+    concept: "alloc, read, write",
+    description: "Create a reference, read it, and write a new value.",
+    source: `r := alloc(1);
+x := read(r);
+y := x + 1;
+write(r, y);
+read(r)`,
+    insight:
+      "Logical variables never change, but a reference can: alloc creates one holding 1, write replaces its value and returns (), and read sees the latest write. Reference operations run in program order. The References table shows the heap.",
+    expectedStatus: "complete",
+    expectedAnswers: ["2"],
+  },
+  {
+    id: "refIfRollback",
+    group: "References",
+    title: "Failure undoes writes",
+    concept: "Effects are transactional",
+    description: "A write in a failing condition is not seen afterwards.",
+    source: `r := alloc(0);
+if (write(r, 1); fail) then { 1 } else { 2 };
+read(r)`,
+    insight:
+      "The VC paper's own example. The condition writes 1 and then fails, so the if runs else, and the write is gone: read gives 0. The condition ran in its own branch, with its own copy of the heap, and that branch was discarded.",
+    expectedStatus: "complete",
+    expectedAnswers: ["0"],
+  },
+  {
+    id: "refOneCommits",
+    group: "References",
+    title: "one keeps the winner's writes",
+    concept: "Commit or discard",
+    description: "Only the alternative one commits to keeps its writes.",
+    source: `r := alloc(0);
+one { (write(r, 1); fail) | write(r, 2) };
+read(r)`,
+    insight:
+      "The first alternative writes 1 and fails, so its write is discarded with its branch. The second writes 2 and succeeds; one commits to it, and its heap replaces the enclosing branch's.",
+    expectedStatus: "complete",
+    expectedAnswers: ["2"],
+  },
+  {
+    id: "refBranches",
+    group: "References",
+    title: "Each branch has its own heap",
+    concept: "A fork copies the heap",
+    description: "Two alternatives write the same reference without seeing each other.",
+    source: `r := alloc(0);
+x := (1 | 2);
+write(r, x);
+read(r)`,
+    insight:
+      "The fork copies the heap along with the bindings, so each branch writes its own r. This is funl's choice for alternatives that both reach the end; inside all and for conditions Verse instead passes each success's writes on to the next.",
+    expectedStatus: "complete",
+    expectedAnswers: ["1", "2"],
+  },
+  {
+    id: "refForBody",
+    group: "References",
+    title: "A loop that accumulates",
+    concept: "Bodies run in order",
+    description: "Each round of a for adds its x to a running total.",
+    source: `r := alloc(0);
+for (x := (1 | 2 | 3)) { y := read(r); z := y + x; write(r, z) };
+read(r)`,
+    insight:
+      "The bodies run one after another in this branch, so each reads the total the previous one wrote: 0 + 1, then 1 + 2, then 3 + 3.",
+    expectedStatus: "complete",
+    expectedAnswers: ["6"],
+  },
+  {
+    id: "refEffectOrder",
+    group: "References",
+    title: "Writes keep program order",
+    concept: "Effects wait their turn",
+    description: "A later write waits for an earlier call that might write.",
+    source: `exists f {
+  r := alloc(0);
+  f(r);
+  write(r, 1);
+  f = (q => write(q, 5));
+  read(r)
+}`,
+    insight:
+      "f(r) waits for f. The write after it could run, but f might write too, so it waits its turn. Once f is known, f(r) writes 5 and then write(r, 1) runs: read gives 1, as the program order says.",
+    expectedStatus: "complete",
+    expectedAnswers: ["1"],
+  },
+  {
+    id: "refReadOnlySearch",
+    group: "References",
+    title: "Writes inside all",
+    concept: "Not supported yet",
+    description: "A write inside all is refused, so the search gets stuck.",
+    source: `r := alloc(0);
+all { write(r, 1) | 2 }`,
+    insight:
+      "In Verse, each success of an all passes its writes on to the search for the next one. funl's branches are isolated, so inside all and for conditions references can be read but not written or created.",
+    expectedStatus: "stuck",
+    expectedAnswers: [],
   },
 ];
 

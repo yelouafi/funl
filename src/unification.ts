@@ -55,8 +55,28 @@ export function unify(store: Store, left: Value, right: Value): Transition {
   // Swap the original operands so outcome messages can still name them.
   if (second.kind === "variable") return unify(store, right, left);
 
-  // A built-in type is a function too.
-  const isFunction = (value: Value): boolean => value.kind === "closure" || value.kind === "type";
+  // VC Appendix F: equal references unify, and a reference matches nothing else.
+  if (first.kind === "ref" || second.kind === "ref") {
+    if (first.kind === "ref" && second.kind === "ref" && first.id === second.id) {
+      return {
+        kind: "progress",
+        operations: [],
+        message: `${shown(left)} matches ${shown(right)}.`,
+      };
+    }
+    return {
+      kind: "failure",
+      message: `${shown(left)} does not match ${shown(right)}: ${
+        first.kind === "ref" && second.kind === "ref"
+          ? "they are different references"
+          : "a reference matches only itself"
+      }.`,
+    };
+  }
+
+  // A built-in, such as the type int, is a function too.
+  const isFunction = (value: Value): boolean =>
+    value.kind === "closure" || value.kind === "builtin";
   if (isFunction(first) && isFunction(second)) {
     return {
       kind: "blocked",

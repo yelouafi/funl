@@ -3,7 +3,7 @@ import type {
   ComparisonOperator,
   Expression,
   Pattern,
-  TypeName,
+  BuiltinName,
 } from "./ast.ts";
 
 export type SearchKind = "all" | "one" | "if" | "for";
@@ -50,8 +50,12 @@ export type Value =
       readonly body: Expression;
       readonly environment: Environment;
     }
-  /** A built-in type, applied like a function that returns its argument or fails. */
-  | { readonly kind: "type"; readonly name: TypeName };
+  /** A built-in function, such as the type `int` or the reference operation `write`. */
+  | { readonly kind: "builtin"; readonly name: BuiltinName }
+  /** An updatable reference; its current value lives in the branch's heap. */
+  | { readonly kind: "ref"; readonly id: RefId };
+
+export type RefId = number;
 
 export type Operation =
   | {
@@ -91,7 +95,7 @@ export type Operation =
   | { readonly kind: "choose"; readonly alternatives: readonly (readonly Operation[])[] };
 
 export interface Blocker {
-  readonly reason: "unknown" | "choice-order" | "unsupported" | "search" | "rigid";
+  readonly reason: "unknown" | "choice-order" | "effect-order" | "unsupported" | "search" | "rigid";
   readonly message: string;
   readonly variables: readonly VariableId[];
 }

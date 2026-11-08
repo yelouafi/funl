@@ -110,7 +110,7 @@ describe("types as checks", () => {
     const program = ast.letIn(
       "x",
       ast.choice(ast.integer(1), ast.tuple(ast.integer(2))),
-      ast.apply(ast.type("tuple"), x),
+      ast.apply(ast.builtin("tuple"), x),
     );
     expect(new Machine(program).run().answers.map((answer) => answer.text)).toEqual(["(2,)"]);
   });

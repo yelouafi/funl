@@ -1,3 +1,4 @@
+import { builtinNames } from "./ast.ts";
 import { ParseError } from "./source.ts";
 import type { SourceRange } from "./source.ts";
 
@@ -16,9 +17,8 @@ export const keywords: ReadonlySet<string> = new Set([
   "for",
   "then",
   "else",
-  // Built-in types: values, but reserved so a program cannot rebind them.
-  "int",
-  "tuple",
+  // Built-in functions: values, but reserved so a program cannot rebind them.
+  ...builtinNames,
 ]);
 
 export function tokenize(source: string): readonly Token[] {
