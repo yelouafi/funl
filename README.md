@@ -83,6 +83,7 @@ examples by title, concept or description (arrow keys and Enter choose), and
 | 50–53    | Types as checks: identity or failure; filtering; waiting; types as arguments    |
 | 54–60    | References: rollback in if and one; per-branch heaps; order; read-only searches |
 | 61–64    | Type annotations: declare with a type; typed parameters; own types; type params |
+| 65–68    | Vars: var and set; reads as snapshots; accumulating in for; a counting closure  |
 
 Every example has at most four top-level branches and finishes, or intentionally
 gets stuck, within 150 raw transitions (including work inside searches); the
@@ -469,6 +470,42 @@ any pattern, for example `f(x:int)` in an expression to narrow over `x`; funl
 supports it only at the start of a statement and in a parameter's parentheses.
 Return-type annotations and `x: t = e` forms are not supported.
 
+## Vars
+
+```text
+var x := 0;
+set x = x + 1;
+set x = x * 10;
+x
+```
+
+This returns `10`. Verse writes mutable variables with `var` and `set`, and
+funl builds them on the references above. `var x := e; body` evaluates `e`,
+allocates a reference holding it, and binds `x` to that reference in `body`.
+`set x = e` evaluates `e` and writes it, returning `()`. A plain `x` reads the
+current value: the parser marks each use of a var, and the step that resolves
+the names of `x + 1` reads the heap as it runs, so the trace says
+`Read x: ref1 holds 0. Resolve names in x + 1.` Such a step is a reference
+operation: it runs in program order, after every earlier `set`.
+
+A read is a snapshot. In `var x := 1; y := x; set x = 5; (y, x)`, `y` is a
+logical variable bound to `1` and never changes, so the result is `(1, 5)`.
+A function captures the var, not its value, so `next := () => { set count =
+count + 1; count }` returns `1`, then `2`. Everything about references carries
+over: failed conditions undo their sets, `one` keeps its winner's, each branch
+of a fork has its own copy, and `all` and `for` conditions may read a var but
+not set one.
+
+The scoping is lexical. `var x := x + 1` evaluates its value with any outer
+`x`, and any other binder of the name, such as `x := …` or a parameter `x`,
+shadows the var. `set x` must name a var in scope, or the program is rejected.
+
+Departures: Verse writes `var x:int = 0` with a type; funl writes
+`var x := 0` and has no compound forms like `set x += 1`. A var's uses are
+always reads, so a var cannot be passed by reference; use `alloc` for that.
+In manual ASTs, `ast.declareVar`, `ast.set` and `ast.current` build the same
+nodes the parser does.
+
 ## References
 
 ```text
@@ -515,7 +552,7 @@ threading yet, so inside `all` and `for` conditions references are read-only:
 a write or alloc there is refused and the search gets stuck, as example 60
 shows. The paper itself suggests equipping a store with its allowed operations.
 At the top level, where the paper's rules are preliminary, funl keeps branches
-isolated. Verse's surface syntax (`var`, `set`) is not supported.
+isolated. Verse's `var` and `set` are built on these references (see Vars).
 
 ## Try a manual AST
 

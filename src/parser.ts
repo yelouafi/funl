@@ -1,4 +1,4 @@
-import { builtinNames, patternNames } from "./ast.ts";
+import { builtinNames, patternNames, splitCondition, unreachable } from "./ast.ts";
 import type { Atom, Expression, Pattern } from "./ast.ts";
 import { tokenize } from "./lexer.ts";
 import type { Token } from "./lexer.ts";
@@ -10,7 +10,7 @@ type LocatedPattern = Pattern & { readonly source: SourceRange };
 
 /** Parse surface notation into the existing core. Scope is checked by Machine. */
 export function parse(source: string): LocatedExpression {
-  return new Parser(source).parse();
+  return markReads(new Parser(source).parse(), source);
 }
 
 class Parser {
@@ -70,6 +70,7 @@ class Parser {
       case "tuple":
       case "lambda":
       case "builtin":
+      case "current":
         return expression;
       default:
         return this.error(
@@ -89,6 +90,7 @@ class Parser {
    * x starts unknown and the check waits until something gives it a value.
    */
   private sequence(inCondition = false): LocatedExpression {
+    if (this.at("var")) return this.varDeclaration(inCondition);
     const marker = this.tokens[this.position + 1]?.text;
     if (this.current().kind === "identifier" && (marker === ":=" || marker === ":")) {
       const name = this.take();
@@ -124,6 +126,43 @@ class Parser {
       first,
       second,
       source: { start: first.source.start, end: second.source.end },
+    };
+  }
+
+  /**
+   * `var x := value; body`, Verse's mutable variable. Like `:=` it scopes over
+   * the rest of the sequence, which must not be empty. Plain uses of x in the
+   * body read its current value; markReads rewrites them once parsing ends.
+   */
+  private varDeclaration(inCondition: boolean): LocatedExpression {
+    const start = this.expect("var").range.start;
+    const name = this.identifier();
+    this.expect(":=");
+    const value = this.choice();
+    this.rejectStrayAnnotation();
+    this.expect(";");
+    if (this.atSequenceEnd()) this.error("A var needs code after it that uses it.");
+    const body = this.sequence(inCondition);
+    return {
+      kind: "var",
+      name: name.text,
+      value,
+      body,
+      source: { start, end: body.source.end },
+    };
+  }
+
+  /** `set x = value`: the value extends through choices, like a declaration's. */
+  private assignment(): LocatedExpression {
+    const start = this.expect("set").range.start;
+    const name = this.identifier();
+    this.expect("=");
+    const value = this.choice();
+    return {
+      kind: "set",
+      name: name.text,
+      value,
+      source: { start, end: value.source.end },
     };
   }
 
@@ -360,6 +399,7 @@ class Parser {
       return { kind: "fail", source: token.range };
     }
     if (this.at("exists")) return this.exists();
+    if (this.at("set")) return this.assignment();
     if (this.at("if")) return this.conditional();
     if (this.at("for")) return this.loop();
     if (token.text === "all" || token.text === "one") {
@@ -447,4 +487,99 @@ class Parser {
     }
     return { kind: "tuple", items, source: { start, end: this.expect(")").range.end } };
   }
+}
+
+/**
+ * Resolve each plain use of a var to a read of its current value, following
+ * the same scopes as freeVariables: any other binder of the name, such as a
+ * parameter or `x := …`, shadows the var. `set x` must name a var in scope.
+ */
+function markReads(program: LocatedExpression, source: string): LocatedExpression {
+  function atom(node: Atom, vars: ReadonlySet<string>): Atom {
+    switch (node.kind) {
+      case "variable":
+        return vars.has(node.name) ? { ...node, kind: "current" } : node;
+      case "tuple":
+        return { ...node, items: node.items.map((item) => atom(item, vars)) };
+      case "lambda":
+        return {
+          ...node,
+          body: visit(node.body, without(vars, patternNames(node.parameter))),
+        };
+      case "integer":
+      case "builtin":
+      case "current":
+        return node;
+      default:
+        return unreachable(node);
+    }
+  }
+  function visit(node: Expression, vars: ReadonlySet<string>): Expression {
+    switch (node.kind) {
+      case "integer":
+      case "variable":
+      case "tuple":
+      case "lambda":
+      case "builtin":
+      case "current":
+        return atom(node, vars);
+      case "exists":
+        return { ...node, body: visit(node.body, without(vars, [node.name])) };
+      case "var":
+        return {
+          ...node,
+          value: visit(node.value, vars),
+          body: visit(node.body, new Set([...vars, node.name])),
+        };
+      case "set":
+        if (!vars.has(node.name)) {
+          const range = node.source ?? { start: 0, end: source.length };
+          throw new ParseError(
+            `set ${node.name} needs a var ${node.name} in scope.`,
+            source,
+            range,
+          );
+        }
+        return { ...node, value: visit(node.value, vars) };
+      case "all":
+      case "one":
+        return { ...node, body: visit(node.body, vars) };
+      case "if": {
+        const inner = without(vars, splitCondition(node.condition).names);
+        return {
+          ...node,
+          condition: visit(node.condition, inner),
+          thenBody: visit(node.thenBody, inner),
+          elseBody: visit(node.elseBody, vars),
+        };
+      }
+      case "for": {
+        const inner = without(vars, splitCondition(node.condition).names);
+        return { ...node, condition: visit(node.condition, inner), body: visit(node.body, inner) };
+      }
+      case "sequence":
+        return { ...node, first: visit(node.first, vars), second: visit(node.second, vars) };
+      case "choice":
+        return { ...node, left: visit(node.left, vars), right: visit(node.right, vars) };
+      case "equal":
+        return { ...node, left: atom(node.left, vars), right: visit(node.right, vars) };
+      case "arithmetic":
+      case "compare":
+        return { ...node, left: atom(node.left, vars), right: atom(node.right, vars) };
+      case "apply":
+        return { ...node, callee: atom(node.callee, vars), argument: atom(node.argument, vars) };
+      case "fail":
+        return node;
+      default:
+        return unreachable(node);
+    }
+  }
+  const marked = visit(program, new Set());
+  return { ...marked, source: program.source };
+}
+
+function without(vars: ReadonlySet<string>, names: readonly string[]): ReadonlySet<string> {
+  return names.some((name) => vars.has(name))
+    ? new Set([...vars].filter((name) => !names.includes(name)))
+    : vars;
 }

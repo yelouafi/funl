@@ -26,7 +26,10 @@ function progress(message: string, ...operations: Operation[]): Transition {
   return { kind: "progress", message, operations };
 }
 
-function atomValue(atom: Atom, environment: Environment): Value {
+/** Values of the vars a step reads, taken from the heap as the step runs. */
+type Reads = ReadonlyMap<string, Value>;
+
+function atomValue(atom: Atom, environment: Environment, reads: Reads): Value {
   switch (atom.kind) {
     case "integer":
       return atom;
@@ -36,7 +39,10 @@ function atomValue(atom: Atom, environment: Environment): Value {
       return { kind: "variable", id };
     }
     case "tuple":
-      return { kind: "tuple", items: atom.items.map((item) => atomValue(item, environment)) };
+      return {
+        kind: "tuple",
+        items: atom.items.map((item) => atomValue(item, environment, reads)),
+      };
     case "lambda":
       return {
         kind: "closure",
@@ -46,9 +52,80 @@ function atomValue(atom: Atom, environment: Environment): Value {
       };
     case "builtin":
       return atom;
+    case "current": {
+      const value = reads.get(atom.name);
+      if (value === undefined) throw new Error(`The var ${atom.name} was not read.`);
+      return value;
+    }
     default:
       return unreachable(atom);
   }
+}
+
+/** The atoms a step resolves as it runs; a function's body waits for its calls. */
+function immediateAtoms(expression: Expression): readonly Atom[] {
+  switch (expression.kind) {
+    case "integer":
+    case "variable":
+    case "tuple":
+    case "lambda":
+    case "builtin":
+    case "current":
+      return [expression];
+    case "equal":
+      return [expression.left];
+    case "arithmetic":
+    case "compare":
+      return [expression.left, expression.right];
+    case "apply":
+      return [expression.callee, expression.argument];
+    default:
+      return [];
+  }
+}
+
+function currentNames(atom: Atom): readonly string[] {
+  switch (atom.kind) {
+    case "current":
+      return [atom.name];
+    case "tuple":
+      return atom.items.flatMap(currentNames);
+    default:
+      return [];
+  }
+}
+
+/** The vars a step reads when it resolves its names, in source order. */
+export function immediateReads(expression: Expression): readonly string[] {
+  return [...new Set(immediateAtoms(expression).flatMap(currentNames))];
+}
+
+/**
+ * Read each var's reference, as Verse reads a var where it is used. The step
+ * runs in program order (see mayUseReferences), so it sees every earlier set.
+ */
+function readVars(
+  store: Store,
+  names: readonly string[],
+  environment: Environment,
+): { readonly kind: "read"; readonly values: Reads; readonly note: string } | Transition {
+  const values = new Map<string, Value>();
+  const notes: string[] = [];
+  for (const name of names) {
+    const id = environment.get(name);
+    if (id === undefined) throw new Error(`Unbound variable: ${name}`);
+    const reference = dereference(store, { kind: "variable", id });
+    if (reference.kind === "variable") {
+      return waitFor(reference, `Reading ${name} waits until its reference is known.`);
+    }
+    if (reference.kind !== "ref") return unsupported(`${name} is not a var.`);
+    const value = store.heap.get(reference.id);
+    if (value === undefined) throw new Error(`${refName(reference.id)} is missing from the heap.`);
+    values.set(name, value);
+    const shown = formatValue(store, value, { showInternalNames: false });
+    notes.push(`${name}: ${refName(reference.id)} holds ${shown}`);
+  }
+  return { kind: "read", values, note: `Read ${notes.join("; ")}. ` };
 }
 
 function evaluate(
@@ -57,12 +134,31 @@ function evaluate(
   environment: Environment,
   destination: Value,
 ): Transition {
+  const names = immediateReads(expression);
+  if (names.length === 0)
+    return evaluateWith(store, expression, environment, destination, new Map());
+  const read = readVars(store, names, environment);
+  if (read.kind !== "read") return read;
+  const transition = evaluateWith(store, expression, environment, destination, read.values);
+  return transition.kind === "progress"
+    ? { ...transition, message: read.note + transition.message }
+    : transition;
+}
+
+function evaluateWith(
+  store: Store,
+  expression: Expression,
+  environment: Environment,
+  destination: Value,
+  reads: Reads,
+): Transition {
   switch (expression.kind) {
     case "integer":
     case "variable":
     case "tuple":
     case "lambda":
     case "builtin":
+    case "current":
       // Trace messages name the code a transition worked on, using the same
       // printer as task descriptions, and say what it turned into.
       return progress(
@@ -70,7 +166,7 @@ function evaluate(
         {
           kind: "unify",
           left: destination,
-          right: atomValue(expression, environment),
+          right: atomValue(expression, environment, reads),
         },
       );
     case "exists": {
@@ -84,8 +180,43 @@ function evaluate(
         destination,
       });
     }
+    case "var": {
+      // The value is evaluated outside the var's scope: `var x := x + 1` uses an outer x.
+      const reference = freshVariable(store, expression.name);
+      const initial = freshVariable(store, "$init");
+      const nested = new Map(environment);
+      nested.set(expression.name, reference.id);
+      return progress(
+        `Declare var ${expression.name}: allocate a reference holding ${codeSnippet(expression.value)}, then run ${codeSnippet(expression.body)}.`,
+        { kind: "evaluate", expression: expression.value, environment, destination: initial },
+        {
+          kind: "apply",
+          name: "alloc",
+          callee: { kind: "builtin", name: "alloc" },
+          argument: initial,
+          destination: reference,
+        },
+        { kind: "evaluate", expression: expression.body, environment: nested, destination },
+      );
+    }
+    case "set": {
+      const id = environment.get(expression.name);
+      if (id === undefined) throw new Error(`Unbound variable: ${expression.name}`);
+      const value = freshVariable(store, "$set");
+      return progress(
+        `set ${expression.name}: evaluate ${codeSnippet(expression.value)}, then write it to ${expression.name}'s reference.`,
+        { kind: "evaluate", expression: expression.value, environment, destination: value },
+        {
+          kind: "apply",
+          name: "write",
+          callee: { kind: "builtin", name: "write" },
+          argument: { kind: "tuple", items: [{ kind: "variable", id }, value] },
+          destination,
+        },
+      );
+    }
     case "equal": {
-      const left = atomValue(expression.left, environment);
+      const left = atomValue(expression.left, environment, reads);
       // The RHS can supply or check the LHS. The result wire never cancels that work.
       return progress(
         `Equation ${codeSnippet(expression)}: evaluate ${codeSnippet(expression.right)} into ${codeSnippet(expression.left)}.`,
@@ -150,8 +281,8 @@ function evaluate(
     case "compare":
       return progress(`Resolve names in ${codeSnippet(expression)}.`, {
         ...expression,
-        left: atomValue(expression.left, environment),
-        right: atomValue(expression.right, environment),
+        left: atomValue(expression.left, environment, reads),
+        right: atomValue(expression.right, environment, reads),
         destination,
       });
     case "apply":
@@ -161,8 +292,8 @@ function evaluate(
           expression.callee.kind === "variable"
             ? expression.callee.name
             : codeSnippet(expression.callee),
-        callee: atomValue(expression.callee, environment),
-        argument: atomValue(expression.argument, environment),
+        callee: atomValue(expression.callee, environment, reads),
+        argument: atomValue(expression.argument, environment, reads),
         destination,
       });
     default:
@@ -530,8 +661,20 @@ export function executeOperation(
   { choiceAllowed, effectAllowed }: OrderBarriers,
 ): Transition {
   switch (operation.kind) {
-    case "evaluate":
+    case "evaluate": {
+      const reads = immediateReads(operation.expression);
+      if (reads.length > 0 && !effectAllowed) {
+        return {
+          kind: "blocked",
+          blocker: {
+            reason: "effect-order",
+            message: `Reading ${reads.join(", ")} waits its turn: earlier work may still use references.`,
+            variables: [],
+          },
+        };
+      }
       return evaluate(store, operation.expression, operation.environment, operation.destination);
+    }
     case "unify":
       return unify(store, operation.left, operation.right);
     case "arithmetic":
@@ -659,6 +802,10 @@ function expressionMayChoose(expression: Expression): boolean {
       return expression.callee.kind !== "builtin";
     case "exists":
       return expressionMayChoose(expression.body);
+    case "var":
+      return expressionMayChoose(expression.value) || expressionMayChoose(expression.body);
+    case "set":
+      return expressionMayChoose(expression.value);
     case "if": // The selected body runs in this branch, so its choices split it.
       return expressionMayChoose(expression.thenBody) || expressionMayChoose(expression.elseBody);
     case "for": // Each body runs in this branch too.
@@ -671,6 +818,7 @@ function expressionMayChoose(expression: Expression): boolean {
     case "all": // Inner alternatives never split the enclosing search.
     case "integer":
     case "variable":
+    case "current":
     case "tuple":
     case "lambda":
     case "builtin":
@@ -686,7 +834,12 @@ function expressionMayChoose(expression: Expression): boolean {
 /** Searches count: one and if commit their winner's heap into this branch. */
 function expressionMayUseReferences(expression: Expression): boolean {
   const visit = expressionMayUseReferences;
+  // Reading a var, as in `x + 1`, is a reference operation too.
+  if (immediateReads(expression).length > 0) return true;
   switch (expression.kind) {
+    case "var":
+    case "set":
+      return true;
     case "apply":
       switch (expression.callee.kind) {
         case "builtin":
@@ -696,6 +849,7 @@ function expressionMayUseReferences(expression: Expression): boolean {
           return false;
         case "variable":
         case "lambda":
+        case "current":
           return true;
         default:
           return unreachable(expression.callee);
@@ -718,6 +872,7 @@ function expressionMayUseReferences(expression: Expression): boolean {
       return visit(expression.left) || visit(expression.right);
     case "integer":
     case "variable":
+    case "current":
     case "tuple":
     case "lambda":
     case "builtin":

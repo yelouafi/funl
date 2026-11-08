@@ -604,6 +604,47 @@ export const annotTypeParameter: Expression = ast.letIn(
   ),
 );
 
+// Verse's var and set: a plain use of a var reads its current value.
+const cur = ast.current;
+export const varCounter: Expression = ast.declareVar(
+  "x",
+  int(0n),
+  ast.sequence(
+    ast.set("x", ast.arithmetic("+", cur("x"), int(1n))),
+    ast.set("x", ast.arithmetic("*", cur("x"), int(10n))),
+    cur("x"),
+  ),
+);
+export const varSnapshot: Expression = ast.declareVar(
+  "x",
+  int(1n),
+  ast.letIn("y", cur("x"), ast.sequence(ast.set("x", int(5n)), ast.tuple(y, cur("x")))),
+);
+export const varLoop: Expression = ast.declareVar(
+  "total",
+  int(0n),
+  ast.sequence(
+    ast.forEach(
+      ast.exists("i", ast.equal(i, ast.choice(int(1n), ast.choice(int(2n), int(3n))))),
+      ast.set("total", ast.arithmetic("+", cur("total"), i)),
+    ),
+    cur("total"),
+  ),
+);
+const nextCall = ast.apply(ast.variable("next"), ast.tuple());
+export const varClosure: Expression = ast.declareVar(
+  "count",
+  int(0n),
+  ast.letIn(
+    "next",
+    ast.lambda(
+      ast.tuplePattern(),
+      ast.sequence(ast.set("count", ast.arithmetic("+", cur("count"), int(1n))), cur("count")),
+    ),
+    ast.letIn("a", nextCall, ast.letIn("b", nextCall, ast.tuple(a, b))),
+  ),
+);
+
 export const examples = {
   value,
   binding,
@@ -669,4 +710,8 @@ export const examples = {
   annotParameter,
   annotUserType,
   annotTypeParameter,
+  varCounter,
+  varSnapshot,
+  varLoop,
+  varClosure,
 } satisfies Record<string, Expression>;

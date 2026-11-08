@@ -17,6 +17,8 @@ the manual AST examples remain independent references for testing.
 | `x := expression; body`                     | Introduce `x`, equate it with the expression, then evaluate the body |
 | `x: type; body`                             | Introduce `x` unknown and check it: `exists x { type(x); body }`     |
 | `(x: type) => body`                         | A typed parameter, checked on entry: `x => { type(x); body }`        |
+| `var x := expression; body`                 | A var: a reference holding the value; plain `x` reads it             |
+| `set x = expression`                        | Write a var in scope; returns `()`                                   |
 | `atom = expression`                         | Unification; not assignment or Boolean comparison                    |
 | `first; second`                             | Evaluate both; return the second result                              |
 | `left \| right`                             | Ordered choice, retaining duplicate results                          |
@@ -33,8 +35,8 @@ the manual AST examples remain independent references for testing.
 | `{ first; second }`                         | Group an expression or sequence, including function bodies           |
 | `// comment`                                | Line comment                                                         |
 
-`exists`, `fail`, `all`, `one`, `if`, `then`, `else`, `for`, `int`, `tuple`,
-`alloc`, `read`, and `write` are reserved. Whitespace and newlines separate tokens but do
+`exists`, `fail`, `all`, `one`, `if`, `then`, `else`, `for`, `var`, `set`, `int`,
+`tuple`, `alloc`, `read`, and `write` are reserved. Whitespace and newlines separate tokens but do
 not sequence expressions. Use semicolons. A final semicolon is optional in a
 program or parenthesized/braced expression. Tuple lists allow a trailing comma.
 There are no strings, Boolean literals, division, or general unary negation yet.

@@ -15,7 +15,8 @@ export type ExampleGroup =
   | "Order of work"
   | "Types as checks"
   | "References"
-  | "Type annotations";
+  | "Type annotations"
+  | "Vars";
 
 export const exampleGroups: readonly ExampleGroup[] = [
   "Values and constraints",
@@ -32,6 +33,7 @@ export const exampleGroups: readonly ExampleGroup[] = [
   "Types as checks",
   "References",
   "Type annotations",
+  "Vars",
 ];
 export const initialExampleId: ExampleId = "value";
 
@@ -967,6 +969,66 @@ swap(int, 1, 2) | swap(tuple, (), 3)`,
       "A type is an ordinary value, so an annotation can name a parameter: x: t checks x with whatever t the caller passed. This mirrors Verse's swap(t:type, x:t, y:t). The second call fails because 3 is not a tuple.",
     expectedStatus: "complete",
     expectedAnswers: ["(2, 1)"],
+  },
+  {
+    id: "varCounter",
+    group: "Vars",
+    title: "A var changes",
+    concept: "var and set",
+    description: "Declare a var, update it twice, and read it.",
+    source: `var x := 0;
+set x = x + 1;
+set x = x * 10;
+x`,
+    insight:
+      "var x := 0 allocates a reference for x, and set x = … writes it. A plain x reads the current value, so each step reads what the previous set wrote. The trace says Read x: ref1 holds … wherever a use reads it, and the References table shows the heap.",
+    expectedStatus: "complete",
+    expectedAnswers: ["10"],
+  },
+  {
+    id: "varSnapshot",
+    group: "Vars",
+    title: "A read is a snapshot",
+    concept: "Logical variables never change",
+    description: "Copy a var into a logical variable, then set the var.",
+    source: `var x := 1;
+y := x;
+set x = 5;
+(y, x)`,
+    insight:
+      "y := x reads x once and binds y to 1, and logical variables never change. The later x reads again and sees 5. Only vars change, and only through set.",
+    expectedStatus: "complete",
+    expectedAnswers: ["(1, 5)"],
+  },
+  {
+    id: "varLoop",
+    group: "Vars",
+    title: "Accumulate in a loop",
+    concept: "for bodies run in order",
+    description: "Add each success of a for condition to a running total.",
+    source: `var total := 0;
+for (i := (1 | 2 | 3)) { set total = total + i };
+total`,
+    insight:
+      "The condition's successes are 1, 2 and 3. Each body runs after the previous one, in this branch, so each reads the total the last one wrote. The condition may read total, but a set there would be refused, like writes inside all.",
+    expectedStatus: "complete",
+    expectedAnswers: ["6"],
+  },
+  {
+    id: "varClosure",
+    group: "Vars",
+    title: "A function that counts",
+    concept: "Closures share a var",
+    description: "A function sets a var it captured, so each call returns a new number.",
+    source: `var count := 0;
+next := () => { set count = count + 1; count };
+a := next();
+b := next();
+(a, b)`,
+    insight:
+      "next captures the var count, not its value, so each call reads and sets the same reference. The two calls give different results although nothing else differs: next is not a mathematical function, which is why Verse tracks effects.",
+    expectedStatus: "complete",
+    expectedAnswers: ["(1, 2)"],
   },
 ];
 

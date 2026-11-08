@@ -29,6 +29,7 @@ function printExpression(expression: Expression, depth: number): string {
     case "integer":
       return String(expression.value);
     case "variable":
+    case "current":
     case "builtin":
       return expression.name;
     case "tuple":
@@ -44,6 +45,10 @@ function printExpression(expression: Expression, depth: number): string {
       return `for (${show(expression.condition)}) { ${show(expression.body)} }`;
     case "exists":
       return `exists ${expression.name} { ${show(expression.body)} }`;
+    case "var":
+      return `var ${expression.name} := ${show(expression.value)}; ${show(expression.body)}`;
+    case "set":
+      return `set ${expression.name} = ${show(expression.value)}`;
     case "sequence":
       return `${show(expression.first)}; ${show(expression.second)}`;
     case "equal":

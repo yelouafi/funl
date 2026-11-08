@@ -48,12 +48,30 @@ export type Atom = SourceNode &
     | { readonly kind: "tuple"; readonly items: readonly Atom[] }
     | { readonly kind: "lambda"; readonly parameter: Pattern; readonly body: Expression }
     | { readonly kind: "builtin"; readonly name: BuiltinName }
+    /**
+     * The current value of the var `name`: a read of its reference, taken when
+     * the enclosing step resolves its names. The parser writes it for each plain
+     * `x` that refers to a var.
+     */
+    | { readonly kind: "current"; readonly name: string }
   );
 
 export type Expression = SourceNode &
   (
     | Atom
     | { readonly kind: "exists"; readonly name: string; readonly body: Expression }
+    /**
+     * Verse's `var x := value; body`: x names a fresh reference holding value,
+     * and reads of x in body are written as current atoms.
+     */
+    | {
+        readonly kind: "var";
+        readonly name: string;
+        readonly value: Expression;
+        readonly body: Expression;
+      }
+    /** Verse's `set x = value`: write value to the var x's reference, returning (). */
+    | { readonly kind: "set"; readonly name: string; readonly value: Expression }
     | { readonly kind: "equal"; readonly left: Atom; readonly right: Expression }
     | { readonly kind: "sequence"; readonly first: Expression; readonly second: Expression }
     | { readonly kind: "choice"; readonly left: Expression; readonly right: Expression }
@@ -113,6 +131,19 @@ export function lambda(parameter: string | Pattern, body: Expression): Atom {
 /** A built-in such as `int` or `write`: a function value, applied or passed around. */
 export function builtin(name: BuiltinName): Atom {
   return { kind: "builtin", name };
+}
+
+/** The current value of the var `name`. */
+export function current(name: string): Atom {
+  return { kind: "current", name };
+}
+
+export function declareVar(name: string, value: Expression, body: Expression): Expression {
+  return { kind: "var", name, value, body };
+}
+
+export function set(name: string, value: Expression): Expression {
+  return { kind: "set", name, value };
 }
 
 export function tuplePattern(...items: (string | Pattern)[]): Pattern {
@@ -252,7 +283,16 @@ export function freeVariables(expression: Expression): ReadonlySet<string> {
       case "fail":
         return;
       case "variable":
+      case "current":
         if (!bound.has(node.name)) names.add(node.name);
+        return;
+      case "var":
+        visit(node.value, bound);
+        visit(node.body, new Set([...bound, node.name]));
+        return;
+      case "set":
+        if (!bound.has(node.name)) names.add(node.name);
+        visit(node.value, bound);
         return;
       case "tuple":
         for (const item of node.items) visit(item, bound);
