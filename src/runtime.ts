@@ -1,4 +1,10 @@
-import type { ArithmeticOperator, ComparisonOperator, Expression, Pattern } from "./ast.ts";
+import type {
+  ArithmeticOperator,
+  ComparisonOperator,
+  Expression,
+  Pattern,
+  TypeName,
+} from "./ast.ts";
 
 export type SearchKind = "all" | "one" | "if" | "for";
 
@@ -43,7 +49,9 @@ export type Value =
       readonly parameter: Pattern;
       readonly body: Expression;
       readonly environment: Environment;
-    };
+    }
+  /** A built-in type, applied like a function that returns its argument or fails. */
+  | { readonly kind: "type"; readonly name: TypeName };
 
 export type Operation =
   | {

@@ -12,7 +12,8 @@ export type ExampleGroup =
   | "Conditionals"
   | "Patterns and recursion"
   | "Loops with for"
-  | "Order of work";
+  | "Order of work"
+  | "Types as checks";
 
 export const exampleGroups: readonly ExampleGroup[] = [
   "Values and constraints",
@@ -26,6 +27,7 @@ export const exampleGroups: readonly ExampleGroup[] = [
   "Patterns and recursion",
   "Loops with for",
   "Order of work",
+  "Types as checks",
 ];
 export const initialExampleId: ExampleId = "value";
 
@@ -749,6 +751,59 @@ fail`,
       "Running out of budget is not failure. VC calls a strategy normalizing if it finds a result whenever some order would; a fair one, taking turns between pending tasks, would reach fail. Leftmost-first keeps traces in source order, at the cost of programs like this.",
     expectedStatus: "limited",
     expectedAnswers: [],
+  },
+  {
+    id: "typeIsFunction",
+    group: "Types as checks",
+    title: "A type is a function",
+    concept: "Identity or failure",
+    description: "Apply int and tuple to values of each kind.",
+    source: `int(3) | int((1, 2)) | tuple((1, 2))`,
+    insight:
+      "In Verse a type is a partial identity function: it returns its argument when the argument has the type, and fails otherwise. So checking a type is just a call, and a failed check is an ordinary failure.",
+    expectedStatus: "complete",
+    expectedAnswers: ["3", "(1, 2)"],
+  },
+  {
+    id: "typeFilters",
+    group: "Types as checks",
+    title: "A type filters choices",
+    concept: "A check after a choice",
+    description: "Keep the alternatives that are integers.",
+    source: `x := (1 | (2, 3) | 4);
+int(x)`,
+    insight:
+      "Each branch checks its own x. The tuple branch fails like any failed equation, so only 1 and 4 remain: a type check filters exactly as x > 2 would.",
+    expectedStatus: "complete",
+    expectedAnswers: ["1", "4"],
+  },
+  {
+    id: "typeWaits",
+    group: "Types as checks",
+    title: "A check waits",
+    concept: "Unknown is not wrong",
+    description: "Check that i is an integer before anything says which one.",
+    source: `xs := (8, 4, 7);
+exists i { int(i); i > 0; xs[i] }`,
+    insight:
+      "With i unknown, int(i) neither fails nor guesses an integer: it waits, like i > 0. Then xs[i] forks over the positions, and in each branch both checks wake with i known. The Verse notes write this as i:int; i > 0; xs[i].",
+    expectedStatus: "complete",
+    expectedAnswers: ["4", "7"],
+  },
+  {
+    id: "typeAsArgument",
+    group: "Types as checks",
+    title: "Types as arguments",
+    concept: "Your own types",
+    description: "Pass built-in and user-defined types to the same filter.",
+    source: `keep := (t, xs) => for (exists i, x { x = xs[i]; t(x) }) { x };
+nat := n => { int(n); n >= 0 };
+mixed := (3, (1, 2), -1, 5);
+keep(int, mixed) | keep(nat, mixed)`,
+    insight:
+      "int is a value, so keep can take it as t. nat is an ordinary function that returns n or fails, so it is a type too, and keep cannot tell the two apart. A type is whatever checks a value and returns it.",
+    expectedStatus: "complete",
+    expectedAnswers: ["(3, -1, 5)", "(3, 5)"],
   },
 ];
 

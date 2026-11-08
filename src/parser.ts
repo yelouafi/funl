@@ -69,6 +69,7 @@ class Parser {
       case "variable":
       case "tuple":
       case "lambda":
+      case "type":
         return expression;
       default:
         return this.error(
@@ -287,6 +288,10 @@ class Parser {
     if (token.kind === "identifier") {
       this.take();
       return { kind: "variable", name: token.text, source: token.range };
+    }
+    if (token.text === "int" || token.text === "tuple") {
+      this.take();
+      return { kind: "type", name: token.text, source: token.range };
     }
     if (this.at("fail")) {
       this.take();

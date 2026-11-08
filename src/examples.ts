@@ -445,6 +445,55 @@ export const loopHidesFailure: Expression = ast.letIn(
   ast.sequence(ast.apply(ast.variable("loop"), ast.tuple()), ast.fail),
 );
 
+const intType = ast.type("int");
+const tupleType = ast.type("tuple");
+export const typeIsFunction: Expression = ast.choice(
+  ast.apply(intType, int(3n)),
+  ast.choice(
+    ast.apply(intType, ast.tuple(int(1n), int(2n))),
+    ast.apply(tupleType, ast.tuple(int(1n), int(2n))),
+  ),
+);
+export const typeFilters: Expression = ast.letIn(
+  "x",
+  ast.choice(int(1n), ast.choice(ast.tuple(int(2n), int(3n)), int(4n))),
+  ast.apply(intType, x),
+);
+// int(i) waits for i, like i > 0; the lookup's fork supplies it.
+export const typeWaits: Expression = ast.letIn(
+  "xs",
+  ast.tuple(int(8n), int(4n), int(7n)),
+  ast.exists(
+    "i",
+    ast.sequence(ast.apply(intType, i), ast.compare(">", i, int(0n)), ast.apply(xs, i)),
+  ),
+);
+// A built-in type and a user-defined one, passed to the same filter.
+const mixed = ast.variable("mixed");
+const keep = ast.variable("keep");
+export const typeAsArgument: Expression = ast.letIn(
+  "keep",
+  ast.lambda(
+    ast.tuplePattern("t", "xs"),
+    ast.forEach(
+      ast.exists(["i", "x"], ast.sequence(ast.equal(x, ast.apply(xs, i)), ast.apply(t, x))),
+      x,
+    ),
+  ),
+  ast.letIn(
+    "nat",
+    ast.lambda("n", ast.sequence(ast.apply(intType, n), ast.compare(">=", n, int(0n)))),
+    ast.letIn(
+      "mixed",
+      ast.tuple(int(3n), ast.tuple(int(1n), int(2n)), int(-1n), int(5n)),
+      ast.choice(
+        ast.apply(keep, ast.tuple(intType, mixed)),
+        ast.apply(keep, ast.tuple(ast.variable("nat"), mixed)),
+      ),
+    ),
+  ),
+);
+
 export const examples = {
   value,
   binding,
@@ -495,4 +544,8 @@ export const examples = {
   forBodyFails,
   appendBackwards,
   loopHidesFailure,
+  typeIsFunction,
+  typeFilters,
+  typeWaits,
+  typeAsArgument,
 } satisfies Record<string, Expression>;

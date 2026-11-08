@@ -1,5 +1,12 @@
 import { patternText, splitCondition, unreachable } from "./ast.ts";
-import type { ArithmeticOperator, Atom, ComparisonOperator, Expression, Pattern } from "./ast.ts";
+import type {
+  ArithmeticOperator,
+  Atom,
+  ComparisonOperator,
+  Expression,
+  Pattern,
+  TypeName,
+} from "./ast.ts";
 import type { Environment, Operation, Transition, Value, Variable, VariableId } from "./runtime.ts";
 import { codeSnippet, isMultiTuple, showDestination } from "./describe.ts";
 import { dereference, formatValue, freshVariable } from "./store.ts";
@@ -28,6 +35,8 @@ function atomValue(atom: Atom, environment: Environment): Value {
         body: atom.body,
         environment,
       };
+    case "type":
+      return atom;
     default:
       return unreachable(atom);
   }
@@ -44,6 +53,7 @@ function evaluate(
     case "variable":
     case "tuple":
     case "lambda":
+    case "type":
       // Trace messages name the code a transition worked on, using the same
       // printer as task descriptions, and say what it turned into.
       return progress(
@@ -252,6 +262,8 @@ function apply(store: Store, operation: Extract<Operation, { kind: "apply" }>): 
           variables: [],
         },
       };
+    case "type":
+      return checkType(store, callee.name, operation);
     case "closure": {
       const environment = new Map(callee.environment);
       const created: Variable[] = [];
@@ -305,6 +317,56 @@ function apply(store: Store, operation: Extract<Operation, { kind: "apply" }>): 
     default:
       return unreachable(callee);
   }
+}
+
+/** What a value is, for type checks: `3 is not a tuple`. */
+function kindOf(value: Exclude<Value, Variable>): string {
+  switch (value.kind) {
+    case "integer":
+      return "an integer";
+    case "tuple":
+      return "a tuple";
+    case "closure":
+    case "type":
+      return "a function";
+    default:
+      return unreachable(value);
+  }
+}
+
+/**
+ * `int(x)` returns x when x is an integer and fails otherwise; `tuple(x)` does
+ * the same for tuples. While x is unknown the check waits, like `isInt[y]` in
+ * the Verse lecture notes: it neither fails nor guesses an integer, and later
+ * work, such as an index lookup, may supply one.
+ */
+function checkType(
+  store: Store,
+  type: TypeName,
+  operation: Extract<Operation, { kind: "apply" }>,
+): Transition {
+  const argument = dereference(store, operation.argument);
+  const shown = showDestination(store, operation.argument);
+  if (argument.kind === "variable") {
+    return {
+      kind: "blocked",
+      blocker: {
+        reason: "unknown",
+        message: `${type} waits until its argument is known.`,
+        variables: [argument.id],
+      },
+    };
+  }
+  const wanted = type === "int" ? "integer" : "tuple";
+  if (argument.kind !== wanted) {
+    return { kind: "failure", message: `${type} fails: ${shown} is ${kindOf(argument)}.` };
+  }
+  // A tuple's items may still be unknown: only its shape matters here.
+  return progress(`${type} holds: ${shown} is ${kindOf(argument)}, so the check returns it.`, {
+    kind: "unify",
+    left: operation.destination,
+    right: argument,
+  });
 }
 
 /** `fact(2)` or `add(1, 2)`: the callee's name and its argument when the call starts. */
@@ -371,12 +433,20 @@ export function executeOperation(
   }
 }
 
+/** Whether a call applies a type. Bindings only grow, so once true it stays true. */
+function isTypeCheck(store: Store, operation: Extract<Operation, { kind: "apply" }>): boolean {
+  return dereference(store, operation.callee).kind === "type";
+}
+
 /** A conservative barrier preserves the order of choices hidden inside unresolved calls. */
-export function mayChoose(operation: Operation): boolean {
+export function mayChoose(store: Store, operation: Operation): boolean {
   switch (operation.kind) {
     case "choose":
-    case "apply":
       return true;
+    case "apply":
+      // A type check never chooses, even through a name like `t := int`; any
+      // other callee, including one still unknown, might be a function that does.
+      return !isTypeCheck(store, operation);
     case "evaluate":
       return expressionMayChoose(operation.expression);
     case "unify":
@@ -393,15 +463,17 @@ export function mayChoose(operation: Operation): boolean {
  * never forks, calls a function or starts a search, so it finishes in a few
  * steps, and a failure it finds is a failure under any further bindings.
  */
-export function runsBeforeFork(operation: Operation): boolean {
+export function runsBeforeFork(store: Store, operation: Operation): boolean {
   switch (operation.kind) {
     case "unify":
     case "arithmetic":
     case "compare":
       return true;
     case "choose":
-    case "apply":
       return false;
+    case "apply":
+      // A type check is as simple as a comparison.
+      return isTypeCheck(store, operation);
     case "evaluate":
       switch (operation.expression.kind) {
         case "one":
@@ -420,8 +492,9 @@ export function runsBeforeFork(operation: Operation): boolean {
 function expressionMayChoose(expression: Expression): boolean {
   switch (expression.kind) {
     case "choice":
-    case "apply":
       return true;
+    case "apply":
+      return expression.callee.kind !== "type";
     case "exists":
       return expressionMayChoose(expression.body);
     case "if": // The selected body runs in this branch, so its choices split it.
@@ -438,6 +511,7 @@ function expressionMayChoose(expression: Expression): boolean {
     case "variable":
     case "tuple":
     case "lambda":
+    case "type":
     case "fail":
     case "arithmetic":
     case "compare":

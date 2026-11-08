@@ -31,6 +31,7 @@ export function cloneStore(store: Store): Store {
 function mapVariables(value: Value, variable: (id: VariableId) => Variable): Value {
   switch (value.kind) {
     case "integer":
+    case "type":
       return value;
     case "variable":
       return variable(value.id);
@@ -206,6 +207,7 @@ export function occursIn(store: Store, id: VariableId, value: Value): boolean {
       return resolved.items.some((item) => occursIn(store, id, item));
     case "integer":
     case "closure":
+    case "type":
       return false;
     default:
       return unreachable(resolved);
@@ -243,6 +245,8 @@ export function formatValue(
     }
     case "closure":
       return `<function ${patternText(resolved.parameter)}>`;
+    case "type":
+      return resolved.name;
     default:
       return unreachable(resolved);
   }

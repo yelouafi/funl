@@ -80,6 +80,7 @@ examples by title, concept or description (arrow keys and Enter choose), and
 | 38–42    | Parameter patterns; recursion; generators; infinite search with one and all     |
 | 43–47    | for: a body per success; filtering; tuple iteration; body choices; body failure |
 | 48–49    | Order of work: append run backwards; a loop that hides a failure                |
+| 50–53    | Types as checks: identity or failure; filtering; waiting; types as arguments    |
 
 Every example has at most four top-level branches and finishes, or intentionally
 gets stuck, within 150 raw transitions (including work inside searches); the
@@ -387,6 +388,45 @@ making traces correct but hard to follow. The cost is that the order of work,
 which VC leaves to the strategy, can decide whether a program fails or runs
 out of budget. A fair scheduler could later be added as a debugger option for
 comparison.
+
+## Types as checks
+
+```text
+xs := (8, 4, 7);
+exists i { int(i); i > 0; xs[i] }
+```
+
+This returns `4` and `7`. The VC paper suggests (§8) that Verse's types can be
+represented at run time by partial identity functions: identity for the values
+of the type, failure otherwise. funl has two built-in types, `int` and `tuple`.
+`int(3)` returns `3`, while `int((1, 2))` and `int(n => n)` fail, so a type
+check is an ordinary call and a failed check an ordinary failure:
+`x := (1 | (2, 3) | 4); int(x)` keeps `1` and `4`, exactly as a comparison would
+filter. `tuple` checks only the shape, so `tuple((a, 2))` holds with `a` unknown.
+
+An unknown argument waits, like `isInt[y]` in the Verse lecture notes. In the
+program above, `int(i)` neither fails nor enumerates the integers; it suspends
+with `i > 0` until `xs[i]` forks over the positions, and in each branch both
+checks wake with `i` known. The notes write this as `i:int; i > 0; as[i]`. A
+check that never learns its argument leaves the program stuck. A type check
+never forks, so it does not hold back a later choice, and a fork's check ahead
+(see Running backwards) can run it.
+
+Types are values. `int` can be bound, passed and applied like any function, and
+any function that returns its argument or fails works the same way:
+
+```text
+keep := (t, xs) => for (exists i, x { x = xs[i]; t(x) }) { x };
+nat := n => { int(n); n >= 0 };
+mixed := (3, (1, 2), -1, 5);
+keep(int, mixed) | keep(nat, mixed)
+```
+
+gives `(3, -1, 5)` and `(3, 5)`. As with closures, a type never equals data, so
+`x := int; x = 3` fails, and comparing two functions is unsupported.
+Departures: Verse checks types statically and writes them in annotations such
+as `x:int`; funl has neither, only the run-time view. The names `int` and
+`tuple` are reserved.
 
 ## Try a manual AST
 

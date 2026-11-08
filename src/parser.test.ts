@@ -12,6 +12,7 @@ function children(expression: Expression): readonly Expression[] {
   switch (expression.kind) {
     case "integer":
     case "variable":
+    case "type":
     case "fail":
       return [];
     case "tuple":

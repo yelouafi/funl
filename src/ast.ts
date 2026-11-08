@@ -17,6 +17,12 @@ export type Pattern = SourceNode &
     | { readonly kind: "tuple"; readonly items: readonly Pattern[] }
   );
 
+/**
+ * Built-in types. As the VC paper suggests for Verse (§8), a type is a partial
+ * identity function: `int(3)` returns 3, and `int((1, 2))` fails.
+ */
+export type TypeName = "int" | "tuple";
+
 export type ArithmeticOperator = "+" | "-" | "*";
 export type ComparisonOperator = "<" | "<=" | ">" | ">=";
 
@@ -26,6 +32,7 @@ export type Atom = SourceNode &
     | { readonly kind: "variable"; readonly name: string }
     | { readonly kind: "tuple"; readonly items: readonly Atom[] }
     | { readonly kind: "lambda"; readonly parameter: Pattern; readonly body: Expression }
+    | { readonly kind: "type"; readonly name: TypeName }
   );
 
 export type Expression = SourceNode &
@@ -86,6 +93,11 @@ export function lambda(parameter: string | Pattern, body: Expression): Atom {
     parameter: typeof parameter === "string" ? { kind: "name", name: parameter } : parameter,
     body,
   };
+}
+
+/** `int` or `tuple`: a function value, so it can be applied or passed around. */
+export function type(name: TypeName): Atom {
+  return { kind: "type", name };
 }
 
 export function tuplePattern(...items: (string | Pattern)[]): Pattern {
@@ -213,6 +225,7 @@ export function freeVariables(expression: Expression): ReadonlySet<string> {
   function visit(node: Expression, bound: ReadonlySet<string>): void {
     switch (node.kind) {
       case "integer":
+      case "type":
       case "fail":
         return;
       case "variable":

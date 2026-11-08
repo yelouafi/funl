@@ -16,6 +16,9 @@ export const keywords: ReadonlySet<string> = new Set([
   "for",
   "then",
   "else",
+  // Built-in types: values, but reserved so a program cannot rebind them.
+  "int",
+  "tuple",
 ]);
 
 export function tokenize(source: string): readonly Token[] {

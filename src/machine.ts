@@ -17,6 +17,7 @@ import {
   captureEnvironment,
   cloneStore,
   createStore,
+  dereference,
   formatValue,
   freshVariable,
   answerImporter,
@@ -370,7 +371,7 @@ function stepSearch(state: SearchState): StepEvent | null {
   for (const [index, current] of branch.work.entries()) {
     const previousWait = current.waiting;
     if (!needsAttempt(current, branch.revision)) {
-      choiceAllowed = choiceAllowed && !mayChoose(current.operation);
+      choiceAllowed = choiceAllowed && !mayChoose(branch.store, current.operation);
       continue;
     }
 
@@ -471,7 +472,7 @@ function stepSearch(state: SearchState): StepEvent | null {
           frame: current.frame,
         });
       }
-      choiceAllowed = choiceAllowed && !mayChoose(current.operation);
+      choiceAllowed = choiceAllowed && !mayChoose(branch.store, current.operation);
       continue;
     }
 
@@ -609,8 +610,11 @@ function failureAhead(
 ): { readonly message: string; readonly source: SourceRange | null } | null {
   const store = cloneStore(branch.store);
   type Item = { readonly operation: Operation; readonly source: SourceRange | null };
+  // A call whose callee is still unknown is kept: later work here may reveal a type.
+  const unknownCallee = (operation: Operation): boolean =>
+    operation.kind === "apply" && dereference(store, operation.callee).kind === "variable";
   const ahead = (operation: Operation, source: SourceRange | null): Item[] =>
-    runsBeforeFork(operation)
+    runsBeforeFork(store, operation) || unknownCallee(operation)
       ? [
           {
             operation,
@@ -627,6 +631,8 @@ function failureAhead(
   while (progressed) {
     progressed = false;
     for (const [position, item] of pending.entries()) {
+      // Until its callee is known to be a type, a kept call waits like blocked work.
+      if (!runsBeforeFork(store, item.operation)) continue;
       const transition = executeOperation(store, item.operation, false);
       if (transition.kind === "failure")
         return { message: transition.message, source: item.source };
