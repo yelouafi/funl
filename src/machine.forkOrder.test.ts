@@ -70,7 +70,9 @@ describe("checking ahead of a fork", () => {
 
 describe("functions in unification", () => {
   it.each([
-    // A function never equals data, whichever unification runs first.
+    // A function never equals data, whichever unification runs first. VC's
+    // u-fail is stuck here instead, so its outcome depends on order (§4.1.1).
+    "exists x, y { x = (n => n); y = x; y = (y,) }",
     "f := n => n; exists y { f = ((1 | 2); y = all { y }) }",
     "exists x, y { ((x = (n => n); y = (y,)) | fail); y = x }",
     "exists y { y = ((n => n) | 1); y = (y,) }",

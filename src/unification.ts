@@ -88,8 +88,9 @@ export function unify(store: Store, left: Value, right: Value): Transition {
     };
   }
 
-  // As in VC, a function never equals data. Failing, rather than waiting,
-  // keeps failure independent of the order of unifications.
+  // Departure from VC, whose u-fail is stuck on any lambda: a function never
+  // equals data, so this fails. Waiting would make failure depend on the order
+  // of unifications (VC §4.1.1), which the check ahead of a fork relies on.
   if (isFunction(first) || isFunction(second)) {
     const data = isFunction(first) ? second : first;
     return {

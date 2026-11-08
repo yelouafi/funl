@@ -365,9 +365,15 @@ this is an admissible strategy rather than a departure; whether Verse's
 implementation does the same is not documented in our references.
 
 The check relies on failure not depending on the order of unifications. That
-led to one semantic fix: a function compared with an integer or a tuple now
-fails, as in VC, instead of waiting as unsupported. Comparing two functions
-still waits.
+led to a departure from VC: a function unified with an integer or a tuple
+fails. VC's rule u-fail (§3.2) gets stuck instead, refusing to compare a lambda
+with anything, and §4.1.1 shows the cost: failure then depends on order. In
+`exists x, y { x = (n => n); y = x; y = (y,) }`, substituting `y = x` first
+reaches `x = (x,)`, which fails the occurs check, while substituting `x` first
+reaches `(n => n) = ((n => n),)`, which is stuck. VC proves its results only
+for programs that never attempt such a unification, so those programs give the
+same answers in funl; funl also gives an order-independent answer to the
+others: failure. Comparing two functions still waits, as in VC.
 
 ### What the scheduler cannot find
 
@@ -430,7 +436,8 @@ keep(int, mixed) | keep(nat, mixed)
 ```
 
 gives `(3, -1, 5)` and `(3, 5)`. As with closures, a type never equals data, so
-`x := int; x = 3` fails, and comparing two functions is unsupported.
+`x := int; x = 3` fails (VC would be stuck; see Running backwards), and
+comparing two functions is unsupported.
 Departures: Verse also checks types statically; funl has only the run-time
 view. The names `int` and `tuple` are reserved.
 

@@ -37,14 +37,14 @@ Legend: ✅ as in the paper · ≈ same results, different mechanism ·
 
 ## 3. Rules and strategy (VC §3, §4)
 
-| Topic                                 | VC                              | funl                                                                                                                                                        |
-| ------------------------------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Rule order                            | Any order; confluent            | ⚠ A deterministic machine, leftmost first.                                                                                                                  |
-| Normalizing strategy                  | Conjectured for fair strategies | ⚠ Not normalizing: `loop(()); fail` runs out of budget (example 49). See README, What the scheduler cannot find.                                            |
-| Fork order (`choose`, the CX context) | Syntactic choice-free analysis  | ≈ A barrier before a fork, plus the check ahead: later fork-free work is tried on a scratch copy, so a fork that fails in every alternative is cut at once. |
-| Unifying lambdas (§4.1.1)             | Stuck                           | ✅ Function with function waits. ⚠ Function with integer or tuple fails, which is stronger than VC's rules.                                                 |
-| Recursion (§4.1.2)                    | Allowed; skew confluence        | ✅ Through the bound variable.                                                                                                                              |
-| Failure, stuck, divergence            | Distinct                        | ✅ Distinct, plus an exhausted step budget.                                                                                                                 |
+| Topic                                 | VC                              | funl                                                                                                                                                                                |
+| ------------------------------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rule order                            | Any order; confluent            | ⚠ A deterministic machine, leftmost first.                                                                                                                                          |
+| Normalizing strategy                  | Conjectured for fair strategies | ⚠ Not normalizing: `loop(()); fail` runs out of budget (example 49). See README, What the scheduler cannot find.                                                                    |
+| Fork order (`choose`, the CX context) | Syntactic choice-free analysis  | ≈ A barrier before a fork, plus the check ahead: later fork-free work is tried on a scratch copy, so a fork that fails in every alternative is cut at once.                         |
+| Unifying lambdas (§4.1.1)             | Stuck                           | ✅ Function with function waits. ⚠ Function with integer or tuple fails, where VC is stuck; this keeps failure independent of order. Programs VC calls well-behaved are unaffected. |
+| Recursion (§4.1.2)                    | Allowed; skew confluence        | ✅ Through the bound variable.                                                                                                                                                      |
+| Failure, stuck, divergence            | Distinct                        | ✅ Distinct, plus an exhausted step budget.                                                                                                                                         |
 
 ## 4. Extensions the paper sketches
 
