@@ -1,0 +1,88 @@
+# Feature map: funl vs the Verse Calculus
+
+This compares funl with the Verse Calculus paper (VC, ICFP'23,
+`verse/verse-icfp23.pdf`), and then with the parts of Verse described in the
+lecture notes and slides that VC does not cover.
+
+Legend: ✅ as in the paper · ≈ same results, different mechanism ·
+⚠ deliberate departure · ✗ missing
+
+## 1. Core calculus (VC Fig. 1)
+
+| VC construct                           | funl                 | Notes                                                                                   |
+| -------------------------------------- | -------------------- | --------------------------------------------------------------------------------------- |
+| Values: integers, tuples, `λx.e`, vars | ✅                   | Integers are arbitrary precision. A lambda takes one parameter or a tuple pattern.      |
+| `∃x. e`                                | ✅ `exists x { … }`  |                                                                                         |
+| `v = e` (left side a value)            | ✅ atom on the left  | A general `e1 = e2` is rejected rather than desugared.                                  |
+| `eq; e`                                | ✅                   |                                                                                         |
+| `e1 \| e2` (choice)                    | ✅                   | Ordered, duplicates kept.                                                               |
+| `fail`                                 | ✅                   |                                                                                         |
+| `v1 v2` (application)                  | ✅                   | Applying a tuple indexes it; an unknown index forks over the positions (app-tup).       |
+| Primops `add`, `gt`                    | ✅ and more          | Also `-`, `*`, `<`, `<=`, `>=`. All wait on unknowns; none solve backwards (nor in VC). |
+| `one{e}`, `all{e}`                     | ✅                   | Outer variables are rigid inside (§2.5, §6.2).                                          |
+| Program is `one{e}`                    | ⚠                    | funl returns every answer of the top level; VC takes the first.                         |
+| ANF: `v1 v2`, atom operands            | ⚠ stricter in source | VC desugars `f(1+2)` with fresh variables; funl asks you to name the computation first. |
+
+## 2. Desugarings (VC Fig. 1, Fig. 2, §2.8)
+
+| Sugar                                                | funl                | Notes                                                                                                                   |
+| ---------------------------------------------------- | ------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `x := e1; e2`                                        | ✅                  |                                                                                                                         |
+| `∃x y z. e`                                          | ✅ `exists x, y`    |                                                                                                                         |
+| Tuple-pattern lambda                                 | ✅                  | Also nested patterns and `()`.                                                                                          |
+| `if (∃xs. e1) then e2 else e3` into `one` and thunks | ≈ its own construct | Same results; kept primitive so the debugger shows Holds/Fails and the decision. Condition variables scope over `then`. |
+| `for(e1) do e2` into `all` and `map`                 | ≈ its own construct | `map`, not `flatMap`: a multi-valued body multiplies tuples. The condition's search finishes before any body runs.      |
+| Definitions `f(x) := e`                              | ✗                   | Write `f := x => …`.                                                                                                    |
+| Library (`head`, `map`, `filter`, … Fig. 2)          | ✗ no prelude        | Writable in funl; some catalog examples do.                                                                             |
+
+## 3. Rules and strategy (VC §3, §4)
+
+| Topic                                 | VC                              | funl                                                                                                                                                        |
+| ------------------------------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rule order                            | Any order; confluent            | ⚠ A deterministic machine, leftmost first.                                                                                                                  |
+| Normalizing strategy                  | Conjectured for fair strategies | ⚠ Not normalizing: `loop(()); fail` runs out of budget (example 49). See README, What the scheduler cannot find.                                            |
+| Fork order (`choose`, the CX context) | Syntactic choice-free analysis  | ≈ A barrier before a fork, plus the check ahead: later fork-free work is tried on a scratch copy, so a fork that fails in every alternative is cut at once. |
+| Unifying lambdas (§4.1.1)             | Stuck                           | ✅ Function with function waits. ⚠ Function with integer or tuple fails, which is stronger than VC's rules.                                                 |
+| Recursion (§4.1.2)                    | Allowed; skew confluence        | ✅ Through the bound variable.                                                                                                                              |
+| Failure, stuck, divergence            | Distinct                        | ✅ Distinct, plus an exhausted step budget.                                                                                                                 |
+
+## 4. Extensions the paper sketches
+
+| Paper                                       | funl                                                                                                                                                                                                       |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| §5.2 labeled choice, sorted results         | ✗                                                                                                                                                                                                          |
+| §5.3 `split`, generalizing `one` and `all`  | ✗                                                                                                                                                                                                          |
+| App. F references: `alloc`, `read`, `write` | ✅ Transactional: failure discards writes, `one` and `if` commit the winner's heap. ⚠ Each branch has its own heap rather than a store threaded through `split`, and `all`/`for` conditions may not write. |
+| §7 types as partial identity functions      | ✅ `int`, `tuple`, and any function that returns its argument or fails.                                                                                                                                    |
+
+## 5. Verse beyond VC (slides, lecture notes)
+
+| Verse feature                                              | funl                                                                                      |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `x: t` declarations, typed parameters                      | ✅ as sugar for a check. ⚠ The type's result is ignored; Verse binds `x := t(i)`.         |
+| `var` and `set`                                            | ✅ on references. ⚠ No `var x:int`, no `set x += 1`; a var cannot be passed by reference. |
+| Static types and effects                                   | ✗ run-time view only.                                                                     |
+| Failure contexts `f[x]`, `<decides>`, `?`                  | ✗ any expression may fail anywhere.                                                       |
+| `for (x : xs)`                                             | ✗ declare an index instead.                                                               |
+| Lenient evaluation                                         | ≈ suspension gives much of it; arguments are not thunks.                                  |
+| Strings, booleans, arrays, maps, classes, `a..b`, division | ✗                                                                                         |
+
+## 6. funl only
+
+Most of these serve the debugger:
+
+- Step trace with source highlighting, and a Core view that maps source ranges onto the desugared program.
+- Branch and search trees, call labels such as `fact(2) › for #1`, and a References table for each branch.
+- Commit events for `if` and `for` that explain the decision.
+- The check ahead of a fork, which lets `append` run backwards.
+- Arithmetic and comparisons beyond `add` and `gt`.
+
+## Largest gaps
+
+Ranked by what each would teach about the semantics:
+
+1. **Top-level `one` vs all answers.** A small difference from VC's program rule that is easy to miss; a toggle would show it.
+2. **Fairness.** funl is not normalizing. A fair-scheduler option would show the trade-off of §3.7.
+3. **`split` and threaded effects.** The one place where funl's effects intentionally differ from the paper. With `split`, `all` and `for` could accumulate writes.
+4. **Failure contexts (`[]`, `<decides>`).** The largest missing Verse feature. It is a static discipline, so it would be a parser and checker experiment rather than a machine change.
+5. **ANF desugaring in source.** VC already specifies it. The open design question is which source range the fresh variables get.

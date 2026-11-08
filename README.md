@@ -578,4 +578,4 @@ resumable budget and returns the trace. Failure, stuck computation, and exhauste
 budgets remain distinct.
 
 Start with [the examples](src/examples.ts), [the semantic tests](src/machine.test.ts),
-and [the machine design](docs/machine.md).
+[the machine design](docs/machine.md), and [the feature map against the Verse Calculus](docs/feature-map.md).
