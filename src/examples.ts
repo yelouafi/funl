@@ -561,6 +561,49 @@ export const refReadOnlySearch: Expression = ast.letIn(
   ast.all(ast.choice(write(r, int(1n)), int(2n))),
 );
 
+// Annotations are sugar: `i: int; …` declares i and checks it, and
+// `(x: int) => e` checks the argument before the body.
+export const annotDeclare: Expression = ast.letIn(
+  "xs",
+  ast.tuple(int(3n), int(7n), int(4n)),
+  ast.declare("i", intType, ast.sequence(ast.compare(">", i, int(0n)), ast.apply(xs, i))),
+);
+const succ = ast.variable("succ");
+export const annotParameter: Expression = ast.letIn(
+  "succ",
+  ast.lambda("x", ast.sequence(ast.apply(intType, x), ast.arithmetic("+", x, int(1n)))),
+  ast.choice(ast.apply(succ, int(3n)), ast.apply(succ, ast.tuple(int(1n), int(2n)))),
+);
+const k = ast.variable("k");
+const double = ast.variable("double");
+export const annotUserType: Expression = ast.letIn(
+  "nat",
+  ast.lambda("n", ast.sequence(ast.apply(intType, n), ast.compare(">=", n, int(0n)))),
+  ast.letIn(
+    "double",
+    ast.lambda(
+      "k",
+      ast.sequence(ast.apply(ast.variable("nat"), k), ast.arithmetic("*", k, int(2n))),
+    ),
+    ast.choice(
+      ast.apply(double, int(3n)),
+      ast.choice(ast.apply(double, int(-1n)), ast.apply(double, ast.tuple(int(1n)))),
+    ),
+  ),
+);
+const swap = ast.variable("swap");
+export const annotTypeParameter: Expression = ast.letIn(
+  "swap",
+  ast.lambda(
+    ast.tuplePattern("t", "x", "y"),
+    ast.sequence(ast.apply(t, x), ast.apply(t, y), ast.tuple(y, x)),
+  ),
+  ast.choice(
+    ast.apply(swap, ast.tuple(intType, int(1n), int(2n))),
+    ast.apply(swap, ast.tuple(tupleType, ast.tuple(), int(3n))),
+  ),
+);
+
 export const examples = {
   value,
   binding,
@@ -622,4 +665,8 @@ export const examples = {
   refForBody,
   refEffectOrder,
   refReadOnlySearch,
+  annotDeclare,
+  annotParameter,
+  annotUserType,
+  annotTypeParameter,
 } satisfies Record<string, Expression>;

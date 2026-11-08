@@ -1,0 +1,93 @@
+import { describe, expect, it } from "vite-plus/test";
+import * as ast from "./ast.ts";
+import type { Expression } from "./ast.ts";
+import { Machine } from "./machine.ts";
+import { parse } from "./parser.ts";
+
+function run(source: string, budget = 1000) {
+  return new Machine(parse(source)).run(budget);
+}
+
+function answers(source: string): readonly string[] {
+  const result = run(source);
+  expect(result.status).toBe("complete");
+  return result.answers.map((answer) => answer.text);
+}
+
+/** Drop source ranges so a parsed program can be compared with its desugaring. */
+function shape(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(shape);
+  if (typeof value !== "object" || value === null) return value;
+  return Object.fromEntries(
+    Object.entries(value).flatMap(([key, item]) => (key === "source" ? [] : [[key, shape(item)]])),
+  );
+}
+
+describe("type annotations", () => {
+  it.each([
+    // x: t declares x and checks it: the notes' i:int; as[i].
+    ["xs := (3, 7, 4); i: int; xs[i]", ["3", "7", "4"]],
+    ["xs := (3, 7, 4); i: int; i > 0; xs[i]", ["7", "4"]],
+    ["x: int; x = ((1, 2) | 5)", ["5"]],
+    ["p: tuple; exists a { p = (a, 2); a = 1 }; p", ["(1, 2)"]],
+    // Declarations work wherever := does, including conditions.
+    ["all { i: int; (8, 4)[i] }", ["(8, 4)"]],
+    ["for (i: int; x := (8, 4, 7)[i]; x > 5) { i }", ["(0, 2)"]],
+    ["if (x: int; x = 3) then { x } else { 0 }", ["3"]],
+    ["if (x: int; x = (3,)) then { x } else { 0 }", ["0"]],
+    // A parameter's type is checked on entry, so a call outside it fails.
+    ["succ := (x: int) => x + 1; succ(3) | succ((1, 2))", ["4"]],
+    [
+      "pick := ((a: int, b), c: tuple) => (a, b, c); pick((1, 2), ()) | pick(((), 2), ())",
+      ["(1, 2, ())"],
+    ],
+    // Any function that returns its argument or fails is a type, including typed ones.
+    ["nat := (n: int) => n >= 0; double := (k: nat) => k * 2; double(3) | double(-1)", ["6"]],
+    // An annotation may use an earlier parameter: types are values.
+    ["swap := (t, x: t, y: t) => (y, x); swap(int, 1, 2) | swap(int, 1, (2,))", ["(2, 1)"]],
+    ["grPair := (p: int, q: int) => { p > q; (p, q) }; grPair(3, 1) | grPair(1, 3)", ["(3, 1)"]],
+    // A declaration shadows, as := does.
+    ["x := (1,); x: int; x = 2; x", ["2"]],
+  ] satisfies [string, string[]][])("runs %s", (source, expected) => {
+    expect(answers(source)).toEqual(expected);
+  });
+
+  it("gets stuck when nothing gives the declared variable a value", () => {
+    // The slides' example of a program that a check alone cannot run.
+    expect(run("x: int; x = x * x").status).toBe("stuck");
+  });
+
+  it("explains a failed parameter check", () => {
+    expect(run("succ := (x: int) => x + 1; succ((1, 2))").events.at(-1)?.message).toBe(
+      "int fails: x (is (1, 2)) is a tuple.",
+    );
+  });
+
+  it("locates the check on the annotation", () => {
+    const source = "f := (x: int) => x; f(1)";
+    const located = run(source).events.find((event) => event.message.startsWith("int holds"));
+    const range = located?.source;
+    expect(range && source.slice(range.start, range.end)).toBe("x: int");
+  });
+
+  it.each<[string, Expression]>([
+    ["i: int; i", ast.declare("i", ast.builtin("int"), ast.variable("i"))],
+    [
+      "(x: int, y) => y",
+      ast.lambda(
+        ast.tuplePattern("x", "y"),
+        ast.sequence(ast.apply(ast.builtin("int"), ast.variable("x")), ast.variable("y")),
+      ),
+    ],
+  ])("desugars %s", (source, expected) => {
+    expect(shape(parse(source))).toEqual(shape(expected));
+  });
+
+  it.each([
+    ["f := x: int => x; 1", "A type annotation x: t starts a statement"],
+    ["x: f(1); x", "Expected an atom"],
+    ["x: int", "Expected ';'"],
+  ])("rejects %s", (source, message) => {
+    expect(() => parse(source)).toThrow(message);
+  });
+});

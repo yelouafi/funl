@@ -14,7 +14,8 @@ export type ExampleGroup =
   | "Loops with for"
   | "Order of work"
   | "Types as checks"
-  | "References";
+  | "References"
+  | "Type annotations";
 
 export const exampleGroups: readonly ExampleGroup[] = [
   "Values and constraints",
@@ -30,6 +31,7 @@ export const exampleGroups: readonly ExampleGroup[] = [
   "Order of work",
   "Types as checks",
   "References",
+  "Type annotations",
 ];
 export const initialExampleId: ExampleId = "value";
 
@@ -910,6 +912,61 @@ all { write(r, 1) | 2 }`,
       "In Verse, each success of an all passes its writes on to the search for the next one. funl's branches are isolated, so inside all and for conditions references can be read but not written or created.",
     expectedStatus: "stuck",
     expectedAnswers: [],
+  },
+  {
+    id: "annotDeclare",
+    group: "Type annotations",
+    title: "Declare with a type",
+    concept: "x: t introduces x",
+    description: "Declare i as an integer, with no value yet, then index with it.",
+    source: `xs := (3, 7, 4);
+i: int;
+i > 0;
+xs[i]`,
+    insight:
+      "i: int is the Verse way to write exists i { int(i); … }: it brings i into scope without a value and checks it. The check waits, xs[i] forks over the positions, and i > 0 cuts out position 0. The highlighted check is the annotation itself.",
+    expectedStatus: "complete",
+    expectedAnswers: ["7", "4"],
+  },
+  {
+    id: "annotParameter",
+    group: "Type annotations",
+    title: "A typed parameter",
+    concept: "Checked on entry",
+    description: "A function whose parameter is annotated rejects a tuple.",
+    source: `succ := (x: int) => x + 1;
+succ(3) | succ((1, 2))`,
+    insight:
+      "(x: int) => x + 1 means x => { int(x); x + 1 }: each call checks its argument before the body. succ((1, 2)) fails at the annotation, so the function's domain is the integers, as in Verse, where a call outside a function's domain fails.",
+    expectedStatus: "complete",
+    expectedAnswers: ["4"],
+  },
+  {
+    id: "annotUserType",
+    group: "Type annotations",
+    title: "Your own type",
+    concept: "Any check is a type",
+    description: "Define nat with a typed parameter, then use it as a type.",
+    source: `nat := (n: int) => n >= 0;
+double := (k: nat) => k * 2;
+double(3) | double(-1) | double((1,))`,
+    insight:
+      "nat returns its argument when it is a natural number and fails otherwise, so it can annotate a parameter just like int. double(-1) fails in nat's comparison and double((1,)) in nat's own int check.",
+    expectedStatus: "complete",
+    expectedAnswers: ["6"],
+  },
+  {
+    id: "annotTypeParameter",
+    group: "Type annotations",
+    title: "A type as a parameter",
+    concept: "Types are values",
+    description: "One parameter is a type, and the others are annotated with it.",
+    source: `swap := (t, x: t, y: t) => (y, x);
+swap(int, 1, 2) | swap(tuple, (), 3)`,
+    insight:
+      "A type is an ordinary value, so an annotation can name a parameter: x: t checks x with whatever t the caller passed. This mirrors Verse's swap(t:type, x:t, y:t). The second call fails because 3 is not a tuple.",
+    expectedStatus: "complete",
+    expectedAnswers: ["(2, 1)"],
   },
 ];
 

@@ -83,22 +83,26 @@ class Parser {
    * A declaration scopes over the remainder of its enclosing sequence. Only an
    * if or for condition may end with one, since there its variable also scopes
    * over the body: `if (y := find(xs)) then { y } else { 0 }`.
+   *
+   * `x := e` declares x equal to e. `x: t` declares x and checks it with the
+   * type t, as in Verse's `i:int; as[i]`: it means `exists x { t(x); … }`, so
+   * x starts unknown and the check waits until something gives it a value.
    */
   private sequence(inCondition = false): LocatedExpression {
-    if (this.current().kind === "identifier" && this.tokens[this.position + 1]?.text === ":=") {
+    const marker = this.tokens[this.position + 1]?.text;
+    if (this.current().kind === "identifier" && (marker === ":=" || marker === ":")) {
       const name = this.take();
-      this.expect(":=");
-      const value = this.choice();
-      const equation: LocatedExpression = {
-        kind: "equal",
-        left: { kind: "variable", name: name.text, source: name.range },
-        right: value,
-        source: { start: name.range.start, end: value.source.end },
-      };
+      const declaration = marker === ":=" ? this.definition(name) : this.annotation(name);
+      this.rejectStrayAnnotation();
       const conditionEnds = () => inCondition && this.at(")");
       if (!conditionEnds()) this.expect(";");
       if (conditionEnds()) {
-        return { kind: "exists", name: name.text, source: equation.source, body: equation };
+        return {
+          kind: "exists",
+          name: name.text,
+          source: declaration.source,
+          body: declaration,
+        };
       }
       const body = this.sequence(inCondition);
       const source = { start: name.range.start, end: body.source.end };
@@ -106,10 +110,11 @@ class Parser {
         kind: "exists",
         name: name.text,
         source,
-        body: { kind: "sequence", first: equation, second: body, source },
+        body: { kind: "sequence", first: declaration, second: body, source },
       };
     }
     const first = this.choice();
+    this.rejectStrayAnnotation();
     if (!this.at(";")) return first;
     this.take();
     if (this.atSequenceEnd()) return first;
@@ -122,9 +127,47 @@ class Parser {
     };
   }
 
+  /** A `:` that does not follow a statement's leading name or a parenthesized parameter. */
+  private rejectStrayAnnotation(): void {
+    if (this.at(":")) {
+      this.error(
+        "A type annotation x: t starts a statement, or sits in a parameter's parentheses: (x: t) => ….",
+      );
+    }
+  }
+
+  /** `x := e`, after the name: the equation `x = e`. */
+  private definition(name: Token): LocatedExpression {
+    this.expect(":=");
+    const value = this.choice();
+    return {
+      kind: "equal",
+      left: { kind: "variable", name: name.text, source: name.range },
+      right: value,
+      source: { start: name.range.start, end: value.source.end },
+    };
+  }
+
+  /**
+   * `x: t`, after the name: the check `t(x)`, located on the whole annotation.
+   * Its result is discarded, which is the same as Verse's `x := t(x)` for
+   * types that return their argument, like int and tuple.
+   */
+  private annotation(name: Token): LocatedExpression {
+    this.expect(":");
+    const type = this.application();
+    return {
+      kind: "apply",
+      callee: this.atom(type),
+      argument: { kind: "variable", name: name.text, source: name.range },
+      source: { start: name.range.start, end: type.source.end },
+    };
+  }
+
   private choice(): LocatedExpression {
     if (this.startsFunction()) {
-      const parameter = this.pattern();
+      const checks: LocatedExpression[] = [];
+      const parameter = this.pattern(checks);
       const repeated = patternNames(parameter).find(
         (name, index, names) => names.indexOf(name) !== index,
       );
@@ -132,7 +175,16 @@ class Parser {
         this.error(`Parameter ${repeated} appears twice in the pattern.`, parameter.source);
       }
       this.expect("=>");
-      const body = this.choice();
+      // As in Verse, `(x: int) => e` checks its argument first: `x => { int(x); e }`.
+      const body = checks.reduceRight<LocatedExpression>(
+        (rest, check) => ({
+          kind: "sequence",
+          first: check,
+          second: rest,
+          source: { start: check.source.start, end: rest.source.end },
+        }),
+        this.choice(),
+      );
       return {
         kind: "lambda",
         parameter,
@@ -166,17 +218,26 @@ class Parser {
     return false;
   }
 
-  /** A name, or parentheses around patterns; as for tuples, `(x,)` has one item and `(x)` is x. */
-  private pattern(): LocatedPattern {
+  /**
+   * A name, or parentheses around patterns; as for tuples, `(x,)` has one item
+   * and `(x)` is x. A name inside parentheses may carry a type, `(lo: int, hi)`,
+   * whose check is added to checks, left to right.
+   */
+  private pattern(checks: LocatedExpression[], parenthesized = false): LocatedPattern {
     if (!this.at("(")) {
       const name = this.identifier();
+      if (parenthesized && this.at(":")) {
+        const check = this.annotation(name);
+        checks.push(check);
+        return { kind: "name", name: name.text, source: check.source };
+      }
       return { kind: "name", name: name.text, source: name.range };
     }
     const start = this.take().range.start;
     const items: LocatedPattern[] = [];
     let trailingComma = false;
     while (!this.at(")")) {
-      items.push(this.pattern());
+      items.push(this.pattern(checks, true));
       trailingComma = this.at(",");
       if (!trailingComma) break;
       this.take();

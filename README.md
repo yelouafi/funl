@@ -82,6 +82,7 @@ examples by title, concept or description (arrow keys and Enter choose), and
 | 48–49    | Order of work: append run backwards; a loop that hides a failure                |
 | 50–53    | Types as checks: identity or failure; filtering; waiting; types as arguments    |
 | 54–60    | References: rollback in if and one; per-branch heaps; order; read-only searches |
+| 61–64    | Type annotations: declare with a type; typed parameters; own types; type params |
 
 Every example has at most four top-level branches and finishes, or intentionally
 gets stuck, within 150 raw transitions (including work inside searches); the
@@ -425,9 +426,48 @@ keep(int, mixed) | keep(nat, mixed)
 
 gives `(3, -1, 5)` and `(3, 5)`. As with closures, a type never equals data, so
 `x := int; x = 3` fails, and comparing two functions is unsupported.
-Departures: Verse checks types statically and writes them in annotations such
-as `x:int`; funl has neither, only the run-time view. The names `int` and
-`tuple` are reserved.
+Departures: Verse also checks types statically; funl has only the run-time
+view. The names `int` and `tuple` are reserved.
+
+## Type annotations
+
+```text
+xs := (3, 7, 4);
+i: int;
+i > 0;
+xs[i]
+```
+
+This returns `7` and `4`. Verse writes types in annotations, and funl reads
+them as sugar for the checks above, following the desugarings in the Verse
+slides. A declaration `x: t; rest` brings `x` into scope without a value and
+checks it: it means `exists x { t(x); rest }`, so the program above is the one
+in the previous section. It can appear wherever `x := e` can, including `if`
+and `for` conditions. A typed parameter is checked on entry:
+`(x: int) => x + 1` means `x => { int(x); x + 1 }`, so a call outside the
+function's domain fails, and `succ((1, 2))` gives no result. In a tuple pattern
+each annotated name is checked left to right, after the whole argument has
+matched: `(lo: int, hi: int) => …`.
+
+The type is any atom, so user-defined types and type parameters work:
+
+```text
+nat := (n: int) => n >= 0;
+swap := (t, x: t, y: t) => (y, x);
+```
+
+`(k: nat) => k * 2` rejects `-1`, and `swap(int, 1, (2,))` fails because the
+annotation uses the `t` the caller passed, as in Verse's
+`swap(t:type, x:t, y:t)`. The trace shows a check located on its annotation, so
+`x: int` itself lights up when it runs.
+
+Departures: Verse desugars a parameter `x: t` to `x := t(i)` for the incoming
+value `i`, keeping the type's result. funl checks `t(x)` and ignores the
+result, which is the same for types that return their argument, but a "type"
+that maps values, like the slides' `abs`, only filters. Verse treats `:` inside
+any pattern, for example `f(x:int)` in an expression to narrow over `x`; funl
+supports it only at the start of a statement and in a parameter's parentheses.
+Return-type annotations and `x: t = e` forms are not supported.
 
 ## References
 

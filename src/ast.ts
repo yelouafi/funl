@@ -163,6 +163,14 @@ export function letIn(name: string, value: Expression, body: Expression): Expres
   return exists(name, sequence(equal(variable(name), value), body));
 }
 
+/**
+ * The surface `x: t; body`, as in Verse's `i:int; as[i]`: introduce x unknown
+ * and check it with t, which waits until x has a value.
+ */
+export function declare(name: string, type: Atom, body: Expression): Expression {
+  return exists(name, sequence(apply(type, variable(name)), body));
+}
+
 export function arithmetic(operator: ArithmeticOperator, left: Atom, right: Atom): Expression {
   return { kind: "arithmetic", operator, left, right };
 }

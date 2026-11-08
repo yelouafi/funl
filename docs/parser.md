@@ -15,6 +15,8 @@ the manual AST examples remain independent references for testing.
 | `(expression)`                              | Grouping                                                             |
 | `exists x, y { expression }`                | Introduce fresh logical variables                                    |
 | `x := expression; body`                     | Introduce `x`, equate it with the expression, then evaluate the body |
+| `x: type; body`                             | Introduce `x` unknown and check it: `exists x { type(x); body }`     |
+| `(x: type) => body`                         | A typed parameter, checked on entry: `x => { type(x); body }`        |
 | `atom = expression`                         | Unification; not assignment or Boolean comparison                    |
 | `first; second`                             | Evaluate both; return the second result                              |
 | `left \| right`                             | Ordered choice, retaining duplicate results                          |
