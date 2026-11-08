@@ -31,6 +31,10 @@ copy of the machine state. When nothing remains to run, the last step is shown
 in gray. Hovering or focusing a pending task or trace entry temporarily previews
 its source in purple. The label identifies the step/task and branch.
 Whole-branch completion and stuck events have no source highlight.
+The **Core** checkbox above the source shows the program as the machine runs
+it, with the parser's sugar removed: `x := e; body` as `exists x { x = e; body }`,
+`x: int` and typed parameters as calls to the type, indexing as application,
+and each use of a var as `read(x)`. The highlights follow execution there too.
 Each task reads `work → destination`: code still to run, or a primitive
 operation, and where its value goes. The arrow means the value must match the
 destination (unification), never that it overwrites it. A bound source variable

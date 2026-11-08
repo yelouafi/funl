@@ -287,6 +287,11 @@
   display: grid;
   grid-template-columns: 42px 1fr;
 }
+.programTitle {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
 .sourceContext {
   min-width: 0;
   font-size: 10px;
