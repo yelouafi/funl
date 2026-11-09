@@ -131,7 +131,8 @@ semantics is unchanged, so the verifier only rejects programs. Two exceptions:
 - **Higher-order types** (`f: int -> int`) cannot be checked at the boundary
   once. The notes mention wrapping in the style of Findler and Felleisen: the
   function is wrapped so each call checks its argument and result. That is a
-  run-time change, so it belongs to move 1 as well.
+  run-time change, so it belongs to move 1 as well. funl now does this, as
+  `f: type{(:int) => :int}`.
 
 ## How the moves meet
 
@@ -169,8 +170,12 @@ semantics is unchanged, so the verifier only rejects programs. Two exceptions:
      Compound arguments are named before the check, as the authors'
      desugaring does. Examples that fail, choose or run backwards now use
      `f[x]`. `alloc`, `read` and `write` are not wrapped.
-   - Function contracts: `type{t}` and MFUN wrapping when a lambda term is
-     matched, as in `g: type{(:int) => :int}`.
+   - ✅ Function contracts: `type{t}` is `function(x := t){x}`, and matching
+     a value against a function term wraps it as MFUN does: the wrapper
+     matches the domain, calls the value with `f[p]`, and matches the range,
+     where `:t` checks. `:t` is also an expression, an unknown of type `t`.
+     A parameter `x := (at) => bt` wraps too. The static `verify{}` is left
+     for step 6.
 3. **Inference shown, not enforced:** shapes and cardinality for each node in
    the Core view, so the static semantics can be read beside the dynamic one.
 4. **Opt-in checking:** `<decides>` and `<succeeds>` annotations on functions,

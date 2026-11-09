@@ -1021,6 +1021,19 @@ step[1, 2] | step[1, 5]`,
     expectedAnswers: ["(1, 2)"],
   },
   {
+    id: "annotFunction",
+    group: "Type annotations",
+    title: "A function type",
+    concept: "Contracts wrap functions",
+    description: "A parameter that must be a function from int to int.",
+    source: `twice := (f: type{(:int) => :int}, x: int) => f[f[x]];
+twice[(n => n + 1), 3] | twice[(n => (n, n)), 3]`,
+    insight:
+      "A function type cannot be checked when the function arrives, only when it is called. So, as in Essential Verse, type{(:int) => :int} wraps f: the wrapper checks each argument with int, calls f, and checks the result with int. In the Core view the wrapper is '1 => '2 = int['1]; 'u2 = 'u1['2]; int['u2]. The second call fails at its first result, (3, 3).",
+    expectedStatus: "complete",
+    expectedAnswers: ["5"],
+  },
+  {
     id: "varCounter",
     group: "Vars",
     title: "A var changes",

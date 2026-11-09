@@ -16,6 +16,8 @@ the manual AST examples remain independent references for testing.
 | `exists x, y { expression }`         | Introduce fresh logical variables                                                 |
 | `x := expression; body`              | Introduce `x`, equate it with the expression, then evaluate the body              |
 | `x: type; body`                      | `x := :type`: `exists x, x' { x = type[x']; body }`, x the type's result          |
+| `:type`                              | An unknown of the type: `exists u { type[u] }`                                    |
+| `type{term}`                         | A type matching its argument against term; a function term wraps it (a contract)  |
 | `(p1, p2) => body`                   | Parameters are matched: `x`, tuples, `x: t`, `:t`, `x := e`, integers; see README |
 | `var x := expression; body`          | A var: a reference holding the value; plain `x` reads it                          |
 | `set x = expression`                 | Write a var in scope; returns `()`                                                |
@@ -36,7 +38,7 @@ the manual AST examples remain independent references for testing.
 | `{ first; second }`                  | Group an expression or sequence, including function bodies                        |
 | `// comment`                         | Line comment                                                                      |
 
-`exists`, `fail`, `all`, `one`, `if`, `then`, `else`, `for`, `var`, `set`, `check`, `int`,
+`exists`, `fail`, `all`, `one`, `if`, `then`, `else`, `for`, `var`, `set`, `check`, `type`, `int`,
 `tuple`, `alloc`, `read`, and `write` are reserved. Whitespace and newlines separate tokens but do
 not sequence expressions. Use semicolons. A final semicolon is optional in a
 program or parenthesized/braced expression. Tuple lists allow a trailing comma.

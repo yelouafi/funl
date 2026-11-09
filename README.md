@@ -72,23 +72,23 @@ The example picker opens on the current example's group; typing filters all
 examples by title, concept or description (arrow keys and Enter choose), and
 ‹ › step to the previous or next example. The examples follow this progression:
 
-| Examples | Focus                                                                               |
-| -------- | ----------------------------------------------------------------------------------- |
-| 01–04    | A value; bind and calculate; conflicting bindings; tuple matching                   |
-| 05–08    | Ordered alternatives; shared choice; independent choices; filtering                 |
-| 09–13    | Linked unknowns; waiting and resuming; missing input; function calls; f[x] and f(x) |
-| 14–17    | Tuple indexing; reverse indexing; constrained sum; delayed function choice          |
-| 18–22    | Collect a search; duplicates; empty search; nested searches; stuck search           |
-| 23–27    | Outer inputs; suspension; rigid checks; outer choices; tuple mapping                |
-| 28–33    | First answer; empty search; commitment; waiting; unresolved choice; pruning         |
-| 34–38    | if: failing condition; waiting; condition variables; body choices; no fallback      |
-| 39–43    | Parameter patterns; recursion; generators; infinite search with one and all         |
-| 44–48    | for: a body per success; filtering; tuple iteration; body choices; body failure     |
-| 49–50    | Order of work: append run backwards; a loop that hides a failure                    |
-| 51–54    | Types as checks: identity or failure; filtering; waiting; types as arguments        |
-| 55–61    | References: rollback; alternatives in turn; for rounds; order; writes in all        |
-| 62–67    | Type annotations: declare; typed parameters; own types; type params; results; terms |
-| 68–71    | Vars: var and set; reads as snapshots; accumulating in for; a counting closure      |
+| Examples | Focus                                                                                               |
+| -------- | --------------------------------------------------------------------------------------------------- |
+| 01–04    | A value; bind and calculate; conflicting bindings; tuple matching                                   |
+| 05–08    | Ordered alternatives; shared choice; independent choices; filtering                                 |
+| 09–13    | Linked unknowns; waiting and resuming; missing input; function calls; f[x] and f(x)                 |
+| 14–17    | Tuple indexing; reverse indexing; constrained sum; delayed function choice                          |
+| 18–22    | Collect a search; duplicates; empty search; nested searches; stuck search                           |
+| 23–27    | Outer inputs; suspension; rigid checks; outer choices; tuple mapping                                |
+| 28–33    | First answer; empty search; commitment; waiting; unresolved choice; pruning                         |
+| 34–38    | if: failing condition; waiting; condition variables; body choices; no fallback                      |
+| 39–43    | Parameter patterns; recursion; generators; infinite search with one and all                         |
+| 44–48    | for: a body per success; filtering; tuple iteration; body choices; body failure                     |
+| 49–50    | Order of work: append run backwards; a loop that hides a failure                                    |
+| 51–54    | Types as checks: identity or failure; filtering; waiting; types as arguments                        |
+| 55–61    | References: rollback; alternatives in turn; for rounds; order; writes in all                        |
+| 62–68    | Type annotations: declare; typed parameters; own types; type params; results; terms; function types |
+| 69–72    | Vars: var and set; reads as snapshots; accumulating in for; a counting closure                      |
 
 Every example has at most four top-level branches and finishes, or intentionally
 gets stuck, within 150 raw transitions (including work inside searches); the
@@ -587,6 +587,53 @@ a known argument is checked either way. A type that changes its argument now sho
 also relate parts: `(x: int, y := x + 1) => (x, y)` accepts `(1, 2)` and
 rejects `(1, 5)`. The trace locates each match on its annotation, so `x: int`
 itself lights up when it runs.
+
+### Function types
+
+```text
+twice := (f: type{(:int) => :int}, x: int) => f[f[x]];
+twice[(n => n + 1), 3] | twice[(n => (n, n)), 3]
+```
+
+This returns `5`. A function's type cannot be checked when the function
+arrives: whether `n => (n, n)` maps integers to integers shows only when it is
+called. Essential Verse therefore checks it as a contract, in the style of
+Findler and Felleisen, and funl follows its rule MFUN. `type{t}` is
+`function(x := t){x}`, a type whose check matches the argument against the
+term `t`. Matching a value `f` against a function term `(at) => bt` wraps it:
+
+```text
+λu. p := (u ⇝ at); q := f[p]; q ⇝ bt
+```
+
+The wrapper matches its argument against the domain `at`, calls `f` with the
+plain `f[p]`, and matches the result against the range `bt`, where `:t` checks
+`t[q]`. So `type{(:int) => :int}` compiles to
+`'u1 => ('1 => '2 = int['1]; 'u2 = 'u1['2]; int['u2])`, and `f: type{…}` binds
+`f` to the wrapper, the type's result. The checks run at each call and show in
+the trace; above, the second call fails when the wrapped function's first
+result, `(3, 3)`, is not an integer. A parameter `g := (x: int) => x + 1` is the
+same match, so `g` must be a function whose result equals `x + 1`.
+
+`type{t}` takes any term: `type{0 | 1}` accepts `0` and `1`, `type{:int}` is
+`int`, and `type{(:int, :int)}` accepts pairs of integers. A tuple or a choice
+matches part by part, so a function inside one is wrapped too:
+`type{((:int) => :int,)}` wraps the function in a one-item tuple. `type{t}` is
+itself a function term, so `type{type{0}}` wraps a function whose argument and
+result must be `0`. Matching follows the term's structure as Essential Verse's
+rules do: a definition `x := t` binds `x` to the match against `t` (MDEF),
+an annotation `x: t` is `x := :t`, so `x` is `t` applied to the value, a tuple
+matches item by item, rejecting a wrong item before computing later ones
+(MTUP), an equation matches both sides and unifies the results, and a
+sequence, block or `var` matches through its last expression. Any other term
+is computed and must equal the value. `:t` is also an
+expression, an unknown of type `t` (`∃u. u ⇝ :t`), so `(:int) => :int` is a
+function that returns an unknown integer.
+
+Departures: outside its verifier, Essential Verse ignores a contract's effect
+(`<succeeds>` for `=>`), and so does funl; the static `verify{}` that MFUN also
+produces is not implemented. Effects (`<decides>`) and `->` notation are not
+written yet.
 
 Departures: Essential Verse treats `:=` and `:` inside any term; funl supports
 them wherever an operand of a choice can start, including tuple items and call

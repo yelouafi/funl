@@ -684,6 +684,47 @@ export const annotTerms: Expression = ast.letIn(
 );
 
 // Verse's var and set: a plain use of a var reads its current value.
+// type{(:int) => :int}: a type that wraps its argument in a contract.
+const intToInt = ast.lambda(
+  "'u1",
+  ast.lambda(
+    "'1",
+    ast.exists(
+      ["'2", "'u2"],
+      ast.sequence(
+        ast.equal(ast.variable("'2"), ast.apply(intType, ast.variable("'1"))),
+        ast.equal(ast.variable("'u2"), ast.apply(ast.variable("'u1"), ast.variable("'2"))),
+        ast.apply(intType, ast.variable("'u2")),
+      ),
+    ),
+  ),
+);
+const twice = ast.variable("twice");
+export const annotFunction: Expression = ast.letIn(
+  "twice",
+  ast.lambda(
+    ast.tuplePattern("f'", "x'"),
+    ast.exists(
+      ["f", "x"],
+      ast.sequence(
+        ast.equal(f, ast.apply(intToInt, ast.variable("f'"))),
+        ast.typed("x", intType),
+        ast.exists(
+          "$2",
+          ast.sequence(
+            ast.equal(ast.variable("$2"), ast.apply(f, x)),
+            ast.apply(f, ast.variable("$2")),
+          ),
+        ),
+      ),
+    ),
+  ),
+  ast.choice(
+    ast.apply(twice, ast.tuple(ast.lambda("n", ast.arithmetic("+", n, int(1n))), int(3n))),
+    ast.apply(twice, ast.tuple(ast.lambda("n", ast.tuple(n, n)), int(3n))),
+  ),
+);
+
 const cur = ast.current;
 export const varCounter: Expression = ast.declareVar(
   "x",
@@ -792,6 +833,7 @@ export const examples = {
   annotTypeParameter,
   annotResult,
   annotTerms,
+  annotFunction,
   varCounter,
   varSnapshot,
   varLoop,

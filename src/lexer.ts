@@ -20,6 +20,7 @@ export const keywords: ReadonlySet<string> = new Set([
   "var",
   "set",
   "check",
+  "type",
   // Built-in functions: values, but reserved so a program cannot rebind them.
   ...builtinNames,
 ]);
