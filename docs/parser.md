@@ -71,10 +71,14 @@ In particular, `x = 1 | 2` means `(x = 1) | 2`. Write `x = (1 | 2)` to constrain
 ## Lowering and scope
 
 `exists x, y { body }` becomes nested `exists` nodes in declaration order.
-`x := value; body` becomes `exists x { x = value; body }`. The variable is in
-scope in both the value and the body, just as with the manual `ast.letIn` helper.
-Declarations require a following body and scope over the rest of their enclosing
-sequence. Nested bindings may shadow earlier names.
+`x := value` is the equation `x = value`, and `x` belongs to the enclosing
+block: the program, a choice branch, a function body, an `if` or `for`
+condition or body, or a `one`, `all` or `exists` body. Its `exists` wraps the
+first statement of the block that mentions `x`, so `x := value; body` becomes
+`exists x { x = value; body }` as with the manual `ast.letIn` helper, while a
+use before the declaration moves the `exists` earlier. A name is declared once
+per block; a nested block may shadow it. A `var` is declared once per block too,
+but scopes over the statements after it.
 
 `all { expression }` and `one { expression }` are core expressions, not atoms
 or desugarings. Name their result before using it in an arithmetic operand, tuple, or application position.

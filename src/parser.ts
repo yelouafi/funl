@@ -1,4 +1,11 @@
-import { builtinNames, patternNames, splitCondition, typedName, unreachable } from "./ast.ts";
+import {
+  builtinNames,
+  freeVariables,
+  patternNames,
+  splitCondition,
+  typedName,
+  unreachable,
+} from "./ast.ts";
 import type { Atom, Expression, Pattern } from "./ast.ts";
 import { tokenize } from "./lexer.ts";
 import type { Token } from "./lexer.ts";
@@ -30,6 +37,107 @@ function declareAll(
   );
 }
 
+/**
+ * A name a block declares. As in Essential Verse, where every `x := t` in a
+ * block binds x across the whole block, the parser collects a block's names
+ * and places their exists once the block is parsed (see placeBinders).
+ */
+interface Binder {
+  readonly name: string;
+  readonly range: SourceRange;
+  /** False for names the block declares by other means, like a var or an exists. */
+  readonly placed: boolean;
+}
+
+/**
+ * Wrap each name's exists around the first statement of the block that
+ * mentions it, so it scopes over that statement and the rest of the block. No
+ * earlier statement mentions the name, so this is the same as an exists over
+ * the whole block, by VC's scope extrusion (`e1; ∃x. e2` is `∃x. (e1; e2)` when
+ * x is not in e1), while keeping each exists as close to its use as possible:
+ * a program that uses every name after declaring it gets the exists it always
+ * had. A var scopes over the statements after it, which are its body.
+ */
+function placeBinders(block: LocatedExpression, binders: readonly Binder[]): LocatedExpression {
+  const placed = binders.filter((binder) => binder.placed);
+  if (placed.length === 0) return block;
+  // The block's statements, along its spine of sequences and vars. A grouped
+  // sequence or var, in parentheses or braces, stays one statement, except at
+  // the root, which is the block itself.
+  const items: { readonly statement: LocatedExpression; readonly scopesRest: boolean }[] = [];
+  let rest: LocatedExpression = block;
+  for (;;) {
+    const grouped = rest !== block && isGrouped(rest);
+    if (rest.kind === "sequence" && !grouped) {
+      items.push({ statement: located(rest.first, rest.source), scopesRest: false });
+      rest = located(rest.second, rest.source);
+    } else if (rest.kind === "var" && !grouped) {
+      items.push({ statement: rest, scopesRest: true });
+      rest = located(rest.body, rest.source);
+    } else {
+      items.push({ statement: rest, scopesRest: false });
+      break;
+    }
+  }
+  const mentions = items.map(({ statement, scopesRest }) =>
+    freeVariables(scopesRest && statement.kind === "var" ? statement.value : statement),
+  );
+  // Each binder's statement, found once: a later statement never moves it.
+  const placement = new Map<string, number>();
+  for (const binder of placed) {
+    const index = mentions.findIndex((names) => names.has(binder.name));
+    placement.set(binder.name, index === -1 ? 0 : index);
+  }
+  let result: LocatedExpression | null = null;
+  for (let index = items.length - 1; index >= 0; index--) {
+    const item = items[index];
+    if (item === undefined) throw new Error("A block's statement must exist.");
+    const { statement } = item;
+    // The root keeps the block's own range, which may include its delimiters.
+    const range = (end: number) =>
+      index === 0 ? block.source : { start: statement.source.start, end };
+    let scope: LocatedExpression;
+    if (result === null) scope = index === 0 ? { ...statement, source: block.source } : statement;
+    else if (item.scopesRest && statement.kind === "var") {
+      scope = { ...statement, body: result, source: range(result.source.end) };
+    } else {
+      scope = {
+        kind: "sequence",
+        first: statement,
+        second: result,
+        source: range(result.source.end),
+      };
+    }
+    const here = placed.filter((binder) => placement.get(binder.name) === index);
+    result = declareAll(
+      here.map((binder) => binder.name),
+      scope,
+      scope.source,
+    );
+  }
+  if (result === null) throw new Error("A block has at least one statement.");
+  return result;
+}
+
+/**
+ * Whether parentheses or braces enclose a sequence or var: its range then
+ * extends past its last part, to the closing delimiter.
+ */
+function isGrouped(expression: LocatedExpression): boolean {
+  const last =
+    expression.kind === "sequence"
+      ? expression.second
+      : expression.kind === "var"
+        ? expression.body
+        : null;
+  return last?.source !== undefined && last.source.end !== expression.source.end;
+}
+
+/** A parsed node always has a source; this narrows a child of a located node. */
+function located(expression: Expression, fallback: SourceRange): LocatedExpression {
+  return { ...expression, source: expression.source ?? fallback };
+}
+
 /** Parse surface notation into the existing core. Scope is checked by Machine. */
 export function parse(source: string): LocatedExpression {
   return markReads(new Parser(source).parse(), source);
@@ -39,6 +147,8 @@ class Parser {
   private readonly source: string;
   private readonly tokens: readonly Token[];
   private position = 0;
+  /** The names declared so far in each open block, innermost last. */
+  private readonly blocks: Binder[][] = [];
 
   constructor(source: string) {
     this.source = source;
@@ -46,7 +156,7 @@ class Parser {
   }
 
   parse(): LocatedExpression {
-    const expression = this.sequence();
+    const expression = this.inBlock(() => this.sequence());
     if (this.current().kind !== "eof") this.error("Expected end of program.");
     return expression;
   }
@@ -103,41 +213,45 @@ class Parser {
   }
 
   /**
-   * A declaration scopes over the remainder of its enclosing sequence. Only an
-   * if or for condition may end with one, since there its variable also scopes
-   * over the body: `if (y := find(xs)) then { y } else { 0 }`.
-   *
-   * `x := e` declares x equal to e. `x: t` declares x and checks it with the
-   * type t, as in Verse's `i:int; as[i]`: it means `exists x { t(x); … }`, so
-   * x starts unknown and the check waits until something gives it a value.
+   * Parse a block: a scope for the names declared in it, as Essential Verse's
+   * blocks are. The program, each choice branch, a function's body, an if's or
+   * for's condition and bodies, and the bodies of one, all and exists are
+   * blocks; parentheses and braces only group. A name may be declared once per
+   * block, as in Verse, but a nested block may declare it again, shadowing it.
    */
-  private sequence(inCondition = false): LocatedExpression {
-    if (this.at("var")) return this.varDeclaration(inCondition);
-    const marker = this.tokens[this.position + 1]?.text;
-    if (this.current().kind === "identifier" && (marker === ":=" || marker === ":")) {
-      const name = this.take();
-      // `x: t` matches a fresh, unknown value x' against `:t`, so x' is declared too.
-      const names = marker === ":=" ? [name.text] : [name.text, typedName(name.text)];
-      const declaration =
-        marker === ":=" ? this.definition(name) : this.typed(name, typedName(name.text));
-      this.rejectStrayAnnotation();
-      const conditionEnds = () => inCondition && this.at(")");
-      if (!conditionEnds()) this.expect(";");
-      if (conditionEnds()) return declareAll(names, declaration, declaration.source);
-      const body = this.sequence(inCondition);
-      const source = { start: name.range.start, end: body.source.end };
-      return declareAll(
-        names,
-        { kind: "sequence", first: declaration, second: body, source },
-        source,
-      );
+  private inBlock(
+    parse: () => LocatedExpression,
+    declared: readonly Binder[] = [],
+  ): LocatedExpression {
+    this.blocks.push([...declared]);
+    const block = parse();
+    const binders = this.blocks.pop();
+    if (binders === undefined) throw new Error("Blocks are opened and closed in pairs.");
+    return placeBinders(block, binders);
+  }
+
+  private declareName(binder: Binder): void {
+    const block = this.blocks.at(-1);
+    if (block === undefined) throw new Error("A name is declared inside a block.");
+    if (block.some((other) => other.name === binder.name)) {
+      this.error(`${binder.name} is already declared in this block.`, binder.range);
     }
+    block.push(binder);
+  }
+
+  /**
+   * Statements separated by `;`. A declaration `x := e` or `x: t` is an
+   * ordinary statement: its name belongs to the enclosing block, which scopes
+   * it over all its statements, so a use may even come first.
+   */
+  private sequence(): LocatedExpression {
+    if (this.at("var")) return this.varDeclaration();
     const first = this.choice();
     this.rejectStrayAnnotation();
     if (!this.at(";")) return first;
     this.take();
     if (this.atSequenceEnd()) return first;
-    const second = this.sequence(inCondition);
+    const second = this.sequence();
     return {
       kind: "sequence",
       first,
@@ -151,15 +265,16 @@ class Parser {
    * the rest of the sequence, which must not be empty. Plain uses of x in the
    * body read its current value; markReads rewrites them once parsing ends.
    */
-  private varDeclaration(inCondition: boolean): LocatedExpression {
+  private varDeclaration(): LocatedExpression {
     const start = this.expect("var").range.start;
     const name = this.identifier();
+    this.declareName({ name: name.text, range: name.range, placed: false });
     this.expect(":=");
     const value = this.choice();
     this.rejectStrayAnnotation();
     this.expect(";");
     if (this.atSequenceEnd()) this.error("A var needs code after it that uses it.");
-    const body = this.sequence(inCondition);
+    const body = this.sequence();
     return {
       kind: "var",
       name: name.text,
@@ -183,12 +298,10 @@ class Parser {
     };
   }
 
-  /** A `:` that does not follow a statement's leading name or a parenthesized parameter. */
+  /** A `:` after something other than a name being declared, like `f(1): int`. */
   private rejectStrayAnnotation(): void {
     if (this.at(":")) {
-      this.error(
-        "A type annotation x: t starts a statement, or sits in a parameter's parentheses: (x: t) => ….",
-      );
+      this.error("A type annotation x: t declares the name x; it cannot follow other code.");
     }
   }
 
@@ -230,6 +343,9 @@ class Parser {
   private choice(): LocatedExpression {
     if (this.startsFunction()) {
       const match: ParameterMatch = { visible: [], declared: [], statements: [], anonymous: 0 };
+      // The function is a block: declarations inside its parameter, as in
+      // `(x := { y := 1; y }) => …`, are created for each call.
+      this.blocks.push([]);
       const parameter = this.parameter(match);
       const repeated = match.visible.find((name, index, names) => names.indexOf(name) !== index);
       if (repeated !== undefined) {
@@ -238,7 +354,7 @@ class Parser {
       this.expect("=>");
       // The matches run first, left to right, then the body: `(x: int) => e`
       // is `x' => exists x { x = int(x'); e }`.
-      const rest = this.choice();
+      const rest = this.inBlock(() => this.choice());
       const matched = match.statements.reduceRight<LocatedExpression>(
         (second, first) => ({
           kind: "sequence",
@@ -248,7 +364,13 @@ class Parser {
         }),
         rest,
       );
-      const body = declareAll(match.declared, matched, matched.source);
+      const local = this.blocks.pop();
+      if (local === undefined) throw new Error("Blocks are opened and closed in pairs.");
+      const clash = local.find((binder) => match.visible.includes(binder.name));
+      if (clash !== undefined) {
+        this.error(`${clash.name} is already declared in this block.`, clash.range);
+      }
+      const body = declareAll(match.declared, placeBinders(matched, local), matched.source);
       return {
         kind: "lambda",
         parameter,
@@ -256,16 +378,44 @@ class Parser {
         source: { start: parameter.source.start, end: body.source.end },
       };
     }
-    const left = this.equation();
-    if (!this.at("|")) return left;
+    // Each branch of a choice is a block. Whether the operand is a branch is
+    // known only after it, so its names are collected apart, then either
+    // scoped to the branch or handed to the enclosing block.
+    this.blocks.push([]);
+    const operand = this.operand();
+    const names = this.blocks.pop();
+    if (names === undefined) throw new Error("Blocks are opened and closed in pairs.");
+    if (!this.at("|")) {
+      for (const binder of names) this.declareName(binder);
+      return operand;
+    }
+    const left = placeBinders(operand, names);
     this.take();
-    const right = this.choice();
+    const right = this.inBlock(() => this.choice());
     return {
       kind: "choice",
       left,
       right,
       source: { start: left.source.start, end: right.source.end },
     };
+  }
+
+  /**
+   * A declaration, `x := e` or `x: t`, or an equation. `x: t` matches a new
+   * unknown x' against `:t`, so it declares x' too.
+   */
+  private operand(): LocatedExpression {
+    const marker = this.tokens[this.position + 1]?.text;
+    if (this.current().kind !== "identifier" || (marker !== ":=" && marker !== ":")) {
+      return this.equation();
+    }
+    const name = this.take();
+    this.declareName({ name: name.text, range: name.range, placed: true });
+    if (marker === ":=") return this.definition(name);
+    this.declareName({ name: typedName(name.text), range: name.range, placed: true });
+    const typed = this.typed(name, typedName(name.text));
+    if (this.at("=>")) this.error("Put a typed parameter in parentheses: (x: t) => ….");
+    return typed;
   }
 
   /** `n =>` or a parenthesized pattern followed by `=>`, like `(lo, hi) =>`. */
@@ -476,7 +626,7 @@ class Parser {
     if (token.text === "all" || token.text === "one") {
       this.take();
       this.expect("{");
-      const body = this.sequence();
+      const body = this.inBlock(() => this.sequence());
       const end = this.expect("}").range.end;
       return { kind: token.text, body, source: { start: token.range.start, end } };
     }
@@ -498,7 +648,11 @@ class Parser {
       names.push(this.identifier());
     }
     this.expect("{");
-    let body = this.sequence();
+    let body = this.inBlock(() => {
+      for (const name of names)
+        this.declareName({ name: name.text, range: name.range, placed: false });
+      return this.sequence();
+    });
     const source = { start, end: this.expect("}").range.end };
     // Each nested binder originates from this same surface exists expression.
     for (const name of names.reverse()) {
@@ -511,12 +665,12 @@ class Parser {
   private conditional(): LocatedExpression {
     const start = this.expect("if").range.start;
     this.expect("(");
-    const condition = this.sequence(true);
+    const condition = this.inBlock(() => this.sequence());
     this.expect(")");
     this.expect("then");
-    const thenBody = this.block();
+    const thenBody = this.inBlock(() => this.block());
     this.expect("else");
-    const elseBody = this.block();
+    const elseBody = this.inBlock(() => this.block());
     return {
       kind: "if",
       condition,
@@ -530,9 +684,9 @@ class Parser {
   private loop(): LocatedExpression {
     const start = this.expect("for").range.start;
     this.expect("(");
-    const condition = this.sequence(true);
+    const condition = this.inBlock(() => this.sequence());
     this.expect(")");
-    const body = this.block();
+    const body = this.inBlock(() => this.block());
     return { kind: "for", condition, body, source: { start, end: body.source.end } };
   }
 

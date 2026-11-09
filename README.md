@@ -140,6 +140,31 @@ The parser preserves source ranges on every AST node for future highlighting.
 It accepts the existing core language: compound operands must be named before
 use. See [syntax, errors, and source ranges](docs/parser.md) for details.
 
+### Blocks and scope
+
+As in Essential Verse, `x := e` declares `x` for its whole _block_, not just for
+the code after it:
+
+```text
+y := x + 1;
+x := 2;
+y
+```
+
+returns `3`: `y := x + 1` waits for `x`, like any equation on an unknown. A
+block is the program, a choice branch, a function's body, an `if`'s or
+`for`'s condition and each of their bodies, or the body of `one`, `all` or
+`exists`. Parentheses and braces only group, so `{ x := 1 }; x` sees `x`, while
+`(x := 1; x) | (x := 2; x)` declares a separate `x` in each branch. A name may
+be declared once per block, as in Verse; a nested block may declare it again,
+shadowing the outer one. A block may end with a declaration, whose value is the
+value it binds.
+
+The Core view places each `exists` around the first statement of its block that
+mentions the name. By VC's scope extrusion, `e1; ∃x. e2` is `∃x. (e1; e2)` when
+`x` is not in `e1`, so this is the same as an `exists` around the whole block,
+and a program that never uses a name early keeps the `exists` it always had.
+
 ## Local search with `all`
 
 ```text
@@ -247,8 +272,8 @@ than showing the condition's value, and `→ then` or `→ else` once the `if` h
 decided) and a **commit** event such as
 `Condition holds with i = 1, y = 8, so if runs then: (i, y).`, never the
 functions and call of the translation. Departures: both bodies need braces and
-`else` is required; a condition may declare variables anywhere along its
-top-level sequence, not only at its start, but each once and before any use.
+`else` is required. The condition is a block (see Blocks and scope), so its
+variables may be declared anywhere in it, even after a use, and each once.
 
 ## Patterns and recursion
 
@@ -504,10 +529,9 @@ also relate parts: `(x: int, y := x + 1) => (x, y)` accepts `(1, 2)` and
 rejects `(1, 5)`. The trace locates each match on its annotation, so `x: int`
 itself lights up when it runs.
 
-Departures: Essential Verse treats `:=` and `:` inside any term, with a binder
-scoping over its whole block; funl supports them at the start of a statement
-and in a parameter's parentheses, and a binder scopes over the rest of its
-sequence. The parameter's core pattern destructures tuples directly instead of
+Departures: Essential Verse treats `:=` and `:` inside any term; funl supports
+them wherever an operand of a choice can start and in a parameter's
+parentheses, since a tuple item or call argument must still be an atom. The parameter's core pattern destructures tuples directly instead of
 matching a single argument variable; the results are the same. Return-type
 annotations and `x: t = e` forms are not supported.
 
@@ -537,9 +561,10 @@ over: failed conditions undo their sets, `one` keeps its winner's,
 alternatives take turns with it, and a `for` condition sees what earlier
 bodies set.
 
-The scoping is lexical. `var x := x + 1` evaluates its value with any outer
-`x`, and any other binder of the name, such as `x := …` or a parameter `x`,
-shadows the var. `set x` must name a var in scope, or the program is rejected.
+The scoping is lexical. A var is declared once per block like any name, but
+it scopes over the statements after it, not its whole block. `var x := x + 1`
+evaluates its value with any outer `x`, and a binder of the name in a nested
+block or function, such as `x := …` or a parameter `x`, shadows the var. `set x` must name a var in scope, or the program is rejected.
 
 Departures: Verse writes `var x:int = 0` with a type; funl writes
 `var x := 0` and has no compound forms like `set x += 1`. A var's uses are

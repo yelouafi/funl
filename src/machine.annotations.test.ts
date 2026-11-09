@@ -46,8 +46,8 @@ describe("type annotations", () => {
     // An annotation may use an earlier parameter: types are values.
     ["swap := (t, x: t, y: t) => (y, x); swap(int, 1, 2) | swap(int, 1, (2,))", ["(2, 1)"]],
     ["grPair := (p: int, q: int) => { p > q; (p, q) }; grPair(3, 1) | grPair(1, 3)", ["(3, 1)"]],
-    // A declaration shadows, as := does.
-    ["x := (1,); x: int; x = 2; x", ["2"]],
+    // A declaration in a nested block shadows, as := does.
+    ["x := (1,); r := one { x: int; x = 2; x }; (r, x)", ["(2, (1,))"]],
     // x: t is x := :t, so x is the type's result, which need not be the argument.
     ["succ := (n: int) => n + 1; f := (x: succ) => x; f(3)", ["4"]],
     // Any parameter is a term matched against the argument.
@@ -104,9 +104,10 @@ describe("type annotations", () => {
   });
 
   it.each([
-    ["f := x: int => x; 1", "A type annotation x: t starts a statement"],
+    ["f := x: int => x; 1", "Put a typed parameter in parentheses"],
+    ["x := 1; x: int; x", "x is already declared in this block."],
+    ["f(1): int", "A type annotation x: t declares the name x"],
     ["x: f(1); x", "Expected an atom"],
-    ["x: int", "Expected ';'"],
   ])("rejects %s", (source, message) => {
     expect(() => parse(source)).toThrow(message);
   });

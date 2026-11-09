@@ -153,9 +153,11 @@ semantics is unchanged, so the verifier only rejects programs. Two exceptions:
      if it returns its argument apart from its checks (`n => { n >= 0; n }`).
    - ✅ `x: t` binds the type's result, and parameters are terms (names,
      tuples, `x: t`, `:t`, `x := e`, integers), compiled to core matches.
-   - Next: `:=` and `:` inside any term, with binders scoping over their whole
-     block; then dropping the atoms-only rule, so matching names intermediate
-     results as Essential Verse does.
+   - ✅ Block scope: `:=` and `:` bind across their whole block (forward uses
+     work), a name is declared once per block, and choice branches, function
+     bodies and search bodies are blocks while braces only group.
+   - Next: dropping the atoms-only rule, so matching names intermediate results
+     as Essential Verse does, and `:=` works inside tuples and arguments.
 2. **Dynamic first: function types as wrapped contracts** (`f: int -> int`),
    following the MFUN rule, together with `f(x)` as `check<succeeds>{f[x]}`. A
    wrapper's checks show in the trace.

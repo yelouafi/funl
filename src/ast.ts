@@ -259,7 +259,8 @@ export const fail: Expression = { kind: "fail" };
  * body, so `if (y := 1 | 2; y > 1) then { y } else { 0 }` returns 2. We accept
  * declarations anywhere along the condition's top-level sequence, not only at
  * its start; a name used before its declaration or declared twice is rejected,
- * since hoisting it would change what that earlier use refers to.
+ * since hoisting it would change what that earlier use refers to. The parser
+ * never produces either: it places each exists before a name's first use.
  */
 export function splitCondition(condition: Expression): {
   readonly names: readonly string[];

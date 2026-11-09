@@ -122,7 +122,6 @@ describe("if", () => {
     ["if (1 = 1) then 1 else { 2 }", "Expected '{'."],
     ["if (1 = 1) then { 1 }", "Expected 'else'."],
     ["if 1 = 1 then { 1 } else { 2 }", "Expected '('."],
-    ["x := 1", "Expected ';'."],
   ])("rejects %s", (source, message) => {
     expect(() => parse(source)).toThrow(message);
   });
@@ -133,11 +132,16 @@ describe("if", () => {
     );
   });
 
-  it.each([
-    "if (y := 1; y := 2) then { y } else { 0 }",
-    "y := 1; if (y > 0; y := 2) then { y } else { 0 }",
-  ])("rejects a condition variable declared twice or after a use: %s", (source) => {
-    expect(() => parseAndValidate(source)).toThrow("must be declared once, before it is used");
+  it("rejects a condition variable declared twice", () => {
+    expect(() => parse("if (y := 1; y := 2) then { y } else { 0 }")).toThrow(
+      "y is already declared in this block.",
+    );
+  });
+
+  it("scopes a condition variable over the whole condition, as a block", () => {
+    // The condition's y, declared after its use, shadows the outer one.
+    const result = run("y := 1; if (y > 0; y := 2) then { y } else { 0 }");
+    expect(result.answers.map((answer) => answer.text)).toEqual(["2"]);
   });
 
   it("supports manual ASTs", () => {

@@ -115,7 +115,21 @@ describe("parsed programs", () => {
     ["(ignored => 7)()", ["7"]],
     ["f := (pair => pair[1]); f(10, 20)", ["20"]],
     ["f := (x => { x = 7; x }); exists y { f(y); y }", ["7"]],
-    ["x := 7; f := (ignored => x); x := 99; f(0)", ["7"]],
+    ["x := 7; f := (ignored => x); r := one { x := 99; f(0) }; r", ["7"]],
+    // A name scopes over its whole block, so a use may come before the declaration.
+    ["y := x + 1; x := 2; y", ["3"]],
+    ["f := () => g(); g := () => 5; f()", ["5"]],
+    // Braces and parentheses group without opening a block.
+    ["{ x := 1 }; (y := x + 1); y", ["2"]],
+    // Each choice branch is a block, so its names stay in it.
+    ["(x := 1; x) | (x := 2; x)", ["1", "2"]],
+    // A grouped var keeps its own body when a later statement declares a name.
+    ["{ var a := 0; fail }; x := 2; x", []],
+    // A parameter's own declarations are made afresh for each call.
+    ["f := (x := { y := x; y }) => x; f(1); f(2)", ["2"]],
+    // A block may end with a declaration, whose value is the value bound.
+    ["x := 1", ["1"]],
+    ["x := 1;", ["1"]],
     ["// comment\r\nexists x { x = -12; x; } // eof", ["-12"]],
     ["{ 1; 2 };", ["2"]],
   ] satisfies [string, string[]][])("runs %s", (source, answers) => {
@@ -216,8 +230,11 @@ describe("parse errors", () => {
     "(,)",
     "(1,,2)",
     "1; ; 2",
-    "x := 1;",
-    "x := 1",
+    "x := 1; x := 2",
+    "exists x { x := 1 }",
+    "x := 1; f := y => y; f := 2",
+    "(x := 1; x := 2; x) | 3",
+    "(y, x := (y := 1)) => x",
     "(x =>)",
     "(x, x) => x",
     "(x: int, x) => x",
@@ -229,6 +246,16 @@ describe("parse errors", () => {
     "(1,2)[0",
   ])("rejects invalid syntax: %s", (source) => {
     expect(() => parse(source)).toThrow(ParseError);
+  });
+
+  it("keeps a block's delimiters in its range when it places an exists", () => {
+    expect(parse("(x := 1; x)").source).toEqual({ start: 0, end: 11 });
+    const program = parse("f := x => { y := 1; y }; f(0)");
+    const lambda =
+      program.kind === "exists" && program.body.kind === "sequence" ? program.body.first : null;
+    const body =
+      lambda?.kind === "equal" && lambda.right.kind === "lambda" ? lambda.right.body : null;
+    expect(body?.source).toEqual({ start: 10, end: 23 });
   });
 
   it.each([
