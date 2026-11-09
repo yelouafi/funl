@@ -1,4 +1,4 @@
-import { patternText } from "./ast.ts";
+import { patternText, splitCondition } from "./ast.ts";
 import type { Expression } from "./ast.ts";
 import type { Operation, Value } from "./runtime.ts";
 import { dereference, formatValue } from "./store.ts";
@@ -128,6 +128,8 @@ export function describeOperation(store: Store, operation: Operation): string {
       return `Fork: ${operation.alternatives
         .map((alternative) => describeAlternative(store, alternative).label)
         .join(" | ")}`;
+    case "for-next":
+      return `Next success of ${codeSnippet(splitCondition(operation.expression.condition).checks)} → ${to(operation.destination)}`;
   }
 }
 

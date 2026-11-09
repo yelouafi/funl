@@ -35,9 +35,16 @@ function rowDepths(markup: string): Record<string, number> {
 
 describe("search tree rendering", () => {
   it("draws a search decided before a fork once, under that fork", () => {
-    // The for decides first; its body's choices then fork the branch twice.
-    const markup = renderTree("for (x := (10 | 20)) { x | x + 1 }");
+    // The one decides first; the choices after it then fork the branch twice.
+    const markup = renderTree("a := one { 10 | 20 }; b := (a | a + 1); c := (0 | 1); (b, c)");
     expect(searchCount(markup)).toBe(1);
+  });
+
+  it("draws a for whose body forks under each fork that continues it", () => {
+    // The first body forks the branch before the condition's next success, so
+    // each fork continues the condition, and the second body forks each again.
+    const markup = renderTree("for (x := (10 | 20)) { x | x + 1 }");
+    expect(searchCount(markup)).toBe(4);
   });
 
   it("still draws a search under each alternative that ran it", () => {

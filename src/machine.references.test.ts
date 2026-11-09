@@ -227,21 +227,97 @@ describe("references", () => {
     });
   });
 
-  describe("read-only for conditions", () => {
+  describe("for between successes", () => {
     it.each([
-      ["r := alloc(0); for (x := (1 | 2); write(r, x)) { x }"],
-      ["for (q := alloc(1)) { q }"],
-      // The restriction reaches into a one inside the condition.
-      ["r := alloc(0); for (one { write(r, 1) }) { 1 }"],
-    ])("refuses %s", (source) => {
-      const result = run(source);
-      expect(result.status).toBe("stuck");
-      const searchMessages = result.events.flatMap((event) =>
-        event.searchEvent ? [event.searchEvent.message] : [],
+      // Each round's condition reads what the earlier bodies wrote.
+      [
+        "r := alloc(0); for (x := (1 | 2 | 3); n := read(r)) { m := n + x; write(r, m); n }",
+        ["(0, 1, 3)"],
+      ],
+      // The condition may write; its body sees the write.
+      [
+        "r := alloc(0); xs := for (x := (1 | 2); write(r, x)) { x }; t := read(r); (xs, t)",
+        ["((1, 2), 2)"],
+      ],
+      ["for (q := alloc(1)) { read(q) }", ["(1,)"]],
+      [
+        "r := alloc(0); xs := for (one { write(r, 1) }) { 1 }; t := read(r); (xs, t)",
+        ["((1,), 1)"],
+      ],
+      // Condition and body writes alternate.
+      [
+        "r := alloc(0); xs := for (x := (1 | 2); n := read(r); m := n + x; write(r, m)) { k := read(r); j := k * 10; write(r, j); k }; t := read(r); (xs, t)",
+        ["((1, 12), 120)"],
+      ],
+      // A failed condition alternative's write is dropped.
+      [
+        "r := alloc(0); xs := for (x := (1 | 2 | 3); n := read(r); m := n + x; write(r, m); x < 3) { k := read(r); k * 10 }; t := read(r); (xs, t)",
+        ["((10, 30), 3)"],
+      ],
+      // A body with two results forks the branch; each fork continues the
+      // condition on its own heap.
+      [
+        "r := alloc(0); xs := for (x := (1 | 2); n := read(r)) { d := (10 | 20); m := n + d; write(r, m); m }; t := read(r); (xs, t)",
+        ["((10, 20), 20)", "((10, 30), 30)", "((20, 30), 30)", "((20, 40), 40)"],
+      ],
+      // Outer alternatives take turns with the heap, and each runs a whole for.
+      [
+        "r := alloc(0); y := (1 | 2); for (x := (1 | 2)) { n := read(r); m := n + x; write(r, m); m }",
+        ["(1, 3)", "(4, 6)"],
+      ],
+      [
+        "r := alloc(0); for (x := (1 | 2)) { for (y := (1 | 2)) { n := read(r); m := n + 1; write(r, m); m } }",
+        ["((1, 2), (3, 4))"],
+      ],
+      // Inside a search, the for's writes reach the search's result.
+      [
+        "r := alloc(0); s := all { xs := for (x := (1 | 2)) { n := read(r); m := n + x; write(r, m); m }; t := read(r); (xs, t) }; s",
+        ["(((1, 3), 3),)"],
+      ],
+      [
+        "r := alloc(0); xs := one { for (x := (1 | 2)) { n := read(r); m := n + x; write(r, m); m } }; t := read(r); (xs, t)",
+        ["((1, 3), 3)"],
+      ],
+      // Writes before the condition's choice belong to the first success,
+      // so the body's later write is not undone for the second.
+      ["for (q := alloc(0); x := (1 | 2)) { n := read(q); write(q, x); n }", ["(0, 1)"]],
+      [
+        "r := alloc(0); for (write(r, 5); x := (1 | 2)) { n := read(r); m := n + x; write(r, m); n }",
+        ["(5, 6)"],
+      ],
+      // A prefix write followed by a failing alternative still reaches the success.
+      ["for (q := alloc(7); x := (1 | 2); x > 1) { read(q) }", ["(7,)"]],
+      // A failing body fails the for, and the if undoes every round's writes.
+      [
+        "r := alloc(0); xs := if (for (x := (1 | 2)) { n := read(r); m := n + x; write(r, m); x < 2; m }) then { 1 } else { 0 }; t := read(r); (xs, t)",
+        ["(0, 0)"],
+      ],
+    ] satisfies [string, string[]][])("runs %s", (source, answers) => {
+      const result = run(source, 3000);
+      expect(result.status).toBe("complete");
+      expect(result.answers.map((answer) => answer.text)).toEqual(answers);
+    });
+
+    it("looks for the next success only after the body has written", () => {
+      const result = run(
+        "r := alloc(0); for (x := (1 | 2); n := read(r)) { m := n + x; write(r, m); n }",
       );
-      expect(
-        searchMessages.some((message) => message.includes("not supported inside for conditions")),
-      ).toBe(true);
+      const messages = result.events.map((event) =>
+        event.searchEvent ? `search: ${event.searchEvent.message}` : event.message,
+      );
+      const firstWrite = messages.indexOf("Write 1 to ref1, replacing 0.");
+      const secondRead = messages.indexOf("search: Read ref1: it holds 1.");
+      expect(firstWrite).toBeGreaterThan(-1);
+      expect(secondRead).toBeGreaterThan(firstWrite);
+    });
+
+    it("waits for a body that may still write before looking further", () => {
+      // f(x) waits for f, and f might write, so the condition's next read waits too.
+      const result = run(
+        "exists f { r := alloc(0); xs := for (x := (1 | 2); n := read(r)) { f(n) }; f = (k => (write(r, 7); k)); xs }",
+      );
+      expect(result.status).toBe("complete");
+      expect(result.answers.map((answer) => answer.text)).toEqual(["(0, 7)"]);
     });
   });
 

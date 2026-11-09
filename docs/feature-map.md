@@ -31,7 +31,7 @@ Legend: ✅ as in the paper · ≈ same results, different mechanism ·
 | `∃x y z. e`                                          | ✅ `exists x, y`    |                                                                                                                         |
 | Tuple-pattern lambda                                 | ✅                  | Also nested patterns and `()`.                                                                                          |
 | `if (∃xs. e1) then e2 else e3` into `one` and thunks | ≈ its own construct | Same results; kept primitive so the debugger shows Holds/Fails and the decision. Condition variables scope over `then`. |
-| `for(e1) do e2` into `all` and `map`                 | ≈ its own construct | `map`, not `flatMap`: a multi-valued body multiplies tuples. The condition's search finishes before any body runs.      |
+| `for(e1) do e2` into `split` (App. F)                | ≈ its own construct | Successes one at a time, each body before the next. `map`, not `flatMap`: a multi-valued body multiplies tuples.        |
 | Definitions `f(x) := e`                              | ✗                   | Write `f := x => …`.                                                                                                    |
 | Library (`head`, `map`, `filter`, … Fig. 2)          | ✗ no prelude        | Writable in funl; some catalog examples do.                                                                             |
 
@@ -48,12 +48,12 @@ Legend: ✅ as in the paper · ≈ same results, different mechanism ·
 
 ## 4. Extensions the paper sketches
 
-| Paper                                       | funl                                                                                                                                                                                                                                                                                              |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| §5.2 labeled choice, sorted results         | ✗                                                                                                                                                                                                                                                                                                 |
-| §5.3 `split`, generalizing `one` and `all`  | ≈ not a construct, but `all` and choice thread the store as `split` does.                                                                                                                                                                                                                         |
-| App. F references: `alloc`, `read`, `write` | ✅ Transactional: failure discards writes, `one` and `if` commit the winner's heap. ✅ Alternatives take turns with the heap, each running on the last success's, and `all` keeps its last success's heap. ⚠ `for` conditions may not write, since their bodies do not yet run between successes. |
-| §7 types as partial identity functions      | ✅ `int`, `tuple`, and any function that returns its argument or fails.                                                                                                                                                                                                                           |
+| Paper                                       | funl                                                                                                                                                                                                                                                                                                    |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| §5.2 labeled choice, sorted results         | ✗                                                                                                                                                                                                                                                                                                       |
+| §5.3 `split`, generalizing `one` and `all`  | ≈ not a construct, but choice, `all` and `for` thread the store as `split` does.                                                                                                                                                                                                                        |
+| App. F references: `alloc`, `read`, `write` | ✅ Transactional: failure discards writes, `one` and `if` commit the winner's heap. ✅ Alternatives take turns with the heap, each running on the last success's, and `all` keeps its last success's heap. ✅ `for` runs each body before its condition's next success, as the `split` desugaring does. |
+| §7 types as partial identity functions      | ✅ `int`, `tuple`, and any function that returns its argument or fails.                                                                                                                                                                                                                                 |
 
 ## 5. Verse beyond VC (slides, lecture notes)
 
@@ -83,6 +83,5 @@ Ranked by what each would teach about the semantics:
 
 1. **Top-level `one` vs all answers.** A small difference from VC's program rule that is easy to miss; a toggle would show it.
 2. **Fairness.** funl is not normalizing. A fair-scheduler option would show the trade-off of §3.7.
-3. **`for` between successes.** Alternatives and `all` now thread the store as in Appendix F. `for` still finishes its condition's search before any body runs, so its condition cannot write and cannot see the bodies' writes.
-4. **Failure contexts (`[]`, `<decides>`).** The largest missing Verse feature. It is a static discipline, so it would be a parser and checker experiment rather than a machine change.
-5. **ANF desugaring in source.** VC already specifies it. The open design question is which source range the fresh variables get.
+3. **Failure contexts (`[]`, `<decides>`).** The largest missing Verse feature. It is a static discipline, so it would be a parser and checker experiment rather than a machine change.
+4. **ANF desugaring in source.** VC already specifies it. The open design question is which source range the fresh variables get.

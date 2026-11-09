@@ -49,10 +49,14 @@ describe("for", () => {
 
   it("labels each round's variables, item and body work with the round", () => {
     const machine = new Machine(parse("for (x := (10 | 20)) { y := x + 1; y }"));
-    // Step until the for has decided: its body tasks replace it.
+    // Step until the for takes its first success: the body and the for's
+    // continuation replace it.
     const tasks = () => machine.snapshot().branches[0]?.work ?? [];
     while (!tasks().some((task) => task.frame !== null) && machine.step() !== null);
-    expect(tasks().map((task) => task.frame)).toEqual(["for #1", "for #2", null]);
+    expect(tasks().map((task) => [task.frame, task.operation])).toEqual([
+      ["for #1", "evaluate"],
+      [null, "for-next"],
+    ]);
     const result = machine.run(1000);
     const bindings = result.snapshot.branches[0]?.bindings ?? [];
     const framesOf = (name: string) =>
@@ -76,7 +80,7 @@ describe("for", () => {
     expect(result.answers.map((answer) => answer.text)).toEqual(["(1, 2)"]);
   });
 
-  it("records the condition search and one decision", () => {
+  it("records the condition search and a decision per success", () => {
     const result = run("for (x := (2 | 3 | 5); x > 2) { x + 1 }");
     const search = result.snapshot.branches[0]?.searches?.[0];
     expect(search?.kind).toBe("for");
@@ -87,12 +91,14 @@ describe("for", () => {
     ]);
     const messages = result.events.map((event) => event.message);
     expect(messages).toContain(
-      "for: find every success of the condition x = (2 | (3 | 5)); x > 2, declaring x.",
+      "for: search the condition x = (2 | (3 | 5)); x > 2 one success at a time, declaring x.",
     );
-    const decision = result.events.find((event) => event.kind === "commit");
-    expect(decision?.message).toBe(
-      "Condition holds 2 times, so for runs x + 1 for each: x = 3; x = 5.",
-    );
+    const decisions = result.events.filter((event) => event.kind === "commit");
+    expect(decisions.map((event) => event.message)).toEqual([
+      "Condition holds with x = 3, so for runs x + 1 as for #1, then looks for the next success.",
+      "Condition holds with x = 5, so for runs x + 1 as for #2, then looks for the next success.",
+      "Condition has no more successes, so for gives its 2 items.",
+    ]);
     expect(result.events.find((event) => event.message.startsWith("Condition never"))).toBe(
       undefined,
     );

@@ -29,7 +29,10 @@ export type SearchRequest =
       readonly elseBody: Expression;
     }
   | {
-      /** Searches its condition like all, then runs the body once per success. */
+      /**
+       * Searches its condition one success at a time, like VC's split: each
+       * success's body runs before the condition looks for the next.
+       */
       readonly kind: "for";
       readonly body: Expression;
       readonly declared: readonly string[];
@@ -92,7 +95,18 @@ export type Operation =
       readonly argument: Value;
       readonly destination: Value;
     }
-  | { readonly kind: "choose"; readonly alternatives: readonly (readonly Operation[])[] };
+  | { readonly kind: "choose"; readonly alternatives: readonly (readonly Operation[])[] }
+  | {
+      /**
+       * The rest of a for, after a success's body: the condition's remaining
+       * alternatives, as VC's split passes them on in a lambda. Its task keeps
+       * the for's task id, under which the branch keeps the condition's search.
+       */
+      readonly kind: "for-next";
+      readonly expression: Extract<Expression, { readonly kind: "for" }>;
+      readonly environment: Environment;
+      readonly destination: Value;
+    };
 
 export interface Blocker {
   readonly reason: "unknown" | "choice-order" | "effect-order" | "unsupported" | "search" | "rigid";

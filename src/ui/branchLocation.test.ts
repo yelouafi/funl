@@ -29,15 +29,27 @@ describe("branch names", () => {
 
 describe("branch locations", () => {
   it("finds a search that ran before its branch forked through the forked branch", () => {
-    const result = new Machine(parse(findExample("forBodyChoice").source)).run();
-    // The for ran in root; root then forked, so only root's leaves remain.
+    const result = new Machine(
+      parse("a := one { 10 | 20 }; b := (a | a + 1); c := (0 | 1); (b, c)"),
+    ).run();
+    // The one ran in root; root then forked twice, so only root's leaves remain.
     const event = result.events.find((item) => item.searchEvent?.kind === "succeeded");
-    if (!event) throw new Error("Expected a condition alternative to succeed");
+    if (!event) throw new Error("Expected an alternative to succeed");
     const location = eventLocation(event);
     expect(location.searchPath[0]?.branchId).toBe("root");
-    expect(locationName(location)).toBe("Root › for › 0");
+    expect(locationName(location)).toBe("Root › one › 0");
     expect(findBranch(result.snapshot, location)?.status).toBe("succeeded");
     expect(enclosingBranch(result.snapshot, location.searchPath)?.id).toBe("root.0.0");
+  });
+
+  it("finds the condition branches a for reaches after its first body", () => {
+    const result = new Machine(parse("for (x := (1 | 2)) { x }")).run();
+    // The second success comes from the for's continuation, after the first body.
+    const events = result.events.filter((item) => item.searchEvent?.kind === "succeeded");
+    expect(events).toHaveLength(2);
+    for (const event of events) {
+      expect(findBranch(result.snapshot, eventLocation(event))?.status).toBe("succeeded");
+    }
   });
 
   it("does not resolve a search still running when its branch forked", () => {

@@ -8,14 +8,6 @@ interface Cell {
   readonly frame: string | null;
 }
 
-/**
- * Which reference operations a store permits. Inside for conditions references
- * are read-only: Verse runs each body before searching for the next success,
- * so the search would see the bodies' writes, and funl collects the successes
- * first (see the README).
- */
-export type Effects = "read-write" | "read-only";
-
 /** Store ownership is per branch. Cells and values are immutable, so cloning the map is enough. */
 export interface Store {
   readonly cells: Map<VariableId, Cell>;
@@ -38,13 +30,9 @@ export interface Store {
    * commit, and which entries to keep when its heap is rebased.
    */
   readonly written: Set<RefId>;
-  readonly effects: Effects;
 }
 
-export function createStore(
-  effects: Effects = "read-write",
-  refs: { next: RefId } = { next: 1 },
-): Store {
+export function createStore(refs: { next: RefId } = { next: 1 }): Store {
   return {
     cells: new Map(),
     outerVariables: new Map(),
@@ -52,7 +40,6 @@ export function createStore(
     heap: new Map(),
     refs,
     written: new Set(),
-    effects,
   };
 }
 

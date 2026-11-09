@@ -665,11 +665,11 @@ all { x := from(1); x <= 3; x }`,
     id: "forMap",
     group: "Loops with for",
     title: "A body per success",
-    concept: "for collects like all",
+    concept: "One success, one body",
     description: "Run a body once for each value the condition finds.",
     source: `for (x := (2 | 3 | 5)) { x + 1 }`,
     insight:
-      "The condition is searched like all. Once every alternative has finished, the body runs once for each success, with that success's x, and the results form one tuple.",
+      "The condition is searched until its first success, x = 2, whose body runs into the first item. Only then does the for look for the next success, and so on until none remain; the items form one tuple.",
     expectedStatus: "complete",
     expectedAnswers: ["(3, 4, 6)"],
   },
@@ -706,7 +706,7 @@ for (exists i, x { x = xs[i]; x > 4 }) { (i, x) }`,
     description: "Each body result is one item; its choices multiply the tuples.",
     source: `for (x := (10 | 20)) { x | x + 1 }`,
     insight:
-      "The bodies run in the enclosing branch, so the first body's choice forks it, then the second's. Each tuple picks one result per item: four tuples of two items, not one tuple of four.",
+      "The bodies run in the enclosing branch, so the first body's choice forks it before the condition finds x = 20. Each fork then continues the condition on its own, and the second body forks again. Each tuple picks one result per item: four tuples of two items, not one tuple of four.",
     expectedStatus: "complete",
     expectedAnswers: ["(10, 20)", "(10, 21)", "(11, 20)", "(11, 21)"],
   },
@@ -875,16 +875,17 @@ m`,
   {
     id: "refForBody",
     group: "References",
-    title: "A loop that accumulates",
-    concept: "Bodies run in order",
-    description: "Each round of a for adds its x to a running total.",
+    title: "Bodies between successes",
+    concept: "for takes one success at a time",
+    description: "Each round reads the counter in the condition and adds its x in the body.",
     source: `r := alloc(0);
-for (x := (1 | 2 | 3)) { y := read(r); z := y + x; write(r, z) };
-read(r)`,
+for (x := (1 | 2 | 3); n := read(r)) {
+  m := n + x; write(r, m); n
+}`,
     insight:
-      "The bodies run one after another in this branch, so each reads the total the previous one wrote: 0 + 1, then 1 + 2, then 3 + 3.",
+      "The condition finds one success, its body runs, and only then does the condition look for the next, as VC defines for through split (Appendix F). So x = 2 reads the 1 that the first body wrote, and x = 3 reads 3. The answer lists what each round's condition read.",
     expectedStatus: "complete",
-    expectedAnswers: ["6"],
+    expectedAnswers: ["(0, 1, 3)"],
   },
   {
     id: "refEffectOrder",
@@ -1019,7 +1020,7 @@ set x = 5;
 for (i := (1 | 2 | 3)) { set total = total + i };
 total`,
     insight:
-      "The condition's successes are 1, 2 and 3. Each body runs after the previous one, in this branch, so each reads the total the last one wrote. The condition may read total, but a set there would be refused, like writes inside all.",
+      "The condition's successes are 1, 2 and 3. Each body runs before the condition looks for the next success, so each reads the total the last one wrote.",
     expectedStatus: "complete",
     expectedAnswers: ["6"],
   },

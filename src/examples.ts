@@ -537,16 +537,20 @@ export const refBranches: Expression = ast.letIn(
   alloc(int(0n)),
   ast.letIn("x", ast.choice(int(1n), ast.choice(int(2n), int(3n))), countOn(int(1n))),
 );
-const z = ast.variable("z");
+// Each body runs before the condition looks for its next success, so later
+// alternatives read what earlier bodies wrote.
 export const refForBody: Expression = ast.letIn(
   "r",
   alloc(int(0n)),
-  ast.sequence(
-    ast.forEach(
-      ast.exists("x", ast.equal(x, ast.choice(int(1n), ast.choice(int(2n), int(3n))))),
-      ast.letIn("y", read(r), ast.letIn("z", ast.arithmetic("+", y, x), write(r, z))),
+  ast.forEach(
+    ast.exists(
+      "x",
+      ast.sequence(
+        ast.equal(x, ast.choice(int(1n), ast.choice(int(2n), int(3n)))),
+        ast.exists("n", ast.equal(n, read(r))),
+      ),
     ),
-    read(r),
+    ast.letIn("m", ast.arithmetic("+", n, x), ast.sequence(write(r, m), n)),
   ),
 );
 // f(r) waits for f, and the write after it waits for f(r): f might write too.

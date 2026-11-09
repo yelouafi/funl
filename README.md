@@ -85,7 +85,7 @@ examples by title, concept or description (arrow keys and Enter choose), and
 | 43–47    | for: a body per success; filtering; tuple iteration; body choices; body failure |
 | 48–49    | Order of work: append run backwards; a loop that hides a failure                |
 | 50–53    | Types as checks: identity or failure; filtering; waiting; types as arguments    |
-| 54–60    | References: rollback in if and one; alternatives in turn; order; writes in all  |
+| 54–60    | References: rollback; alternatives in turn; for rounds; order; writes in all    |
 | 61–64    | Type annotations: declare with a type; typed parameters; own types; type params |
 | 65–68    | Vars: var and set; reads as snapshots; accumulating in for; a counting closure  |
 
@@ -294,39 +294,38 @@ for (exists i, x { x = xs[i]; x > 4 }) { (i, x) }
 
 This returns `((1, 8), (2, 9))`. `for (condition) { body }` runs the body once
 for each success of the condition and collects the results, in order, into one
-tuple. The condition is searched like `all`, so a failing alternative is simply
-skipped: `for (x := (2 | 3 | 5); x > 2) { x + 1 }` gives `(4, 6)`. With no
+tuple. A failing alternative of the condition is simply skipped: `for (x := (2 | 3 | 5); x > 2) { x + 1 }` gives `(4, 6)`. With no
 success the result is `()`. As in `if`, variables the condition declares scope
 over the body, and each body sees those of its own success. Iterating over a
 tuple needs no bounds: an unknown index forks over the positions.
 
-Verse defines `for` by translation into `all` and functions:
-`v := all { condition; _ => body }; map(f => f(), v)` (VC §2.6). Every body runs
-in the enclosing branch, after the condition's search has finished. Because the
-translation uses `map`, not `flatMap`, a body with several results multiplies
-the tuples instead of lengthening one: `for (x := (10 | 20)) { x | x + 1 }`
-gives `(10, 20)`, `(10, 21)`, `(11, 20)` and `(11, 21)`. A failing body fails
-the whole `for`; only the condition filters. As with `if`, funl keeps `for` as
-its own construct: the debugger shows the condition's search (labelled `for`,
-its branches **Holds** or **Fails**, and `→ body ×2` once it has decided) and a **commit** event such as
-`Condition holds 2 times, so for runs (i, x) for each: i = 1, x = 8; i = 2, x = 9.`
-Each round's copied variables, item and body work are labelled like a call,
-`for #1`, `for #2`, and inside a call `fact(2) › for #1`.
+VC first defines `for` by translation into `all` and functions:
+`v := all { condition; _ => body }; map(f => f(), v)` (VC §2.6), and with
+effects (Appendix F) by one into `split`, which takes the condition's successes
+one at a time. funl follows the second. The condition is searched until its
+first success; that success's variables pass to the enclosing branch, where its
+body runs into the first item; only then does the `for` look for the next
+success, and so on until none remain. Because the translation evaluates each
+body rather than flattening it, as `map` does and `flatMap` would not, a body
+with several results multiplies the tuples instead of lengthening one:
+`for (x := (10 | 20)) { x | x + 1 }` gives `(10, 20)`, `(10, 21)`, `(11, 20)`
+and `(11, 21)`. The first body forks the branch before the condition finds
+`x = 20`, so each fork continues the condition on its own, and the search tree
+shows the condition's search under each. A failing body fails the whole `for`;
+only the condition filters. Since bodies run as successes appear,
+`for (x := from(1)) { x < 0; x }` fails at the first body, although the
+condition has no end.
+
+As with `if`, funl keeps `for` as its own construct: the debugger shows the
+condition's search (labelled `for`, its branches **Holds** or **Fails**, and
+`→ body ×2` once it has decided) and a **commit** event for each success, such
+as `Condition holds with i = 1, x = 8, so for runs (i, x) as for #1, then looks
+for the next success.` The rest of the condition is then a pending task,
+`Next success of …`, after the body's work; once no success remains, a last
+commit gives the items. Each round's copied variables, item and body work are
+labelled like a call, `for #1`, `for #2`, and inside a call `fact(2) › for #1`.
 Departures: the body needs braces, and Verse's `for (x : xs)` iteration over a
 collection's elements is not supported; declare an index instead, as above.
-
-Order of work is a deliberate choice. funl follows the pure translation: the
-condition's search finishes before any body runs. Full Verse interleaves them:
-with updatable references (VC Appendix F), effects from finding the condition's
-first value are visible to the first body, and both to the search for the
-second value, so the paper replaces the `all` translation with one based on
-`split`. Without effects the order is rarely observable, and collecting first
-keeps the condition's search tree complete before the decision. It shows in two
-cases. A condition that never finishes means no body ever runs, so
-`for (x := from(1)) { x < 0; x }` stops at the step budget, where interleaving
-would fail at the first body. And a stuck condition holds back every body.
-Supporting effects, or failing early as above, would mean running each body as
-its success appears.
 
 ## Order of work
 
@@ -504,8 +503,8 @@ logical variable bound to `1` and never changes, so the result is `(1, 5)`.
 A function captures the var, not its value, so `next := () => { set count =
 count + 1; count }` returns `1`, then `2`. Everything about references carries
 over: failed conditions undo their sets, `one` keeps its winner's,
-alternatives take turns with it, and `for` conditions may read a var but not
-set one.
+alternatives take turns with it, and a `for` condition sees what earlier
+bodies set.
 
 The scoping is lexical. `var x := x + 1` evaluates its value with any outer
 `x`, and any other binder of the name, such as `x := …` or a parameter `x`,
@@ -583,12 +582,22 @@ that writes and then fails leaves no trace. At VC's top level the threading
 cannot be seen, since a program is `one{e}`; funl, which shows every answer,
 threads its top-level alternatives the same way.
 
-Departure: `for`. Verse finds the condition's first success, runs its body, and
-only then searches for the next success, so the search sees the bodies' writes;
-the paper gives a desugaring of `for` into `split` for this. funl still finishes
-the condition's search before running any body, so inside `for` conditions
-references are read-only: a write or alloc there is refused and the search gets
-stuck. The paper itself suggests equipping a store with its allowed operations.
+`for` threads the heap through its condition and bodies as the paper's `split`
+desugaring does:
+
+```text
+r := alloc(0);
+for (x := (1 | 2 | 3); n := read(r)) {
+  m := n + x; write(r, m); n
+}
+```
+
+gives `(0, 1, 3)`. The first success commits its heap into the enclosing
+branch, as `if` does, and its body writes `1`. Only then does the condition's
+next alternative take its turn, on the heap the body left, so it reads `1`. The
+condition's `Next success of …` task waits, like any reference operation, while
+the body may still use references. A condition may write too, and a failing
+alternative's writes are dropped. Example 58 shows the counter.
 Verse's `var` and `set` are built on these references (see Vars).
 
 ## Try a manual AST

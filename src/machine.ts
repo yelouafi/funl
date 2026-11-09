@@ -83,17 +83,8 @@ interface Branch {
   readonly store: Store;
   readonly output: Variable;
   readonly work: Task[];
-  readonly searches: Map<
-    number,
-    {
-      readonly source: SourceRange | null;
-      /** The call whose work started the search, so nested searches can say which call they serve. */
-      readonly frame: string | null;
-      readonly state: SearchState;
-      /** The step at which the search's result replaced its task; null until then. */
-      decidedAt: number | null;
-    }
-  >;
+  /** Keyed by the id of the task that started the search. */
+  readonly searches: Map<number, SearchEntry>;
   revision: number;
   status: BranchStatus;
   diagnostic: string | null;
@@ -203,6 +194,22 @@ export interface RunResult {
   readonly snapshot: MachineSnapshot;
 }
 
+interface SearchEntry {
+  readonly source: SourceRange | null;
+  /** The call whose work started the search, so nested searches can say which call they serve. */
+  readonly frame: string | null;
+  readonly state: SearchState;
+  /** The step at which the search's result replaced its task; null until then. */
+  decidedAt: number | null;
+  /** A for's items so far, one per success taken, in this branch's store. */
+  readonly items: Variable[];
+  /**
+   * Whether the remaining condition alternatives run on this branch's current
+   * heap. Taking a success clears it: they must first see its body's writes.
+   */
+  ready: boolean;
+}
+
 interface SearchState {
   readonly kind: SearchKind;
   /** An if's condition variables, created in the root store; forks keep their ids. */
@@ -212,6 +219,8 @@ interface SearchState {
   nextTaskId: number;
   /** Successes so far that had their turn with the heap, to order handoffs. */
   successes: number;
+  /** A for's alternatives before this index are done: failed, or taken by the for. */
+  taken: number;
 }
 
 function needsAttempt(task: Task, revision: number): boolean {
@@ -284,13 +293,7 @@ function createSearch(
 ): SearchState {
   const expression = request.body;
   const declaredNames = request.kind === "if" || request.kind === "for" ? request.declared : [];
-  // for conditions may only read: their bodies would have to run between successes.
-  const store = createStore(
-    outerStore === undefined || (outerStore.effects === "read-write" && request.kind !== "for")
-      ? "read-write"
-      : "read-only",
-    outerStore?.refs,
-  );
+  const store = createStore(outerStore?.refs);
   if (outerStore) captureHeap(outerStore, store);
   const output = freshVariable(store, "$result", frame);
   const names = freeVariables(expression);
@@ -311,6 +314,7 @@ function createSearch(
     steps: 0,
     nextTaskId: 0,
     successes: 0,
+    taken: 0,
   };
   state.branches.push({
     id: "root",
@@ -361,6 +365,8 @@ function cloneSearches(branch: Branch): Branch["searches"] {
         frame: search.frame,
         state: cloneSearch(search.state),
         decidedAt: search.decidedAt,
+        items: [...search.items],
+        ready: search.ready,
       },
     ]),
   );
@@ -373,6 +379,7 @@ function cloneSearch(state: SearchState): SearchState {
     steps: state.steps,
     nextTaskId: state.nextTaskId,
     successes: state.successes,
+    taken: state.taken,
     branches: state.branches.map((branch) => ({
       ...branch,
       store: cloneStore(branch.store),
@@ -457,6 +464,33 @@ function rebaseSearches(branch: Branch): void {
 }
 
 /**
+ * After a for's body, its condition's remaining alternatives continue on the
+ * heap the body left. The for steps only its first open alternative, and not
+ * between taking a success and this point, so each remaining alternative is
+ * an unstepped copy of the computation that led to that success: whatever it
+ * wrote is in that success's history, already committed and perhaps changed
+ * by the body since, so none of it is kept. Searches it started keep their own
+ * writes, which are still pending. The alternatives count as having the heap
+ * already, so their turn does not hand them the heap of the success before
+ * the body.
+ */
+function resumeAfterBody(state: SearchState, outerStore: Store): void {
+  for (const branch of state.branches.slice(state.taken)) {
+    if (branch.status === "failed" || branch.status === "pruned") continue;
+    branch.store.written.clear();
+    rebaseHeap(outerStore, branch.store);
+    rebaseSearches(branch);
+    branch.heapAt = state.successes;
+    // Work waiting on the old heap tries again on the new one.
+    branch.revision++;
+    if (branch.status === "stuck") {
+      branch.status = "running";
+      branch.diagnostic = null;
+    }
+  }
+}
+
+/**
  * A finished alternative may give the next unfinished one its turn, so work
  * there waiting on the heap tries again, including in a stuck branch.
  */
@@ -523,6 +557,7 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
     }
 
     const internal = isBookkeeping(branch.store, current.operation);
+    const entry = branch.searches.get(current.id);
     let committed = false;
     let selectsBody = false;
     let decidedSearch: { decidedAt: number | null } | undefined;
@@ -534,11 +569,12 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
     });
     if (
       transition.kind === "collect" &&
-      !branch.searches.has(current.id) &&
+      (entry === undefined || !entry.ready) &&
       !effectAllowed &&
       mayUseReferences(branch.store, current.operation)
     ) {
-      // A search starts from this branch's heap, so it must not start early either.
+      // A search starts from this branch's heap, so it must not start early
+      // either, and a for's next alternatives must see its last body's writes.
       transition = {
         kind: "blocked",
         blocker: {
@@ -549,8 +585,7 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
       };
     }
     if (transition.kind === "collect") {
-      const search = branch.searches.get(current.id)?.state;
-      if (!search) {
+      if (!entry) {
         branch.searches.set(current.id, {
           source: current.source,
           frame: current.frame,
@@ -561,6 +596,8 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
             transition.environment,
             current.frame,
           ),
+          items: [],
+          ready: true,
         });
         branch.revision++;
         return recordEvent(state, branch, {
@@ -574,6 +611,11 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
           frame: current.frame,
         });
       }
+      const search = entry.state;
+      if (!entry.ready) {
+        resumeAfterBody(search, branch.store);
+        entry.ready = true;
+      }
       // Advance only one child transition. A divergent search must remain
       // interruptible, including when nested under several all boundaries.
       refreshSearch(search, branch.store);
@@ -583,7 +625,7 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
         branch.revision++;
         return recordEvent(state, branch, {
           kind: "search",
-          operation: "evaluate",
+          operation: current.operation.kind,
           resumed: previousWait !== null || event.resumed,
           message: `${search.kind} · ${event.branchId}: ${event.message}`,
           source: event.source,
@@ -597,10 +639,13 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
       }
       const request = transition.search;
       const { environment, destination } = transition;
-      const carriesWrites = search.branches.some(
-        (inner) =>
-          inner.status !== "failed" && inner.status !== "pruned" && inner.store.written.size > 0,
-      );
+      // Successes a for has taken have already committed their writes.
+      const carriesWrites = search.branches
+        .slice(search.taken)
+        .some(
+          (inner) =>
+            inner.status !== "failed" && inner.status !== "pruned" && inner.store.written.size > 0,
+        );
       if (!ownTurn && carriesWrites) {
         // Its result could replace this branch's heap, which an earlier
         // alternative may still hand on, so it waits like any write.
@@ -618,14 +663,11 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
             transition = decideInto(search, branch.store, request, environment, destination);
             break;
           case "for":
-            transition = iterateInto(
-              search,
-              branch.store,
-              request,
+            transition = iterateInto(entry, branch.store, request, destination, {
               environment,
-              destination,
-              current.frame,
-            );
+              frame: current.frame,
+              expression: forExpression(current.operation),
+            });
             break;
           case "one":
             transition = commitInto(search, branch.store, destination);
@@ -637,7 +679,13 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
             unreachable(request);
         }
       }
-      if (transition.kind === "progress") decidedSearch = branch.searches.get(current.id);
+      // A for is decided once its condition has no more successes to give.
+      if (
+        transition.kind === "progress" &&
+        !transition.operations.some((operation) => operation.kind === "for-next")
+      ) {
+        decidedSearch = entry;
+      }
       committed = request.kind !== "all" && transition.kind === "progress";
       selectsBody = committed && searchesCondition(request.kind);
     }
@@ -746,15 +794,17 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
       index,
       1,
       // Recorded just below, as the next step.
-      ...transition.operations.map((operation) =>
-        createTask(
+      ...transition.operations.map((operation) => {
+        const task = createTask(
           state,
           state.steps + 1,
           operation,
           current,
           selectsBody && operation.kind === "evaluate",
-        ),
-      ),
+        );
+        // A for's continuation is the same for, still running its search.
+        return operation.kind === "for-next" ? { ...task, id: current.id } : task;
+      }),
     );
     branch.revision++;
     const event = recordEvent(state, branch, {
@@ -908,12 +958,12 @@ function snapshotSearch(state: SearchState): MachineSnapshot {
 /** one cannot pass an unresolved earlier alternative. In particular, waiting
  * must yield to the enclosing computation, not run a possibly divergent fallback. */
 function nextBranch(state: SearchState): Branch | undefined {
-  if (state.kind === "all" || state.kind === "for") {
+  if (state.kind === "all") {
     return state.branches.find((branch) => branch.status === "running");
   }
-  const first = state.branches.find(
-    (branch) => branch.status !== "failed" && branch.status !== "pruned",
-  );
+  // A for looks for one success at a time, like one, and its body runs before
+  // the alternatives after that success start.
+  const first = firstOpen(state);
   return first?.status === "running" ? first : undefined;
 }
 
@@ -928,9 +978,14 @@ function pruneBranch(branch: Branch, reason: string): void {
   }
 }
 
-/** The first alternative that has not failed or been pruned: the one that decides. */
+/**
+ * The first alternative that has not failed or been pruned: the one that
+ * decides. For a for, the first after the successes it has taken.
+ */
 function firstOpen(state: SearchState): Branch | undefined {
-  return state.branches.find((branch) => branch.status !== "failed" && branch.status !== "pruned");
+  return state.branches
+    .slice(state.taken)
+    .find((branch) => branch.status !== "failed" && branch.status !== "pruned");
 }
 
 function startMessage(request: SearchRequest): string {
@@ -942,8 +997,10 @@ function startMessage(request: SearchRequest): string {
     case "for": {
       const declared =
         request.declared.length > 0 ? `, declaring ${request.declared.join(", ")}` : "";
-      const goal = request.kind === "if" ? "check" : "find every success of";
-      return `${request.kind}: ${goal} the condition ${codeSnippet(request.body)}${declared}.`;
+      const condition = `the condition ${codeSnippet(request.body)}`;
+      return request.kind === "if"
+        ? `if: check ${condition}${declared}.`
+        : `for: search ${condition} one success at a time${declared}.`;
     }
     default:
       return unreachable(request);
@@ -1057,73 +1114,97 @@ function decideInto(
   };
 }
 
+/** The for expression a for task or its continuation runs. */
+function forExpression(operation: Operation): Extract<Expression, { readonly kind: "for" }> {
+  if (operation.kind === "for-next") return operation.expression;
+  if (operation.kind === "evaluate" && operation.expression.kind === "for") {
+    return operation.expression;
+  }
+  throw new Error(`A for search belongs to a for, not ${operation.kind} work.`);
+}
+
 /**
- * for(∃x. e1) do e2 means VC's `v := all{∃x. e1; λ⟨⟩. e2}; map⟨λz. z⟨⟩, v⟩`
- * (§2.6). The condition is searched like all; then each success runs the body
- * in this branch, with that success's variables, into one item of the result.
- * Using map rather than flatMap means a body with several results forks this
- * branch (one tuple per combination), and a failing body fails the whole for.
+ * for(∃x. d) do e follows VC's desugaring through split (Appendix F): the
+ * condition is searched until its next success; that success's variables and
+ * writes pass to this branch, where its body runs into the next item; and only
+ * then does a continuation look for the success after it. So the body's writes
+ * are visible to the rest of the condition, and failed alternatives' writes are
+ * lost. When no success remains, the items so far are the result.
+ * Each body is evaluated, as VC's map does, rather than flattened: a body with
+ * several results forks this branch (one tuple per combination), each fork
+ * continuing the condition on its own heap, and a failing body fails the for.
  */
 function iterateInto(
-  state: SearchState,
+  entry: SearchEntry,
   store: Store,
   request: Extract<SearchRequest, { kind: "for" }>,
-  environment: Environment,
   destination: Value,
-  enclosingFrame: string | null,
+  context: {
+    readonly environment: Environment;
+    readonly frame: string | null;
+    readonly expression: Extract<Expression, { readonly kind: "for" }>;
+  },
 ): Extract<Transition, { kind: "progress" | "blocked" }> {
-  if (state.branches.some((branch) => branch.status === "stuck")) {
+  const state = entry.state;
+  const next = firstOpen(state);
+  if (next === undefined) {
+    const items = entry.items;
+    return {
+      kind: "progress",
+      message:
+        items.length === 0
+          ? "Condition never holds, so for gives ()."
+          : `Condition has no more successes, so for gives its ${items.length === 1 ? "item" : `${items.length} items`}.`,
+      operations: [{ kind: "unify", left: destination, right: { kind: "tuple", items } }],
+    };
+  }
+  if (next.status !== "succeeded") {
     return {
       kind: "blocked",
       blocker: {
         reason: "search",
         variables: [],
-        message:
-          "for waits: a condition alternative is blocked, so its successes are not known yet.",
+        message: "for waits: its next condition alternative is unresolved.",
       },
     };
   }
-  const successes = state.branches.filter((branch) => branch.status === "succeeded");
-  if (successes.length === 0) {
-    return {
-      kind: "progress",
-      message: "Condition never holds, so for gives ().",
-      operations: [{ kind: "unify", left: destination, right: { kind: "tuple", items: [] } }],
-    };
+  state.taken = state.branches.indexOf(next) + 1;
+  // One round per success: its variables, item and body work carry its label.
+  const round = `for #${entry.items.length + 1}`;
+  const frame = context.frame === null ? round : `${context.frame} › ${round}`;
+  // Each success has its own variables, so each gets its own importer.
+  const importer = answerImporter(next.store, store, frame);
+  const bodyEnvironment = new Map(context.environment);
+  const values: string[] = [];
+  for (const [name, innerId] of state.declared) {
+    const variable = importer.importNamed(innerId, name);
+    bodyEnvironment.set(name, variable.id);
+    values.push(`${name} = ${formatValue(store, variable)}`);
   }
-  const items: Variable[] = [];
-  const operations: Operation[] = [];
-  const rounds: string[] = [];
-  for (const branch of successes) {
-    // One round per success: its variables, item and body work carry its label.
-    const round = `for #${items.length + 1}`;
-    const frame = enclosingFrame === null ? round : `${enclosingFrame} › ${round}`;
-    // Each success has its own variables, so each gets its own importer.
-    const importer = answerImporter(branch.store, store, frame);
-    const bodyEnvironment = new Map(environment);
-    const values: string[] = [];
-    for (const [name, innerId] of state.declared) {
-      const variable = importer.importNamed(innerId, name);
-      bodyEnvironment.set(name, variable.id);
-      values.push(`${name} = ${formatValue(store, variable)}`);
-    }
-    const item = freshVariable(store, `$item${items.length + 1}`, frame);
-    items.push(item);
-    rounds.push(values.length > 0 ? values.join(", ") : `#${items.length}`);
-    operations.push({
-      kind: "evaluate",
-      expression: request.each,
-      environment: bodyEnvironment,
-      destination: item,
-      frame,
-    });
-  }
-  operations.push({ kind: "unify", left: destination, right: { kind: "tuple", items } });
-  const times = successes.length === 1 ? "once" : `${successes.length} times`;
+  // As VC's st-split: the success's heap becomes this branch's, before its body.
+  if (next.store.written.size > 0) importer.commitHeap();
+  const item = freshVariable(store, `$item${entry.items.length + 1}`, frame);
+  entry.items.push(item);
+  entry.ready = false;
+  const holds = values.length > 0 ? `holds with ${values.join(", ")}` : "holds";
   return {
     kind: "progress",
-    message: `Condition holds ${times}, so for runs ${codeSnippet(request.each)} for each: ${rounds.join("; ")}.`,
-    operations,
+    message: `Condition ${holds}${keptWrites(next)}, so for runs ${codeSnippet(request.each)} as ${round}, then looks for the next success.`,
+    operations: [
+      {
+        kind: "evaluate",
+        expression: request.each,
+        environment: bodyEnvironment,
+        destination: item,
+        frame,
+      },
+      {
+        kind: "for-next",
+        expression: context.expression,
+        environment: context.environment,
+        destination,
+      },
+    ],
   };
 }
 

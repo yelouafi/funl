@@ -36,7 +36,7 @@ describe("handing a heap on", () => {
     source.heap.set(1, previous);
     source.written.add(1);
     // A store that shares none of those cells copies every one of them.
-    const destination = createStore("read-write", source.refs);
+    const destination = createStore(source.refs);
     handOverHeap(source, destination);
     expect(destination.cells.size).toBe(50_000);
     expect(destination.written).toEqual(new Set([1]));

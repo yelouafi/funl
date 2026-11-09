@@ -91,9 +91,15 @@ describe("var and set", () => {
     ]);
   });
 
-  it("refuses a set inside a for condition", () => {
-    const result = run("var x := 0; for (set x = 1) { 1 }");
-    expect(result.status).toBe("stuck");
+  it.each([
+    // The condition's set happens before its body reads x.
+    ["var x := 0; ys := for (i := (1 | 2); set x = x + i) { x }; (ys, x)", "((1, 3), 3)"],
+    // The condition reads what the earlier bodies set.
+    ["var t := 0; for (i := (1 | 2 | 3); s := t) { set t = t + i; s }", "(0, 1, 3)"],
+  ])("threads sets between a for's condition and bodies: %s", (source, answer) => {
+    const result = run(source);
+    expect(result.status).toBe("complete");
+    expect(result.answers.map((item) => item.text)).toEqual([answer]);
   });
 
   it.each([

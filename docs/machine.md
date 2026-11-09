@@ -134,6 +134,19 @@ since they belong to this branch's copy of the search. Reference numbers come
 from one counter per machine, so a reference is fresh in every branch and a
 rebased heap never reuses a number.
 
+A `for` takes its condition's successes one at a time, as VC's `split`
+desugaring does. Like `one`, its search schedules only the first alternative it
+has not taken. Once that alternative succeeds, the `for` commits its heap and
+copies its declared variables into the enclosing branch, then replaces its task
+with the body's work and a `for-next` task. The `for-next` task keeps the
+`for`'s task id, and with it the search. In program order it is a reference
+operation whenever the `for`'s code may use references, so it waits for the
+body. When it runs, the remaining alternatives are rebased onto the branch's
+heap and count as already having it, so their turn does not hand them the heap
+of the success before the body. The search is decided only when no alternative
+remains. A fork in between, such as a body with two results, clones the search,
+and each fork continues the condition on its own heap.
+
 One limitation: an unknown stored in the heap by one alternative reaches the
 next as a fresh copy. If an earlier answer of `all` also holds it, binding one
 later does not bind the other, just as different answers of `all` have

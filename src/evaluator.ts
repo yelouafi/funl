@@ -128,6 +128,21 @@ function readVars(
   return { kind: "read", values, note: `Read ${notes.join("; ")}. ` };
 }
 
+/** A for and each of its continuations run the same search; the machine owns it. */
+function iterate(
+  expression: Extract<Expression, { readonly kind: "for" }>,
+  environment: Environment,
+  destination: Value,
+): Transition {
+  const { names, checks } = splitCondition(expression.condition);
+  return {
+    kind: "collect",
+    search: { kind: "for", body: checks, declared: names, each: expression.body },
+    environment,
+    destination,
+  };
+}
+
 function evaluate(
   store: Store,
   expression: Expression,
@@ -266,15 +281,8 @@ function evaluateWith(
         destination,
       };
     }
-    case "for": {
-      const { names, checks } = splitCondition(expression.condition);
-      return {
-        kind: "collect",
-        search: { kind: "for", body: checks, declared: names, each: expression.body },
-        environment,
-        destination,
-      };
-    }
+    case "for":
+      return iterate(expression, environment, destination);
     case "fail":
       return { kind: "failure", message: "fail: this branch has no result." };
     case "arithmetic":
@@ -556,11 +564,6 @@ function useReference(
       },
     };
   }
-  if (name !== "read" && store.effects === "read-only") {
-    return unsupported(
-      `${name} is not supported inside for conditions yet: Verse runs each body before the next success.`,
-    );
-  }
   const show = (value: Value): string => formatValue(store, value, { showInternalNames: false });
   // The reference's id, or why the operation cannot run yet.
   const target = (value: Value): RefId | Transition => {
@@ -702,6 +705,8 @@ export function executeOperation(
         return { kind: "failure", message: "There are no alternatives." };
       }
       return { kind: "fork", alternatives: operation.alternatives };
+    case "for-next":
+      return iterate(operation.expression, operation.environment, operation.destination);
     default:
       return unreachable(operation);
   }
@@ -726,6 +731,8 @@ export function mayChoose(store: Store, operation: Operation): boolean {
       // other callee, including one still unknown, might be a function that does.
       return calledBuiltin(store, operation) === null;
     case "evaluate":
+      return expressionMayChoose(operation.expression);
+    case "for-next":
       return expressionMayChoose(operation.expression);
     case "unify":
     case "arithmetic":
@@ -756,6 +763,8 @@ export function mayUseReferences(store: Store, operation: Operation): boolean {
     }
     case "evaluate":
       return expressionMayUseReferences(operation.expression);
+    case "for-next":
+      return expressionMayUseReferences(operation.expression);
     case "unify":
     case "arithmetic":
     case "compare":
@@ -778,6 +787,7 @@ export function runsBeforeFork(store: Store, operation: Operation): boolean {
     case "compare":
       return true;
     case "choose":
+    case "for-next":
       return false;
     case "apply": {
       // A type check is as simple as a comparison.
