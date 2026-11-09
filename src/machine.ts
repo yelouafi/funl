@@ -1,7 +1,13 @@
 import { freeVariables, unreachable, validateScope } from "./ast.ts";
 import { searchesCondition } from "./runtime.ts";
 import type { Expression } from "./ast.ts";
-import { executeOperation, mayChoose, mayUseReferences, runsBeforeFork } from "./evaluator.ts";
+import {
+  EARLIER_WORK_WAIT,
+  executeOperation,
+  mayChoose,
+  mayUseReferences,
+  runsBeforeFork,
+} from "./evaluator.ts";
 import type {
   Blocker,
   Environment,
@@ -23,7 +29,8 @@ import {
   answerImporter,
   assignFrame,
   captureHeap,
-  importValue,
+  handOverHeap,
+  rebaseHeap,
   resolveValue,
   refName,
   refreshOuterBindings,
@@ -92,6 +99,12 @@ interface Branch {
   diagnostic: string | null;
   lastStep: StepEvent | null;
   lastVisibleStep: StepEvent | null;
+  /** The branch has had its turn with the heap, so its heap is final. */
+  settled: boolean;
+  /** The search's success count when this branch's heap was last set. */
+  heapAt: number;
+  /** The success count this branch's success made, if it succeeded in its turn. */
+  successAt: number | null;
 }
 
 export interface StepEvent {
@@ -197,6 +210,8 @@ interface SearchState {
   readonly branches: Branch[];
   steps: number;
   nextTaskId: number;
+  /** Successes so far that had their turn with the heap, to order handoffs. */
+  successes: number;
 }
 
 function needsAttempt(task: Task, revision: number): boolean {
@@ -223,7 +238,14 @@ export class Machine {
    * copy uses the same cloning as forks, so the real state is untouched.
    */
   peek(): StepEvent | null {
-    return stepSearch(cloneSearch(this.state));
+    // The copy shares the machine's reference numbering; restore it after.
+    const refs = this.state.branches[0]?.store.refs;
+    const next = refs?.next;
+    try {
+      return stepSearch(cloneSearch(this.state));
+    } finally {
+      if (refs && next !== undefined) refs.next = next;
+    }
   }
 
   /** The budget is additional steps for this call; a limited machine can resume. */
@@ -262,12 +284,12 @@ function createSearch(
 ): SearchState {
   const expression = request.body;
   const declaredNames = request.kind === "if" || request.kind === "for" ? request.declared : [];
-  // Only one and if commit a winner's heap; all and for conditions may only read.
+  // for conditions may only read: their bodies would have to run between successes.
   const store = createStore(
-    outerStore === undefined ||
-      (outerStore.effects === "read-write" && (request.kind === "one" || request.kind === "if"))
+    outerStore === undefined || (outerStore.effects === "read-write" && request.kind !== "for")
       ? "read-write"
       : "read-only",
+    outerStore?.refs,
   );
   if (outerStore) captureHeap(outerStore, store);
   const output = freshVariable(store, "$result", frame);
@@ -288,6 +310,7 @@ function createSearch(
     branches: [],
     steps: 0,
     nextTaskId: 0,
+    successes: 0,
   };
   state.branches.push({
     id: "root",
@@ -308,6 +331,9 @@ function createSearch(
     searches: new Map(),
     lastStep: null,
     lastVisibleStep: null,
+    settled: true,
+    heapAt: 0,
+    successAt: null,
   });
   return state;
 }
@@ -346,6 +372,7 @@ function cloneSearch(state: SearchState): SearchState {
     declared: state.declared,
     steps: state.steps,
     nextTaskId: state.nextTaskId,
+    successes: state.successes,
     branches: state.branches.map((branch) => ({
       ...branch,
       store: cloneStore(branch.store),
@@ -360,10 +387,111 @@ function outerBindingInfo(store: Store, id: number): { readonly outerId?: number
   return outerId === undefined ? {} : { outerId };
 }
 
-function stepSearch(state: SearchState): StepEvent | null {
+/**
+ * `outerTurn` is whether the branch running this search may use the heap; a
+ * search inherits it, so its work waits too while an earlier alternative of
+ * the enclosing search is unfinished.
+ */
+function stepSearch(state: SearchState, outerTurn = true): StepEvent | null {
   const branch = nextBranch(state);
   if (branch === undefined) return null;
+  const event = stepBranch(state, branch, outerTurn);
+  if (branch.status === "succeeded" && branch.settled) branch.successAt = ++state.successes;
+  if (branch.status === "succeeded" || branch.status === "failed") wakeNext(state, branch);
+  return event;
+}
+
+/**
+ * Alternatives share one heap in turn, as VC's store rules thread it (Appendix
+ * F): an alternative's reference operations wait until every alternative before
+ * it has finished, and it then runs on the heap of the latest one that
+ * succeeded. A failed alternative's writes are dropped with its branch.
+ */
+function earlierResolved(state: SearchState, branch: Branch): boolean {
+  for (const other of state.branches) {
+    if (other === branch) return true;
+    if (other.status === "running" || other.status === "stuck") return false;
+  }
+  return true;
+}
+
+const EARLIER_ALTERNATIVE_WAIT =
+  "waits for earlier alternatives to finish: a success hands its heap on to the next.";
+
+/**
+ * When its turn comes, a branch takes the heap of the nearest earlier
+ * alternative that succeeded in its own turn, if that happened after this
+ * branch's heap was set; otherwise the heap it was forked with is current. A
+ * branch that succeeded without its turn never touched the heap and would pass
+ * on what it received, so it is skipped. Taking the heap once, when needed,
+ * keeps a run of successes from recopying the heap of every later branch.
+ */
+function takeTurn(state: SearchState, branch: Branch): void {
+  for (let index = state.branches.indexOf(branch) - 1; index >= 0; index--) {
+    const earlier = state.branches[index];
+    if (earlier?.status !== "succeeded" || earlier.successAt === null) continue;
+    if (earlier.successAt > branch.heapAt) {
+      handOverHeap(earlier.store, branch.store);
+      rebaseSearches(branch);
+    }
+    break;
+  }
+  branch.settled = true;
+  branch.heapAt = state.successes;
+}
+
+/**
+ * Searches a branch started before its fork captured the old heap. Each takes
+ * the new one, with its own writes on top: they belong to this branch's copy
+ * of the search, so they come after the earlier alternatives' writes.
+ */
+function rebaseSearches(branch: Branch): void {
+  for (const search of branch.searches.values()) {
+    if (search.decidedAt !== null) continue;
+    for (const child of search.state.branches) {
+      if (child.status === "failed" || child.status === "pruned") continue;
+      rebaseHeap(branch.store, child.store);
+      rebaseSearches(child);
+    }
+  }
+}
+
+/**
+ * A finished alternative may give the next unfinished one its turn, so work
+ * there waiting on the heap tries again, including in a stuck branch.
+ */
+function wakeNext(state: SearchState, finished: Branch): void {
+  const later = state.branches.slice(state.branches.indexOf(finished) + 1);
+  const next = later.find((branch) => branch.status === "running" || branch.status === "stuck");
+  if (next) wakeForHeap(next);
+}
+
+/** Retry work held back for the heap, here and in the searches this branch runs. */
+function wakeForHeap(branch: Branch): boolean {
+  let woke = branch.work.some((task) => task.waiting?.blocker.reason === "effect-order");
+  for (const search of branch.searches.values()) {
+    for (const child of search.state.branches) {
+      if ((child.status === "running" || child.status === "stuck") && wakeForHeap(child)) {
+        woke = true;
+      }
+    }
+  }
+  if (woke) {
+    branch.revision++;
+    if (branch.status === "stuck") {
+      branch.status = "running";
+      branch.diagnostic = null;
+    }
+  }
+  return woke;
+}
+
+function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): StepEvent {
   const branchIndex = state.branches.indexOf(branch);
+  // Two orders hold reference operations back: earlier alternatives of this
+  // search (ownTurn), and earlier work in this branch (effectAllowed below).
+  const ownTurn = outerTurn && earlierResolved(state, branch);
+  if (ownTurn && !branch.settled) takeTurn(state, branch);
 
   if (branch.work.length === 0) {
     branch.status = "succeeded";
@@ -379,6 +507,8 @@ function stepSearch(state: SearchState): StepEvent | null {
   // proxies are synchronized before this point, so only this step's work is reported.
   const unboundBefore = unboundCells(branch.store);
   let choiceAllowed = true;
+  // Only actual heap operations wait for the turn; work that merely might use
+  // references, such as starting a search, runs as it would without it.
   let effectAllowed = true;
   // Waiting work keeps later choices and reference operations in program order.
   const passWaiting = (operation: Operation): void => {
@@ -399,7 +529,8 @@ function stepSearch(state: SearchState): StepEvent | null {
     const firstNewCell = branch.store.nextId;
     let transition = executeOperation(branch.store, current.operation, {
       choiceAllowed,
-      effectAllowed,
+      effectAllowed: effectAllowed && ownTurn,
+      effectWait: effectAllowed ? EARLIER_ALTERNATIVE_WAIT : EARLIER_WORK_WAIT,
     });
     if (
       transition.kind === "collect" &&
@@ -412,7 +543,7 @@ function stepSearch(state: SearchState): StepEvent | null {
         kind: "blocked",
         blocker: {
           reason: "effect-order",
-          message: `${transition.search.kind} waits its turn: earlier work may still use references.`,
+          message: `${transition.search.kind} ${EARLIER_WORK_WAIT}`,
           variables: [],
         },
       };
@@ -446,7 +577,7 @@ function stepSearch(state: SearchState): StepEvent | null {
       // Advance only one child transition. A divergent search must remain
       // interruptible, including when nested under several all boundaries.
       refreshSearch(search, branch.store);
-      const event = stepSearch(search);
+      const event = stepSearch(search, ownTurn);
       if (event) {
         current.waiting = null;
         branch.revision++;
@@ -466,28 +597,45 @@ function stepSearch(state: SearchState): StepEvent | null {
       }
       const request = transition.search;
       const { environment, destination } = transition;
-      switch (request.kind) {
-        case "if":
-          transition = decideInto(search, branch.store, request, environment, destination);
-          break;
-        case "for":
-          transition = iterateInto(
-            search,
-            branch.store,
-            request,
-            environment,
-            destination,
-            current.frame,
-          );
-          break;
-        case "one":
-          transition = commitInto(search, branch.store, destination);
-          break;
-        case "all":
-          transition = collectInto(search, branch.store, destination);
-          break;
-        default:
-          unreachable(request);
+      const carriesWrites = search.branches.some(
+        (inner) =>
+          inner.status !== "failed" && inner.status !== "pruned" && inner.store.written.size > 0,
+      );
+      if (!ownTurn && carriesWrites) {
+        // Its result could replace this branch's heap, which an earlier
+        // alternative may still hand on, so it waits like any write.
+        transition = {
+          kind: "blocked",
+          blocker: {
+            reason: "effect-order",
+            message: `${request.kind} ${EARLIER_ALTERNATIVE_WAIT}`,
+            variables: [],
+          },
+        };
+      } else {
+        switch (request.kind) {
+          case "if":
+            transition = decideInto(search, branch.store, request, environment, destination);
+            break;
+          case "for":
+            transition = iterateInto(
+              search,
+              branch.store,
+              request,
+              environment,
+              destination,
+              current.frame,
+            );
+            break;
+          case "one":
+            transition = commitInto(search, branch.store, destination);
+            break;
+          case "all":
+            transition = collectInto(search, branch.store, destination);
+            break;
+          default:
+            unreachable(request);
+        }
       }
       if (transition.kind === "progress") decidedSearch = branch.searches.get(current.id);
       committed = request.kind !== "all" && transition.kind === "progress";
@@ -585,6 +733,10 @@ function stepSearch(state: SearchState): StepEvent | null {
         diagnostic: null,
         lastStep: event,
         lastVisibleStep: event,
+        // Only the first alternative may already have the heap's turn.
+        settled: position === 0 && branch.settled,
+        heapAt: branch.heapAt,
+        successAt: null,
       }));
       state.branches.splice(branchIndex, 1, ...children);
       return event;
@@ -800,7 +952,7 @@ function startMessage(request: SearchRequest): string {
 
 /** A committed alternative's allocations and writes become the enclosing branch's. */
 function keptWrites(winner: Branch): string {
-  return winner.store.writes > 0 ? ", keeping its writes" : "";
+  return winner.store.written.size > 0 ? ", keeping its writes" : "";
 }
 
 /** Name discarded alternatives by their code: `; prunes 3` or `; prunes 2, 3`. */
@@ -834,7 +986,7 @@ function commitInto(
   }
   const importer = answerImporter(winner.store, store);
   const value = importer.importValue(winner.output);
-  if (winner.store.writes > 0) importer.commitHeap();
+  if (winner.store.written.size > 0) importer.commitHeap();
   return {
     kind: "progress",
     message: `one commits to ${formatValue(winner.store, winner.output)}${keptWrites(winner)}${prunedLabels(discarded)}.`,
@@ -858,7 +1010,7 @@ function decideInto(
 ): Extract<Transition, { kind: "progress" | "blocked" }> {
   const winner = firstOpen(state);
   if (winner === undefined) {
-    const undone = state.branches.some((branch) => branch.store.writes > 0)
+    const undone = state.branches.some((branch) => branch.store.written.size > 0)
       ? "; its writes are undone"
       : "";
     return {
@@ -889,7 +1041,7 @@ function decideInto(
     thenEnvironment.set(name, variable.id);
     values.push(`${name} = ${formatValue(store, variable)}`);
   }
-  if (winner.store.writes > 0) importer.commitHeap();
+  if (winner.store.written.size > 0) importer.commitHeap();
   const holds = values.length > 0 ? `holds with ${values.join(", ")}` : "holds";
   return {
     kind: "progress",
@@ -990,12 +1142,24 @@ function collectInto(
       },
     };
   }
-  const items = state.branches
-    .filter((branch) => branch.status === "succeeded")
-    .map((branch) => importValue(branch.store, store, branch.output));
+  const successes = state.branches.filter((branch) => branch.status === "succeeded");
+  // The last success that had its turn: later ones never touched the heap.
+  const last = [...successes].reverse().find((branch) => branch.settled);
+  let kept = "";
+  const items = successes.map((branch) => {
+    const importer = answerImporter(branch.store, store);
+    const item = importer.importValue(branch.output);
+    // As VC's st-split: the last success's heap, which every earlier success
+    // handed on to, replaces this branch's. Failed alternatives' writes are gone.
+    if (branch === last && branch.store.written.size > 0) {
+      importer.commitHeap();
+      kept = ", keeping their writes";
+    }
+    return item;
+  });
   return {
     kind: "progress",
-    message: `Collect ${items.length} results into one tuple.`,
+    message: `Collect ${items.length} results into one tuple${kept}.`,
     operations: [{ kind: "unify", left: destination, right: { kind: "tuple", items } }],
   };
 }

@@ -384,7 +384,7 @@ function executePrimitive(
 function apply(
   store: Store,
   operation: Extract<Operation, { kind: "apply" }>,
-  effectAllowed: boolean,
+  effectWait: string | null,
 ): Transition {
   const callee = dereference(store, operation.callee);
   switch (callee.kind) {
@@ -409,7 +409,7 @@ function apply(
     case "builtin":
       return isTypeName(callee.name)
         ? checkType(store, callee.name, operation)
-        : useReference(store, callee.name, operation, effectAllowed);
+        : useReference(store, callee.name, operation, effectWait);
     case "ref":
       return {
         kind: "blocked",
@@ -544,21 +544,21 @@ function useReference(
   store: Store,
   name: EffectName,
   operation: Extract<Operation, { kind: "apply" }>,
-  effectAllowed: boolean,
+  effectWait: string | null,
 ): Transition {
-  if (!effectAllowed) {
+  if (effectWait !== null) {
     return {
       kind: "blocked",
       blocker: {
         reason: "effect-order",
-        message: `${name} waits its turn: earlier work may still use references.`,
+        message: `${name} ${effectWait}`,
         variables: [],
       },
     };
   }
   if (name !== "read" && store.effects === "read-only") {
     return unsupported(
-      `${name} is not supported inside all or for conditions: Verse would pass each success's writes on to the next.`,
+      `${name} is not supported inside for conditions yet: Verse runs each body before the next success.`,
     );
   }
   const show = (value: Value): string => formatValue(store, value, { showInternalNames: false });
@@ -574,9 +574,9 @@ function useReference(
   };
   switch (name) {
     case "alloc": {
-      const id = store.nextRef++;
+      const id = store.refs.next++;
       store.heap.set(id, operation.argument);
-      store.writes++;
+      store.written.add(id);
       return progress(`Allocate ${refName(id)} holding ${show(operation.argument)}.`, {
         kind: "unify",
         left: operation.destination,
@@ -608,7 +608,7 @@ function useReference(
       const old = store.heap.get(ref);
       if (old === undefined) throw new Error(`${refName(ref)} is missing from the heap.`);
       store.heap.set(ref, value);
-      store.writes++;
+      store.written.add(ref);
       return progress(`Write ${show(value)} to ${refName(ref)}, replacing ${show(old)}.`, {
         kind: "unify",
         left: operation.destination,
@@ -649,26 +649,31 @@ function instantiatePattern(
   return variable;
 }
 
+export const EARLIER_WORK_WAIT = "waits its turn: earlier work may still use references.";
+
 /** Whether earlier, unfinished work may still fork, or use references. */
 export interface OrderBarriers {
   readonly choiceAllowed: boolean;
   readonly effectAllowed: boolean;
+  /** Why references must wait, completing "write …"; the default is earlier work. */
+  readonly effectWait?: string;
 }
 
 export function executeOperation(
   store: Store,
   operation: Operation,
-  { choiceAllowed, effectAllowed }: OrderBarriers,
+  { choiceAllowed, effectAllowed, effectWait: reason }: OrderBarriers,
 ): Transition {
+  const effectWait = effectAllowed ? null : (reason ?? EARLIER_WORK_WAIT);
   switch (operation.kind) {
     case "evaluate": {
       const reads = immediateReads(operation.expression);
-      if (reads.length > 0 && !effectAllowed) {
+      if (reads.length > 0 && effectWait !== null) {
         return {
           kind: "blocked",
           blocker: {
             reason: "effect-order",
-            message: `Reading ${reads.join(", ")} waits its turn: earlier work may still use references.`,
+            message: `Reading ${reads.join(", ")} ${effectWait}`,
             variables: [],
           },
         };
@@ -681,7 +686,7 @@ export function executeOperation(
     case "compare":
       return executePrimitive(store, operation);
     case "apply":
-      return apply(store, operation, effectAllowed);
+      return apply(store, operation, effectWait);
     case "choose":
       if (!choiceAllowed) {
         return {

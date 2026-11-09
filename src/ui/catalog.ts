@@ -858,17 +858,19 @@ read(r)`,
   {
     id: "refBranches",
     group: "References",
-    title: "Each branch has its own heap",
-    concept: "A fork copies the heap",
-    description: "Two alternatives write the same reference without seeing each other.",
+    title: "Alternatives take turns",
+    concept: "A success hands on its heap",
+    description: "Three alternatives each add one to the same counter.",
     source: `r := alloc(0);
-x := (1 | 2);
-write(r, x);
-read(r)`,
+x := (1 | 2 | 3);
+n := read(r);
+m := n + 1;
+write(r, m);
+m`,
     insight:
-      "The fork copies the heap along with the bindings, so each branch writes its own r. This is funl's choice for alternatives that both reach the end; inside all and for conditions Verse instead passes each success's writes on to the next.",
+      "An alternative's reads and writes wait until the alternatives before it have finished, then it runs on the heap of the last one that succeeded, so the second reads 1 and the third 2. This is how Verse threads the store (VC Appendix F). A failed alternative's writes are dropped with its branch.",
     expectedStatus: "complete",
-    expectedAnswers: ["1", "2"],
+    expectedAnswers: ["1", "2", "3"],
   },
   {
     id: "refForBody",
@@ -903,17 +905,24 @@ read(r)`,
     expectedAnswers: ["1"],
   },
   {
-    id: "refReadOnlySearch",
+    id: "refAllWrites",
     group: "References",
     title: "Writes inside all",
-    concept: "Not supported yet",
-    description: "A write inside all is refused, so the search gets stuck.",
+    concept: "all keeps the last heap",
+    description: "A search keeps a running total; a failing alternative's write is dropped.",
     source: `r := alloc(0);
-all { write(r, 1) | 2 }`,
+sums := all {
+  x := (1 | 2 | 3);
+  n := read(r); m := n + x; write(r, m);
+  x < 3;
+  m
+};
+total := read(r);
+(sums, total)`,
     insight:
-      "In Verse, each success of an all passes its writes on to the search for the next one. funl's branches are isolated, so inside all and for conditions references can be read but not written or created.",
-    expectedStatus: "stuck",
-    expectedAnswers: [],
+      "Inside all, alternatives take turns with the heap as they do at the top level, and when the search ends, the last success's heap becomes the enclosing branch's, as VC's split does. x = 3 writes 6 and then fails its check, so its write is dropped and the total is 3.",
+    expectedStatus: "complete",
+    expectedAnswers: ["((1, 3), 3)"],
   },
   {
     id: "annotDeclare",

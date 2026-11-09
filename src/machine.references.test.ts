@@ -44,8 +44,14 @@ describe("references", () => {
     ["r := alloc(0); one { q := alloc(5); write(r, q) }; s := read(r); read(s)", ["5"]],
     // A committed write may hold an outer unknown that arrives later.
     ["r := alloc(0); exists v { one { write(r, v) }; v = 3; read(r) }", ["3"]],
-    // Each branch of a fork has its own heap.
+    // Alternatives take turns: each runs on the heap of the last success before it.
     ["r := alloc(0); x := (1 | 2); write(r, x); read(r)", ["1", "2"]],
+    ["r := alloc(0); x := (1 | 2 | 3); n := read(r); m := n + 1; write(r, m); m", ["1", "2", "3"]],
+    // A failed alternative's writes are dropped, however the choices nest.
+    ["r := alloc(0); (write(r, 1); 10) | (write(r, 2); fail) | read(r)", ["10", "1"]],
+    ["r := alloc(0); ((write(r, 1); 10) | (write(r, 2); fail)) | read(r)", ["10", "1"]],
+    // A handed-on value keeps what it meant in the alternative that wrote it.
+    ["r := alloc(()); x := (1 | 2); old := read(r); write(r, (x,)); old", ["()", "(1,)"]],
     // for bodies run in this branch, in order.
     [
       "r := alloc(0); for (x := (1 | 2 | 3)) { y := read(r); z := y + x; write(r, z) }; read(r)",
@@ -53,6 +59,14 @@ describe("references", () => {
     ],
     // all and for conditions may read.
     ["r := alloc(5); all { read(r) | 2 }", ["(5, 2)"]],
+    // all threads its alternatives, then keeps the last success's heap.
+    [
+      "r := alloc(0); c := all { x := (1 | 2 | 3); n := read(r); m := n + x; write(r, m); m }; t := read(r); (c, t)",
+      ["((1, 3, 6), 6)"],
+    ],
+    ["r := alloc(0); c := all { (write(r, 5); fail) | 1 }; t := read(r); (c, t)", ["((1,), 0)"]],
+    ["c := all { q := alloc(1); q }; q := c[0]; read(q)", ["1"]],
+    ["r := alloc(0); all { one { write(r, 1) } }; read(r)", ["1"]],
     ["r := alloc(2); for (x := (1 | 2 | 3); y := read(r); x > y) { x }", ["(3,)"]],
   ] satisfies [string, string[]][])("runs %s", (source, expected) => {
     expect(answers(source)).toEqual(expected);
@@ -78,11 +92,97 @@ describe("references", () => {
   });
 
   it("shows each branch's heap", () => {
-    const result = run("r := alloc(0); x := (1 | 2); write(r, x)");
+    const result = run("r := alloc(0); x := (1 | 2); write(r, x); x = 2");
+    // The first alternative fails, so the second starts again from 0.
     expect(result.snapshot.branches.map((branch) => branch.references)).toEqual([
       [{ name: "ref1", value: "1" }],
       [{ name: "ref1", value: "2" }],
     ]);
+  });
+
+  describe("alternatives in turn", () => {
+    it("holds an alternative's reference operations until the earlier ones finish", () => {
+      // The first alternative waits for y from outside, so the second runs meanwhile.
+      const source = "exists y { r := alloc(0); all { (y = 1; 1) | write(r, 2) } }";
+      expect(messages(source)).toContain(
+        "all · root.1: write waits for earlier alternatives to finish: a success hands its heap on to the next.",
+      );
+    });
+
+    it("lets a later alternative run its other work meanwhile", () => {
+      // The first alternative waits for y from outside the all; the second
+      // computes, then reads once the first has written.
+      const source =
+        "exists y { r := alloc(0); c := all { (y = 1; write(r, 7); 1) | (z := 2 + 3; n := read(r); (z, n)) }; y = 1; t := read(r); (c, t) }";
+      expect(answers(source)).toEqual(["((1, (5, 7)), 7)"]);
+    });
+
+    it("gets stuck, as VC does, when an earlier alternative never finishes", () => {
+      const result = run("exists y { r := alloc(0); all { (y = 1; 1) | read(r) } }");
+      expect(result.status).toBe("stuck");
+    });
+
+    it.each([
+      // A search started before the fork waits for the alternative's turn too.
+      [
+        "exists g { r := alloc(0); c := all { exists f { a := one { n := f(); write(r, n); n }; f = (g | (() => 2)); a } }; g = (() => 1); t := read(r); (c, t) }",
+        ["((1, 2), 2)"],
+      ],
+      // ...and starts from the heap handed on, not the one it captured.
+      [
+        "exists f { r := alloc(0); a := one { f(); n := read(r); m := n + 1; write(r, m); m }; f = ((() => 1) | (() => 2)); t := read(r); (a, t) }",
+        ["(1, 1)", "(2, 2)"],
+      ],
+      // An unknown from outside the search stays connected to it.
+      [
+        "exists y { exists z { r := alloc(0); c := all { (t := y[0]; write(r, t); 1) | (v := read(r); v + 1) }; y = (z,); z = 7; c } }",
+        ["(1, 8)"],
+      ],
+      // A handed-on closure keeps the captures of the branch that wrote it.
+      [
+        "exists x { y := x; f := () => y; r := alloc(()); x = (1 | 2); old := read(r); write(r, f); if (tuple(old)) then { 0 } else { old() } }",
+        ["0", "1"],
+      ],
+      // A search that wrote before the fork commits only in its turn, keeping
+      // the heap it entered with.
+      [
+        "exists g { r := alloc(0); c := all { exists f { one { write(r, 0); f > 0 }; f = (g | 1); n := read(r); m := n + 1; write(r, m); n } }; g = 1; c }",
+        ["(0, 0)"],
+      ],
+      // A rebased search keeps the earlier alternative's allocations.
+      [
+        "r := alloc(0); c := all { exists f { one { write(r, 0); f > 0 }; f = (1 | 2); if (f = 1) then { alloc(7) } else { 0 } } }; q := c[0]; read(q)",
+        ["7"],
+      ],
+      // Each branch allocates a fresh reference.
+      ["c := all { alloc(0) | alloc(0) }; exists r, s { (r, s) = c; r = s }", []],
+    ] satisfies [string, string[]][])("hands the heap on through %s", (source, expected) => {
+      expect(answers(source)).toEqual(expected);
+    });
+
+    it("holds back only heap operations, not work that merely might use references", () => {
+      // As without references: the search runs the loop until the budget ends.
+      const source =
+        "loop := () => loop(); exists y { c := all { (y = 1; 1) | (one { loop() }; fail) }; y = 1; c }";
+      expect(run(source, 300).status).toBe("limited");
+    });
+
+    it("ignores a failed alternative's writes when deciding whether a commit must wait", () => {
+      const source =
+        "loop := () => loop(); exists g { r := alloc(0); all { exists f { a := if (write(r, 0); f = 0) then { 0 } else { one { loop() } }; f = (g | 1); a } } }";
+      expect(run(source, 400).status).toBe("limited");
+    });
+
+    it("compares shared closure captures in linear time", () => {
+      const chain = Array.from({ length: 40 }, (_, k) => `f${k + 1} := () => f${k}();`).join(" ");
+      expect(answers(`f0 := () => 0; ${chain} r := alloc(f40); (1 | 2); 0`)).toEqual(["0", "0"]);
+    });
+
+    it("says when all keeps the writes", () => {
+      expect(messages("r := alloc(0); all { write(r, 1) | 2 }")).toContain(
+        "Collect 2 results into one tuple, keeping their writes.",
+      );
+    });
   });
 
   describe("program order", () => {
@@ -127,22 +227,21 @@ describe("references", () => {
     });
   });
 
-  describe("read-only searches", () => {
+  describe("read-only for conditions", () => {
     it.each([
-      ["r := alloc(0); all { write(r, 1) | 2 }"],
-      ["all { alloc(1) }"],
       ["r := alloc(0); for (x := (1 | 2); write(r, x)) { x }"],
-      // The restriction reaches into a one inside all.
-      ["r := alloc(0); all { one { write(r, 1) } }"],
+      ["for (q := alloc(1)) { q }"],
+      // The restriction reaches into a one inside the condition.
+      ["r := alloc(0); for (one { write(r, 1) }) { 1 }"],
     ])("refuses %s", (source) => {
       const result = run(source);
       expect(result.status).toBe("stuck");
       const searchMessages = result.events.flatMap((event) =>
         event.searchEvent ? [event.searchEvent.message] : [],
       );
-      expect(searchMessages.some((message) => message.includes("not supported inside all"))).toBe(
-        true,
-      );
+      expect(
+        searchMessages.some((message) => message.includes("not supported inside for conditions")),
+      ).toBe(true);
     });
   });
 

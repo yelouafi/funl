@@ -1,5 +1,5 @@
 import * as ast from "./ast.ts";
-import type { Expression } from "./ast.ts";
+import type { Atom, Expression } from "./ast.ts";
 
 const x = ast.variable("x");
 const y = ast.variable("y");
@@ -524,10 +524,18 @@ export const refOneCommits: Expression = ast.letIn(
     read(r),
   ),
 );
+const m = ast.variable("m");
+// Each alternative counts on from the heap of the one before it.
+const countOn = (step: Atom, ...after: Expression[]): Expression =>
+  ast.letIn(
+    "n",
+    read(r),
+    ast.letIn("m", ast.arithmetic("+", n, step), ast.sequence(write(r, m), ...after, m)),
+  );
 export const refBranches: Expression = ast.letIn(
   "r",
   alloc(int(0n)),
-  ast.letIn("x", ast.choice(int(1n), int(2n)), ast.sequence(write(r, x), read(r))),
+  ast.letIn("x", ast.choice(int(1n), ast.choice(int(2n), int(3n))), countOn(int(1n))),
 );
 const z = ast.variable("z");
 export const refForBody: Expression = ast.letIn(
@@ -555,10 +563,21 @@ export const refEffectOrder: Expression = ast.exists(
     ),
   ),
 );
-export const refReadOnlySearch: Expression = ast.letIn(
+const sums = ast.variable("sums");
+export const refAllWrites: Expression = ast.letIn(
   "r",
   alloc(int(0n)),
-  ast.all(ast.choice(write(r, int(1n)), int(2n))),
+  ast.letIn(
+    "sums",
+    ast.all(
+      ast.letIn(
+        "x",
+        ast.choice(int(1n), ast.choice(int(2n), int(3n))),
+        countOn(x, ast.compare("<", x, int(3n))),
+      ),
+    ),
+    ast.letIn("total", read(r), ast.tuple(sums, total)),
+  ),
 );
 
 // Annotations are sugar: `i: int; …` declares i and checks it, and
@@ -705,7 +724,7 @@ export const examples = {
   refBranches,
   refForBody,
   refEffectOrder,
-  refReadOnlySearch,
+  refAllWrites,
   annotDeclare,
   annotParameter,
   annotUserType,

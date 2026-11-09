@@ -85,14 +85,14 @@ examples by title, concept or description (arrow keys and Enter choose), and
 | 43–47    | for: a body per success; filtering; tuple iteration; body choices; body failure |
 | 48–49    | Order of work: append run backwards; a loop that hides a failure                |
 | 50–53    | Types as checks: identity or failure; filtering; waiting; types as arguments    |
-| 54–60    | References: rollback in if and one; per-branch heaps; order; read-only searches |
+| 54–60    | References: rollback in if and one; alternatives in turn; order; writes in all  |
 | 61–64    | Type annotations: declare with a type; typed parameters; own types; type params |
 | 65–68    | Vars: var and set; reads as snapshots; accumulating in for; a counting closure  |
 
 Every example has at most four top-level branches and finishes, or intentionally
 gets stuck, within 150 raw transitions (including work inside searches); the
 recursive examples need the most. “Collecting an infinite search” and “A loop hides a
-failure” intentionally never finish, and “Writes inside all” intentionally gets stuck. “An input never arrives” contrasts suspension with the
+failure” intentionally never finish. “An input never arrives” contrasts suspension with the
 failure in “Conflicting bindings”; neither should be mistaken for an execution
 limit. The original four examples retain their IDs and behavior.
 
@@ -503,9 +503,9 @@ A read is a snapshot. In `var x := 1; y := x; set x = 5; (y, x)`, `y` is a
 logical variable bound to `1` and never changes, so the result is `(1, 5)`.
 A function captures the var, not its value, so `next := () => { set count =
 count + 1; count }` returns `1`, then `2`. Everything about references carries
-over: failed conditions undo their sets, `one` keeps its winner's, each branch
-of a fork has its own copy, and `all` and `for` conditions may read a var but
-not set one.
+over: failed conditions undo their sets, `one` keeps its winner's,
+alternatives take turns with it, and `for` conditions may read a var but not
+set one.
 
 The scoping is lexical. `var x := x + 1` evaluates its value with any outer
 `x`, and any other binder of the name, such as `x := …` or a parameter `x`,
@@ -553,17 +553,43 @@ checks, comparisons and unifications never hold references back, and the check
 ahead of a fork never runs a reference operation. `for` bodies run one after
 another in the enclosing branch, so a body can accumulate into a reference.
 
-Departures. First, alternatives that both succeed: funl gives each its own heap,
-so `x := (1 | 2); write(r, x); read(r)` gives `1` and `2`. That is the familiar
-state-per-branch model (Haskell's `StateT s []`). Verse threads the store
-instead: inside `split`, on which `all` and `for` are built, the search for the
-next success sees the writes of the previous ones, and the paper gives a more
-elaborate desugaring of `for` for that reason. Second, funl does not model that
-threading yet, so inside `all` and `for` conditions references are read-only:
-a write or alloc there is refused and the search gets stuck, as example 60
-shows. The paper itself suggests equipping a store with its allowed operations.
-At the top level, where the paper's rules are preliminary, funl keeps branches
-isolated. Verse's `var` and `set` are built on these references (see Vars).
+Alternatives take turns with the heap, as VC threads the store:
+
+```text
+r := alloc(0);
+x := (1 | 2 | 3);
+n := read(r); m := n + 1; write(r, m);
+m
+```
+
+gives `1`, `2` and `3`. In VC only the left alternative of a choice gets a copy
+of the store (st-choice-dup); when it succeeds, its store becomes the one the
+next alternative runs on (st-choice), and when it fails, its copy is dropped.
+funl forks as before, but an alternative's reference operations wait, with
+`write waits for earlier alternatives to finish`, until every alternative
+before it has succeeded or failed. It then runs on the heap of the latest one
+that succeeded. Variables in that heap are replaced by their values, as VC's
+substitution would have done, so `write(r, (x,))` hands on `(1,)` even though
+the next branch has `x = 2`. Other
+work in a later alternative still runs meanwhile, and programs without
+references keep exactly the same trace. In Haskell terms this sits between
+`StateT s []`, where every alternative starts from the state at the fork, and
+`LogicT (State s)`, where failed alternatives' writes would survive too.
+
+`all` works the same way inside, and when it ends, the heap of its last success,
+which every earlier success handed on to, becomes the enclosing branch's, as
+st-split does. Example 60 keeps a running total inside `all`; the alternative
+that writes and then fails leaves no trace. At VC's top level the threading
+cannot be seen, since a program is `one{e}`; funl, which shows every answer,
+threads its top-level alternatives the same way.
+
+Departure: `for`. Verse finds the condition's first success, runs its body, and
+only then searches for the next success, so the search sees the bodies' writes;
+the paper gives a desugaring of `for` into `split` for this. funl still finishes
+the condition's search before running any body, so inside `for` conditions
+references are read-only: a write or alloc there is refused and the search gets
+stuck. The paper itself suggests equipping a store with its allowed operations.
+Verse's `var` and `set` are built on these references (see Vars).
 
 ## Try a manual AST
 

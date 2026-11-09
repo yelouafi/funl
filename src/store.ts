@@ -9,9 +9,10 @@ interface Cell {
 }
 
 /**
- * Which reference operations a store permits. Inside all and for conditions
- * references are read-only: Verse passes each success's writes on to the search
- * for the next one, which isolated branches do not model (see the README).
+ * Which reference operations a store permits. Inside for conditions references
+ * are read-only: Verse runs each body before searching for the next success,
+ * so the search would see the bodies' writes, and funl collects the successes
+ * first (see the README).
  */
 export type Effects = "read-write" | "read-only";
 
@@ -26,20 +27,31 @@ export interface Store {
    * a fork copies it, so writes in a failing branch disappear with the branch.
    */
   readonly heap: Map<RefId, Value>;
-  nextRef: RefId;
-  /** Allocations and writes made in this store, so a search knows whether to commit its heap. */
-  writes: number;
+  /**
+   * The next reference number, shared by every store of one machine, so a
+   * reference is fresh across branches and searches, as VC's alloc requires,
+   * and a heap handed from one branch to another never reuses a number.
+   */
+  readonly refs: { next: RefId };
+  /**
+   * References this store allocated or wrote: whether a search has writes to
+   * commit, and which entries to keep when its heap is rebased.
+   */
+  readonly written: Set<RefId>;
   readonly effects: Effects;
 }
 
-export function createStore(effects: Effects = "read-write"): Store {
+export function createStore(
+  effects: Effects = "read-write",
+  refs: { next: RefId } = { next: 1 },
+): Store {
   return {
     cells: new Map(),
     outerVariables: new Map(),
     nextId: 0,
     heap: new Map(),
-    nextRef: 1,
-    writes: 0,
+    refs,
+    written: new Set(),
     effects,
   };
 }
@@ -50,6 +62,7 @@ export function cloneStore(store: Store): Store {
     cells: new Map(store.cells),
     outerVariables: new Map(store.outerVariables),
     heap: new Map(store.heap),
+    written: new Set(store.written),
   };
 }
 
@@ -70,6 +83,45 @@ function mapVariables(value: Value, variable: (id: VariableId) => Variable): Val
       };
     default:
       return unreachable(value);
+  }
+}
+
+/**
+ * A heap value moved to another store, with bound variables replaced by their
+ * values, as VC's subst would have done, so the move does not add a copy of
+ * every cell the value went through. Unknowns, and the cells a closure
+ * captures, still need cells, which `variable` provides.
+ */
+function substituteBound(
+  store: Store,
+  value: Value,
+  variable: (id: VariableId) => Variable,
+): Value {
+  const resolved = dereference(store, value);
+  switch (resolved.kind) {
+    case "variable":
+      return variable(resolved.id);
+    case "tuple":
+      return {
+        kind: "tuple",
+        items: resolved.items.map((item) => substituteBound(store, item, variable)),
+      };
+    default:
+      return mapVariables(resolved, variable);
+  }
+}
+
+/** The variables a value mentions directly, including a closure's captures. */
+function variablesIn(value: Value): VariableId[] {
+  switch (value.kind) {
+    case "variable":
+      return [value.id];
+    case "tuple":
+      return value.items.flatMap(variablesIn);
+    case "closure":
+      return [...value.environment.values()];
+    default:
+      return [];
   }
 }
 
@@ -125,7 +177,109 @@ export function captureHeap(source: Store, destination: Store): void {
   for (const [id, value] of source.heap) {
     destination.heap.set(id, mapVariables(value, importer.copyVariable));
   }
-  destination.nextRef = source.nextRef;
+}
+
+/**
+ * A pending search's heap after its branch was handed a new heap: the new
+ * heap, with the search's own writes on top. The writes belong to this branch's
+ * copy of the search, so they come after the earlier alternatives' writes.
+ */
+export function rebaseHeap(outer: Store, search: Store): void {
+  const own = [...search.written].flatMap((id) => {
+    const value = search.heap.get(id);
+    return value === undefined ? [] : [[id, value] as const];
+  });
+  search.heap.clear();
+  captureHeap(outer, search);
+  for (const [id, value] of own) search.heap.set(id, value);
+}
+
+/**
+ * The cells the source heap's values reach that are not the same object in
+ * the destination, or that reach such a cell. One pass over that graph, then
+ * one backward pass from the changed cells, so each handoff stays linear in
+ * the size of what the heap reaches, cycles and shared captures included.
+ */
+function changedCells(source: Store, destination: Store): Set<VariableId> {
+  const referrers = new Map<VariableId, VariableId[]>();
+  const seen = new Set<VariableId>();
+  const changed = new Set<VariableId>();
+  const pending = [...source.heap.values()].flatMap(variablesIn);
+  for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const cell = source.cells.get(id);
+    if (cell === undefined || destination.cells.get(id) !== cell) changed.add(id);
+    for (const inner of cell?.binding ? variablesIn(cell.binding) : []) {
+      const known = referrers.get(inner);
+      if (known) known.push(id);
+      else referrers.set(inner, [id]);
+      pending.push(inner);
+    }
+  }
+  const spreading = [...changed];
+  for (let id = spreading.pop(); id !== undefined; id = spreading.pop()) {
+    for (const referrer of referrers.get(id) ?? []) {
+      if (changed.has(referrer)) continue;
+      changed.add(referrer);
+      spreading.push(referrer);
+    }
+  }
+  return changed;
+}
+
+/**
+ * VC's st-choice: once an alternative succeeds, the alternatives after it run
+ * on its heap, not on the heap they were forked with. Bound variables are
+ * replaced by their values: x is 1 in the branch that ran
+ * `x := (1 | 2); write(r, (x,))`, so the next branch, where x is 2, receives
+ * (1,). The cells the heap still needs, unknowns and closure captures, stay
+ * shared when the two branches, cloned from one store, still agree on them and
+ * on everything their bindings reach; an outer proxy stays the same outer cell.
+ * Any other cell is copied in with its binding, like an answer.
+ */
+export function handOverHeap(source: Store, destination: Store): void {
+  const proxies = new Map(
+    [...destination.outerVariables].map(([inner, outer]) => [outer, inner] as const),
+  );
+  const changed = changedCells(source, destination);
+  const variables = new Map<VariableId, Variable>();
+  function copyVariable(id: VariableId): Variable {
+    const outerId = source.outerVariables.get(id);
+    if (outerId !== undefined) {
+      // The same outer cell, whatever local id this branch gave its proxy.
+      const local = proxies.get(outerId);
+      if (local !== undefined) return { kind: "variable", id: local };
+      // Not seen here yet: a new proxy, which the next refresh fills in.
+      const cell = cellAt(source, id);
+      const proxy = freshVariable(destination, cell.name, cell.frame);
+      destination.outerVariables.set(proxy.id, outerId);
+      proxies.set(outerId, proxy.id);
+      return proxy;
+    }
+    if (!changed.has(id) && source.cells.has(id)) return { kind: "variable", id };
+    const existing = variables.get(id);
+    if (existing) return existing;
+    const cell = cellAt(source, id);
+    const variable = freshVariable(destination, cell.name, cell.frame);
+    // Register now and bind later: closures may capture themselves, and a long
+    // chain of captures must not grow the call stack.
+    variables.set(id, variable);
+    if (cell.binding !== null) unbound.push([cell.binding, variable]);
+    return variable;
+  }
+  const unbound: [Value, Variable][] = [];
+  destination.heap.clear();
+  for (const [id, value] of source.heap) {
+    destination.heap.set(id, substituteBound(source, value, copyVariable));
+  }
+  for (let next = unbound.pop(); next !== undefined; next = unbound.pop()) {
+    const [binding, variable] = next;
+    bindVariable(destination, variable, mapVariables(binding, copyVariable));
+  }
+  // The receiving branch has made no writes of its own: it waited for this heap.
+  destination.written.clear();
+  for (const id of source.written) destination.written.add(id);
 }
 
 export function refreshOuterBindings(source: Store, destination: Store): boolean {
@@ -168,10 +322,9 @@ export function answerImporter(source: Store, destination: Store, frame: string 
     commitHeap(): void {
       destination.heap.clear();
       for (const [id, value] of source.heap) {
-        destination.heap.set(id, mapVariables(value, copyVariable));
+        destination.heap.set(id, substituteBound(source, value, copyVariable));
       }
-      destination.nextRef = source.nextRef;
-      destination.writes += source.writes;
+      for (const id of source.written) destination.written.add(id);
     },
     /**
      * A named variable as one destination cell holding its value. Its chain of

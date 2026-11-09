@@ -85,8 +85,14 @@ describe("var and set", () => {
     );
   });
 
-  it("refuses a set inside all", () => {
-    const result = run("var x := 0; all { set x = 1 }");
+  it("threads sets through the alternatives of all", () => {
+    expect(answers("var n := 0; s := all { x := (1 | 2 | 3); set n = n + x; n }; (s, n)")).toEqual([
+      "((1, 3, 6), 6)",
+    ]);
+  });
+
+  it("refuses a set inside a for condition", () => {
+    const result = run("var x := 0; for (set x = 1) { 1 }");
     expect(result.status).toBe("stuck");
   });
 

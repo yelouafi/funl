@@ -108,6 +108,37 @@ work, including failure. Untyped self-application can diverge even without a
 dedicated recursion construct. Step budgets expose this as `limited`; they do not
 claim that a program fails or cannot make progress under another strategy.
 
+Reference operations follow program order within a branch, and across
+alternatives they take turns, as VC threads its store (Appendix F). A branch may
+run them only once every branch before it in its search has succeeded or
+failed; until then they wait with an `effect-order` blocker while other work
+runs. Only actual heap operations wait for the turn, and a search's commit when
+it carries writes; work that merely might use references, such as starting a
+search, runs as it would without references, so pure programs behave exactly as
+before.
+
+When its turn comes, a branch takes the heap of the nearest earlier branch that
+succeeded in its own turn, if that happened after the branch's heap was set;
+otherwise the heap it was forked with is current. A branch that succeeded
+without its turn never touched the heap, so it is skipped. The heap is copied
+once, when needed (`handOverHeap`): bound variables are replaced by their
+values, cells the two branches still share stay shared, and any other cell the
+heap needs, an unknown or a closure capture, is copied with its binding. A
+failed branch hands on nothing. `all` commits the heap of its last success that
+had its turn.
+
+A search inherits its branch's turn, so a search started before a fork waits in
+the later alternatives too. When the branch takes a new heap, each pending
+search is rebased onto it: the new heap with the search's own writes on top,
+since they belong to this branch's copy of the search. Reference numbers come
+from one counter per machine, so a reference is fresh in every branch and a
+rebased heap never reuses a number.
+
+One limitation: an unknown stored in the heap by one alternative reaches the
+next as a fresh copy. If an earlier answer of `all` also holds it, binding one
+later does not bind the other, just as different answers of `all` have
+independent cells.
+
 ## Example: a suspended equation survives branching
 
 ```text
