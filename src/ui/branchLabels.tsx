@@ -32,6 +32,7 @@ const branchLabels = {
   succeeded: "Succeeded",
   failed: "Failed",
   stuck: "Stuck",
+  error: "Error",
   pruned: "Pruned",
 };
 

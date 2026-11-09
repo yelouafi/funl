@@ -67,11 +67,11 @@ describe("for", () => {
   });
 
   it("nests a round's label inside its call", () => {
-    const result = run("f := n => for (x := (n | 5)) { x }; f(1)");
+    const result = run("f := n => for (x := (n | 5)) { x }; f[1]");
     const bindings = result.snapshot.branches[0]?.bindings ?? [];
     expect(
       bindings.filter((binding) => binding.name === "x").map((binding) => binding.frame),
-    ).toEqual(["f(1) › for #1", "f(1) › for #2"]);
+    ).toEqual(["f[1] › for #1", "f[1] › for #2"]);
   });
 
   it("waits for an outer input before counting successes", () => {

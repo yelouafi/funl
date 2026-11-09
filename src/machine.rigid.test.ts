@@ -33,10 +33,10 @@ describe("outer variables in all", () => {
       ["((1, 2),)"],
     ],
     ["exists pair, x { a := all { pair = (1, 2); pair }; pair = (1, x); x = 3; a }", ["()"]],
-    ["exists x { f := (ignored => x = 1); a := all { f() }; x = 2; a }", ["()"]],
+    ["exists x { f := (ignored => x = 1); a := all { f[] }; x = 2; a }", ["()"]],
     ["exists f, x { a := all { f() }; f = (ignored => x + 1); x = 3; a }", ["(4,)"]],
     ["exists x { functions := all { ignored => x }; f := functions[0]; x = 7; f() }", ["7"]],
-    ["exists x { functions := all { ignored => x = 7 }; f := functions[0]; f(); x }", ["7"]],
+    ["exists x { functions := all { ignored => x = 7 }; f := functions[0]; f[]; x }", ["7"]],
     ["f := (x => x + 1); all { f(2) }", ["(3,)"]],
     [
       "f := (ignored => f); functions := all { f() }; g := functions[0]; g()",
@@ -48,7 +48,7 @@ describe("outer variables in all", () => {
       ["(1, ((99,),))", "(2, ((),))"],
     ],
     [
-      "exists x { functions := all { ignored => x = 1 }; f := functions[0]; a := all { f() }; x = 2; a }",
+      "exists x { functions := all { ignored => x = 1 }; f := functions[0]; a := all { f[] }; x = 2; a }",
       ["()"],
     ],
   ] satisfies [string, string[]][])("runs %s", (source, answers) => {

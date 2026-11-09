@@ -4,7 +4,7 @@ import type { SourceRange } from "./source.ts";
 
 /**
  * The program as the machine runs it, after the parser's sugar is gone:
- * `x := e; body` is `exists x { x = e; body }`, `x: int` is `x = int(x')` for a
+ * `x := e; body` is `exists x { x = e; body }`, `x: int` is `x = int[x']` for a
  * new unknown x', a parameter's matches run at the start of its body, and a use
  * of a var is a read. Each node remembers where it came from in the source, so whatever
  * the debugger highlights in the source can be highlighted here too.
@@ -143,6 +143,9 @@ class Writer {
       case "all":
         this.write(`${expression.kind} `);
         return this.braced(expression.body, depth);
+      case "check":
+        this.write(`check<${expression.effect}> `);
+        return this.braced(expression.body, depth);
       case "if":
         this.write("if ");
         this.condition(expression.condition, depth);
@@ -204,20 +207,26 @@ class Writer {
     this.write(")");
   }
 
+  /**
+   * A core application is Verse's `f[x]`, which may fail or give several
+   * results; `f(x)` is the check around it. A tuple argument other than a
+   * singleton is written between the brackets: `f[]`, `f[a, b]`.
+   */
   private apply(expression: Extract<Expression, { kind: "apply" }>, depth: number): void {
     const { callee, argument } = expression;
     this.atom(callee, depth);
-    if (callee.kind === "tuple") {
-      this.write("[");
-      this.atom(argument, depth);
-      this.write("]");
-    } else if (argument.kind === "tuple" && argument.items.length !== 1) {
-      this.atom(argument, depth);
+    this.write("[");
+    if (argument.kind === "tuple" && argument.items.length !== 1) {
+      this.node(argument, () =>
+        argument.items.forEach((item, index) => {
+          if (index > 0) this.write(", ");
+          this.atom(item, depth);
+        }),
+      );
     } else {
-      this.write("(");
       this.atom(argument, depth);
-      this.write(")");
     }
+    this.write("]");
   }
 
   private atom(atom: Atom, depth: number): void {
@@ -230,7 +239,7 @@ class Writer {
           return this.write(atom.name);
         case "current":
           // The step that resolves this name reads the var's reference.
-          return this.write(`read(${atom.name})`);
+          return this.write(`read[${atom.name}]`);
         case "tuple":
           this.write("(");
           atom.items.forEach((item, index) => {
@@ -294,6 +303,7 @@ function hasBlock(expression: Expression): boolean {
       return hasBlock(expression.value);
     case "one":
     case "all":
+    case "check":
       return hasBlock(expression.body);
     case "equal":
       return hasBlock(expression.left) || hasBlock(expression.right);

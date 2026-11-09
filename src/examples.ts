@@ -63,7 +63,20 @@ export const missingInput: Expression = ast.exists("x", ast.arithmetic("+", x, a
 export const functionCall: Expression = ast.letIn(
   "increment",
   ast.lambda("n", ast.arithmetic("+", ast.variable("n"), ast.integer(1))),
-  ast.apply(ast.variable("increment"), ast.integer(4)),
+  ast.call(ast.variable("increment"), ast.integer(4)),
+);
+
+const positive = ast.variable("positive");
+export const checkedCall: Expression = ast.letIn(
+  "positive",
+  ast.lambda(
+    "n",
+    ast.sequence(ast.compare(">", ast.variable("n"), ast.integer(0)), ast.variable("n")),
+  ),
+  ast.choice(
+    ast.apply(positive, ast.integer(5)),
+    ast.choice(ast.apply(positive, ast.integer(-1)), ast.call(positive, ast.integer(-1))),
+  ),
 );
 
 export const tupleIndex: Expression = ast.apply(
@@ -194,13 +207,13 @@ export const collectMapTuple: Expression = ast.letIn(
         ast.all(
           ast.exists(
             "i",
-            ast.letIn("item", ast.apply(ast.variable("xs"), i), ast.apply(f, ast.variable("item"))),
+            ast.letIn("item", ast.apply(ast.variable("xs"), i), ast.call(f, ast.variable("item"))),
           ),
         ),
       ),
     ),
   ),
-  ast.apply(
+  ast.call(
     ast.variable("map"),
     ast.tuple(
       ast.lambda("n", ast.arithmetic("*", ast.variable("n"), ast.integer(10))),
@@ -313,13 +326,13 @@ export const recursiveFactorial: Expression = ast.letIn(
         ast.arithmetic("-", n, ast.integer(1)),
         ast.letIn(
           "r",
-          ast.apply(ast.variable("fact"), ast.variable("m")),
+          ast.call(ast.variable("fact"), ast.variable("m")),
           ast.arithmetic("*", n, ast.variable("r")),
         ),
       ),
     ),
   ),
-  ast.apply(ast.variable("fact"), ast.integer(3)),
+  ast.call(ast.variable("fact"), ast.integer(3)),
 );
 const range = ast.lambda(
   ast.tuplePattern("lo", "hi"),
@@ -487,8 +500,8 @@ export const typeAsArgument: Expression = ast.letIn(
       "mixed",
       ast.tuple(int(3n), ast.tuple(int(1n), int(2n)), int(-1n), int(5n)),
       ast.choice(
-        ast.apply(keep, ast.tuple(intType, mixed)),
-        ast.apply(keep, ast.tuple(ast.variable("nat"), mixed)),
+        ast.call(keep, ast.tuple(intType, mixed)),
+        ast.call(keep, ast.tuple(ast.variable("nat"), mixed)),
       ),
     ),
   ),
@@ -560,7 +573,7 @@ export const refEffectOrder: Expression = ast.exists(
     "r",
     alloc(int(0n)),
     ast.sequence(
-      ast.apply(f, r),
+      ast.call(f, r),
       write(r, int(1n)),
       ast.equal(f, ast.lambda("q", write(ast.variable("q"), int(5n)))),
       read(r),
@@ -697,7 +710,7 @@ export const varLoop: Expression = ast.declareVar(
     cur("total"),
   ),
 );
-const nextCall = ast.apply(ast.variable("next"), ast.tuple());
+const nextCall = ast.call(ast.variable("next"), ast.tuple());
 export const varClosure: Expression = ast.declareVar(
   "count",
   int(0n),
@@ -724,6 +737,7 @@ export const examples = {
   delayedAddition,
   missingInput,
   functionCall,
+  checkedCall,
   tupleIndex,
   reverseIndex,
   constrainedSum,

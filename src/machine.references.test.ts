@@ -29,7 +29,7 @@ describe("references", () => {
     ["r := alloc(0); q := r; q = r; read(q)", ["0"]],
     ["r := alloc(0); s := alloc(0); r = s", []],
     ["r := alloc(0); r = 0", []],
-    ["r := alloc(0); int(r) | tuple(r)", []],
+    ["r := alloc(0); int[r] | tuple[r]", []],
     // VC Appendix F's example: the failing condition's write is undone.
     ["r := alloc(0); if (write(r, 1); fail) then { 1 } else { 2 }; read(r)", ["0"]],
     // A condition that holds keeps its writes, and then sees them.
@@ -140,7 +140,7 @@ describe("references", () => {
       ],
       // A handed-on closure keeps the captures of the branch that wrote it.
       [
-        "exists x { y := x; f := () => y; r := alloc(()); x = (1 | 2); old := read(r); write(r, f); if (tuple(old)) then { 0 } else { old() } }",
+        "exists x { y := x; f := () => y; r := alloc(()); x = (1 | 2); old := read(r); write(r, f); if (tuple[old]) then { 0 } else { old() } }",
         ["0", "1"],
       ],
       // A search that wrote before the fork commits only in its turn, keeping
@@ -324,7 +324,7 @@ describe("references", () => {
   it.each([
     ["read(3)", "read needs a reference, not 3."],
     ["r := alloc(0); write(r)", "write takes a reference and a value: write(r, v)."],
-    ["r := alloc(0); r(1)", "A reference cannot be applied as a function; read it first."],
+    ["r := alloc(0); r[1]", "A reference cannot be applied as a function; read it first."],
   ])("refuses %s", (source, message) => {
     const result = run(source);
     expect(result.status).toBe("stuck");

@@ -26,6 +26,7 @@ function children(expression: Expression): readonly Expression[] {
     case "lambda":
     case "one":
     case "all":
+    case "check":
     case "exists":
       return [expression.body];
     case "sequence":
@@ -115,7 +116,7 @@ describe("parsed programs", () => {
     ["(7)", ["7"]],
     ["(ignored => 7)()", ["7"]],
     ["f := (pair => pair[1]); f(10, 20)", ["20"]],
-    ["f := (x => { x = 7; x }); exists y { f(y); y }", ["7"]],
+    ["f := (x => { x = 7; x }); exists y { f[y]; y }", ["7"]],
     ["x := 7; f := (ignored => x); r := one { x := 99; f(0) }; r", ["7"]],
     // A name scopes over its whole block, so a use may come before the declaration.
     ["y := x + 1; x := 2; y", ["3"]],
@@ -286,7 +287,7 @@ describe("parse errors", () => {
 
   it("flattens a grouped operand's steps, and leaves plain variables in place", () => {
     expect(printCore(parse("f := x => x; f(1 + 2 * 3)")).text).toBe(
-      "exists f {\n  f = (x => x);\n  exists $1 {\n    exists $2 {\n      $1 = 2 * 3;\n      $2 = 1 + $1;\n      f($2)\n    }\n  }\n}",
+      "exists f {\n  f = (x => x);\n  exists $1 {\n    exists $2 {\n      $1 = 2 * 3;\n      $2 = 1 + $1;\n      check<succeeds> { f[$2] }\n    }\n  }\n}",
     );
     expect(printCore(parse("y := 5; y + (1 + 2)")).text).toBe(
       "exists y {\n  y = 5;\n  exists $1 {\n    $1 = 1 + 2;\n    y + $1\n  }\n}",
@@ -296,7 +297,7 @@ describe("parse errors", () => {
   it("names compound operands with fresh $ names, in one flat list of steps", () => {
     const program = parse("r := alloc(0); write(r, read(r) + 1)");
     expect(printCore(program).text).toBe(
-      "exists r {\n  r = alloc(0);\n  exists $1 {\n    exists $2 {\n      $1 = read(r);\n      $2 = $1 + 1;\n      write(r, $2)\n    }\n  }\n}",
+      "exists r {\n  r = alloc[0];\n  exists $1 {\n    exists $2 {\n      $1 = read[r];\n      $2 = $1 + 1;\n      write[r, $2]\n    }\n  }\n}",
     );
   });
 

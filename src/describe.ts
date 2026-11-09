@@ -39,6 +39,11 @@ function printExpression(expression: Expression, depth: number): string {
     case "one":
     case "all":
       return `${expression.kind} { ${show(expression.body)} }`;
+    case "check":
+      // Short messages quote a checked call as the source writes it: `f(x)`.
+      return expression.effect === "succeeds" && expression.body.kind === "apply"
+        ? callText(expression.body, show, "(", ")")
+        : `check<${expression.effect}> { ${show(expression.body)} }`;
     case "if":
       return `if (${show(expression.condition)}) then { ${show(expression.thenBody)} } else { ${show(expression.elseBody)} }`;
     case "for":
@@ -59,15 +64,25 @@ function printExpression(expression: Expression, depth: number): string {
     case "compare":
       return `${show(expression.left)} ${expression.operator} ${show(expression.right)}`;
     case "apply":
-      // A tuple argument already has its parentheses: `range(next, hi)`.
-      return expression.callee.kind === "tuple"
-        ? `${show(expression.callee)}[${show(expression.argument)}]`
-        : expression.argument.kind === "tuple" && expression.argument.items.length !== 1
-          ? `${show(expression.callee)}${show(expression.argument)}`
-          : `${show(expression.callee)}(${show(expression.argument)})`;
+      return callText(expression, show, "[", "]");
     case "fail":
       return "fail";
   }
+}
+
+/** `f[a, b]` or `f(a, b)`: a tuple argument other than a singleton goes between the brackets. */
+function callText(
+  expression: Extract<Expression, { kind: "apply" }>,
+  show: (child: Expression) => string,
+  open: string,
+  close: string,
+): string {
+  const { callee, argument } = expression;
+  const inside =
+    argument.kind === "tuple" && argument.items.length !== 1
+      ? argument.items.map(show).join(", ")
+      : show(argument);
+  return `${show(callee)}${open}${inside}${close}`;
 }
 
 /** Where a task's value goes. A bound source variable keeps its name, so `x = 2`
@@ -115,14 +130,14 @@ export function describeOperation(store: Store, operation: Operation): string {
     case "compare":
       return `${show(operation.left)} ${operation.operator} ${show(operation.right)} → ${to(operation.destination)}`;
     case "apply": {
+      // A core application is Verse's f[x]: `f[a, b]`, `f[]`, `t[0]`.
       const callee = dereference(store, operation.callee);
-      const call =
-        callee.kind === "tuple"
-          ? `${show(callee)}[${show(operation.argument)}]`
-          : isMultiTuple(dereference(store, operation.argument))
-            ? `${show(callee)}${show(operation.argument)}`
-            : `${show(callee)}(${show(operation.argument)})`;
-      return `${call} → ${to(operation.destination)}`;
+      const argument = dereference(store, operation.argument);
+      const inside =
+        argument.kind === "tuple" && isMultiTuple(argument)
+          ? argument.items.map(show).join(", ")
+          : show(operation.argument);
+      return `${show(callee)}[${inside}] → ${to(operation.destination)}`;
     }
     case "choose":
       return `Fork: ${operation.alternatives

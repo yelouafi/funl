@@ -33,8 +33,9 @@ its source in purple. The label identifies the step/task and branch.
 Whole-branch completion and stuck events have no source highlight.
 The **Core** checkbox above the source shows the program as the machine runs
 it, with the parser's sugar removed: `x := e; body` as `exists x { x = e; body }`,
-`x: int` as `x = int(x')` for a new unknown `x'`, a parameter's matches at the
-start of its body, indexing as application, and each use of a var as `read(x)`. The highlights follow execution there too.
+`x: int` as `x = int[x']` for a new unknown `x'`, a parameter's matches at the
+start of its body, `f(x)` as `check<succeeds> { f[x] }`, and each use of a var
+as `read[x]`. The highlights follow execution there too.
 Each task reads `work → destination`: code still to run, or a primitive
 operation, and where its value goes. The arrow means the value must match the
 destination (unification), never that it overwrites it. A bound source variable
@@ -75,23 +76,24 @@ examples by title, concept or description (arrow keys and Enter choose), and
 | -------- | ----------------------------------------------------------------------------------- |
 | 01–04    | A value; bind and calculate; conflicting bindings; tuple matching                   |
 | 05–08    | Ordered alternatives; shared choice; independent choices; filtering                 |
-| 09–12    | Linked unknowns; waiting and resuming; missing input; function calls                |
-| 13–16    | Tuple indexing; reverse indexing; constrained sum; delayed function choice          |
-| 17–21    | Collect a search; duplicates; empty search; nested searches; stuck search           |
-| 22–26    | Outer inputs; suspension; rigid checks; outer choices; tuple mapping                |
-| 27–32    | First answer; empty search; commitment; waiting; unresolved choice; pruning         |
-| 33–37    | if: failing condition; waiting; condition variables; body choices; no fallback      |
-| 38–42    | Parameter patterns; recursion; generators; infinite search with one and all         |
-| 43–47    | for: a body per success; filtering; tuple iteration; body choices; body failure     |
-| 48–49    | Order of work: append run backwards; a loop that hides a failure                    |
-| 50–53    | Types as checks: identity or failure; filtering; waiting; types as arguments        |
-| 54–60    | References: rollback; alternatives in turn; for rounds; order; writes in all        |
-| 61–66    | Type annotations: declare; typed parameters; own types; type params; results; terms |
-| 67–70    | Vars: var and set; reads as snapshots; accumulating in for; a counting closure      |
+| 09–13    | Linked unknowns; waiting and resuming; missing input; function calls; f[x] and f(x) |
+| 14–17    | Tuple indexing; reverse indexing; constrained sum; delayed function choice          |
+| 18–22    | Collect a search; duplicates; empty search; nested searches; stuck search           |
+| 23–27    | Outer inputs; suspension; rigid checks; outer choices; tuple mapping                |
+| 28–33    | First answer; empty search; commitment; waiting; unresolved choice; pruning         |
+| 34–38    | if: failing condition; waiting; condition variables; body choices; no fallback      |
+| 39–43    | Parameter patterns; recursion; generators; infinite search with one and all         |
+| 44–48    | for: a body per success; filtering; tuple iteration; body choices; body failure     |
+| 49–50    | Order of work: append run backwards; a loop that hides a failure                    |
+| 51–54    | Types as checks: identity or failure; filtering; waiting; types as arguments        |
+| 55–61    | References: rollback; alternatives in turn; for rounds; order; writes in all        |
+| 62–67    | Type annotations: declare; typed parameters; own types; type params; results; terms |
+| 68–71    | Vars: var and set; reads as snapshots; accumulating in for; a counting closure      |
 
 Every example has at most four top-level branches and finishes, or intentionally
 gets stuck, within 150 raw transitions (including work inside searches); the
-recursive examples need the most. “Collecting an infinite search” and “A loop hides a
+recursive examples need the most. “Two ways to call” intentionally ends with an
+error. “Collecting an infinite search” and “A loop hides a
 failure” intentionally never finish. “An input never arrives” contrasts suspension with the
 failure in “Conflicting bindings”; neither should be mistaken for an execution
 limit. The original four examples retain their IDs and behavior.
@@ -100,7 +102,9 @@ limit. The original four examples retain their IDs and behavior.
 
 The interpreter runs parsed source or manually constructed core ASTs. It supports ordered choice,
 failure, logical variables, tuple unification, suspension, integer primitives,
-closures, tuple indexing with unknown indices, and `all`/`one` searches with rigid outer variables. The runtime has no Node or DOM
+closures, tuple indexing with unknown indices, `all`/`one` searches with rigid
+outer variables, and `check` searches, whose broken count is an error rather
+than a failure. The runtime has no Node or DOM
 dependencies and can also run independently of the browser debugger.
 
 Use Node 24.11+ (Node 22.18+ is also supported) and npm:
@@ -195,11 +199,11 @@ exists x, answers {
 
 This returns `(2, ())`: the search waits, the outer equation binds x to 2, and
 the resumed inner check fails. Changing the outer equation to `x = 1` returns
-`(1, (99,))`. Examples 22–26 explore known inputs, wakeup, rigid checks, outer
+`(1, (99,))`. Examples 23–27 explore known inputs, wakeup, rigid checks, outer
 branch isolation, and a `map` function over a supplied tuple. See
 [the machine design](docs/machine.md#local-search-and-outer-variables).
 
-Examples 17–21 introduce these cases. The search tree shows each `all` as a
+Examples 18–22 introduce these cases. The search tree shows each `all` as a
 subtree under the branch that runs it, and remains available after collection.
 One inspector shows the selected branch at any depth, named by its path such as
 `Root › all › 1`; inner branches have their own bindings and tasks. Step follows
@@ -242,7 +246,7 @@ overtake an unresolved earlier one. Conversely, `one { 42 | (exists x { x + 1 })
 returns 42 without running the second alternative. A divergent later alternative
 is skipped as well; a divergent earlier alternative still consumes the step budget.
 
-Examples 27–32 explore these cases. This follows the Verse calculus, sections
+Examples 28–33 explore these cases. This follows the Verse calculus, sections
 2.5–2.6, within our existing sequential scheduling model.
 
 ## Conditionals with `if`
@@ -275,33 +279,85 @@ functions and call of the translation. Departures: both bodies need braces and
 `else` is required. The condition is a block (see Blocks and scope), so its
 variables may be declared anywhere in it, even after a use, and each once.
 
+## Calls: `f[x]` and `f(x)`
+
+```text
+positive := n => { n > 0; n };
+positive[5] | positive[-1] | positive(-1)
+```
+
+Verse has two ways to call a function, and funl now follows it. `f[x]` is the
+plain call, which the core runs: like any expression it may fail or give
+several results, so `positive[5]` gives `5` and `positive[-1]` fails. `f(x)` is
+Essential Verse's `check<succeeds> { f[x] }`: the call's results are collected,
+as `all` collects them, and there must be exactly one. That one is the call's
+value; none, or two or more, is an **error**. An error is not a failure: no
+search moves past it, so `positive(-1)` ends the program above with the error
+`positive(-1) gave no result, but its results must be exactly one.` after the
+answer `5`. The branch shows **Error**, `one`, `if`, `for`, `all` and `check`
+stop when they reach it, and the run's status is **Error**. Answers before the
+erroring branch are kept, as they are before a stuck one.
+
+`check<fx> { e }` can also be written directly, with three effects:
+
+| Effect     | Results of `e` | Value                             |
+| ---------- | -------------- | --------------------------------- |
+| `succeeds` | exactly one    | that result                       |
+| `decides`  | at most one    | that result, or failure when none |
+| `fails`    | none           | failure                           |
+
+Any other count is an error, as a stuck `check` is in the authors' rewriter.
+Several arguments go in a tuple either way: `f(a, b)`, `f[a, b]`, and `f[]` or
+`f()` for no argument. Compound arguments are named before the check, as the
+authors' desugaring pulls them out (`f := e1; a := e2; check<succeeds>{f[a]}`),
+so `f(1 | 2)` forks outside the call and gives a result per alternative.
+
+Because a check is a search, it behaves like one. Outer unknowns are rigid
+inside it (see Local search with `all`), so `f(y)` cannot bind an unknown `y`
+that it was given: with `f := x => { x = 7; x }`, `exists y { f[y]; y }` gives
+`7`, while `exists y { f(y); y }` is stuck until something else supplies `y`.
+Running a function backwards, a generator, a function that may fail, and a type
+used as a filter therefore use `f[x]`, as the examples below do. The check keeps
+the writes of its one result, like `one`.
+
+Departures: Verse checks `f(x)` statically too (its verifier proves that the
+call succeeds); funl checks only at run time. `alloc`, `read` and `write`
+always give exactly one result or wait, so their calls are not wrapped in a
+check. Each `f(x)` runs a nested search, so a step inside deep recursion
+through `f(x)` passes through one search per level: a loop of `f(x)` calls gets
+slower as it deepens, where `f[x]` does not. Searches may nest at most 200
+deep (each `f(x)`, `all`, `one`, `if` and `for` inside another counts), like a
+call stack's limit; deeper, the branch stops with an error that says so.
+`fact(60)` fits, at two searches per call; `loop := () => loop(); loop()` stops
+there, while `loop[]` runs until its step budget.
+
 ## Patterns and recursion
 
 ```text
-range := (lo, hi) => (lo <= hi; next := lo + 1; lo | range(next, hi));
-all { range(1, 3) }
+range := (lo, hi) => (lo <= hi; next := lo + 1; lo | range[next, hi]);
+all { range[1, 3] }
 ```
 
 This returns `(1, 2, 3)`. A parameter can be a tuple pattern, such as
 `(lo, hi)`, nested patterns, or `()`. A call creates the pattern's variables and
-unifies the argument with it. An argument of another shape fails the call, like
-any failed equation, and an unknown argument takes the pattern's shape. Both
+unifies the argument with it. An argument of another shape fails the call `f[x]`, like
+any failed equation (and makes `f(x)` an error), and an unknown argument takes the pattern's shape. Both
 `(x) =>` and `x =>` name one parameter, and `(x,) =>` takes a one-item tuple, as
 in tuple syntax. A name may appear once in a pattern.
 
 Functions can call themselves through the variable they are bound to, and with
 choice that makes generators. `range` offers `lo` or the rest of the range, and
 its guard ends the recursion. An endless generator such as
-`from := n => (next := n + 1; n | from(next))` is fine under `one`, which commits
-at the first success. Under `all`, `all { x := from(1); x <= 3; x }` never
+`from := n => (next := n + 1; n | from[next])` is fine under `one`, which commits
+at the first success. Under `all`, `all { x := from[1]; x <= 3; x }` never
 finishes: every later value fails the guard, but nothing tells the machine so,
 and the run stops at its step budget.
 
 Recursion repeats the same code with fresh variables. The debugger therefore
-labels work with the call it belongs to, such as `fact(2)`, on pending tasks
+labels work with the call it belongs to, such as `fact[2]`, on pending tasks
 (which then read like a call stack), trace rows, and the `if` or other searches a
-call starts. Bindings carry the same label, so the `n` of `fact(3)` and the `n`
-of `fact(2)` are told apart; a parameter belongs to the call it is created for.
+call starts. Bindings carry the same label, so the `n` of `fact[3]` and the `n`
+of `fact[2]` are told apart; a parameter belongs to the call it is created for.
 A fork whose last alternative's own work forks again, as in `a | (b | c)` or a
 generator's recursive call, is drawn at the same depth, so a generator's tree
 stays flat; a later fork of other pending work, such as a second `for` body's
@@ -348,7 +404,7 @@ as `Condition holds with i = 1, x = 8, so for runs (i, x) as for #1, then looks
 for the next success.` The rest of the condition is then a pending task,
 `Next success of …`, after the body's work; once no success remains, a last
 commit gives the items. Each round's copied variables, item and body work are
-labelled like a call, `for #1`, `for #2`, and inside a call `fact(2) › for #1`.
+labelled like a call, `for #1`, `for #2`, and inside a call `fact[2] › for #1`.
 Departures: the body needs braces, and Verse's `for (x : xs)` iteration over a
 collection's elements is not supported; declare an index instead, as above.
 
@@ -362,11 +418,11 @@ in `()`, `(1, (2, ()))` for [1, 2], append is
 
 ```text
 append := (xs, ys) =>
-  (xs = (); ys) | (exists h, t { xs = (h, t); r := append(t, ys); (h, r) });
+  (xs = (); ys) | (exists h, t { xs = (h, t); r := append[t, ys]; (h, r) });
 ```
 
-Forwards, `append((1, (2, ())), (3, ()))` is `(1, (2, (3, ())))`. Backwards,
-`exists a, b { w = append(a, b); (a, b) }` with `w = (1, (2, ()))` asks which
+Forwards, `append[(1, (2, ())), (3, ())]` is `(1, (2, (3, ())))`. Backwards,
+`exists a, b { w = append[a, b]; (a, b) }` with `w = (1, (2, ()))` asks which
 two lists join to make `w`, and finds all three splits in order.
 
 This needs a scheduling choice. Each call forks over the two shapes of `xs`,
@@ -407,15 +463,15 @@ it reaches a result whenever some order would, and conjectures that a _fair_
 strategy, taking turns between pending work so none starves, is normalizing.
 Its own example: `(loop⟨⟩; fail)` and `(fail; loop⟨⟩)` should both fail.
 
-funl's scheduler is not normalizing. Example 49 is
+funl's scheduler is not normalizing. Example 50 is
 
 ```text
-loop := u => loop(u);
-loop(());
+loop := u => loop[u];
+loop[()];
 fail
 ```
 
-The leftmost task, `loop(())`, always makes progress, so `fail` never runs and
+The leftmost task, `loop[()]`, always makes progress, so `fail` never runs and
 the program stops at its step budget instead of failing; there is no fork for
 the check above to act on. With the lines swapped it fails at once. This is a
 deliberate trade-off. Leftmost-first runs work roughly in source order and
@@ -430,25 +486,26 @@ comparison.
 
 ```text
 xs := (8, 4, 7);
-exists i { int(i); i > 0; xs[i] }
+exists i { int[i]; i > 0; xs[i] }
 ```
 
 This returns `4` and `7`. The VC paper suggests (§8) that Verse's types can be
 represented at run time by partial identity functions: identity for the values
 of the type, failure otherwise. funl has two built-in types, `int` and `tuple`.
-`int(3)` returns `3`, while `int((1, 2))` and `int(n => n)` fail, so a type
+`int[3]` returns `3`, while `int[(1, 2)]` and `int[n => n]` fail, so a type
 check is an ordinary call and a failed check an ordinary failure:
-`x := (1 | (2, 3) | 4); int(x)` keeps `1` and `4`, exactly as a comparison would
-filter. `tuple` checks only the shape, so `tuple((a, 2))` holds with `a` unknown.
+`x := (1 | (2, 3) | 4); int[x]` keeps `1` and `4`, exactly as a comparison would
+filter. `tuple` checks only the shape, so `tuple[(a, 2)]` holds with `a` unknown.
+Written `int((1, 2))`, the call must succeed, so the failed check is an error.
 
 An unknown argument waits, like `isInt[y]` in the Verse lecture notes. In the
-program above, `int(i)` neither fails nor enumerates the integers; it suspends
+program above, `int[i]` neither fails nor enumerates the integers; it suspends
 with `i > 0` until `xs[i]` forks over the positions, and in each branch both
 checks wake with `i` known. The notes write this as `i:int; i > 0; as[i]`. A
 check that never learns its argument leaves the program stuck. Only the check
 waits: as in Essential Verse's prelude, where `int` is `λp. isInt[p]; p`, a
 type is a _visible_ partial identity that returns an unknown argument at once.
-So `exists x { y := int(x); y = 3; x }` returns `3`: `y` is `x` immediately, and
+So `exists x { y := int[x]; y = 3; x }` returns `3`: `y` is `x` immediately, and
 the check wakes when `y = 3` gives both a value. A function you write is visible
 only if it returns its argument apart from its checks: `n => { n >= 0; n }` is,
 but `n => n >= 0` is not, because `>=` waits for `n` before returning it. A type
@@ -459,8 +516,8 @@ Types are values. `int` can be bound, passed and applied like any function, and
 any function that returns its argument or fails works the same way:
 
 ```text
-keep := (t, xs) => for (exists i, x { x = xs[i]; t(x) }) { x };
-nat := n => { int(n); n >= 0 };
+keep := (t, xs) => for (exists i, x { x = xs[i]; t[x] }) { x };
+nat := n => { int[n]; n >= 0 };
 mixed := (3, (1, 2), -1, 5);
 keep(int, mixed) | keep(nat, mixed)
 ```
@@ -483,9 +540,9 @@ xs[i]
 This returns `7` and `4`. Verse writes types in annotations. funl follows
 Essential Verse (see the [roadmap](docs/roadmap.md)), where an annotation is a
 match: `x: t` means `x := :t`, and matching a value `u` against `:t` applies
-`t` to it, so `x` is the type's result, `x = t(u)`. A declaration
+`t` to it, so `x` is the type's result, `x = t[u]`. A declaration
 `x: t; rest` matches a new unknown, written `x'` in the Core view:
-`exists x, x' { x = t(x'); rest }`. For `int` the result is the argument, so
+`exists x, x' { x = t[x']; rest }`. For `int` the result is the argument, so
 `i` and `i'` become one unknown and the program above is the one in the
 previous section. A declaration can appear wherever `x := e` can, including
 `if` and `for` conditions.
@@ -498,13 +555,15 @@ parts, and equations at the start of the body.
 | -------------- | ---------------------------------- |
 | `x`            | binding it to `x`                  |
 | `(t1, t2)`     | splitting a tuple, item by item    |
-| `x: t`         | `x = t(x')`, where `x'` is `u`     |
-| `:t`           | `t(u)`, binding nothing            |
+| `x: t`         | `x = t[x']`, where `x'` is `u`     |
+| `:t`           | `t[u]`, binding nothing            |
 | `x := e`       | binding it to `x`, with `x = e`    |
 | `3`            | `u = 3`                            |
 
-So `(x: int) => x + 1` means `x' => exists x { x = int(x'); x + 1 }`, a call
-outside the function's domain fails, and `succ((1, 2))` gives no result. The
+So `(x: int) => x + 1` means `x' => exists x { x = int[x']; x + 1 }`, a call
+outside the function's domain fails, and `succ[(1, 2)]` gives no result
+(`succ((1, 2))` is an error). The type is applied with the plain `t[u]`, as
+Essential Verse matches `:t` in a domain. The
 matches run left to right after the whole argument has matched the pattern.
 Unnamed parts are written `'1`, `'2`, … in the Core view. Neither form can be
 written in source, so these names never clash with yours.
@@ -516,13 +575,13 @@ nat := (n: int) => n >= 0;
 swap := (t, x: t, y: t) => (y, x);
 ```
 
-`(k: nat) => k * 2` rejects `-1`, and `swap(int, 1, (2,))` fails because the
+`(k: nat) => k * 2` rejects `-1`, and `swap[int, 1, (2,)]` fails because the
 annotation uses the `t` the caller passed, as in Verse's
 `swap(t:type, x:t, y:t)`. Since `x` is the type's result, a declaration
 `x: nat; x = 3` needs the visible form `nat := (n: int) => { n >= 0; n }`; with
 `n >= 0` alone, `x` stays unknown and the program is stuck, as it would be in
 Essential Verse. The same holds for a parameter whose argument is still unknown
-when the call matches it, as in `f(u)` with `u` given later through the result;
+when the call matches it, as in `f[u]` with `u` given later through the result;
 a known argument is checked either way. A type that changes its argument now shows: with
 `succ := (n: int) => n + 1`, `((x: succ) => x)(3)` gives `4`. A parameter can
 also relate parts: `(x: int, y := x + 1) => (x, y)` accepts `(1, 2)` and
@@ -603,7 +662,7 @@ Order now matters, so reference operations run in program order. In VC a store
 operation runs only when no other one is to its left; funl uses a barrier like
 the one for choices. An operation waits while earlier work may still use a
 reference: a call to an unknown function, a waiting search whose code uses
-references, or an operation on an unknown reference. In example 59, `f(r)` waits
+references, or an operation on an unknown reference. In example 60, `f(r)` waits
 for `f`, so `write(r, 1)` waits too, and the program reads `1`, not `5`. Type
 checks, comparisons and unifications never hold references back, and the check
 ahead of a fork never runs a reference operation. `for` bodies run one after
@@ -634,7 +693,7 @@ references keep exactly the same trace. In Haskell terms this sits between
 
 `all` works the same way inside, and when it ends, the heap of its last success,
 which every earlier success handed on to, becomes the enclosing branch's, as
-st-split does. Example 60 keeps a running total inside `all`; the alternative
+st-split does. Example 61 keeps a running total inside `all`; the alternative
 that writes and then fails leaves no trace. At VC's top level the threading
 cannot be seen, since a program is `one{e}`; funl, which shows every answer,
 threads its top-level alternatives the same way.
@@ -654,7 +713,7 @@ branch, as `if` does, and its body writes `1`. Only then does the condition's
 next alternative take its turn, on the heap the body left, so it reads `1`. The
 condition's `Next success of …` task waits, like any reference operation, while
 the body may still use references. A condition may write too, and a failing
-alternative's writes are dropped. Example 58 shows the counter.
+alternative's writes are dropped. Example 59 shows the counter.
 Verse's `var` and `set` are built on these references (see Vars).
 
 ## Try a manual AST

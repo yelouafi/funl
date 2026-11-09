@@ -140,6 +140,9 @@
 .executionStatus[data-status="stuck"] .statusDot {
   background: #af761e;
 }
+.executionStatus[data-status="error"] .statusDot {
+  background: var(--danger);
+}
 .executionStatus[data-status="history"] .statusDot {
   background: #7340a0;
 }
@@ -452,7 +455,8 @@ button.treeRow:hover,
 .badge[data-status="succeeded"] {
   color: #287343;
 }
-.badge[data-status="failed"] {
+.badge[data-status="failed"],
+.badge[data-status="error"] {
   color: var(--danger);
 }
 .badge[data-status="stuck"] {
@@ -702,6 +706,7 @@ button.treeRow:hover,
   line-height: 1.5;
 }
 .diagnostic[data-status="failed"],
+.diagnostic[data-status="error"],
 .halted {
   background: var(--danger-soft);
   color: var(--danger);

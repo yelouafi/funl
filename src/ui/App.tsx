@@ -142,7 +142,8 @@ function Workbench({
     nextHighlight(next, shown?.snapshot) ??
     lastStepHighlight(selected);
   const sourceInteractions = { onHoverSource: setHoveredSource, onFocusSource: setFocusedSource };
-  const terminal = current?.status === "complete" || current?.status === "stuck";
+  const terminal =
+    current?.status === "complete" || current?.status === "stuck" || current?.status === "error";
   const blocked = machine.busy || machine.error !== null;
   // In history, stepping replays recorded transitions, so it works after completion.
   const stepDisabled = blocked || (terminal && !viewingHistory);
@@ -151,6 +152,7 @@ function Workbench({
     paused: "Paused",
     complete: "Complete",
     stuck: "Stuck",
+    error: "Error",
     limited: "Step limit reached",
   };
   const status = machine.error
@@ -327,6 +329,11 @@ function Workbench({
       {!viewingHistory && current?.status === "stuck" && (
         <div className={styles.limitNotice} role="status">
           No runnable tasks. See Pending tasks.
+        </div>
+      )}
+      {!viewingHistory && current?.status === "error" && (
+        <div className={styles.limitNotice} role="status">
+          A check broke: a branch stopped with an error. See its diagnostic.
         </div>
       )}
 

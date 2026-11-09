@@ -70,14 +70,14 @@ describe("execution source origins", () => {
   });
 
   it("distinguishes the call site from the entered function body", () => {
-    const source = "f := (x => x + 1); f(2)";
+    const source = "f := (x => x + 1); f[2]";
     const events = new Machine(parse(source)).run().events;
     const enter = events.find((event) => event.operation === "apply");
-    expect(text(source, enter?.source)).toBe("f(2)");
+    expect(text(source, enter?.source)).toBe("f[2]");
     if (!enter) throw new Error("Expected application");
     // Bind the parameter at the call site, then evaluate at the definition site.
     expect(text(source, events.find((event) => event.step === enter.step + 1)?.source)).toBe(
-      "f(2)",
+      "f[2]",
     );
     expect(text(source, events.find((event) => event.step === enter.step + 2)?.source)).toBe(
       "x + 1",

@@ -1,6 +1,6 @@
 import { freeVariables, unreachable, validateScope } from "./ast.ts";
 import { searchesCondition } from "./runtime.ts";
-import type { Expression } from "./ast.ts";
+import type { CheckEffect, Expression } from "./ast.ts";
 import {
   EARLIER_WORK_WAIT,
   executeOperation,
@@ -40,7 +40,8 @@ import type { SourceRange } from "./source.ts";
 import { codeSnippet, describeAlternative, describeOperation } from "./describe.ts";
 import { isBookkeeping } from "./bookkeeping.ts";
 
-type BranchStatus = "running" | "succeeded" | "failed" | "stuck" | "pruned";
+/** An error, such as a broken check, stops a branch without being a failure. */
+type BranchStatus = "running" | "succeeded" | "failed" | "stuck" | "error" | "pruned";
 
 interface Task {
   readonly id: number;
@@ -109,6 +110,7 @@ export interface StepEvent {
     | "succeeded"
     | "failed"
     | "stuck"
+    | "error"
     | "search";
   /** A child transition belongs to its local branch, not the enclosing branch. */
   readonly searchEvent?: StepEvent;
@@ -187,7 +189,7 @@ export interface MachineSnapshot {
 }
 
 export interface RunResult {
-  readonly status: "complete" | "stuck" | "limited";
+  readonly status: "complete" | "stuck" | "error" | "limited";
   /** Only the ordered prefix before any unresolved branch is published. */
   readonly answers: readonly Answer[];
   readonly events: readonly StepEvent[];
@@ -221,7 +223,17 @@ interface SearchState {
   successes: number;
   /** A for's alternatives before this index are done: failed, or taken by the for. */
   taken: number;
+  /** How many searches enclose this one; the program's own search is 0. */
+  readonly depth: number;
 }
+
+/**
+ * The deepest nesting of searches the machine runs, like a call stack's limit.
+ * Each f(x) is a check, a search, so recursion through f(x) nests one per
+ * call; the machine walks nested searches recursively, and beyond this depth
+ * that would overflow the host's stack.
+ */
+export const MAX_SEARCH_DEPTH = 200;
 
 function needsAttempt(task: Task, revision: number): boolean {
   return task.waiting?.revision !== revision;
@@ -270,9 +282,11 @@ export class Machine {
     }
     const status = this.state.branches.some((branch) => branch.status === "running")
       ? "limited"
-      : this.state.branches.some((branch) => branch.status === "stuck")
-        ? "stuck"
-        : "complete";
+      : this.state.branches.some((branch) => branch.status === "error")
+        ? "error"
+        : this.state.branches.some((branch) => branch.status === "stuck")
+          ? "stuck"
+          : "complete";
     return { status, answers: this.answers(), events, snapshot: this.snapshot() };
   }
 
@@ -290,6 +304,7 @@ function createSearch(
   outerStore?: Store,
   outerEnvironment: Environment = new Map(),
   frame: string | null = null,
+  depth = 0,
 ): SearchState {
   const expression = request.body;
   const declaredNames = request.kind === "if" || request.kind === "for" ? request.declared : [];
@@ -315,6 +330,7 @@ function createSearch(
     nextTaskId: 0,
     successes: 0,
     taken: 0,
+    depth,
   };
   state.branches.push({
     id: "root",
@@ -346,7 +362,7 @@ function createSearch(
  * runnable only when a captured cell actually acquires a binding. */
 function refreshSearch(state: SearchState, outerStore: Store): void {
   for (const branch of state.branches) {
-    if (branch.status === "failed" || branch.status === "pruned") continue;
+    if (isFinished(branch)) continue;
     if (!refreshOuterBindings(outerStore, branch.store)) continue;
     branch.revision++;
     if (branch.status === "stuck") {
@@ -354,6 +370,17 @@ function refreshSearch(state: SearchState, outerStore: Store): void {
       branch.diagnostic = null;
     }
   }
+}
+
+function innermostMessage(event: StepEvent): string {
+  let inner = event;
+  while (inner.searchEvent) inner = inner.searchEvent;
+  return inner.message;
+}
+
+/** Failed, broken and pruned branches never run or change again. */
+function isFinished(branch: Branch): boolean {
+  return branch.status === "failed" || branch.status === "error" || branch.status === "pruned";
 }
 
 function cloneSearches(branch: Branch): Branch["searches"] {
@@ -380,6 +407,7 @@ function cloneSearch(state: SearchState): SearchState {
     nextTaskId: state.nextTaskId,
     successes: state.successes,
     taken: state.taken,
+    depth: state.depth,
     branches: state.branches.map((branch) => ({
       ...branch,
       store: cloneStore(branch.store),
@@ -404,7 +432,9 @@ function stepSearch(state: SearchState, outerTurn = true): StepEvent | null {
   if (branch === undefined) return null;
   const event = stepBranch(state, branch, outerTurn);
   if (branch.status === "succeeded" && branch.settled) branch.successAt = ++state.successes;
-  if (branch.status === "succeeded" || branch.status === "failed") wakeNext(state, branch);
+  if (branch.status === "succeeded" || branch.status === "failed" || branch.status === "error") {
+    wakeNext(state, branch);
+  }
   return event;
 }
 
@@ -456,7 +486,7 @@ function rebaseSearches(branch: Branch): void {
   for (const search of branch.searches.values()) {
     if (search.decidedAt !== null) continue;
     for (const child of search.state.branches) {
-      if (child.status === "failed" || child.status === "pruned") continue;
+      if (isFinished(child)) continue;
       rebaseHeap(branch.store, child.store);
       rebaseSearches(child);
     }
@@ -476,7 +506,7 @@ function rebaseSearches(branch: Branch): void {
  */
 function resumeAfterBody(state: SearchState, outerStore: Store): void {
   for (const branch of state.branches.slice(state.taken)) {
-    if (branch.status === "failed" || branch.status === "pruned") continue;
+    if (isFinished(branch)) continue;
     branch.store.written.clear();
     rebaseHeap(outerStore, branch.store);
     rebaseSearches(branch);
@@ -584,6 +614,13 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
         },
       };
     }
+    if (transition.kind === "collect" && !entry && state.depth >= MAX_SEARCH_DEPTH) {
+      // Not a failure of the program: the machine cannot go deeper.
+      transition = {
+        kind: "error",
+        message: `Searches nest more than ${MAX_SEARCH_DEPTH} deep, the machine's limit: each f(x), all, one, if and for inside another adds one. Use f[x] for deep recursion.`,
+      };
+    }
     if (transition.kind === "collect") {
       if (!entry) {
         branch.searches.set(current.id, {
@@ -595,6 +632,7 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
             branch.store,
             transition.environment,
             current.frame,
+            state.depth + 1,
           ),
           items: [],
           ready: true,
@@ -619,7 +657,8 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
       // Advance only one child transition. A divergent search must remain
       // interruptible, including when nested under several all boundaries.
       refreshSearch(search, branch.store);
-      const event = stepSearch(search, ownTurn);
+      // A broken search can give no result, so the rest of it is not run.
+      const event = brokenBranch(search) === undefined ? stepSearch(search, ownTurn) : null;
       if (event) {
         current.waiting = null;
         branch.revision++;
@@ -627,7 +666,10 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
           kind: "search",
           operation: current.operation.kind,
           resumed: previousWait !== null || event.resumed,
-          message: `${search.kind} · ${event.branchId}: ${event.message}`,
+          // Name only this search and the innermost step: deep recursion
+          // through f(x) nests a check per call, and a prefix per level
+          // would grow each message with the depth.
+          message: `${search.kind} · ${event.branchId}: ${innermostMessage(event)}`,
           source: event.source,
           taskId: current.id,
           bodyStart: current.opensBody,
@@ -639,6 +681,7 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
       }
       const request = transition.search;
       const { environment, destination } = transition;
+      const broken = brokenBranch(search);
       // Successes a for has taken have already committed their writes.
       const carriesWrites = search.branches
         .slice(search.taken)
@@ -646,7 +689,13 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
           (inner) =>
             inner.status !== "failed" && inner.status !== "pruned" && inner.store.written.size > 0,
         );
-      if (!ownTurn && carriesWrites) {
+      if (broken !== undefined) {
+        // The innermost error says what broke; the searches around it pass it on.
+        transition = {
+          kind: "error",
+          message: broken.diagnostic ?? "An inner branch has an error.",
+        };
+      } else if (!ownTurn && carriesWrites) {
         // Its result could replace this branch's heap, which an earlier
         // alternative may still hand on, so it waits like any write.
         transition = {
@@ -675,6 +724,9 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
           case "all":
             transition = collectInto(search, branch.store, destination);
             break;
+          case "check":
+            transition = checkInto(search, branch.store, request, destination);
+            break;
           default:
             unreachable(request);
         }
@@ -686,7 +738,8 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
       ) {
         decidedSearch = entry;
       }
-      committed = request.kind !== "all" && transition.kind === "progress";
+      committed =
+        request.kind !== "all" && request.kind !== "check" && transition.kind === "progress";
       selectsBody = committed && searchesCondition(request.kind);
     }
     assignFrame(branch.store, firstNewCell, current.frame);
@@ -713,6 +766,21 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
       branch.diagnostic = transition.message;
       return recordEvent(state, branch, {
         kind: "failed",
+        operation: current.operation.kind,
+        resumed: previousWait !== null,
+        message: transition.message,
+        source: current.source,
+        taskId: current.id,
+        bodyStart: current.opensBody,
+        frame: current.frame,
+      });
+    }
+
+    if (transition.kind === "error") {
+      branch.status = "error";
+      branch.diagnostic = transition.message;
+      return recordEvent(state, branch, {
+        kind: "error",
         operation: current.operation.kind,
         resumed: previousWait !== null,
         message: transition.message,
@@ -893,7 +961,9 @@ function failureAhead(
 function searchAnswers(state: SearchState): readonly Answer[] {
   const answers: Answer[] = [];
   for (const branch of state.branches) {
-    if (branch.status === "running" || branch.status === "stuck") break;
+    // An error, like an unresolved branch, ends the answers known so far.
+    if (branch.status === "running" || branch.status === "stuck" || branch.status === "error")
+      break;
     if (branch.status === "succeeded") {
       answers.push({
         branchId: branch.id,
@@ -958,13 +1028,26 @@ function snapshotSearch(state: SearchState): MachineSnapshot {
 /** one cannot pass an unresolved earlier alternative. In particular, waiting
  * must yield to the enclosing computation, not run a possibly divergent fallback. */
 function nextBranch(state: SearchState): Branch | undefined {
-  if (state.kind === "all") {
+  if (state.kind === "all" || state.kind === "check") {
     return state.branches.find((branch) => branch.status === "running");
   }
   // A for looks for one success at a time, like one, and its body runs before
   // the alternatives after that success start.
   const first = firstOpen(state);
   return first?.status === "running" ? first : undefined;
+}
+
+/**
+ * The inner branch whose error the search must stop with, if any. all and
+ * check need every alternative, so any error breaks them; one, if and for
+ * only reach an error when every alternative before it has failed.
+ */
+function brokenBranch(state: SearchState): Branch | undefined {
+  if (state.kind === "all" || state.kind === "check") {
+    return state.branches.find((branch) => branch.status === "error");
+  }
+  const first = firstOpen(state);
+  return first?.status === "error" ? first : undefined;
 }
 
 /** Retain discarded work for inspection, but never schedule or refresh it again. */
@@ -993,6 +1076,8 @@ function startMessage(request: SearchRequest): string {
     case "all":
     case "one":
       return `Start search ${codeSnippet(request)}.`;
+    case "check":
+      return `${codeSnippet(request)}: collect the results of ${codeSnippet(request.body)}, which must ${checkNeeds(request.effect)}.`;
     case "if":
     case "for": {
       const declared =
@@ -1242,6 +1327,83 @@ function collectInto(
     kind: "progress",
     message: `Collect ${items.length} results into one tuple${kept}.`,
     operations: [{ kind: "unify", left: destination, right: { kind: "tuple", items } }],
+  };
+}
+
+/** What check<effect> requires of its body's results. */
+function checkNeeds(effect: CheckEffect): string {
+  switch (effect) {
+    case "succeeds":
+      return "be exactly one";
+    case "decides":
+      return "be at most one";
+    case "fails":
+      return "be none";
+    default:
+      return unreachable(effect);
+  }
+}
+
+function countAllowed(effect: CheckEffect, count: number): boolean {
+  switch (effect) {
+    case "succeeds":
+      return count === 1;
+    case "decides":
+      return count <= 1;
+    case "fails":
+      return count === 0;
+    default:
+      return unreachable(effect);
+  }
+}
+
+/**
+ * Essential Verse's check<fx>{e}: e's results are collected as all collects
+ * them, and the count must suit fx. No result is a failure (allowed by
+ * decides and fails); one result is the check's value, with its writes; any
+ * other count is an error, as a stuck check is in the authors' rewriter.
+ */
+function checkInto(
+  state: SearchState,
+  store: Store,
+  request: Extract<SearchRequest, { kind: "check" }>,
+  destination: Value,
+): Extract<Transition, { kind: "progress" | "blocked" | "failure" | "error" }> {
+  if (state.branches.some((branch) => branch.status === "stuck")) {
+    return {
+      kind: "blocked",
+      blocker: {
+        reason: "search",
+        variables: [],
+        message: "check waits: an inner branch is blocked, so its results are not complete yet.",
+      },
+    };
+  }
+  const successes = state.branches.filter((branch) => branch.status === "succeeded");
+  const count = successes.length;
+  const checked = codeSnippet(request);
+  if (!countAllowed(request.effect, count)) {
+    const results = successes.map((branch) => formatValue(branch.store, branch.output));
+    const gave =
+      count === 0
+        ? "no result"
+        : `${count} ${count === 1 ? "result" : "results"} (${results.join(", ")})`;
+    return {
+      kind: "error",
+      message: `${checked} gave ${gave}, but its results must ${checkNeeds(request.effect)}.`,
+    };
+  }
+  const [winner] = successes;
+  if (winner === undefined) {
+    return { kind: "failure", message: `${checked} has no result, so it fails.` };
+  }
+  const importer = answerImporter(winner.store, store);
+  const value = importer.importValue(winner.output);
+  if (winner.store.written.size > 0) importer.commitHeap();
+  return {
+    kind: "progress",
+    message: `${checked} gives its one result, ${formatValue(winner.store, winner.output)}${keptWrites(winner)}.`,
+    operations: [{ kind: "unify", left: destination, right: value }],
   };
 }
 

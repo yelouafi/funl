@@ -75,7 +75,7 @@ funl's evaluator was already halfway there. `evaluate(expression,
 environment, destination)` is `u ⇝ t` read only as "evaluate", with the
 destination as an output slot. funl now compiles matching into its core at
 parse time, as the notes describe ("reduce to Core Verse by means of
-matching"), for annotations and parameters: `x: t` is `x = t(x')`, and a
+matching"), for annotations and parameters: `x: t` is `x = t[x']`, and a
 parameter is a term whose matches run at the start of the body. The machine is
 unchanged, so each match shows in the debugger as ordinary core steps.
 
@@ -109,7 +109,7 @@ transactional memory in a line each.
 
 VC is untyped; Verse has a verifier, "necessarily conservative" in the slides.
 The notes' key idea is that types are terms: a type is a partial identity
-function, so `int(x)` returns `x` or fails. That gives two halves.
+function, so `int[x]` returns `x` or fails. That gives two halves.
 
 - **Dynamic half: types as run-time checks.** funl has this: `int`, `tuple`,
   user types such as `nat`, and `x: t` as sugar for a check.
@@ -148,7 +148,7 @@ semantics is unchanged, so the verifier only rejects programs. Two exceptions:
 1. **Matching as the evaluation step** (`u ⇝ t`), with `x: t` binding the
    type's result. This aligns funl with Essential Verse and merges parameters,
    `:=` and types into one evaluation path.
-   - ✅ `int` and `tuple` are visible partial identities: `int(u)` returns an
+   - ✅ `int` and `tuple` are visible partial identities: `int[u]` returns an
      unknown `u` at once, and only the check waits. A user type is visible only
      if it returns its argument apart from its checks (`n => { n >= 0; n }`).
    - ✅ `x: t` binds the type's result, and parameters are terms (names,
@@ -162,10 +162,19 @@ semantics is unchanged, so the verifier only rejects programs. Two exceptions:
 2. **Dynamic first: function types as wrapped contracts** (`f: int -> int`),
    following the MFUN rule, together with `f(x)` as `check<succeeds>{f[x]}`. A
    wrapper's checks show in the trace.
+   - ✅ Calls: `f[x]` is the plain call and `f(x)` is `check<succeeds>{f[x]}`,
+     whose results are collected like `all`'s; a count other than one is an
+     error, a new outcome distinct from failure, which stops the searches
+     around it. `check<succeeds|decides|fails>{e}` is written directly too.
+     Compound arguments are named before the check, as the authors'
+     desugaring does. Examples that fail, choose or run backwards now use
+     `f[x]`. `alloc`, `read` and `write` are not wrapped.
+   - Function contracts: `type{t}` and MFUN wrapping when a lambda term is
+     matched, as in `g: type{(:int) => :int}`.
 3. **Inference shown, not enforced:** shapes and cardinality for each node in
    the Core view, so the static semantics can be read beside the dynamic one.
-4. **Opt-in checking:** `<decides>` and `<succeeds>` annotations, `f[x]`, and
-   failure contexts. Unannotated programs keep running, a documented departure
+4. **Opt-in checking:** `<decides>` and `<succeeds>` annotations on functions,
+   and failure contexts. Unannotated programs keep running, a documented departure
    from Verse's default of `<succeeds>`.
 5. **Side effects** (layer c) on top of references. The authors' implementation
    ignores them, so here funl goes beyond it.

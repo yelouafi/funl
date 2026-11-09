@@ -40,11 +40,11 @@ Legend: ✅ as in the paper · ≈ same results, different mechanism ·
 | Topic                                 | VC                              | funl                                                                                                                                                                                |
 | ------------------------------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Rule order                            | Any order; confluent            | ⚠ A deterministic machine, leftmost first.                                                                                                                                          |
-| Normalizing strategy                  | Conjectured for fair strategies | ⚠ Not normalizing: `loop(()); fail` runs out of budget (example 49). See README, What the scheduler cannot find.                                                                    |
+| Normalizing strategy                  | Conjectured for fair strategies | ⚠ Not normalizing: `loop[()]; fail` runs out of budget (example 50). See README, What the scheduler cannot find.                                                                    |
 | Fork order (`choose`, the CX context) | Syntactic choice-free analysis  | ≈ A barrier before a fork, plus the check ahead: later fork-free work is tried on a scratch copy, so a fork that fails in every alternative is cut at once.                         |
 | Unifying lambdas (§4.1.1)             | Stuck                           | ✅ Function with function waits. ⚠ Function with integer or tuple fails, where VC is stuck; this keeps failure independent of order. Programs VC calls well-behaved are unaffected. |
 | Recursion (§4.1.2)                    | Allowed; skew confluence        | ✅ Through the bound variable.                                                                                                                                                      |
-| Failure, stuck, divergence            | Distinct                        | ✅ Distinct, plus an exhausted step budget.                                                                                                                                         |
+| Failure, stuck, divergence            | Distinct                        | ✅ Distinct, plus an exhausted step budget, and an error when a `check` gets the wrong number of results.                                                                           |
 
 ## 4. Extensions the paper sketches
 
@@ -57,22 +57,23 @@ Legend: ✅ as in the paper · ≈ same results, different mechanism ·
 
 ## 5. Verse beyond VC (slides, lecture notes)
 
-| Verse feature                                              | funl                                                                                                                                                                                                                                                                        |
-| ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `x: t` declarations, typed parameters                      | ✅ as Essential Verse's `x := :t`, binding the type's result. Parameters are terms matched against the argument (names, tuples, `x: t`, `:t`, `x := e`, integers). Binders scope over their whole block, as in Essential Verse. ⚠ Inside an operator they need parentheses. |
-| `var` and `set`                                            | ✅ on references. ⚠ No `var x:int`, no `set x += 1`; a var cannot be passed by reference.                                                                                                                                                                                   |
-| Static types and effects                                   | ✗ run-time view only.                                                                                                                                                                                                                                                       |
-| Failure contexts `f[x]`, `<decides>`, `?`                  | ✗ any expression may fail anywhere.                                                                                                                                                                                                                                         |
-| `for (x : xs)`                                             | ✗ declare an index instead.                                                                                                                                                                                                                                                 |
-| Lenient evaluation                                         | ≈ suspension gives much of it; arguments are not thunks.                                                                                                                                                                                                                    |
-| Strings, booleans, arrays, maps, classes, `a..b`, division | ✗                                                                                                                                                                                                                                                                           |
+| Verse feature                                              | funl                                                                                                                                                                                                                                                                             |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `x: t` declarations, typed parameters                      | ✅ as Essential Verse's `x := :t`, binding the type's result. Parameters are terms matched against the argument (names, tuples, `x: t`, `:t`, `x := e`, integers). Binders scope over their whole block, as in Essential Verse. ⚠ Inside an operator they need parentheses.      |
+| `var` and `set`                                            | ✅ on references. ⚠ No `var x:int`, no `set x += 1`; a var cannot be passed by reference.                                                                                                                                                                                        |
+| Static types and effects                                   | ✗ run-time view only.                                                                                                                                                                                                                                                            |
+| Calls `f[x]` and `f(x)`, `check<fx>`                       | ✅ as Essential Verse: `f[x]` is the plain call; `f(x)` is `check<succeeds>{f[x]}`, collecting the results like `all` and erroring unless there is exactly one. `check<succeeds/decides/fails>{e}` too. ⚠ Checked at run time only; `alloc`, `read` and `write` are not wrapped. |
+| Failure contexts, `<decides>` on functions, `?`            | ✗ any expression may fail anywhere; effects are not declared on functions.                                                                                                                                                                                                       |
+| `for (x : xs)`                                             | ✗ declare an index instead.                                                                                                                                                                                                                                                      |
+| Lenient evaluation                                         | ≈ suspension gives much of it; arguments are not thunks.                                                                                                                                                                                                                         |
+| Strings, booleans, arrays, maps, classes, `a..b`, division | ✗                                                                                                                                                                                                                                                                                |
 
 ## 6. funl only
 
 Most of these serve the debugger:
 
 - Step trace with source highlighting, and a Core view that maps source ranges onto the desugared program.
-- Branch and search trees, call labels such as `fact(2) › for #1`, and a References table for each branch.
+- Branch and search trees, call labels such as `fact[2] › for #1`, and a References table for each branch.
 - Commit events for `if` and `for` that explain the decision.
 - The check ahead of a fork, which lets `append` run backwards.
 - Arithmetic and comparisons beyond `add` and `gt`.
@@ -83,4 +84,4 @@ Ranked by what each would teach about the semantics:
 
 1. **Top-level `one` vs all answers.** A small difference from VC's program rule that is easy to miss; a toggle would show it.
 2. **Fairness.** funl is not normalizing. A fair-scheduler option would show the trade-off of §3.7.
-3. **Failure contexts (`[]`, `<decides>`).** The largest missing Verse feature. It is a static discipline, so it would be a parser and checker experiment rather than a machine change.
+3. **Failure contexts and declared effects (`<decides>`).** The calls `f[x]` and `f(x)` are in; what remains is a static discipline, so it would be a parser and checker experiment rather than a machine change.

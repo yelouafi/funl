@@ -15,7 +15,7 @@ the manual AST examples remain independent references for testing.
 | `(expression)`                       | Grouping                                                                          |
 | `exists x, y { expression }`         | Introduce fresh logical variables                                                 |
 | `x := expression; body`              | Introduce `x`, equate it with the expression, then evaluate the body              |
-| `x: type; body`                      | `x := :type`: `exists x, x' { x = type(x'); body }`, x the type's result          |
+| `x: type; body`                      | `x := :type`: `exists x, x' { x = type[x']; body }`, x the type's result          |
 | `(p1, p2) => body`                   | Parameters are matched: `x`, tuples, `x: t`, `:t`, `x := e`, integers; see README |
 | `var x := expression; body`          | A var: a reference holding the value; plain `x` reads it                          |
 | `set x = expression`                 | Write a var in scope; returns `()`                                                |
@@ -26,24 +26,29 @@ the manual AST examples remain independent references for testing.
 | `one { expression }`                 | Return the first successful value and prune later alternatives                    |
 | `fail`                               | Explicit failure                                                                  |
 | `int`, `tuple`                       | Built-in types: functions returning their argument or failing                     |
-| `alloc(v)`, `read(r)`, `write(r, v)` | Create, read and update a reference                                               |
+| `alloc(v)`, `read(r)`, `write(r, v)` | Create, read and update a reference; plain calls, not checked                     |
 | `a + b`, `a - b`, `a * b`            | Integer arithmetic                                                                |
 | `a < b`, `<=`, `>`, `>=`             | Filter; return the left operand on success                                        |
 | `parameter => expression`            | A one-parameter function; use parentheses when embedded                           |
-| `callee(argument)`                   | Application to one argument                                                       |
-| `tuple[index]`                       | The same core application operation, with indexing notation                       |
+| `callee[argument]`                   | The plain call (core application): may fail or give several results; indexing too |
+| `callee(argument)`                   | `check<succeeds> { callee[argument] }`: the call must give exactly one result     |
+| `check<effect> { expression }`       | Collect the results; `succeeds` needs one, `decides` at most one, `fails` none    |
 | `{ first; second }`                  | Group an expression or sequence, including function bodies                        |
 | `// comment`                         | Line comment                                                                      |
 
-`exists`, `fail`, `all`, `one`, `if`, `then`, `else`, `for`, `var`, `set`, `int`,
+`exists`, `fail`, `all`, `one`, `if`, `then`, `else`, `for`, `var`, `set`, `check`, `int`,
 `tuple`, `alloc`, `read`, and `write` are reserved. Whitespace and newlines separate tokens but do
 not sequence expressions. Use semicolons. A final semicolon is optional in a
 program or parenthesized/braced expression. Tuple lists allow a trailing comma.
 There are no strings, Boolean literals, division, or general unary negation yet.
 
-Application always has one argument: `f()` passes the empty tuple and `f(x, y)`
-passes a tuple. Bracket syntax takes one expression between the brackets; use
-parentheses for a tuple.
+Application always has one argument: `f()` and `f[]` pass the empty tuple, and
+`f(x, y)` and `f[x, y]` pass a tuple, as in Verse. `f[x]` is the core
+application. `f(x)` wraps it in `check<succeeds> { … }`, a search whose result
+count must be exactly one (otherwise the branch stops with an error), except
+for `alloc`, `read` and `write`, whose calls always give one result. A
+check's other effects are written directly: `check<decides> { e }` and
+`check<fails> { e }`.
 
 An **atom** is an integer, variable, tuple of atoms, or function value. The core
 requires atoms in arithmetic/comparison operands, tuple elements, application
@@ -59,10 +64,14 @@ becomes
 
 ```text
 exists r {
-  r = alloc(0);
-  exists $1 { exists $2 { $1 = read(r); $2 = $1 + 1; write(r, $2) } }
+  r = alloc[0];
+  exists $1 { exists $2 { $1 = read[r]; $2 = $1 + 1; write[r, $2] } }
 }
 ```
+
+The operands are named before a call's check, as the authors' desugaring pulls
+them out of `f(a)`, so `f(g(x))` is `$1 = check<succeeds> { g[x] };
+check<succeeds> { f[$1] }`.
 
 The names start with `$`, which source cannot write, and the debugger shows
 them as intermediate values (see **Show internal variables**). Each step keeps

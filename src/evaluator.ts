@@ -266,6 +266,14 @@ function evaluateWith(
         environment,
         destination,
       };
+    case "check":
+      // Essential Verse's check<fx>{e} is a primitive applied to all{e}.
+      return {
+        kind: "collect",
+        search: { kind: "check", effect: expression.effect, body: expression.body },
+        environment,
+        destination,
+      };
     case "if": {
       const { names, checks } = splitCondition(expression.condition);
       return {
@@ -500,15 +508,15 @@ function kindOf(value: Exclude<Value, Variable>): string {
 }
 
 /**
- * `int(x)` returns x when x is an integer and fails otherwise; `tuple(x)` does
+ * `int[x]` returns x when x is an integer and fails otherwise; `tuple[x]` does
  * the same for tuples. While x is unknown the check waits, like `isInt[y]` in
  * the Verse lecture notes: it neither fails nor guesses an integer, and later
  * work, such as an index lookup, may supply one.
  *
  * A type is a visible partial identity, as Essential Verse's prelude defines
  * `int = λp. isInt[p]; p`: an unknown x is returned at once, and only the check
- * waits. So `y := int(x); y = 3` gives x the value 3, where waiting for x
- * before returning would leave both unknown. The waiting check is `int(x)`
+ * waits. So `y := int[x]; y = 3` gives x the value 3, where waiting for x
+ * before returning would leave both unknown. The waiting check is `int[x]`
  * again, marked as returned so that it only checks once x is known.
  */
 function checkType(
@@ -643,11 +651,18 @@ function useReference(
   }
 }
 
-/** `fact(2)` or `add(1, 2)`: the callee's name and its argument when the call starts. */
+/**
+ * `fact[2]` or `add[1, 2]`: the callee's name and its argument when the call
+ * starts. The frame is the plain call f[x], which f(x) runs inside its check.
+ */
 function callLabel(store: Store, operation: Extract<Operation, { kind: "apply" }>): string {
-  const argument = formatValue(store, operation.argument, { showInternalNames: false });
-  const tupleArgument = isMultiTuple(dereference(store, operation.argument));
-  return tupleArgument ? `${operation.name}${argument}` : `${operation.name}(${argument})`;
+  const show = (value: Value): string => formatValue(store, value, { showInternalNames: false });
+  const argument = dereference(store, operation.argument);
+  const inside =
+    argument.kind === "tuple" && isMultiTuple(argument)
+      ? argument.items.map(show).join(", ")
+      : show(operation.argument);
+  return `${operation.name}[${inside}]`;
 }
 
 /** Fresh variables for the names a parameter pattern binds, shaped like the pattern. */
@@ -818,6 +833,7 @@ export function runsBeforeFork(store: Store, operation: Operation): boolean {
       switch (operation.expression.kind) {
         case "one":
         case "all":
+        case "check":
         case "if":
         case "for":
           return false;
@@ -851,6 +867,7 @@ function expressionMayChoose(expression: Expression): boolean {
       return expressionMayChoose(expression.first) || expressionMayChoose(expression.second);
     case "one":
     case "all": // Inner alternatives never split the enclosing search.
+    case "check":
     case "integer":
     case "variable":
     case "current":
@@ -892,6 +909,7 @@ function expressionMayUseReferences(expression: Expression): boolean {
     case "exists":
     case "one":
     case "all":
+    case "check":
       return visit(expression.body);
     case "if":
       return (

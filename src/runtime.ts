@@ -1,12 +1,13 @@
 import type {
   ArithmeticOperator,
+  CheckEffect,
   ComparisonOperator,
   Expression,
   Pattern,
   BuiltinName,
 } from "./ast.ts";
 
-export type SearchKind = "all" | "one" | "if" | "for";
+export type SearchKind = "all" | "one" | "if" | "for" | "check";
 
 /** if and for search a condition: its branches hold or fail rather than produce results. */
 export function searchesCondition(kind: SearchKind): boolean {
@@ -20,6 +21,8 @@ export function searchesCondition(kind: SearchKind): boolean {
  */
 export type SearchRequest =
   | { readonly kind: "all" | "one"; readonly body: Expression }
+  /** Collects its body's results like all, then requires the effect's count. */
+  | { readonly kind: "check"; readonly effect: CheckEffect; readonly body: Expression }
   | {
       readonly kind: "if";
       /** The condition without its declarations, which the search creates up front. */
@@ -133,4 +136,10 @@ export type Transition =
     }
   | { readonly kind: "fork"; readonly alternatives: readonly (readonly Operation[])[] }
   | { readonly kind: "blocked"; readonly blocker: Blocker }
-  | { readonly kind: "failure"; readonly message: string };
+  | { readonly kind: "failure"; readonly message: string }
+  /**
+   * A broken check, such as `f(x)` giving no result or two. Unlike failure it
+   * is not an answer of the logic program: the branch stops with the error,
+   * and so does every search waiting on it.
+   */
+  | { readonly kind: "error"; readonly message: string };

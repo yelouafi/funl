@@ -1,5 +1,7 @@
 import {
   builtinNames,
+  checkEffects,
+  isTypeName,
   freeVariables,
   patternNames,
   splitCondition,
@@ -429,7 +431,7 @@ class Parser {
   /**
    * `x: t`, after the name, where `input` names the value being matched.
    * As in Essential Verse, `x: t` is `x := :t`, and matching input against
-   * `:t` applies t to it, so x is the type's result: `x = t(input)`. For int
+   * `:t` applies t to it, so x is the type's result: `x = t[input]`. For int
    * and tuple, which return their argument, x and input end up equal.
    */
   private typed(name: Token, input: string): LocatedExpression {
@@ -462,7 +464,7 @@ class Parser {
       }
       this.expect("=>");
       // The matches run first, left to right, then the body: `(x: int) => e`
-      // is `x' => exists x { x = int(x'); e }`.
+      // is `x' => exists x { x = int[x']; e }`.
       const rest = this.inBlock(() => this.choice());
       const matched = match.statements.reduceRight<LocatedExpression>(
         (second, first) => ({
@@ -550,7 +552,7 @@ class Parser {
    * - `(t1, t2)` splits a tuple and matches each part; as for tuples, `(t,)`
    *   has one item and `(t)` is t.
    * - `x: t` is `x := :t`: the part, named x', is checked by t, and x is
-   *   bound to the result, `x = t(x')`.
+   *   bound to the result, `x = t[x']`.
    * - `:t` checks the part with t and binds nothing.
    * - `x := e` binds the part to x and requires it to equal e: `x = e`.
    * - An integer requires the part to equal it.
@@ -683,28 +685,49 @@ class Parser {
     return left;
   }
 
+  /**
+   * As in Verse, `f[x]` is the plain call, which may fail or give several
+   * results, and `f(x)` is `check<succeeds>{f[x]}`: it must give exactly one.
+   * Both take a tuple for several arguments: `f(a, b)`, `f[a, b]`, `f[]`.
+   * alloc, read and write always give one result, so their calls are not
+   * wrapped; the check would only add a search around them.
+   */
   private application(): LocatedExpression {
     let callee = this.primary();
     while (this.at("(") || this.at("[")) {
-      let argument: LocatedExpression;
-      let end: number;
-      if (this.at("(")) {
-        argument = this.parenthesized();
-        end = argument.source.end;
-      } else {
-        this.take();
-        argument = this.sequence();
-        end = this.expect("]").range.end;
-      }
+      const checked = this.at("(");
+      const argument = checked ? this.parenthesized() : this.arguments("[", "]");
       const applied = callee;
-      callee = this.named((atom) => ({
-        kind: "apply",
-        callee: atom(applied),
-        argument: atom(argument),
-        source: { start: applied.source.start, end },
-      }));
+      const source = { start: applied.source.start, end: argument.source.end };
+      const wrap = checked && !(applied.kind === "builtin" && !isTypeName(applied.name));
+      callee = this.named((atom): LocatedExpression => {
+        const call: LocatedExpression = {
+          kind: "apply",
+          callee: atom(applied),
+          argument: atom(argument),
+          source,
+        };
+        return wrap ? { kind: "check", effect: "succeeds", body: call, source } : call;
+      });
     }
     return callee;
+  }
+
+  /** `check<fx>{ e }`, with fx one of succeeds, decides and fails. */
+  private check(): LocatedExpression {
+    const start = this.expect("check").range.start;
+    this.expect("<");
+    const token = this.current();
+    const effect = checkEffects.find((name) => name === token.text);
+    if (effect === undefined) {
+      this.error("Expected an effect: succeeds, decides or fails.");
+    }
+    this.take();
+    this.expect(">");
+    this.expect("{");
+    const body = this.inBlock(() => this.sequence());
+    const end = this.expect("}").range.end;
+    return { kind: "check", effect, body, source: { start, end } };
   }
 
   private primary(): LocatedExpression {
@@ -734,6 +757,7 @@ class Parser {
       return { kind: "fail", source: token.range };
     }
     if (this.at("exists")) return this.exists();
+    if (this.at("check")) return this.check();
     if (this.at("set")) return this.assignment();
     if (this.at("if")) return this.conditional();
     if (this.at("for")) return this.loop();
@@ -810,19 +834,27 @@ class Parser {
   }
 
   private parenthesized(): LocatedExpression {
-    const start = this.expect("(").range.start;
-    if (this.at(")")) {
+    return this.arguments("(", ")");
+  }
+
+  /**
+   * `( … )` or a call's `[ … ]`: empty is (), one expression is itself (a
+   * grouping), and a comma makes a tuple, with a trailing comma allowed.
+   */
+  private arguments(open: "(" | "[", close: ")" | "]"): LocatedExpression {
+    const start = this.expect(open).range.start;
+    if (this.at(close)) {
       return { kind: "tuple", items: [], source: { start, end: this.take().range.end } };
     }
     const first = this.sequence();
-    if (!this.at(",")) return this.regrouped(first, { start, end: this.expect(")").range.end });
+    if (!this.at(",")) return this.regrouped(first, { start, end: this.expect(close).range.end });
     const parts = [first];
     while (this.at(",")) {
       this.take();
-      if (this.at(")")) break;
+      if (this.at(close)) break;
       parts.push(this.sequence());
     }
-    const source = { start, end: this.expect(")").range.end };
+    const source = { start, end: this.expect(close).range.end };
     return this.named((atom) => ({ kind: "tuple", items: parts.map(atom), source }));
   }
 }
@@ -881,6 +913,7 @@ function markReads(program: LocatedExpression, source: string): LocatedExpressio
         return { ...node, value: visit(node.value, vars) };
       case "all":
       case "one":
+      case "check":
         return { ...node, body: visit(node.body, vars) };
       case "if": {
         const inner = without(vars, splitCondition(node.condition).names);

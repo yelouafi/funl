@@ -29,6 +29,7 @@ function leafSummary(
         runtime: false,
       };
     case "failed":
+    case "error":
       return { text: branch.diagnostic ?? "", runtime: true };
     case "stuck":
       return { text: blockedOn(branch), runtime: false };

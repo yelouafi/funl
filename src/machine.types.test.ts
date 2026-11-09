@@ -16,68 +16,68 @@ function answers(source: string): readonly string[] {
 describe("types as checks", () => {
   it.each([
     // A type returns its argument when the argument has the type, and fails otherwise.
-    ["int(3)", ["3"]],
-    ["int(-2)", ["-2"]],
-    ["int((1, 2))", []],
-    ["int(())", []],
-    ["int(n => n)", []],
-    ["tuple((1, 2))", ["(1, 2)"]],
-    ["tuple(())", ["()"]],
-    ["tuple(3)", []],
-    ["tuple(int)", []],
+    ["int[3]", ["3"]],
+    ["int[-2]", ["-2"]],
+    ["int[(1, 2)]", []],
+    ["int[()]", []],
+    ["int[n => n]", []],
+    ["tuple[(1, 2)]", ["(1, 2)"]],
+    ["tuple[()]", ["()"]],
+    ["tuple[3]", []],
+    ["tuple[int]", []],
     // Only the shape matters: a tuple's items may stay unknown.
-    ["exists a { p := tuple((a, 2)); a = 1; p }", ["(1, 2)"]],
+    ["exists a { p := tuple[(a, 2)]; a = 1; p }", ["(1, 2)"]],
     // A check after a choice filters it, as a comparison would.
-    ["x := (1 | (2, 3) | 4); int(x)", ["1", "4"]],
+    ["x := (1 | (2, 3) | 4); int[x]", ["1", "4"]],
     // An unknown argument waits, whichever side supplies it later.
-    ["exists x { int(x); x = 5 }", ["5"]],
-    ["exists x { int(x); x = (1 | (2, 3)) }", ["1"]],
+    ["exists x { int[x]; x = 5 }", ["5"]],
+    ["exists x { int[x]; x = (1 | (2, 3)) }", ["1"]],
     // A type returns an unknown argument at once; only its check waits.
-    ["exists x { y := int(x); y = 3; x }", ["3"]],
-    ["exists x { y := int(x); y = (1,); x }", []],
+    ["exists x { y := int[x]; y = 3; x }", ["3"]],
+    ["exists x { y := int[x]; y = (1,); x }", []],
     // A resumed check tests the shape only, never comparing a tuple's items with themselves.
-    ["exists p, a { q := tuple(p); p = (a, 2); a = 1; q }", ["(1, 2)"]],
-    ["exists p { q := tuple(p); p = (int,); q }", ["(int,)"]],
+    ["exists p, a { q := tuple[p]; p = (a, 2); a = 1; q }", ["(1, 2)"]],
+    ["exists p { q := tuple[p]; p = (int,); q }", ["(int,)"]],
     ["if (x: tuple; x = (int,)) then { 1 } else { 0 }", ["1"]],
     // Waiting checks do not hold back a later lookup's fork (the notes' i:int; as[i]).
-    ["xs := (8, 4, 7); exists i { int(i); i > 0; xs[i] }", ["4", "7"]],
+    ["xs := (8, 4, 7); exists i { int[i]; i > 0; xs[i] }", ["4", "7"]],
     // The same through a name or a parameter: the callee is resolved, not read from source.
-    ["t := int; exists i { t(i); (8, 4, 7)[i] }", ["8", "4", "7"]],
-    ["t := int; for (exists i { t(i); (8, 4, 7)[i] }) { i }", ["(0, 1, 2)"]],
-    ["t := int; one { exists i { t(i); (8, 4, 7)[i] } }", ["8"]],
-    ["keep := (t, xs) => all { exists i { t(i); xs[i] } }; keep(int, (8, 4))", ["(8, 4)"]],
+    ["t := int; exists i { t[i]; (8, 4, 7)[i] }", ["8", "4", "7"]],
+    ["t := int; for (exists i { t[i]; (8, 4, 7)[i] }) { i }", ["(0, 1, 2)"]],
+    ["t := int; one { exists i { t[i]; (8, 4, 7)[i] } }", ["8"]],
+    ["keep := (t, xs) => all { exists i { t[i]; xs[i] } }; keep(int, (8, 4))", ["(8, 4)"]],
     // A named type's failure is seen ahead of a fork too, so the recursion is cut short.
-    ["loop := () => (loop() | 1); t := int; loop(); t(())", []],
+    ["loop := () => (loop[] | 1); t := int; loop[]; t[()]", []],
     // Even when only later work reveals that the callee is a type.
-    ["loop := () => (loop() | 1); exists t { loop(); t(()); t = int }", []],
-    ["loop := () => (loop() | 1); one { (exists t { loop(); t(()); t = int }) | 9 }", ["9"]],
+    ["loop := () => (loop[] | 1); exists t { loop[]; t[()]; t = int }", []],
+    ["loop := () => (loop[] | 1); one { (exists t { loop[]; t[()]; t = int }) | 9 }", ["9"]],
     // Types are values: passed, bound and applied like any function.
-    ["check := (t, v) => t(v); check(int, 3) | check(tuple, 3)", ["3"]],
-    ["t := tuple; t((1,))", ["(1,)"]],
-    ["nat := n => { int(n); n >= 0 }; nat(3) | nat(-1) | nat((1,))", ["3"]],
+    ["is := (t, v) => t[v]; is[int, 3] | is[tuple, 3]", ["3"]],
+    ["t := tuple; t[(1,)]", ["(1,)"]],
+    ["nat := n => { int[n]; n >= 0 }; nat[3] | nat[-1] | nat[(1,)]", ["3"]],
     // Inside searches, a failed check is an ordinary failed alternative.
-    ["for (x := (1 | (2, 3) | 4); int(x)) { x * 10 }", ["(10, 40)"]],
-    ["one { int((1, 2)) | 7 }", ["7"]],
-    ["if (int((5,))) then { 1 } else { 0 }", ["0"]],
+    ["for (x := (1 | (2, 3) | 4); int[x]) { x * 10 }", ["(10, 40)"]],
+    ["one { int[(1, 2)] | 7 }", ["7"]],
+    ["if (int[(5,)]) then { 1 } else { 0 }", ["0"]],
   ] satisfies [string, string[]][])("runs %s", (source, expected) => {
     expect(answers(source)).toEqual(expected);
   });
 
   it("explains a failed check", () => {
-    const result = run("x := (1, 2); int(x)");
+    const result = run("x := (1, 2); int[x]");
     expect(result.events.at(-1)?.message).toBe("int fails: x (is (1, 2)) is a tuple.");
-    expect(run("tuple(n => n)").events.at(-1)?.message).toBe(
+    expect(run("tuple[n => n]").events.at(-1)?.message).toBe(
       "tuple fails: <function n> is a function.",
     );
   });
 
   it("explains a check that holds", () => {
-    const messages = run("int(3)").events.map((event) => event.message);
+    const messages = run("int[3]").events.map((event) => event.message);
     expect(messages).toContain("int holds: 3 is an integer, so the check returns it.");
   });
 
   it("waits, rather than failing or guessing, when the argument stays unknown", () => {
-    const result = run("exists x { int(x) }");
+    const result = run("exists x { int[x] }");
     expect(result.status).toBe("stuck");
     const suspended = result.events.find((event) => event.kind === "suspend");
     expect(suspended?.message).toBe("int waits until its argument is known.");
@@ -85,7 +85,7 @@ describe("types as checks", () => {
 
   it("unifies a fresh check's result, as an identity function would", () => {
     // Comparing the function inside (int,) with itself is unsupported either way.
-    expect(run("p := (int,); p = tuple(p); 1").status).toBe("stuck");
+    expect(run("p := (int,); p = tuple[p]; 1").status).toBe("stuck");
     expect(run("p := (int,); p = ((v) => v)(p); 1").status).toBe("stuck");
   });
 
@@ -100,8 +100,8 @@ describe("types as checks", () => {
   });
 
   it("lets a fork's check ahead see a failing type check", () => {
-    // int(y) fails whichever alternative x takes, so the fork is skipped.
-    const result = run("y := (1, 2); x := (1 | 2); int(y); x");
+    // int[y] fails whichever alternative x takes, so the fork is skipped.
+    const result = run("y := (1, 2); x := (1 | 2); int[y]; x");
     expect(result.answers).toEqual([]);
     expect(result.snapshot.branches).toHaveLength(1);
     expect(result.events.at(-1)?.message).toBe(
@@ -131,7 +131,7 @@ describe("types as checks", () => {
 
 describe("the fork check ahead", () => {
   it("never runs a call ahead whose callee turns out to be an ordinary function", () => {
-    const result = run("loop := () => (loop() | 1); exists t { loop(); t(()); t = (u => u) }", 200);
+    const result = run("loop := () => (loop[] | 1); exists t { loop[]; t[()]; t = (u => u) }", 200);
     expect(result.status).toBe("limited");
   });
 });

@@ -46,7 +46,7 @@ export interface ExampleInfo {
   readonly source: string;
   readonly insight: string;
   /** limited: the program never finishes, so a run stops at its step budget. */
-  readonly expectedStatus: "complete" | "stuck" | "limited";
+  readonly expectedStatus: "complete" | "stuck" | "error" | "limited";
   readonly expectedAnswers: readonly string[];
 }
 
@@ -215,8 +215,21 @@ x`,
     source: `increment := (n => n + 1);
 increment(4)`,
     insight:
-      "The call creates a fresh parameter n and binds it to 4. Watch the source highlight move from the call into n + 1 in the function body.",
+      "The call creates a fresh parameter n and binds it to 4. Watch the source highlight move from the call into n + 1 in the function body. As in Verse, f(x) checks that the call gives exactly one result: the call runs in a small search of its own, shown as check.",
     expectedStatus: "complete",
+    expectedAnswers: ["5"],
+  },
+  {
+    id: "checkedCall",
+    group: "Information and functions",
+    title: "Two ways to call",
+    concept: "f[x] may fail; f(x) must succeed",
+    description: "Call a function that fails for some arguments, both ways.",
+    source: `positive := n => { n > 0; n };
+positive[5] | positive[-1] | positive(-1)`,
+    insight:
+      "Verse has two calls. f[x] is the plain call: it may fail, or give several results, like any expression. f(x) is check<succeeds>{f[x]}: its results are collected, and anything but exactly one is an error, not a failure. So positive[-1] fails quietly, while positive(-1) stops the program with an error.",
+    expectedStatus: "error",
     expectedAnswers: ["5"],
   },
   {
@@ -272,13 +285,13 @@ increment(4)`,
     concept: "Preserving result order",
     description: "An earlier call gets to choose first.",
     source: `exists f, a, b {
-  a = f(0);
+  a = f[0];
   b = (10 | 20);
   f = (ignored => (1 | 2));
   (a, b)
 }`,
     insight:
-      "The call to f may introduce a choice. The later choice for b waits until f is known, preserving the same answer order as Independent choices.",
+      "The call f[0] may introduce a choice; f(0) would require exactly one result. The later choice for b waits until f is known, preserving the same answer order as Independent choices.",
     expectedStatus: "complete",
     expectedAnswers: ["(1, 10)", "(1, 20)", "(2, 10)", "(2, 20)"],
   },
@@ -599,9 +612,9 @@ if (x > 1) then { x > 9 } else { 0 }`,
     description: "A tuple pattern names the parts of an argument, and constrains its shape.",
     source: `add := (a, b) => a + b;
 p := ((1, 2) | (3, 4, 5));
-add(p)`,
+add[p]`,
     insight:
-      "The call creates a and b and matches the argument against (a, b). (1, 2) fits; the three-item tuple cannot match a pair, so that call fails like any other failed equation.",
+      "The call creates a and b and matches the argument against (a, b). (1, 2) fits; the three-item tuple cannot match a pair, so that call fails like any other failed equation. add(p) would make that an error instead.",
     expectedStatus: "complete",
     expectedAnswers: ["3"],
   },
@@ -628,10 +641,10 @@ fact(3)`,
     title: "A recursive generator",
     concept: "Recursion with choice",
     description: "A function whose results are the numbers from lo to hi.",
-    source: `range := (lo, hi) => (lo <= hi; next := lo + 1; lo | range(next, hi));
-all { range(1, 3) }`,
+    source: `range := (lo, hi) => (lo <= hi; next := lo + 1; lo | range[next, hi]);
+all { range[1, 3] }`,
     insight:
-      "Each call offers lo, or the rest of the range. The guard lo <= hi fails once the range is empty, which ends the recursion. all collects the alternatives in order.",
+      "Each call offers lo, or the rest of the range. The guard lo <= hi fails once the range is empty, which ends the recursion. all collects the alternatives in order. A generator is called with f[x]: f(x) would require exactly one result.",
     expectedStatus: "complete",
     expectedAnswers: ["(1, 2, 3)"],
   },
@@ -641,8 +654,8 @@ all { range(1, 3) }`,
     title: "First from an infinite search",
     concept: "one stops at the first success",
     description: "Search an endless generator for the first square above 10.",
-    source: `from := n => (next := n + 1; n | from(next));
-one { x := from(1); sq := x * x; sq > 10; x }`,
+    source: `from := n => (next := n + 1; n | from[next]);
+one { x := from[1]; sq := x * x; sq > 10; x }`,
     insight:
       "from never runs out of alternatives. one tries them in order and commits at 4, so the remaining infinite alternatives are pruned without running.",
     expectedStatus: "complete",
@@ -654,8 +667,8 @@ one { x := from(1); sq := x * x; sq > 10; x }`,
     title: "Collecting an infinite search",
     concept: "all needs every alternative",
     description: "A guard on each result does not end the search.",
-    source: `from := n => (next := n + 1; n | from(next));
-all { x := from(1); x <= 3; x }`,
+    source: `from := n => (next := n + 1; n | from[next]);
+all { x := from[1]; x <= 3; x }`,
     insight:
       "1, 2 and 3 succeed, and every later alternative fails x <= 3, but nothing tells the machine that all of them will. all keeps trying, so the run stops at its step budget. Bound the generator instead, as range does.",
     expectedStatus: "limited",
@@ -729,12 +742,12 @@ for (exists i, x { x = xs[i]; x > 4 }) { (i, x) }`,
     concept: "Unknown arguments, known result",
     description: "Ask append which two lists join to make w.",
     source: `append := (xs, ys) =>
-  (xs = (); ys) | (exists h, t { xs = (h, t); r := append(t, ys); (h, r) });
+  (xs = (); ys) | (exists h, t { xs = (h, t); r := append[t, ys]; (h, r) });
 rest := (2, ());
 w := (1, rest);
-exists a, b { w = append(a, b); (a, b) }`,
+exists a, b { w = append[a, b]; (a, b) }`,
     insight:
-      "A list is nested pairs ending in (). With a and b unknown, each call offers both shapes of xs. Before each fork the machine tries the pending checks, such as (h, r) meeting the known result, on a copy: once a split is longer than w they fail, so the fork is skipped instead of recursing forever.",
+      "A list is nested pairs ending in (). With a and b unknown, each call offers both shapes of xs. Before each fork the machine tries the pending checks, such as (h, r) meeting the known result, on a copy: once a split is longer than w they fail, so the fork is skipped instead of recursing forever. The calls use append[…]: running backwards gives several results.",
     expectedStatus: "complete",
     expectedAnswers: ["((), (1, (2, ())))", "((1, ()), (2, ()))", "((1, (2, ())), ())"],
   },
@@ -747,11 +760,11 @@ exists a, b { w = append(a, b); (a, b) }`,
     source: `// In VC this program fails: rules may apply in
 // any order, and a fair strategy would reach
 // fail. This machine always runs the leftmost
-// task first, and loop(()) never finishes, so
+// task first, and loop[()] never finishes, so
 // fail never gets a turn: the run stops at its
 // step budget. Swap the two lines to see fail.
-loop := u => loop(u);
-loop(());
+loop := u => loop[u];
+loop[()];
 fail`,
     insight:
       "Running out of budget is not failure. VC calls a strategy normalizing if it finds a result whenever some order would; a fair one, taking turns between pending tasks, would reach fail. Leftmost-first keeps traces in source order, at the cost of programs like this.",
@@ -764,9 +777,9 @@ fail`,
     title: "A type is a function",
     concept: "Identity or failure",
     description: "Apply int and tuple to values of each kind.",
-    source: `int(3) | int((1, 2)) | tuple((1, 2))`,
+    source: `int[3] | int[(1, 2)] | tuple[(1, 2)]`,
     insight:
-      "In Verse a type is a partial identity function: it returns its argument when the argument has the type, and fails otherwise. So checking a type is just a call, and a failed check is an ordinary failure.",
+      "In Verse a type is a partial identity function: it returns its argument when the argument has the type, and fails otherwise. So checking a type is just a call, f[x], and a failed check is an ordinary failure. int((1, 2)) would be an error.",
     expectedStatus: "complete",
     expectedAnswers: ["3", "(1, 2)"],
   },
@@ -777,7 +790,7 @@ fail`,
     concept: "A check after a choice",
     description: "Keep the alternatives that are integers.",
     source: `x := (1 | (2, 3) | 4);
-int(x)`,
+int[x]`,
     insight:
       "Each branch checks its own x. The tuple branch fails like any failed equation, so only 1 and 4 remain: a type check filters exactly as x > 2 would.",
     expectedStatus: "complete",
@@ -790,9 +803,9 @@ int(x)`,
     concept: "Unknown is not wrong",
     description: "Check that i is an integer before anything says which one.",
     source: `xs := (8, 4, 7);
-exists i { int(i); i > 0; xs[i] }`,
+exists i { int[i]; i > 0; xs[i] }`,
     insight:
-      "With i unknown, int(i) neither fails nor guesses an integer: it waits, like i > 0. Then xs[i] forks over the positions, and in each branch both checks wake with i known. The Verse notes write this as i:int; i > 0; xs[i].",
+      "With i unknown, int[i] neither fails nor guesses an integer: it waits, like i > 0. Then xs[i] forks over the positions, and in each branch both checks wake with i known. The Verse notes write this as i:int; i > 0; xs[i].",
     expectedStatus: "complete",
     expectedAnswers: ["4", "7"],
   },
@@ -802,8 +815,8 @@ exists i { int(i); i > 0; xs[i] }`,
     title: "Types as arguments",
     concept: "Your own types",
     description: "Pass built-in and user-defined types to the same filter.",
-    source: `keep := (t, xs) => for (exists i, x { x = xs[i]; t(x) }) { x };
-nat := n => { int(n); n >= 0 };
+    source: `keep := (t, xs) => for (exists i, x { x = xs[i]; t[x] }) { x };
+nat := n => { int[n]; n >= 0 };
 mixed := (3, (1, 2), -1, 5);
 keep(int, mixed) | keep(nat, mixed)`,
     insight:
@@ -947,9 +960,9 @@ xs[i]`,
     concept: "Checked on entry",
     description: "A function whose parameter is annotated rejects a tuple.",
     source: `succ := (x: int) => x + 1;
-succ(3) | succ((1, 2))`,
+succ[3] | succ[(1, 2)]`,
     insight:
-      "A parameter is matched against the argument: (x: int) => x + 1 means x' => exists x { x = int(x'); x + 1 }, where x' is the argument. succ((1, 2)) fails at the annotation, so the function's domain is the integers, as in Verse, where a call outside a function's domain fails.",
+      "A parameter is matched against the argument: (x: int) => x + 1 means x' => exists x { x = int[x']; x + 1 }, where x' is the argument. succ[(1, 2)] fails at the annotation, so the function's domain is the integers, as in Verse, where a call outside a function's domain fails.",
     expectedStatus: "complete",
     expectedAnswers: ["4"],
   },
@@ -961,9 +974,9 @@ succ(3) | succ((1, 2))`,
     description: "Define nat with a typed parameter, then use it as a type.",
     source: `nat := (n: int) => n >= 0;
 double := (k: nat) => k * 2;
-double(3) | double(-1) | double((1,))`,
+double[3] | double[-1] | double[(1,)]`,
     insight:
-      "nat returns its argument when it is a natural number and fails otherwise, so it can annotate a parameter just like int. double(-1) fails in nat's comparison and double((1,)) in nat's own int check.",
+      "nat returns its argument when it is a natural number and fails otherwise, so it can annotate a parameter just like int. double[-1] fails in nat's comparison and double[(1,)] in nat's own int check.",
     expectedStatus: "complete",
     expectedAnswers: ["6"],
   },
@@ -974,7 +987,7 @@ double(3) | double(-1) | double((1,))`,
     concept: "Types are values",
     description: "One parameter is a type, and the others are annotated with it.",
     source: `swap := (t, x: t, y: t) => (y, x);
-swap(int, 1, 2) | swap(tuple, (), 3)`,
+swap[int, 1, 2] | swap[tuple, (), 3]`,
     insight:
       "A type is an ordinary value, so an annotation can name a parameter: x: t matches with whatever t the caller passed. This mirrors Verse's swap(t:type, x:t, y:t). The second call fails because 3 is not a tuple.",
     expectedStatus: "complete",
@@ -988,9 +1001,9 @@ swap(int, 1, 2) | swap(tuple, (), 3)`,
     description: "Annotate with a function that changes its argument.",
     source: `succ := (n: int) => n + 1;
 next := (x: succ) => x;
-next(3) | next((1,))`,
+next[3] | next[(1,)]`,
     insight:
-      "x: t binds x to t's result, x = succ(x'), so next(3) gives 4 rather than 3. For a type that returns its argument, like int or tuple, the result is the argument. next((1,)) fails inside succ's own int check.",
+      "x: t binds x to t's result, x = succ[x'], so next[3] gives 4 rather than 3. For a type that returns its argument, like int or tuple, the result is the argument. next[(1,)] fails inside succ's own int check.",
     expectedStatus: "complete",
     expectedAnswers: ["4"],
   },
@@ -1001,9 +1014,9 @@ next(3) | next((1,))`,
     concept: "Any term can match",
     description: "A parameter relates the second argument to the first.",
     source: `step := (x: int, y := x + 1) => (x, y);
-step(1, 2) | step(1, 5)`,
+step[1, 2] | step[1, 5]`,
     insight:
-      "A parameter is a term matched against the argument, so y := x + 1 binds y to the second item and requires it to equal x + 1. step(1, 5) fails that equation. An integer or :t also works as a parameter: (0) => … accepts only 0, and (:int, y) => y checks a part it does not name.",
+      "A parameter is a term matched against the argument, so y := x + 1 binds y to the second item and requires it to equal x + 1. step[1, 5] fails that equation. An integer or :t also works as a parameter: (0) => … accepts only 0, and (:int, y) => y checks a part it does not name.",
     expectedStatus: "complete",
     expectedAnswers: ["(1, 2)"],
   },

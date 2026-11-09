@@ -19,7 +19,7 @@ export type Pattern = SourceNode &
 
 /**
  * Built-in types. As the VC paper suggests for Verse (§8), a type is a partial
- * identity function: `int(3)` returns 3, and `int((1, 2))` fails.
+ * identity function: `int[3]` returns 3, and `int[(1, 2)]` fails.
  */
 export type TypeName = "int" | "tuple";
 
@@ -37,6 +37,15 @@ export const builtinNames: readonly BuiltinName[] = ["int", "tuple", "alloc", "r
 export function isTypeName(name: BuiltinName): name is TypeName {
   return name === "int" || name === "tuple";
 }
+
+/**
+ * How many results `check<effect>{e}` requires of e, as in Essential Verse:
+ * succeeds exactly one, decides at most one, and fails none. A count outside
+ * that is an error, not a failure. Verse's `f(x)` is `check<succeeds>{f[x]}`.
+ */
+export type CheckEffect = "succeeds" | "decides" | "fails";
+
+export const checkEffects: readonly CheckEffect[] = ["succeeds", "decides", "fails"];
 
 export type ArithmeticOperator = "+" | "-" | "*";
 export type ComparisonOperator = "<" | "<=" | ">" | ">=";
@@ -76,6 +85,8 @@ export type Expression = SourceNode &
     | { readonly kind: "sequence"; readonly first: Expression; readonly second: Expression }
     | { readonly kind: "choice"; readonly left: Expression; readonly right: Expression }
     | { readonly kind: "all" | "one"; readonly body: Expression }
+    /** Collects body's results like all, then requires effect's count of them. */
+    | { readonly kind: "check"; readonly effect: CheckEffect; readonly body: Expression }
     | {
         readonly kind: "if";
         /** Succeeds or fails; there are no booleans. Its leading declarations scope over thenBody. */
@@ -204,7 +215,7 @@ export function typedName(name: string): string {
 
 /**
  * Essential Verse's `x := :t`, which `x: t` means: x is the result of
- * matching x' against `:t`, that is `x = t(x')`.
+ * matching x' against `:t`, that is `x = t[x']`.
  */
 export function typed(name: string, type: Atom): Expression {
   return equal(variable(name), apply(type, variable(typedName(name))));
@@ -229,6 +240,15 @@ export function compare(operator: ComparisonOperator, left: Atom, right: Atom): 
 
 export function apply(callee: Atom, argument: Atom): Expression {
   return { kind: "apply", callee, argument };
+}
+
+export function check(effect: CheckEffect, body: Expression): Expression {
+  return { kind: "check", effect, body };
+}
+
+/** Verse's `f(x)`: `check<succeeds>{f[x]}`, a call that must give exactly one result. */
+export function call(callee: Atom, argument: Atom): Expression {
+  return check("succeeds", apply(callee, argument));
 }
 
 export function all(body: Expression): Expression {
@@ -323,6 +343,7 @@ export function freeVariables(expression: Expression): ReadonlySet<string> {
         return;
       case "all":
       case "one":
+      case "check":
         visit(node.body, bound);
         return;
       case "if": {

@@ -43,7 +43,10 @@ describe("debugger session", () => {
     const events: StepEvent[] = [];
     for (
       let count = 0;
-      count < 200 && state.status !== "complete" && state.status !== "stuck";
+      count < 200 &&
+      state.status !== "complete" &&
+      state.status !== "stuck" &&
+      state.status !== "error";
       count++
     ) {
       const pending = state.next;

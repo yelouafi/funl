@@ -68,17 +68,23 @@ function collectFromTrace(trace: readonly StepEvent[], ambiguous: Set<string>): 
   }
 }
 
+/**
+ * A branch can run several searches, one per task, such as a check for each
+ * f(x) it calls, and each has its own id space: a search is named by the
+ * task that runs it, `root>4:root.1`.
+ */
 function eventScope(event: StepEvent): { scope: string; innermost: StepEvent } {
   const path = [event.branchId];
   let innermost = event;
   while (innermost.searchEvent) {
+    const task = innermost.taskId;
     innermost = innermost.searchEvent;
-    path.push(innermost.branchId);
+    path.push(`${task}:${innermost.branchId}`);
   }
   return { scope: path.join(">"), innermost };
 }
 
-/** The scope itself and its ancestor branches within the same search: `a>root.1.0` → `a>root.1`, `a>root`. */
+/** The scope itself and its ancestor branches within the same search: `a>4:root.1.0` → `a>4:root.1`, `a>4:root`. */
 function ancestorScopes(scope: string): string[] {
   const separator = scope.lastIndexOf(">");
   const outer = scope.slice(0, separator + 1);
