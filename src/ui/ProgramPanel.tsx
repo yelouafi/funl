@@ -78,12 +78,16 @@ function InferenceLine({
 export function ProgramPanel({
   example,
   highlight,
+  showCore,
+  onShowCoreChange,
 }: {
   readonly example: ExampleInfo;
   readonly highlight: SourceHighlight | null;
+  /** Whether the Core view is on; kept across examples by the app. */
+  readonly showCore: boolean;
+  readonly onShowCoreChange: (show: boolean) => void;
 }) {
   const codeRef = useRef<HTMLPreElement>(null);
-  const [showCore, setShowCore] = useState(false);
   // Catalog sources always parse; the worker reports any error for the run itself.
   const program = useMemo(() => parse(example.source), [example.source]);
   const core = useMemo(() => printCore(program), [program]);
@@ -144,7 +148,7 @@ export function ProgramPanel({
             <input
               type="checkbox"
               checked={showCore}
-              onChange={(event) => setShowCore(event.target.checked)}
+              onChange={(event) => onShowCoreChange(event.target.checked)}
             />
             Core
           </label>

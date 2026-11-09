@@ -48,9 +48,28 @@ function ControlIcon({ kind }: { readonly kind: "back" | "step" | "run" | "reset
   );
 }
 
+/**
+ * How the user chose to view a program. It lives above the per-example
+ * Workbench, so switching examples keeps it for the rest of the page session.
+ */
+export interface ViewOptions {
+  readonly showInternalSteps: boolean;
+  readonly keyEventsOnly: boolean;
+  readonly showCore: boolean;
+  readonly showInternalVariables: boolean;
+}
+
+const initialView: ViewOptions = {
+  showInternalSteps: false,
+  keyEventsOnly: false,
+  showCore: false,
+  showInternalVariables: false,
+};
+
 export function App() {
   const [exampleId, setExampleId] = useState<ExampleId>(initialExampleId);
-  const [showInternalSteps, setShowInternalSteps] = useState(false);
+  const [view, setView] = useState<ViewOptions>(initialView);
+  const changeView = (change: Partial<ViewOptions>) => setView((old) => ({ ...old, ...change }));
   return (
     <div className={styles.app}>
       <a className={styles.skipLink} href="#playground">
@@ -66,8 +85,8 @@ export function App() {
           key={exampleId}
           example={findExample(exampleId)}
           onExampleChange={setExampleId}
-          showInternalSteps={showInternalSteps}
-          onInternalStepsChange={setShowInternalSteps}
+          view={view}
+          onViewChange={changeView}
         />
       </main>
     </div>
@@ -77,20 +96,20 @@ export function App() {
 function Workbench({
   example,
   onExampleChange,
-  showInternalSteps,
-  onInternalStepsChange,
+  view,
+  onViewChange,
 }: {
   readonly example: ExampleInfo;
   readonly onExampleChange: (id: ExampleId) => void;
-  readonly showInternalSteps: boolean;
-  readonly onInternalStepsChange: (show: boolean) => void;
+  readonly view: ViewOptions;
+  readonly onViewChange: (change: Partial<ViewOptions>) => void;
 }) {
+  const { showInternalSteps } = view;
   const machine = useMachine(example.id);
   const [selection, setSelection] = useState<BranchLocation | null>(null);
   const [budget, setBudget] = useState(1000);
   const [hoveredSource, setHoveredSource] = useState<SourceTarget | null>(null);
   const [focusedSource, setFocusedSource] = useState<SourceTarget | null>(null);
-  const [keyOnly, setKeyOnly] = useState(false);
   // Which kind of Step produced the displayed state; it decides what counts as
   // the batch of transitions to highlight. Trace clicks show a single transition.
   const [granularity, setGranularity] = useState<"key" | "single">("key");
@@ -262,7 +281,7 @@ function Workbench({
               disabled={machine.busy}
               onChange={(event) => {
                 clearPreview();
-                onInternalStepsChange(event.target.checked);
+                onViewChange({ showInternalSteps: event.target.checked });
               }}
             />
             Show internal steps
@@ -339,7 +358,12 @@ function Workbench({
 
       <div className={styles.workspace}>
         <div className={styles.leftColumn}>
-          <ProgramPanel example={example} highlight={highlight} />
+          <ProgramPanel
+            example={example}
+            highlight={highlight}
+            showCore={view.showCore}
+            onShowCoreChange={(showCore) => onViewChange({ showCore })}
+          />
           <section className={styles.results} aria-labelledby="results-title">
             <div className={styles.panelHeading}>
               <h2 id="results-title">
@@ -382,6 +406,10 @@ function Workbench({
             hiddenTaskCount={(selectedRaw?.work.length ?? 0) - (selected?.work.length ?? 0)}
             outerValue={(outerId) => outerValue(snapshot, searchPath, outerId)}
             waitingForOuter={enclosingBranch(snapshot, searchPath)?.status === "running"}
+            showInternal={view.showInternalVariables}
+            onShowInternalChange={(showInternalVariables) =>
+              onViewChange({ showInternalVariables })
+            }
             {...sourceInteractions}
           />
         </div>
@@ -391,8 +419,8 @@ function Workbench({
         showInternalSteps={showInternalSteps}
         totalSteps={liveSteps}
         viewedStep={viewingHistory ? steps : null}
-        keyOnly={keyOnly}
-        onKeyOnlyChange={setKeyOnly}
+        keyOnly={view.keyEventsOnly}
+        onKeyOnlyChange={(keyEventsOnly) => onViewChange({ keyEventsOnly })}
         onInspect={machine.busy ? null : inspect}
         onClearPreview={clearPreview}
         {...sourceInteractions}

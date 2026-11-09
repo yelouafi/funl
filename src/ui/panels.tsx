@@ -1,4 +1,4 @@
-import { useContext, useEffect, useId, useRef, useState } from "react";
+import { useContext, useEffect, useId, useRef } from "react";
 import type { BranchSnapshot, StepEvent } from "../machine.ts";
 import { searchesCondition } from "../runtime.ts";
 import type { SourceInteractions } from "./sourceHighlight.ts";
@@ -104,6 +104,8 @@ export function Inspector({
   hiddenTaskCount,
   outerValue,
   waitingForOuter,
+  showInternal,
+  onShowInternalChange,
   onHoverSource,
   onFocusSource,
 }: SourceInteractions & {
@@ -120,8 +122,10 @@ export function Inspector({
   readonly outerValue: OuterValue;
   /** A stuck branch whose search the enclosing branch will retry with new input. */
   readonly waitingForOuter: boolean;
+  /** Whether bindings include internal $ variables; kept across examples by the app. */
+  readonly showInternal: boolean;
+  readonly onShowInternalChange: (show: boolean) => void;
 }) {
-  const [showInternal, setShowInternal] = useState(false);
   const searchKind = searchPath.at(-1)?.kind;
   // An if or for condition's branches hold or fail; their values are not results.
   const inCondition = searchKind !== undefined && searchesCondition(searchKind);
@@ -170,7 +174,7 @@ export function Inspector({
               <input
                 type="checkbox"
                 checked={showInternal}
-                onChange={(event) => setShowInternal(event.target.checked)}
+                onChange={(event) => onShowInternalChange(event.target.checked)}
               />{" "}
               Show internal variables
             </label>
