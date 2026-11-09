@@ -53,9 +53,10 @@ describe("the core view", () => {
   });
 
   // A var's core form, with its uses shown as read(x), is for reading only, as
-  // is a core that names matched parts x' or '1, which source cannot write.
+  // is a core that names matched parts x' or '1, or operands $1, which source
+  // cannot write.
   const readable = catalog.filter(
-    (example) => !example.source.includes("var ") && !core(example.source).includes("'"),
+    (example) => !example.source.includes("var ") && !/['$]/.test(core(example.source)),
   );
   it.each(readable)("prints $id as a program that parses to the same core", ({ source }) => {
     const text = core(source);

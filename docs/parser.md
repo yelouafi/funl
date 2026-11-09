@@ -7,33 +7,33 @@ the manual AST examples remain independent references for testing.
 
 ## Syntax
 
-| Form                                        | Meaning                                                                           |
-| ------------------------------------------- | --------------------------------------------------------------------------------- |
-| `123`, `-123`                               | Exact arbitrary-precision integer literals                                        |
-| `x`, `some_name2`                           | Variables; ASCII letters/underscore, then letters/digits/underscore               |
-| `()`, `(x,)`, `(x, y)`                      | Empty, singleton, and larger tuples                                               |
-| `(expression)`                              | Grouping                                                                          |
-| `exists x, y { expression }`                | Introduce fresh logical variables                                                 |
-| `x := expression; body`                     | Introduce `x`, equate it with the expression, then evaluate the body              |
-| `x: type; body`                             | `x := :type`: `exists x, x' { x = type(x'); body }`, x the type's result          |
-| `(p1, p2) => body`                          | Parameters are matched: `x`, tuples, `x: t`, `:t`, `x := e`, integers; see README |
-| `var x := expression; body`                 | A var: a reference holding the value; plain `x` reads it                          |
-| `set x = expression`                        | Write a var in scope; returns `()`                                                |
-| `atom = expression`                         | Unification; not assignment or Boolean comparison                                 |
-| `first; second`                             | Evaluate both; return the second result                                           |
-| `left \| right`                             | Ordered choice, retaining duplicate results                                       |
-| `all { expression }`                        | Collect a local search into one tuple                                             |
-| `one { expression }`                        | Return the first successful value and prune later alternatives                    |
-| `fail`                                      | Explicit failure                                                                  |
-| `int`, `tuple`                              | Built-in types: functions returning their argument or failing                     |
-| `alloc(v)`, `read(r)`, `write(r, v)`        | Create, read and update a reference                                               |
-| `atom + atom`, `atom - atom`, `atom * atom` | Integer arithmetic                                                                |
-| `atom < atom`, `<=`, `>`, `>=`              | Filter; return the left operand on success                                        |
-| `parameter => expression`                   | A one-parameter function; use parentheses when embedded                           |
-| `callee(argument)`                          | Application to one argument                                                       |
-| `tuple[index]`                              | The same core application operation, with indexing notation                       |
-| `{ first; second }`                         | Group an expression or sequence, including function bodies                        |
-| `// comment`                                | Line comment                                                                      |
+| Form                                 | Meaning                                                                           |
+| ------------------------------------ | --------------------------------------------------------------------------------- |
+| `123`, `-123`                        | Exact arbitrary-precision integer literals                                        |
+| `x`, `some_name2`                    | Variables; ASCII letters/underscore, then letters/digits/underscore               |
+| `()`, `(x,)`, `(x, y)`               | Empty, singleton, and larger tuples                                               |
+| `(expression)`                       | Grouping                                                                          |
+| `exists x, y { expression }`         | Introduce fresh logical variables                                                 |
+| `x := expression; body`              | Introduce `x`, equate it with the expression, then evaluate the body              |
+| `x: type; body`                      | `x := :type`: `exists x, x' { x = type(x'); body }`, x the type's result          |
+| `(p1, p2) => body`                   | Parameters are matched: `x`, tuples, `x: t`, `:t`, `x := e`, integers; see README |
+| `var x := expression; body`          | A var: a reference holding the value; plain `x` reads it                          |
+| `set x = expression`                 | Write a var in scope; returns `()`                                                |
+| `expression = expression`            | Unification; not assignment or Boolean comparison                                 |
+| `first; second`                      | Evaluate both; return the second result                                           |
+| `left \| right`                      | Ordered choice, retaining duplicate results                                       |
+| `all { expression }`                 | Collect a local search into one tuple                                             |
+| `one { expression }`                 | Return the first successful value and prune later alternatives                    |
+| `fail`                               | Explicit failure                                                                  |
+| `int`, `tuple`                       | Built-in types: functions returning their argument or failing                     |
+| `alloc(v)`, `read(r)`, `write(r, v)` | Create, read and update a reference                                               |
+| `a + b`, `a - b`, `a * b`            | Integer arithmetic                                                                |
+| `a < b`, `<=`, `>`, `>=`             | Filter; return the left operand on success                                        |
+| `parameter => expression`            | A one-parameter function; use parentheses when embedded                           |
+| `callee(argument)`                   | Application to one argument                                                       |
+| `tuple[index]`                       | The same core application operation, with indexing notation                       |
+| `{ first; second }`                  | Group an expression or sequence, including function bodies                        |
+| `// comment`                         | Line comment                                                                      |
 
 `exists`, `fail`, `all`, `one`, `if`, `then`, `else`, `for`, `var`, `set`, `int`,
 `tuple`, `alloc`, `read`, and `write` are reserved. Whitespace and newlines separate tokens but do
@@ -42,21 +42,35 @@ program or parenthesized/braced expression. Tuple lists allow a trailing comma.
 There are no strings, Boolean literals, division, or general unary negation yet.
 
 Application always has one argument: `f()` passes the empty tuple and `f(x, y)`
-passes a tuple. Both the callee and argument must be atoms. Bracket syntax accepts
-one atom between the brackets; use parentheses for a tuple.
+passes a tuple. Bracket syntax takes one expression between the brackets; use
+parentheses for a tuple.
 
 An **atom** is an integer, variable, tuple of atoms, or function value. The core
 requires atoms in arithmetic/comparison operands, tuple elements, application
-positions, and the left side of an equation. For example, write:
+positions, and the left side of an equation. Source may write any expression
+there: the parser names it first with a fresh variable, as VC's desugaring into
+A-normal form does, left to right, in one flat list of steps:
 
 ```text
-product := 2 * 3;
-1 + product
+r := alloc(0); write(r, read(r) + 1)
 ```
 
-`1 + 2 * 3` and `f(1 + 2)` are currently rejected with a diagnostic asking you to
-name the computation first. The parser does not silently insert intermediate
-computations, which would require further choices about scheduling and origins.
+becomes
+
+```text
+exists r {
+  r = alloc(0);
+  exists $1 { exists $2 { $1 = read(r); $2 = $1 + 1; write(r, $2) } }
+}
+```
+
+The names start with `$`, which source cannot write, and the debugger shows
+them as intermediate values (see **Show internal variables**). Each step keeps
+the source range of the operand it names. Because the steps run in source
+order, choices keep their order (`f(1 | 2) + (10 | 20)` gives `11`, `21`, `12`,
+`22`) and so do reference operations. A plain variable stays where it is, but a
+var used before a later named operand is read in a step of its own, so
+`var x := 0; x + { set x = 1; x }` reads `0` and gives `1`.
 
 From tightest to loosest, precedence is application/indexing, multiplication,
 addition/subtraction, comparison, equation, choice, sequence. Equations and
@@ -81,7 +95,7 @@ per block; a nested block may shadow it. A `var` is declared once per block too,
 but scopes over the statements after it.
 
 `all { expression }` and `one { expression }` are core expressions, not atoms
-or desugarings. Name their result before using it in an arithmetic operand, tuple, or application position.
+or desugarings; as operands they are named like any other expression.
 The parser requires braces and preserves separate ranges for the search boundary
 and its body. Its body has ordinary lexical access to enclosing variables;
 local declarations may shadow those names. At runtime, outer unknowns are rigid
@@ -90,7 +104,7 @@ but cannot supply their bindings. This also applies through aliases, tuples,
 and function captures. Each nested `all` or `one` establishes its own boundary. `one` returns the first
 successful value and prunes later alternatives; it fails if none succeeds.
 
-Parsing checks syntax and the core's atom restrictions. `Machine` separately
+Parsing checks syntax and declarations. `Machine` separately
 checks for unbound variables, including inside function bodies. Thus
 `parse("missing")` succeeds, while constructing a machine from it rejects the
 unbound name. A syntactically valid program can still fail, suspend, or exhaust

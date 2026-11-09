@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { unreachable } from "./ast.ts";
 import type { Expression } from "./ast.ts";
+import { printCore } from "./coreView.ts";
 import { examples } from "./examples.ts";
 import { Machine } from "./machine.ts";
 import type { MachineSnapshot, StepEvent } from "./machine.ts";
@@ -259,15 +260,44 @@ describe("parse errors", () => {
   });
 
   it.each([
-    "1 + 2 * 3",
-    "1 + 2 + 3",
-    "(1 + 2, 3)",
-    "f(1 + 2)",
-    "f(0)(1)",
-    "(1 | 2) + 3",
-    "(1 + 2) = 3",
-  ])("explains the core's atom restriction: %s", (source) => {
-    expect(() => parse(source)).toThrow("name this computation first");
+    ["1 + 2 * 3", ["7"]],
+    ["1 + 2 + 3", ["6"]],
+    ["(1 + 2, 3)", ["(3, 3)"]],
+    ["f := x => x * 10; f(1 + 2)", ["30"]],
+    ["f := x => y => x + y; f(0)(1)", ["1"]],
+    ["(1 | 2) + 3", ["4", "5"]],
+    ["(1 + 2) = 3", ["3"]],
+    ["xs := (5, 6, 7); xs[1 + 1]", ["7"]],
+    // Declarations inside operands belong to the enclosing block.
+    ["(x := 1, x + 1)", ["(1, 2)"]],
+    // Operands are named left to right, so choices keep their source order.
+    ["f := x => x; f(1 | 2) + (10 | 20)", ["11", "21", "12", "22"]],
+    // And so do effects: the read comes before the write it feeds.
+    ["r := alloc(0); write(r, read(r) + 1); read(r)", ["1"]],
+    // A var is read where it is written, even when a later operand runs first.
+    ["var x := 0; x + { set x = 1; x }", ["1"]],
+    ["var x := 0; (x, { set x = 1; x })", ["(0, 1)"]],
+    ["var x := 0; ((1 + 2, x), { set x = 1; x })", ["((3, 0), 1)"]],
+  ] satisfies [string, string[]][])("names compound operands: %s", (source, expected) => {
+    const result = new Machine(parse(source)).run(1000);
+    expect(result.status).toBe("complete");
+    expect(result.answers.map((answer) => answer.text)).toEqual(expected);
+  });
+
+  it("flattens a grouped operand's steps, and leaves plain variables in place", () => {
+    expect(printCore(parse("f := x => x; f(1 + 2 * 3)")).text).toBe(
+      "exists f {\n  f = (x => x);\n  exists $1 {\n    exists $2 {\n      $1 = 2 * 3;\n      $2 = 1 + $1;\n      f($2)\n    }\n  }\n}",
+    );
+    expect(printCore(parse("y := 5; y + (1 + 2)")).text).toBe(
+      "exists y {\n  y = 5;\n  exists $1 {\n    $1 = 1 + 2;\n    y + $1\n  }\n}",
+    );
+  });
+
+  it("names compound operands with fresh $ names, in one flat list of steps", () => {
+    const program = parse("r := alloc(0); write(r, read(r) + 1)");
+    expect(printCore(program).text).toBe(
+      "exists r {\n  r = alloc(0);\n  exists $1 {\n    exists $2 {\n      $1 = read(r);\n      $2 = $1 + 1;\n      write(r, $2)\n    }\n  }\n}",
+    );
   });
 
   it.each(["\n", "\r\n", "\r"])("reports a precise error range with %j newlines", (newline) => {

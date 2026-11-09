@@ -97,7 +97,7 @@ surface language built on it. This move adds what changes or extends what runs.
 
 | Kind                          | Examples                                                                                                                                                    | Machine impact                             | funl today                                                         |
 | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | ------------------------------------------------------------------ |
-| Pure sugar, rewritten into VC | `f(x) := e` definitions, `for (x : xs)`, ranges `a..b`, `set x += 1`, ANF for nested calls, option `?t` as a 0-or-1 tuple                                   | None; parser only                          | Partial: `x := e`, patterns, `var`/`set`, `x: t`                   |
+| Pure sugar, rewritten into VC | `f(x) := e` definitions, `for (x : xs)`, ranges `a..b`, `set x += 1`, ANF for nested calls, option `?t` as a 0-or-1 tuple                                   | None; parser only                          | Partial: `x := e`, patterns, `var`/`set`, `x: t`, ANF              |
 | New runtime semantics in VC   | References and `split` (Appendix F), labeled choice and sorted results (§5.2)                                                                               | Machine work                               | References, `split`-style threading and `for` ✅; labeled choice ✗ |
 | Verse beyond the paper        | Records and classes, open functions and overloading, strings and maps, structured concurrency (shipped Verse: `spawn`, `race`, `sync`), I/O in transactions | Large; concurrency needs another scheduler | ✗                                                                  |
 
@@ -156,8 +156,9 @@ semantics is unchanged, so the verifier only rejects programs. Two exceptions:
    - ✅ Block scope: `:=` and `:` bind across their whole block (forward uses
      work), a name is declared once per block, and choice branches, function
      bodies and search bodies are blocks while braces only group.
-   - Next: dropping the atoms-only rule, so matching names intermediate results
-     as Essential Verse does, and `:=` works inside tuples and arguments.
+   - ✅ No atoms-only rule: compound operands are named with fresh `$`
+     variables, left to right, as VC's ANF desugaring does, so `f(g(x))`,
+     `a + b * c` and `(x := 1, x + 1)` parse.
 2. **Dynamic first: function types as wrapped contracts** (`f: int -> int`),
    following the MFUN rule, together with `f(x)` as `check<succeeds>{f[x]}`. A
    wrapper's checks show in the trace.
@@ -171,5 +172,5 @@ semantics is unchanged, so the verifier only rejects programs. Two exceptions:
 6. **Domains** (layer d), if we want to go into verification proper, with
    the authors' skolem-based `verify` as the reference design.
 
-Move 1's sugar (`for (x : xs)`, definitions, ANF) can be added at any point as
+Move 1's remaining sugar (`for (x : xs)`, definitions) can be added at any point as
 small, independent steps.

@@ -137,8 +137,8 @@ console.log(result.answers.map((answer) => answer.text));
 ```
 
 The parser preserves source ranges on every AST node for future highlighting.
-It accepts the existing core language: compound operands must be named before
-use. See [syntax, errors, and source ranges](docs/parser.md) for details.
+Compound operands, like `f(1 + 2)`, are named with fresh variables, as VC's
+desugaring into A-normal form does. See [syntax, errors, and source ranges](docs/parser.md) for details.
 
 ### Blocks and scope
 
@@ -509,7 +509,7 @@ matches run left to right after the whole argument has matched the pattern.
 Unnamed parts are written `'1`, `'2`, … in the Core view. Neither form can be
 written in source, so these names never clash with yours.
 
-The type is any atom, so user-defined types and type parameters work:
+The type is any expression, so user-defined types and type parameters work:
 
 ```text
 nat := (n: int) => n >= 0;
@@ -530,8 +530,9 @@ rejects `(1, 5)`. The trace locates each match on its annotation, so `x: int`
 itself lights up when it runs.
 
 Departures: Essential Verse treats `:=` and `:` inside any term; funl supports
-them wherever an operand of a choice can start and in a parameter's
-parentheses, since a tuple item or call argument must still be an atom. The parameter's core pattern destructures tuples directly instead of
+them wherever an operand of a choice can start, including tuple items and call
+arguments, and in a parameter's parentheses. Inside an operator they need
+parentheses: `1 + (x := 2)`. The parameter's core pattern destructures tuples directly instead of
 matching a single argument variable; the results are the same. Return-type
 annotations and `x: t = e` forms are not supported.
 

@@ -9,19 +9,19 @@ Legend: ✅ as in the paper · ≈ same results, different mechanism ·
 
 ## 1. Core calculus (VC Fig. 1)
 
-| VC construct                           | funl                 | Notes                                                                                   |
-| -------------------------------------- | -------------------- | --------------------------------------------------------------------------------------- |
-| Values: integers, tuples, `λx.e`, vars | ✅                   | Integers are arbitrary precision. A lambda takes one parameter or a tuple pattern.      |
-| `∃x. e`                                | ✅ `exists x { … }`  |                                                                                         |
-| `v = e` (left side a value)            | ✅ atom on the left  | A general `e1 = e2` is rejected rather than desugared.                                  |
-| `eq; e`                                | ✅                   |                                                                                         |
-| `e1 \| e2` (choice)                    | ✅                   | Ordered, duplicates kept.                                                               |
-| `fail`                                 | ✅                   |                                                                                         |
-| `v1 v2` (application)                  | ✅                   | Applying a tuple indexes it; an unknown index forks over the positions (app-tup).       |
-| Primops `add`, `gt`                    | ✅ and more          | Also `-`, `*`, `<`, `<=`, `>=`. All wait on unknowns; none solve backwards (nor in VC). |
-| `one{e}`, `all{e}`                     | ✅                   | Outer variables are rigid inside (§2.5, §6.2).                                          |
-| Program is `one{e}`                    | ⚠                    | funl returns every answer of the top level; VC takes the first.                         |
-| ANF: `v1 v2`, atom operands            | ⚠ stricter in source | VC desugars `f(1+2)` with fresh variables; funl asks you to name the computation first. |
+| VC construct                           | funl                | Notes                                                                                   |
+| -------------------------------------- | ------------------- | --------------------------------------------------------------------------------------- |
+| Values: integers, tuples, `λx.e`, vars | ✅                  | Integers are arbitrary precision. A lambda takes one parameter or a tuple pattern.      |
+| `∃x. e`                                | ✅ `exists x { … }` |                                                                                         |
+| `v = e` (left side a value)            | ✅                  | A general `e1 = e2` names its left side first, as VC's desugaring does.                 |
+| `eq; e`                                | ✅                  |                                                                                         |
+| `e1 \| e2` (choice)                    | ✅                  | Ordered, duplicates kept.                                                               |
+| `fail`                                 | ✅                  |                                                                                         |
+| `v1 v2` (application)                  | ✅                  | Applying a tuple indexes it; an unknown index forks over the positions (app-tup).       |
+| Primops `add`, `gt`                    | ✅ and more         | Also `-`, `*`, `<`, `<=`, `>=`. All wait on unknowns; none solve backwards (nor in VC). |
+| `one{e}`, `all{e}`                     | ✅                  | Outer variables are rigid inside (§2.5, §6.2).                                          |
+| Program is `one{e}`                    | ⚠                   | funl returns every answer of the top level; VC takes the first.                         |
+| ANF: `v1 v2`, atom operands            | ✅                  | `f(1+2)` names `1+2` with a fresh `$` variable, left to right, as VC desugars it.       |
 
 ## 2. Desugarings (VC Fig. 1, Fig. 2, §2.8)
 
@@ -57,15 +57,15 @@ Legend: ✅ as in the paper · ≈ same results, different mechanism ·
 
 ## 5. Verse beyond VC (slides, lecture notes)
 
-| Verse feature                                              | funl                                                                                                                                                                                                                                                                                              |
-| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `x: t` declarations, typed parameters                      | ✅ as Essential Verse's `x := :t`, binding the type's result. Parameters are terms matched against the argument (names, tuples, `x: t`, `:t`, `x := e`, integers). Binders scope over their whole block, as in Essential Verse. ⚠ Not inside tuple items or arguments, which must still be atoms. |
-| `var` and `set`                                            | ✅ on references. ⚠ No `var x:int`, no `set x += 1`; a var cannot be passed by reference.                                                                                                                                                                                                         |
-| Static types and effects                                   | ✗ run-time view only.                                                                                                                                                                                                                                                                             |
-| Failure contexts `f[x]`, `<decides>`, `?`                  | ✗ any expression may fail anywhere.                                                                                                                                                                                                                                                               |
-| `for (x : xs)`                                             | ✗ declare an index instead.                                                                                                                                                                                                                                                                       |
-| Lenient evaluation                                         | ≈ suspension gives much of it; arguments are not thunks.                                                                                                                                                                                                                                          |
-| Strings, booleans, arrays, maps, classes, `a..b`, division | ✗                                                                                                                                                                                                                                                                                                 |
+| Verse feature                                              | funl                                                                                                                                                                                                                                                                        |
+| ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `x: t` declarations, typed parameters                      | ✅ as Essential Verse's `x := :t`, binding the type's result. Parameters are terms matched against the argument (names, tuples, `x: t`, `:t`, `x := e`, integers). Binders scope over their whole block, as in Essential Verse. ⚠ Inside an operator they need parentheses. |
+| `var` and `set`                                            | ✅ on references. ⚠ No `var x:int`, no `set x += 1`; a var cannot be passed by reference.                                                                                                                                                                                   |
+| Static types and effects                                   | ✗ run-time view only.                                                                                                                                                                                                                                                       |
+| Failure contexts `f[x]`, `<decides>`, `?`                  | ✗ any expression may fail anywhere.                                                                                                                                                                                                                                         |
+| `for (x : xs)`                                             | ✗ declare an index instead.                                                                                                                                                                                                                                                 |
+| Lenient evaluation                                         | ≈ suspension gives much of it; arguments are not thunks.                                                                                                                                                                                                                    |
+| Strings, booleans, arrays, maps, classes, `a..b`, division | ✗                                                                                                                                                                                                                                                                           |
 
 ## 6. funl only
 
@@ -84,4 +84,3 @@ Ranked by what each would teach about the semantics:
 1. **Top-level `one` vs all answers.** A small difference from VC's program rule that is easy to miss; a toggle would show it.
 2. **Fairness.** funl is not normalizing. A fair-scheduler option would show the trade-off of §3.7.
 3. **Failure contexts (`[]`, `<decides>`).** The largest missing Verse feature. It is a static discipline, so it would be a parser and checker experiment rather than a machine change.
-4. **ANF desugaring in source.** VC already specifies it. The open design question is which source range the fresh variables get.

@@ -47,6 +47,8 @@ interface Binder {
   readonly range: SourceRange;
   /** False for names the block declares by other means, like a var or an exists. */
   readonly placed: boolean;
+  /** A var, whose plain uses read its current value. */
+  readonly isVar?: true;
 }
 
 /**
@@ -133,6 +135,27 @@ function isGrouped(expression: LocatedExpression): boolean {
   return last?.source !== undefined && last.source.end !== expression.source.end;
 }
 
+/** An operand named before the node that uses it: `name = value`. */
+interface Temporary {
+  readonly name: string;
+  readonly value: LocatedExpression;
+}
+
+/** Whether the core accepts the expression where an operand must be simple. */
+function isAtom(expression: LocatedExpression): expression is LocatedExpression & Atom {
+  switch (expression.kind) {
+    case "integer":
+    case "variable":
+    case "tuple":
+    case "lambda":
+    case "builtin":
+    case "current":
+      return true;
+    default:
+      return false;
+  }
+}
+
 /** A parsed node always has a source; this narrows a child of a located node. */
 function located(expression: Expression, fallback: SourceRange): LocatedExpression {
   return { ...expression, source: expression.source ?? fallback };
@@ -149,6 +172,13 @@ class Parser {
   private position = 0;
   /** The names declared so far in each open block, innermost last. */
   private readonly blocks: Binder[][] = [];
+  /** How many operands have been named, for fresh names $1, $2, …. */
+  private temporaries = 0;
+  /** Nodes that named their operands, with those steps, so an enclosing node can take them over. */
+  private readonly namedParts = new WeakMap<
+    LocatedExpression,
+    { readonly steps: readonly Temporary[]; readonly node: LocatedExpression }
+  >();
 
   constructor(source: string) {
     this.source = source;
@@ -195,21 +225,100 @@ class Parser {
     throw new ParseError(message, this.source, range);
   }
 
-  private atom(expression: LocatedExpression): Atom {
-    switch (expression.kind) {
-      case "integer":
+  /**
+   * Build a node whose operands must be atoms, naming any other operand first,
+   * as VC's desugaring into A-normal form does and Essential Verse's matching
+   * does for arguments: `f(g(x))` is `exists $1 { $1 = g(x); f($1) }`. The
+   * operands are named left to right, so their choices and effects keep the
+   * source order. The names start with $, which source cannot write, and the
+   * debugger shows them as intermediate values.
+   */
+  private named(
+    build: (atom: (operand: LocatedExpression) => Atom) => LocatedExpression,
+  ): LocatedExpression {
+    // A first pass finds the operands, in order, without building anything.
+    const operands: LocatedExpression[] = [];
+    build((operand) => {
+      operands.push(operand);
+      return { kind: "tuple", items: [] };
+    });
+    // A use of a var reads it where it is written. When a later operand runs
+    // as an earlier step, an earlier operand that reads a var must be read in
+    // a step of its own first, or it would see that operand's sets:
+    // `x + { set x = 1; x }` reads x before the set.
+    const compound = operands.map(
+      (operand) => !isAtom(operand) || (this.namedParts.get(operand)?.steps.length ?? 0) > 0,
+    );
+    const lastCompound = compound.lastIndexOf(true);
+    const temporaries: Temporary[] = [];
+    const name = (value: LocatedExpression): Atom => {
+      const fresh = `$${++this.temporaries}`;
+      temporaries.push({ name: fresh, value });
+      return { kind: "variable", name: fresh, source: value.source };
+    };
+    let index = 0;
+    const node = build((operand) => {
+      const position = index++;
+      const read = (atom: LocatedExpression & Atom): Atom =>
+        position < lastCompound && this.readsVar(atom) ? name(atom) : atom;
+      if (isAtom(operand)) return read(operand);
+      // An operand that named its own parts, like `read(r) + 1` or the tuple
+      // in `write(r, read(r) + 1)`, hands its steps over, so the core is one
+      // flat list of steps, `$1 = read(r); $2 = $1 + 1; write(r, $2)`, rather
+      // than nested exists. The steps keep their order.
+      const parts = this.namedParts.get(operand);
+      if (parts !== undefined) temporaries.push(...parts.steps);
+      const value = parts?.node ?? operand;
+      return isAtom(value) ? read(value) : name(value);
+    });
+    if (temporaries.length === 0) return node;
+    const steps = temporaries.reduceRight<LocatedExpression>(
+      (rest, { name, value }) => ({
+        kind: "sequence",
+        first: {
+          kind: "equal",
+          left: { kind: "variable", name, source: value.source },
+          right: value,
+          source: value.source,
+        },
+        second: rest,
+        source: node.source,
+      }),
+      node,
+    );
+    const named = declareAll(
+      temporaries.map(({ name }) => name),
+      steps,
+      node.source,
+    );
+    this.namedParts.set(named, { steps: temporaries, node });
+    return named;
+  }
+
+  /** Whether an atom uses a var in scope, so that evaluating it reads the var. */
+  private readsVar(atom: Atom): boolean {
+    switch (atom.kind) {
       case "variable":
-      case "tuple":
-      case "lambda":
-      case "builtin":
-      case "current":
-        return expression;
-      default:
-        return this.error(
-          "Expected an atom (a value or variable); name this computation first with ':='.",
-          expression.source,
+        return this.blocks.some((block) =>
+          block.some((binder) => binder.isVar === true && binder.name === atom.name),
         );
+      case "tuple":
+        return atom.items.some((item) => this.readsVar(item));
+      default:
+        return false;
     }
+  }
+
+  /** A grouping's copy of a node, with the parts it named, for a wider source range. */
+  private regrouped(node: LocatedExpression, source: SourceRange): LocatedExpression {
+    const grouped = { ...node, source };
+    const parts = this.namedParts.get(node);
+    // The part that remains once the steps are taken over is what the grouping
+    // encloses, so it takes the wider range too.
+    if (parts !== undefined) {
+      this.namedParts.set(grouped, { steps: parts.steps, node: { ...parts.node, source } });
+    }
+    return grouped;
   }
 
   /**
@@ -268,7 +377,7 @@ class Parser {
   private varDeclaration(): LocatedExpression {
     const start = this.expect("var").range.start;
     const name = this.identifier();
-    this.declareName({ name: name.text, range: name.range, placed: false });
+    this.declareName({ name: name.text, range: name.range, placed: false, isVar: true });
     this.expect(":=");
     const value = this.choice();
     this.rejectStrayAnnotation();
@@ -330,12 +439,12 @@ class Parser {
     return {
       kind: "equal",
       left: { kind: "variable", name: name.text, source: name.range },
-      right: {
+      right: this.named((atom) => ({
         kind: "apply",
-        callee: this.atom(type),
+        callee: atom(type),
         argument: { kind: "variable", name: input, source: name.range },
         source,
-      },
+      })),
       source,
     };
   }
@@ -459,12 +568,14 @@ class Parser {
         this.take();
         const type = this.application();
         const range = { start, end: type.source.end };
-        match.statements.push({
-          kind: "apply",
-          callee: this.atom(type),
-          argument: { kind: "variable", name: input, source },
-          source: range,
-        });
+        match.statements.push(
+          this.named((atom) => ({
+            kind: "apply",
+            callee: atom(type),
+            argument: { kind: "variable", name: input, source },
+            source: range,
+          })),
+        );
         return { kind: "name", name: input, source: range };
       }
       const literal = this.primary();
@@ -515,12 +626,12 @@ class Parser {
     if (!this.at("=")) return left;
     this.take();
     const right = this.comparison();
-    return {
+    return this.named((atom) => ({
       kind: "equal",
-      left: this.atom(left),
+      left: atom(left),
       right,
       source: { start: left.source.start, end: right.source.end },
-    };
+    }));
   }
 
   private comparison(): LocatedExpression {
@@ -529,13 +640,13 @@ class Parser {
     if (operator !== "<" && operator !== "<=" && operator !== ">" && operator !== ">=") return left;
     this.take();
     const right = this.addition();
-    return {
+    return this.named((atom) => ({
       kind: "compare",
       operator,
-      left: this.atom(left),
-      right: this.atom(right),
+      left: atom(left),
+      right: atom(right),
       source: { start: left.source.start, end: right.source.end },
-    };
+    }));
   }
 
   private addition(): LocatedExpression {
@@ -543,13 +654,14 @@ class Parser {
     while (this.at("+") || this.at("-")) {
       const operator = this.take().text === "+" ? "+" : "-";
       const right = this.multiplication();
-      left = {
+      const first = left;
+      left = this.named((atom) => ({
         kind: "arithmetic",
         operator,
-        left: this.atom(left),
-        right: this.atom(right),
-        source: { start: left.source.start, end: right.source.end },
-      };
+        left: atom(first),
+        right: atom(right),
+        source: { start: first.source.start, end: right.source.end },
+      }));
     }
     return left;
   }
@@ -559,13 +671,14 @@ class Parser {
     while (this.at("*")) {
       this.take();
       const right = this.application();
-      left = {
+      const first = left;
+      left = this.named((atom) => ({
         kind: "arithmetic",
         operator: "*",
-        left: this.atom(left),
-        right: this.atom(right),
-        source: { start: left.source.start, end: right.source.end },
-      };
+        left: atom(first),
+        right: atom(right),
+        source: { start: first.source.start, end: right.source.end },
+      }));
     }
     return left;
   }
@@ -583,12 +696,13 @@ class Parser {
         argument = this.sequence();
         end = this.expect("]").range.end;
       }
-      callee = {
+      const applied = callee;
+      callee = this.named((atom) => ({
         kind: "apply",
-        callee: this.atom(callee),
-        argument: this.atom(argument),
-        source: { start: callee.source.start, end },
-      };
+        callee: atom(applied),
+        argument: atom(argument),
+        source: { start: applied.source.start, end },
+      }));
     }
     return callee;
   }
@@ -635,7 +749,7 @@ class Parser {
       this.take();
       const body = this.sequence();
       const end = this.expect("}").range.end;
-      return { ...body, source: { start: token.range.start, end } };
+      return this.regrouped(body, { start: token.range.start, end });
     }
     return this.error("Expected an expression.");
   }
@@ -701,16 +815,15 @@ class Parser {
       return { kind: "tuple", items: [], source: { start, end: this.take().range.end } };
     }
     const first = this.sequence();
-    if (!this.at(",")) {
-      return { ...first, source: { start, end: this.expect(")").range.end } };
-    }
-    const items = [this.atom(first)];
+    if (!this.at(",")) return this.regrouped(first, { start, end: this.expect(")").range.end });
+    const parts = [first];
     while (this.at(",")) {
       this.take();
       if (this.at(")")) break;
-      items.push(this.atom(this.sequence()));
+      parts.push(this.sequence());
     }
-    return { kind: "tuple", items, source: { start, end: this.expect(")").range.end } };
+    const source = { start, end: this.expect(")").range.end };
+    return this.named((atom) => ({ kind: "tuple", items: parts.map(atom), source }));
   }
 }
 
