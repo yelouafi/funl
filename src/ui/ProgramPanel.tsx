@@ -59,7 +59,7 @@ export function ProgramPanel({
           <h2 id="program-title">Program</h2>
           <label
             className={styles.checkbox}
-            title="Show the program as the machine runs it: declarations as exists, annotations as checks, and uses of a var as reads."
+            title="Show the program as the machine runs it: declarations as exists, annotations and parameters as matches, and uses of a var as reads."
           >
             <input
               type="checkbox"

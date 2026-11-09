@@ -584,8 +584,9 @@ export const refAllWrites: Expression = ast.letIn(
   ),
 );
 
-// Annotations are sugar: `i: int; …` declares i and checks it, and
-// `(x: int) => e` checks the argument before the body.
+// Annotations are matches, as in Essential Verse: `i: int; …` is `i := :int`,
+// so i is int's result for a new unknown i', and `(x: int) => e` matches the
+// argument, named x', against `x: int` before the body.
 export const annotDeclare: Expression = ast.letIn(
   "xs",
   ast.tuple(int(3n), int(7n), int(4n)),
@@ -594,19 +595,28 @@ export const annotDeclare: Expression = ast.letIn(
 const succ = ast.variable("succ");
 export const annotParameter: Expression = ast.letIn(
   "succ",
-  ast.lambda("x", ast.sequence(ast.apply(intType, x), ast.arithmetic("+", x, int(1n)))),
+  ast.lambda(
+    ast.typedName("x"),
+    ast.exists("x", ast.sequence(ast.typed("x", intType), ast.arithmetic("+", x, int(1n)))),
+  ),
   ast.choice(ast.apply(succ, int(3n)), ast.apply(succ, ast.tuple(int(1n), int(2n)))),
 );
 const k = ast.variable("k");
 const double = ast.variable("double");
 export const annotUserType: Expression = ast.letIn(
   "nat",
-  ast.lambda("n", ast.sequence(ast.apply(intType, n), ast.compare(">=", n, int(0n)))),
+  ast.lambda(
+    ast.typedName("n"),
+    ast.exists("n", ast.sequence(ast.typed("n", intType), ast.compare(">=", n, int(0n)))),
+  ),
   ast.letIn(
     "double",
     ast.lambda(
-      "k",
-      ast.sequence(ast.apply(ast.variable("nat"), k), ast.arithmetic("*", k, int(2n))),
+      ast.typedName("k"),
+      ast.exists(
+        "k",
+        ast.sequence(ast.typed("k", ast.variable("nat")), ast.arithmetic("*", k, int(2n))),
+      ),
     ),
     ast.choice(
       ast.apply(double, int(3n)),
@@ -618,12 +628,45 @@ const swap = ast.variable("swap");
 export const annotTypeParameter: Expression = ast.letIn(
   "swap",
   ast.lambda(
-    ast.tuplePattern("t", "x", "y"),
-    ast.sequence(ast.apply(t, x), ast.apply(t, y), ast.tuple(y, x)),
+    ast.tuplePattern("t", ast.typedName("x"), ast.typedName("y")),
+    ast.exists(["x", "y"], ast.sequence(ast.typed("x", t), ast.typed("y", t), ast.tuple(y, x))),
   ),
   ast.choice(
     ast.apply(swap, ast.tuple(intType, int(1n), int(2n))),
     ast.apply(swap, ast.tuple(tupleType, ast.tuple(), int(3n))),
+  ),
+);
+
+const nextFn = ast.variable("next");
+export const annotResult: Expression = ast.letIn(
+  "succ",
+  ast.lambda(
+    ast.typedName("n"),
+    ast.exists("n", ast.sequence(ast.typed("n", intType), ast.arithmetic("+", n, int(1n)))),
+  ),
+  ast.letIn(
+    "next",
+    ast.lambda(ast.typedName("x"), ast.exists("x", ast.sequence(ast.typed("x", succ), x))),
+    ast.choice(ast.apply(nextFn, int(3n)), ast.apply(nextFn, ast.tuple(int(1n)))),
+  ),
+);
+const step = ast.variable("step");
+export const annotTerms: Expression = ast.letIn(
+  "step",
+  ast.lambda(
+    ast.tuplePattern(ast.typedName("x"), "y"),
+    ast.exists(
+      "x",
+      ast.sequence(
+        ast.typed("x", intType),
+        ast.equal(y, ast.arithmetic("+", x, int(1n))),
+        ast.tuple(x, y),
+      ),
+    ),
+  ),
+  ast.choice(
+    ast.apply(step, ast.tuple(int(1n), int(2n))),
+    ast.apply(step, ast.tuple(int(1n), int(5n))),
   ),
 );
 
@@ -733,6 +776,8 @@ export const examples = {
   annotParameter,
   annotUserType,
   annotTypeParameter,
+  annotResult,
+  annotTerms,
   varCounter,
   varSnapshot,
   varLoop,

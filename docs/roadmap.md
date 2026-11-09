@@ -7,7 +7,88 @@ are mostly independent, and failure contexts are where they meet.
 "The notes" below are the SPJ slides and lecture notes in `docs/verse/`. Where
 this page describes shipped Verse (the version in Unreal Editor for Fortnite)
 beyond those notes, it says so; that part comes from general knowledge, not
-from the references in this repository.
+from the references in this repository. "The authors' implementation" is
+[augustss/verse-semantics](https://github.com/augustss/verse-semantics)
+(commit `d0eabab`, June 2026), a Haskell rewriter that runs the latest version
+of the language; it is described in the next section.
+
+## Where the authors are now: Essential Verse
+
+The notes (lecture 3, and the rewrite-semantics slides) and the authors'
+implementation describe three languages, not one calculus:
+
+```
+Source Verse --superficial desugaring--> Essential Verse (terms t) --matching ∃u. u ⇝ t--> Core Verse (expressions e)
+```
+
+Matching is a set of rewrite rules applied during evaluation, not a translation
+done up front.
+
+### Changes from VC (ICFP'23)
+
+| Change                           | VC                                                     | Essential and Core Verse                                                                                                                                     |
+| -------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Search primitives                | `one{e}` and `all{e}`; `if` is desugared through `one` | `iter(ic)(e){z}`, a fold over the choices of `e` with `ic` ∈ {`if`, `all`, `for`}. `one{e}` is `if (x:=e) then x else fail`; `all{e}` is `for (x:=e){x}`.    |
+| Branches kept out of a condition | `λ⟨⟩.e`                                                | A dedicated `delay{e}` value                                                                                                                                 |
+| Existentials                     | `∃x.e`, equations substituted in context               | `∃X{hp}.e`: a block carrying its own heap, with promotion and substitution rules                                                                             |
+| Calls                            | `f v`, one form                                        | `f[x]` may fail; `f(x)` is `check<succeeds>{f[x]}`, checked at run time through `all` and statically by verify                                               |
+| Effects                          | None                                                   | `<succeeds>`, `<decides>`, `<fails>`, `<iterates>` on functions and on `check<fx>{e}`; side effects are parsed but ignored                                   |
+| `x: t`                           | Not in VC                                              | `x := :t`, which binds the type's result                                                                                                                     |
+| Data                             | Tuples                                                 | Arrays with splices `..e`, strings as character arrays, maps, and `truth{v}` (which defines `?t`)                                                            |
+| References                       | Appendix F                                             | Missing from the rewriter. The store tests run only under evaluators that are not in the public repository, so Appendix F remains our source for references. |
+| Lambda unified with data         | Stuck                                                  | Fails, because the heads differ; this matches funl's documented departure                                                                                    |
+
+Their `iter(for)` also takes one success at a time: when the condition's first
+alternative reaches a value, it emits that body's application ahead of the fold
+over the remaining alternatives. With no references, the rewriter has no
+specified order between that body and the next alternative; the order can
+change only whether a failing or diverging program terminates. funl has
+references, which make the order observable in results, so it keeps the
+Appendix F `split` order: a body runs before the next success is sought.
+
+### Matching factors constructs
+
+One judgement, `u ⇝ t` ("t matches u"), has two readings that share the same
+rules:
+
+- **Evaluate:** `u` is fresh and `t` computes it. A program is `∃u. u ⇝ t`.
+- **Match:** `u` is an incoming value and `t` destructures or checks it.
+
+Constructs that VC and funl treat separately become a single rule each:
+
+| Construct             | Rule                                                                                                                                                      |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `x := t`              | MDEF: `x = (u ⇝ t)`. A definition is a match.                                                                                                             |
+| Parameters            | A function's domain is a term matched against the argument, so any expression form works as a parameter: `(x, ..rest)`, `i -> x : arr`, `where`, choices. |
+| Types                 | `:t` in a domain position is `t[u]`; `x: int` is `x := :int`; `type{t}` is `function(x:=t){x}`. A type is just a term.                                    |
+| Computed types        | The authors' test EV10, `f(c:int, a:=if (c=0) then :int else :succ) := a`, uses an `if` that picks a type as a parameter pattern.                         |
+| Function types        | Matching against `function(at)<fx>{bt}` (MFUN) wraps the function in a contract in the style of Findler and Felleisen, and also produces its `verify{}`.  |
+| Tuples                | MTUP covers construction and destructuring, with splices on both sides.                                                                                   |
+| `for`/`if` conditions | Terms whose binders are scoped by blocks.                                                                                                                 |
+
+The rules track position. In a domain, `:t` is checked (`t[u]`). In a range it
+becomes an assertion: checked at run time, and assumed inside `verify`. Whether
+a function pattern is top-level or nested decides whether to wrap. Choice,
+unification, `iter`, blocks with heaps and β-reduction stay in the core.
+
+funl's evaluator was already halfway there. `evaluate(expression,
+environment, destination)` is `u ⇝ t` read only as "evaluate", with the
+destination as an output slot. funl now compiles matching into its core at
+parse time, as the notes describe ("reduce to Core Verse by means of
+matching"), for annotations and parameters: `x: t` is `x = t(x')`, and a
+parameter is a term whose matches run at the start of the body. The machine is
+unchanged, so each match shows in the debugger as ordinary core steps.
+
+### Verification in the authors' implementation
+
+Outside `verify`, each function definition also produces
+`verify(u){ u ⇝ domain; check<fx>{ body ⇝ range } }`, where `u` is a skolem
+(an unknown constant). Primitive operations on skolems fork into assumption
+branches: `r > s` gives one branch assuming it and one assuming its negation,
+which fails. A small solver (union-find plus Bellman–Ford for difference
+constraints) prunes unsatisfiable branches. This is layers b and d below, done
+by symbolic execution in the same rewrite system rather than by a separate
+checker.
 
 ## Move 1: VC to Verse (what programs mean)
 
@@ -45,8 +126,8 @@ function, so `int(x)` returns `x` or fails. That gives two halves.
 The static half is mostly erasable: without the annotations the dynamic
 semantics is unchanged, so the verifier only rejects programs. Two exceptions:
 
-- **`x: t` binds the type's result** (`x := t(i)`). funl ignores the result, a
-  documented departure that matters once types do more than check.
+- **`x: t` binds the type's result** (`x := t(i)`), which funl now does, so a
+  type that changes its argument changes the bound value.
 - **Higher-order types** (`f: int -> int`) cannot be checked at the boundary
   once. The notes mention wrapping in the style of Findler and Felleisen: the
   function is wrapped so each call checks its argument and result. That is a
@@ -64,16 +145,29 @@ semantics is unchanged, so the verifier only rejects programs. Two exceptions:
 
 ## A route
 
-1. **Dynamic first: function types as wrapped contracts** (`f: int -> int`). It
-   continues what funl does with types, and a wrapper's checks show in the
-   trace.
-2. **Inference shown, not enforced:** shapes and cardinality for each node in
+1. **Matching as the evaluation step** (`u ⇝ t`), with `x: t` binding the
+   type's result. This aligns funl with Essential Verse and merges parameters,
+   `:=` and types into one evaluation path.
+   - ✅ `int` and `tuple` are visible partial identities: `int(u)` returns an
+     unknown `u` at once, and only the check waits. A user type is visible only
+     if it returns its argument apart from its checks (`n => { n >= 0; n }`).
+   - ✅ `x: t` binds the type's result, and parameters are terms (names,
+     tuples, `x: t`, `:t`, `x := e`, integers), compiled to core matches.
+   - Next: `:=` and `:` inside any term, with binders scoping over their whole
+     block; then dropping the atoms-only rule, so matching names intermediate
+     results as Essential Verse does.
+2. **Dynamic first: function types as wrapped contracts** (`f: int -> int`),
+   following the MFUN rule, together with `f(x)` as `check<succeeds>{f[x]}`. A
+   wrapper's checks show in the trace.
+3. **Inference shown, not enforced:** shapes and cardinality for each node in
    the Core view, so the static semantics can be read beside the dynamic one.
-3. **Opt-in checking:** `<decides>` and `<succeeds>` annotations, `f[x]`, and
+4. **Opt-in checking:** `<decides>` and `<succeeds>` annotations, `f[x]`, and
    failure contexts. Unannotated programs keep running, a documented departure
    from Verse's default of `<succeeds>`.
-4. **Side effects** (layer c) on top of references.
-5. **Domains** (layer d), if we want to go into verification proper.
+5. **Side effects** (layer c) on top of references. The authors' implementation
+   ignores them, so here funl goes beyond it.
+6. **Domains** (layer d), if we want to go into verification proper, with
+   the authors' skolem-based `verify` as the reference design.
 
 Move 1's sugar (`for (x : xs)`, definitions, ANF) can be added at any point as
 small, independent steps.

@@ -94,6 +94,11 @@ export type Operation =
       readonly callee: Value;
       readonly argument: Value;
       readonly destination: Value;
+      /**
+       * Set on a type check that has already returned its unknown argument (see
+       * checkType): only the check remains, so its destination is not unified.
+       */
+      readonly returned?: true;
     }
   | { readonly kind: "choose"; readonly alternatives: readonly (readonly Operation[])[] }
   | {

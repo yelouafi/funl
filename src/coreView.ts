@@ -4,9 +4,9 @@ import type { SourceRange } from "./source.ts";
 
 /**
  * The program as the machine runs it, after the parser's sugar is gone:
- * `x := e; body` is `exists x { x = e; body }`, `x: int` is a call to int, a
- * typed parameter checks its argument in the body, and a use of a var is a
- * read. Each node remembers where it came from in the source, so whatever
+ * `x := e; body` is `exists x { x = e; body }`, `x: int` is `x = int(x')` for a
+ * new unknown x', a parameter's matches run at the start of its body, and a use
+ * of a var is a read. Each node remembers where it came from in the source, so whatever
  * the debugger highlights in the source can be highlighted here too.
  */
 export interface CoreView {

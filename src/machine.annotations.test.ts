@@ -48,6 +48,14 @@ describe("type annotations", () => {
     ["grPair := (p: int, q: int) => { p > q; (p, q) }; grPair(3, 1) | grPair(1, 3)", ["(3, 1)"]],
     // A declaration shadows, as := does.
     ["x := (1,); x: int; x = 2; x", ["2"]],
+    // x: t is x := :t, so x is the type's result, which need not be the argument.
+    ["succ := (n: int) => n + 1; f := (x: succ) => x; f(3)", ["4"]],
+    // Any parameter is a term matched against the argument.
+    ["f := (0) => 1; f(0) | f(2)", ["1"]],
+    ["f := (-1, x) => x; f(-1, 5) | f(1, 6)", ["5"]],
+    ["f := (:int, y) => y; f(1, 2) | f((), 3)", ["2"]],
+    ["f := (x: int, y := x + 1) => (x, y); f(1, 2) | f(1, 3)", ["(1, 2)"]],
+    ["f := (x := 1 | 2) => x; f(2) | f(3)", ["2"]],
   ] satisfies [string, string[]][])("runs %s", (source, expected) => {
     expect(answers(source)).toEqual(expected);
   });
@@ -59,7 +67,7 @@ describe("type annotations", () => {
 
   it("explains a failed parameter check", () => {
     expect(run("succ := (x: int) => x + 1; succ((1, 2))").events.at(-1)?.message).toBe(
-      "int fails: x (is (1, 2)) is a tuple.",
+      "int fails: x' (is (1, 2)) is a tuple.",
     );
   });
 
@@ -75,8 +83,20 @@ describe("type annotations", () => {
     [
       "(x: int, y) => y",
       ast.lambda(
-        ast.tuplePattern("x", "y"),
-        ast.sequence(ast.apply(ast.builtin("int"), ast.variable("x")), ast.variable("y")),
+        ast.tuplePattern(ast.typedName("x"), "y"),
+        ast.exists("x", ast.sequence(ast.typed("x", ast.builtin("int")), ast.variable("y"))),
+      ),
+    ],
+    [
+      "(0, :int, z := 1 | 2) => z",
+      ast.lambda(
+        ast.tuplePattern("'1", "'2", "z"),
+        ast.sequence(
+          ast.equal(ast.variable("'1"), ast.integer(0)),
+          ast.apply(ast.builtin("int"), ast.variable("'2")),
+          ast.equal(ast.variable("z"), ast.choice(ast.integer(1), ast.integer(2))),
+          ast.variable("z"),
+        ),
       ),
     ],
   ])("desugars %s", (source, expected) => {

@@ -195,11 +195,28 @@ export function letIn(name: string, value: Expression, body: Expression): Expres
 }
 
 /**
- * The surface `x: t; body`, as in Verse's `i:int; as[i]`: introduce x unknown
- * and check it with t, which waits until x has a value.
+ * The value matched against `x: t`, whose result is x. The quote keeps it
+ * apart from every name the source can write.
+ */
+export function typedName(name: string): string {
+  return `${name}'`;
+}
+
+/**
+ * Essential Verse's `x := :t`, which `x: t` means: x is the result of
+ * matching x' against `:t`, that is `x = t(x')`.
+ */
+export function typed(name: string, type: Atom): Expression {
+  return equal(variable(name), apply(type, variable(typedName(name))));
+}
+
+/**
+ * The surface `x: t; body`, as in Verse's `i:int; as[i]`: x' is a new unknown,
+ * and x is t's result for it. For int, which returns its argument, x is x' at
+ * once and the check waits until it has a value.
  */
 export function declare(name: string, type: Atom, body: Expression): Expression {
-  return exists(name, sequence(apply(type, variable(name)), body));
+  return exists([name, typedName(name)], sequence(typed(name, type), body));
 }
 
 export function arithmetic(operator: ArithmeticOperator, left: Atom, right: Atom): Expression {

@@ -504,6 +504,12 @@ function kindOf(value: Exclude<Value, Variable>): string {
  * the same for tuples. While x is unknown the check waits, like `isInt[y]` in
  * the Verse lecture notes: it neither fails nor guesses an integer, and later
  * work, such as an index lookup, may supply one.
+ *
+ * A type is a visible partial identity, as Essential Verse's prelude defines
+ * `int = λp. isInt[p]; p`: an unknown x is returned at once, and only the check
+ * waits. So `y := int(x); y = 3` gives x the value 3, where waiting for x
+ * before returning would leave both unknown. The waiting check is `int(x)`
+ * again, marked as returned so that it only checks once x is known.
  */
 function checkType(
   store: Store,
@@ -513,6 +519,14 @@ function checkType(
   const argument = dereference(store, operation.argument);
   const shown = showDestination(store, operation.argument);
   if (argument.kind === "variable") {
+    const destination = dereference(store, operation.destination);
+    if (destination.kind !== "variable" || destination.id !== argument.id) {
+      return progress(
+        `${type} returns ${shown} now; its check waits until ${shown} is known.`,
+        { kind: "unify", left: operation.destination, right: argument },
+        { ...operation, destination: argument, returned: true },
+      );
+    }
     return {
       kind: "blocked",
       blocker: {
@@ -525,6 +539,12 @@ function checkType(
   const wanted = type === "int" ? "integer" : "tuple";
   if (argument.kind !== wanted) {
     return { kind: "failure", message: `${type} fails: ${shown} is ${kindOf(argument)}.` };
+  }
+  // A check that waited has already returned its argument. Unifying a tuple
+  // with itself would compare its items, which may be unknown or functions,
+  // so only the shape check remains.
+  if (operation.returned === true) {
+    return progress(`${type} holds: ${shown} is ${kindOf(argument)}.`);
   }
   // A tuple's items may still be unknown: only its shape matters here.
   return progress(`${type} holds: ${shown} is ${kindOf(argument)}, so the check returns it.`, {

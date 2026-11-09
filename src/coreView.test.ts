@@ -28,8 +28,11 @@ function taskRanges(snapshot: MachineSnapshot): (SourceRange | null)[] {
 describe("the core view", () => {
   it.each([
     ["x := 7; x + 1", "exists x {\n  x = 7;\n  x + 1\n}"],
-    ["i: int; i", "exists i {\n  int(i);\n  i\n}"],
-    ["f := (x: int) => x; f(1)", "exists f {\n  f = (x => {\n    int(x);\n    x\n  });\n  f(1)\n}"],
+    ["i: int; i", "exists i {\n  exists i' {\n    i = int(i');\n    i\n  }\n}"],
+    [
+      "f := (x: int) => x; f(1)",
+      "exists f {\n  f = (x' => {\n    exists x {\n      x = int(x');\n      x\n    }\n  });\n  f(1)\n}",
+    ],
     ["var x := 0; set x = x + 1; x", "var x := 0 {\n  set x = read(x) + 1;\n  read(x)\n}"],
     // Indexing is application, so the core writes it as a call.
     ["xs := (1, 2); xs[0]", "exists xs {\n  xs = (1, 2);\n  xs(0)\n}"],
@@ -49,15 +52,18 @@ describe("the core view", () => {
     expect(core(source)).toBe(expected);
   });
 
-  // A var's core form, with its uses shown as read(x), is for reading only.
-  const withoutVars = catalog.filter((example) => !example.source.includes("var "));
-  it.each(withoutVars)("prints $id as a program that parses to the same core", ({ source }) => {
+  // A var's core form, with its uses shown as read(x), is for reading only, as
+  // is a core that names matched parts x' or '1, which source cannot write.
+  const readable = catalog.filter(
+    (example) => !example.source.includes("var ") && !core(example.source).includes("'"),
+  );
+  it.each(readable)("prints $id as a program that parses to the same core", ({ source }) => {
     const text = core(source);
     expect(core(text)).toBe(text);
   });
 
   it("maps a highlighted source range onto the matching core code", () => {
-    expect(mapped("f := (x: int) => x; f(1)", "x: int")).toBe("int(x)");
+    expect(mapped("f := (x: int) => x; f(1)", "x: int")).toBe("x = int(x')");
     expect(mapped("var x := 0; y := x + 1; y", "x + 1")).toBe("read(x) + 1");
     // A declaration's steps start with its exists, so the whole scope lights up.
     expect(mapped("x := 7; x + 1", "x := 7; x + 1")).toBe(core("x := 7; x + 1"));

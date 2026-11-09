@@ -936,7 +936,7 @@ i: int;
 i > 0;
 xs[i]`,
     insight:
-      "i: int is the Verse way to write exists i { int(i); … }: it brings i into scope without a value and checks it. The check waits, xs[i] forks over the positions, and i > 0 cuts out position 0. The highlighted check is the annotation itself.",
+      "i: int means i := :int, as in Essential Verse: i is int's result for a new unknown i'. int returns i' at once and only its check waits, so i and i' are one unknown. xs[i] forks over the positions, i > 0 cuts out position 0, and the waiting check wakes in each branch. The highlighted step is the annotation itself.",
     expectedStatus: "complete",
     expectedAnswers: ["7", "4"],
   },
@@ -949,7 +949,7 @@ xs[i]`,
     source: `succ := (x: int) => x + 1;
 succ(3) | succ((1, 2))`,
     insight:
-      "(x: int) => x + 1 means x => { int(x); x + 1 }: each call checks its argument before the body. succ((1, 2)) fails at the annotation, so the function's domain is the integers, as in Verse, where a call outside a function's domain fails.",
+      "A parameter is matched against the argument: (x: int) => x + 1 means x' => exists x { x = int(x'); x + 1 }, where x' is the argument. succ((1, 2)) fails at the annotation, so the function's domain is the integers, as in Verse, where a call outside a function's domain fails.",
     expectedStatus: "complete",
     expectedAnswers: ["4"],
   },
@@ -976,9 +976,36 @@ double(3) | double(-1) | double((1,))`,
     source: `swap := (t, x: t, y: t) => (y, x);
 swap(int, 1, 2) | swap(tuple, (), 3)`,
     insight:
-      "A type is an ordinary value, so an annotation can name a parameter: x: t checks x with whatever t the caller passed. This mirrors Verse's swap(t:type, x:t, y:t). The second call fails because 3 is not a tuple.",
+      "A type is an ordinary value, so an annotation can name a parameter: x: t matches with whatever t the caller passed. This mirrors Verse's swap(t:type, x:t, y:t). The second call fails because 3 is not a tuple.",
     expectedStatus: "complete",
     expectedAnswers: ["(2, 1)"],
+  },
+  {
+    id: "annotResult",
+    group: "Type annotations",
+    title: "A type's result",
+    concept: "x: t binds t's result",
+    description: "Annotate with a function that changes its argument.",
+    source: `succ := (n: int) => n + 1;
+next := (x: succ) => x;
+next(3) | next((1,))`,
+    insight:
+      "x: t binds x to t's result, x = succ(x'), so next(3) gives 4 rather than 3. For a type that returns its argument, like int or tuple, the result is the argument. next((1,)) fails inside succ's own int check.",
+    expectedStatus: "complete",
+    expectedAnswers: ["4"],
+  },
+  {
+    id: "annotTerms",
+    group: "Type annotations",
+    title: "Parameters are terms",
+    concept: "Any term can match",
+    description: "A parameter relates the second argument to the first.",
+    source: `step := (x: int, y := x + 1) => (x, y);
+step(1, 2) | step(1, 5)`,
+    insight:
+      "A parameter is a term matched against the argument, so y := x + 1 binds y to the second item and requires it to equal x + 1. step(1, 5) fails that equation. An integer or :t also works as a parameter: (0) => … accepts only 0, and (:int, y) => y checks a part it does not name.",
+    expectedStatus: "complete",
+    expectedAnswers: ["(1, 2)"],
   },
   {
     id: "varCounter",

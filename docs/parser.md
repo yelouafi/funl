@@ -7,33 +7,33 @@ the manual AST examples remain independent references for testing.
 
 ## Syntax
 
-| Form                                        | Meaning                                                              |
-| ------------------------------------------- | -------------------------------------------------------------------- |
-| `123`, `-123`                               | Exact arbitrary-precision integer literals                           |
-| `x`, `some_name2`                           | Variables; ASCII letters/underscore, then letters/digits/underscore  |
-| `()`, `(x,)`, `(x, y)`                      | Empty, singleton, and larger tuples                                  |
-| `(expression)`                              | Grouping                                                             |
-| `exists x, y { expression }`                | Introduce fresh logical variables                                    |
-| `x := expression; body`                     | Introduce `x`, equate it with the expression, then evaluate the body |
-| `x: type; body`                             | Introduce `x` unknown and check it: `exists x { type(x); body }`     |
-| `(x: type) => body`                         | A typed parameter, checked on entry: `x => { type(x); body }`        |
-| `var x := expression; body`                 | A var: a reference holding the value; plain `x` reads it             |
-| `set x = expression`                        | Write a var in scope; returns `()`                                   |
-| `atom = expression`                         | Unification; not assignment or Boolean comparison                    |
-| `first; second`                             | Evaluate both; return the second result                              |
-| `left \| right`                             | Ordered choice, retaining duplicate results                          |
-| `all { expression }`                        | Collect a local search into one tuple                                |
-| `one { expression }`                        | Return the first successful value and prune later alternatives       |
-| `fail`                                      | Explicit failure                                                     |
-| `int`, `tuple`                              | Built-in types: functions returning their argument or failing        |
-| `alloc(v)`, `read(r)`, `write(r, v)`        | Create, read and update a reference                                  |
-| `atom + atom`, `atom - atom`, `atom * atom` | Integer arithmetic                                                   |
-| `atom < atom`, `<=`, `>`, `>=`              | Filter; return the left operand on success                           |
-| `parameter => expression`                   | A one-parameter function; use parentheses when embedded              |
-| `callee(argument)`                          | Application to one argument                                          |
-| `tuple[index]`                              | The same core application operation, with indexing notation          |
-| `{ first; second }`                         | Group an expression or sequence, including function bodies           |
-| `// comment`                                | Line comment                                                         |
+| Form                                        | Meaning                                                                           |
+| ------------------------------------------- | --------------------------------------------------------------------------------- |
+| `123`, `-123`                               | Exact arbitrary-precision integer literals                                        |
+| `x`, `some_name2`                           | Variables; ASCII letters/underscore, then letters/digits/underscore               |
+| `()`, `(x,)`, `(x, y)`                      | Empty, singleton, and larger tuples                                               |
+| `(expression)`                              | Grouping                                                                          |
+| `exists x, y { expression }`                | Introduce fresh logical variables                                                 |
+| `x := expression; body`                     | Introduce `x`, equate it with the expression, then evaluate the body              |
+| `x: type; body`                             | `x := :type`: `exists x, x' { x = type(x'); body }`, x the type's result          |
+| `(p1, p2) => body`                          | Parameters are matched: `x`, tuples, `x: t`, `:t`, `x := e`, integers; see README |
+| `var x := expression; body`                 | A var: a reference holding the value; plain `x` reads it                          |
+| `set x = expression`                        | Write a var in scope; returns `()`                                                |
+| `atom = expression`                         | Unification; not assignment or Boolean comparison                                 |
+| `first; second`                             | Evaluate both; return the second result                                           |
+| `left \| right`                             | Ordered choice, retaining duplicate results                                       |
+| `all { expression }`                        | Collect a local search into one tuple                                             |
+| `one { expression }`                        | Return the first successful value and prune later alternatives                    |
+| `fail`                                      | Explicit failure                                                                  |
+| `int`, `tuple`                              | Built-in types: functions returning their argument or failing                     |
+| `alloc(v)`, `read(r)`, `write(r, v)`        | Create, read and update a reference                                               |
+| `atom + atom`, `atom - atom`, `atom * atom` | Integer arithmetic                                                                |
+| `atom < atom`, `<=`, `>`, `>=`              | Filter; return the left operand on success                                        |
+| `parameter => expression`                   | A one-parameter function; use parentheses when embedded                           |
+| `callee(argument)`                          | Application to one argument                                                       |
+| `tuple[index]`                              | The same core application operation, with indexing notation                       |
+| `{ first; second }`                         | Group an expression or sequence, including function bodies                        |
+| `// comment`                                | Line comment                                                                      |
 
 `exists`, `fail`, `all`, `one`, `if`, `then`, `else`, `for`, `var`, `set`, `int`,
 `tuple`, `alloc`, `read`, and `write` are reserved. Whitespace and newlines separate tokens but do

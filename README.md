@@ -33,8 +33,8 @@ its source in purple. The label identifies the step/task and branch.
 Whole-branch completion and stuck events have no source highlight.
 The **Core** checkbox above the source shows the program as the machine runs
 it, with the parser's sugar removed: `x := e; body` as `exists x { x = e; body }`,
-`x: int` and typed parameters as calls to the type, indexing as application,
-and each use of a var as `read(x)`. The highlights follow execution there too.
+`x: int` as `x = int(x')` for a new unknown `x'`, a parameter's matches at the
+start of its body, indexing as application, and each use of a var as `read(x)`. The highlights follow execution there too.
 Each task reads `work → destination`: code still to run, or a primitive
 operation, and where its value goes. The arrow means the value must match the
 destination (unification), never that it overwrites it. A bound source variable
@@ -71,23 +71,23 @@ The example picker opens on the current example's group; typing filters all
 examples by title, concept or description (arrow keys and Enter choose), and
 ‹ › step to the previous or next example. The examples follow this progression:
 
-| Examples | Focus                                                                           |
-| -------- | ------------------------------------------------------------------------------- |
-| 01–04    | A value; bind and calculate; conflicting bindings; tuple matching               |
-| 05–08    | Ordered alternatives; shared choice; independent choices; filtering             |
-| 09–12    | Linked unknowns; waiting and resuming; missing input; function calls            |
-| 13–16    | Tuple indexing; reverse indexing; constrained sum; delayed function choice      |
-| 17–21    | Collect a search; duplicates; empty search; nested searches; stuck search       |
-| 22–26    | Outer inputs; suspension; rigid checks; outer choices; tuple mapping            |
-| 27–32    | First answer; empty search; commitment; waiting; unresolved choice; pruning     |
-| 33–37    | if: failing condition; waiting; condition variables; body choices; no fallback  |
-| 38–42    | Parameter patterns; recursion; generators; infinite search with one and all     |
-| 43–47    | for: a body per success; filtering; tuple iteration; body choices; body failure |
-| 48–49    | Order of work: append run backwards; a loop that hides a failure                |
-| 50–53    | Types as checks: identity or failure; filtering; waiting; types as arguments    |
-| 54–60    | References: rollback; alternatives in turn; for rounds; order; writes in all    |
-| 61–64    | Type annotations: declare with a type; typed parameters; own types; type params |
-| 65–68    | Vars: var and set; reads as snapshots; accumulating in for; a counting closure  |
+| Examples | Focus                                                                               |
+| -------- | ----------------------------------------------------------------------------------- |
+| 01–04    | A value; bind and calculate; conflicting bindings; tuple matching                   |
+| 05–08    | Ordered alternatives; shared choice; independent choices; filtering                 |
+| 09–12    | Linked unknowns; waiting and resuming; missing input; function calls                |
+| 13–16    | Tuple indexing; reverse indexing; constrained sum; delayed function choice          |
+| 17–21    | Collect a search; duplicates; empty search; nested searches; stuck search           |
+| 22–26    | Outer inputs; suspension; rigid checks; outer choices; tuple mapping                |
+| 27–32    | First answer; empty search; commitment; waiting; unresolved choice; pruning         |
+| 33–37    | if: failing condition; waiting; condition variables; body choices; no fallback      |
+| 38–42    | Parameter patterns; recursion; generators; infinite search with one and all         |
+| 43–47    | for: a body per success; filtering; tuple iteration; body choices; body failure     |
+| 48–49    | Order of work: append run backwards; a loop that hides a failure                    |
+| 50–53    | Types as checks: identity or failure; filtering; waiting; types as arguments        |
+| 54–60    | References: rollback; alternatives in turn; for rounds; order; writes in all        |
+| 61–66    | Type annotations: declare; typed parameters; own types; type params; results; terms |
+| 67–70    | Vars: var and set; reads as snapshots; accumulating in for; a counting closure      |
 
 Every example has at most four top-level branches and finishes, or intentionally
 gets stuck, within 150 raw transitions (including work inside searches); the
@@ -420,8 +420,14 @@ An unknown argument waits, like `isInt[y]` in the Verse lecture notes. In the
 program above, `int(i)` neither fails nor enumerates the integers; it suspends
 with `i > 0` until `xs[i]` forks over the positions, and in each branch both
 checks wake with `i` known. The notes write this as `i:int; i > 0; as[i]`. A
-check that never learns its argument leaves the program stuck. A type check
-never forks, so it does not hold back a later choice, and a fork's check ahead
+check that never learns its argument leaves the program stuck. Only the check
+waits: as in Essential Verse's prelude, where `int` is `λp. isInt[p]; p`, a
+type is a _visible_ partial identity that returns an unknown argument at once.
+So `exists x { y := int(x); y = 3; x }` returns `3`: `y` is `x` immediately, and
+the check wakes when `y = 3` gives both a value. A function you write is visible
+only if it returns its argument apart from its checks: `n => { n >= 0; n }` is,
+but `n => n >= 0` is not, because `>=` waits for `n` before returning it. A type
+check never forks, so it does not hold back a later choice, and a fork's check ahead
 (see Running backwards) can run it.
 
 Types are values. `int` can be bound, passed and applied like any function, and
@@ -449,16 +455,34 @@ i > 0;
 xs[i]
 ```
 
-This returns `7` and `4`. Verse writes types in annotations, and funl reads
-them as sugar for the checks above, following the desugarings in the Verse
-slides. A declaration `x: t; rest` brings `x` into scope without a value and
-checks it: it means `exists x { t(x); rest }`, so the program above is the one
-in the previous section. It can appear wherever `x := e` can, including `if`
-and `for` conditions. A typed parameter is checked on entry:
-`(x: int) => x + 1` means `x => { int(x); x + 1 }`, so a call outside the
-function's domain fails, and `succ((1, 2))` gives no result. In a tuple pattern
-each annotated name is checked left to right, after the whole argument has
-matched: `(lo: int, hi: int) => …`.
+This returns `7` and `4`. Verse writes types in annotations. funl follows
+Essential Verse (see the [roadmap](docs/roadmap.md)), where an annotation is a
+match: `x: t` means `x := :t`, and matching a value `u` against `:t` applies
+`t` to it, so `x` is the type's result, `x = t(u)`. A declaration
+`x: t; rest` matches a new unknown, written `x'` in the Core view:
+`exists x, x' { x = t(x'); rest }`. For `int` the result is the argument, so
+`i` and `i'` become one unknown and the program above is the one in the
+previous section. A declaration can appear wherever `x := e` can, including
+`if` and `for` conditions.
+
+A function's parameter is a term matched against the argument. funl compiles
+the match into the function's core form: a pattern that names the argument's
+parts, and equations at the start of the body.
+
+| Parameter item | Matches the argument's part `u` by |
+| -------------- | ---------------------------------- |
+| `x`            | binding it to `x`                  |
+| `(t1, t2)`     | splitting a tuple, item by item    |
+| `x: t`         | `x = t(x')`, where `x'` is `u`     |
+| `:t`           | `t(u)`, binding nothing            |
+| `x := e`       | binding it to `x`, with `x = e`    |
+| `3`            | `u = 3`                            |
+
+So `(x: int) => x + 1` means `x' => exists x { x = int(x'); x + 1 }`, a call
+outside the function's domain fails, and `succ((1, 2))` gives no result. The
+matches run left to right after the whole argument has matched the pattern.
+Unnamed parts are written `'1`, `'2`, … in the Core view. Neither form can be
+written in source, so these names never clash with yours.
 
 The type is any atom, so user-defined types and type parameters work:
 
@@ -469,16 +493,23 @@ swap := (t, x: t, y: t) => (y, x);
 
 `(k: nat) => k * 2` rejects `-1`, and `swap(int, 1, (2,))` fails because the
 annotation uses the `t` the caller passed, as in Verse's
-`swap(t:type, x:t, y:t)`. The trace shows a check located on its annotation, so
-`x: int` itself lights up when it runs.
+`swap(t:type, x:t, y:t)`. Since `x` is the type's result, a declaration
+`x: nat; x = 3` needs the visible form `nat := (n: int) => { n >= 0; n }`; with
+`n >= 0` alone, `x` stays unknown and the program is stuck, as it would be in
+Essential Verse. The same holds for a parameter whose argument is still unknown
+when the call matches it, as in `f(u)` with `u` given later through the result;
+a known argument is checked either way. A type that changes its argument now shows: with
+`succ := (n: int) => n + 1`, `((x: succ) => x)(3)` gives `4`. A parameter can
+also relate parts: `(x: int, y := x + 1) => (x, y)` accepts `(1, 2)` and
+rejects `(1, 5)`. The trace locates each match on its annotation, so `x: int`
+itself lights up when it runs.
 
-Departures: Verse desugars a parameter `x: t` to `x := t(i)` for the incoming
-value `i`, keeping the type's result. funl checks `t(x)` and ignores the
-result, which is the same for types that return their argument, but a "type"
-that maps values, like the slides' `abs`, only filters. Verse treats `:` inside
-any pattern, for example `f(x:int)` in an expression to narrow over `x`; funl
-supports it only at the start of a statement and in a parameter's parentheses.
-Return-type annotations and `x: t = e` forms are not supported.
+Departures: Essential Verse treats `:=` and `:` inside any term, with a binder
+scoping over its whole block; funl supports them at the start of a statement
+and in a parameter's parentheses, and a binder scopes over the rest of its
+sequence. The parameter's core pattern destructures tuples directly instead of
+matching a single argument variable; the results are the same. Return-type
+annotations and `x: t = e` forms are not supported.
 
 ## Vars
 

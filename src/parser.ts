@@ -1,4 +1,4 @@
-import { builtinNames, patternNames, splitCondition, unreachable } from "./ast.ts";
+import { builtinNames, patternNames, splitCondition, typedName, unreachable } from "./ast.ts";
 import type { Atom, Expression, Pattern } from "./ast.ts";
 import { tokenize } from "./lexer.ts";
 import type { Token } from "./lexer.ts";
@@ -7,6 +7,28 @@ import type { SourceRange } from "./source.ts";
 
 type LocatedExpression = Expression & { readonly source: SourceRange };
 type LocatedPattern = Pattern & { readonly source: SourceRange };
+
+/** What matching a parameter adds to its function's body, gathered left to right. */
+interface ParameterMatch {
+  /** The names the source binds, to reject repeats. */
+  readonly visible: string[];
+  /** Names bound by the body's matches rather than by the pattern, like x in `x: t`. */
+  readonly declared: string[];
+  readonly statements: LocatedExpression[];
+  /** How many unnamed parts have been named so far. */
+  anonymous: number;
+}
+
+function declareAll(
+  names: readonly string[],
+  body: LocatedExpression,
+  source: SourceRange,
+): LocatedExpression {
+  return names.reduceRight<LocatedExpression>(
+    (inner, name) => ({ kind: "exists", name, body: inner, source }),
+    body,
+  );
+}
 
 /** Parse surface notation into the existing core. Scope is checked by Machine. */
 export function parse(source: string): LocatedExpression {
@@ -94,26 +116,21 @@ class Parser {
     const marker = this.tokens[this.position + 1]?.text;
     if (this.current().kind === "identifier" && (marker === ":=" || marker === ":")) {
       const name = this.take();
-      const declaration = marker === ":=" ? this.definition(name) : this.annotation(name);
+      // `x: t` matches a fresh, unknown value x' against `:t`, so x' is declared too.
+      const names = marker === ":=" ? [name.text] : [name.text, typedName(name.text)];
+      const declaration =
+        marker === ":=" ? this.definition(name) : this.typed(name, typedName(name.text));
       this.rejectStrayAnnotation();
       const conditionEnds = () => inCondition && this.at(")");
       if (!conditionEnds()) this.expect(";");
-      if (conditionEnds()) {
-        return {
-          kind: "exists",
-          name: name.text,
-          source: declaration.source,
-          body: declaration,
-        };
-      }
+      if (conditionEnds()) return declareAll(names, declaration, declaration.source);
       const body = this.sequence(inCondition);
       const source = { start: name.range.start, end: body.source.end };
-      return {
-        kind: "exists",
-        name: name.text,
+      return declareAll(
+        names,
+        { kind: "sequence", first: declaration, second: body, source },
         source,
-        body: { kind: "sequence", first: declaration, second: body, source },
-      };
+      );
     }
     const first = this.choice();
     this.rejectStrayAnnotation();
@@ -188,42 +205,50 @@ class Parser {
   }
 
   /**
-   * `x: t`, after the name: the check `t(x)`, located on the whole annotation.
-   * Its result is discarded, which is the same as Verse's `x := t(x)` for
-   * types that return their argument, like int and tuple.
+   * `x: t`, after the name, where `input` names the value being matched.
+   * As in Essential Verse, `x: t` is `x := :t`, and matching input against
+   * `:t` applies t to it, so x is the type's result: `x = t(input)`. For int
+   * and tuple, which return their argument, x and input end up equal.
    */
-  private annotation(name: Token): LocatedExpression {
+  private typed(name: Token, input: string): LocatedExpression {
     this.expect(":");
     const type = this.application();
+    const source = { start: name.range.start, end: type.source.end };
     return {
-      kind: "apply",
-      callee: this.atom(type),
-      argument: { kind: "variable", name: name.text, source: name.range },
-      source: { start: name.range.start, end: type.source.end },
+      kind: "equal",
+      left: { kind: "variable", name: name.text, source: name.range },
+      right: {
+        kind: "apply",
+        callee: this.atom(type),
+        argument: { kind: "variable", name: input, source: name.range },
+        source,
+      },
+      source,
     };
   }
 
   private choice(): LocatedExpression {
     if (this.startsFunction()) {
-      const checks: LocatedExpression[] = [];
-      const parameter = this.pattern(checks);
-      const repeated = patternNames(parameter).find(
-        (name, index, names) => names.indexOf(name) !== index,
-      );
+      const match: ParameterMatch = { visible: [], declared: [], statements: [], anonymous: 0 };
+      const parameter = this.parameter(match);
+      const repeated = match.visible.find((name, index, names) => names.indexOf(name) !== index);
       if (repeated !== undefined) {
         this.error(`Parameter ${repeated} appears twice in the pattern.`, parameter.source);
       }
       this.expect("=>");
-      // As in Verse, `(x: int) => e` checks its argument first: `x => { int(x); e }`.
-      const body = checks.reduceRight<LocatedExpression>(
-        (rest, check) => ({
+      // The matches run first, left to right, then the body: `(x: int) => e`
+      // is `x' => exists x { x = int(x'); e }`.
+      const rest = this.choice();
+      const matched = match.statements.reduceRight<LocatedExpression>(
+        (second, first) => ({
           kind: "sequence",
-          first: check,
-          second: rest,
-          source: { start: check.source.start, end: rest.source.end },
+          first,
+          second,
+          source: { start: first.source.start, end: second.source.end },
         }),
-        this.choice(),
+        rest,
       );
+      const body = declareAll(match.declared, matched, matched.source);
       return {
         kind: "lambda",
         parameter,
@@ -258,25 +283,71 @@ class Parser {
   }
 
   /**
-   * A name, or parentheses around patterns; as for tuples, `(x,)` has one item
-   * and `(x)` is x. A name inside parentheses may carry a type, `(lo: int, hi)`,
-   * whose check is added to checks, left to right.
+   * A function's parameter, a term matched against the argument as in
+   * Essential Verse's `λu. u ⇝ t`. It compiles to a core pattern, which binds
+   * the argument's parts, plus statements run before the body:
+   *
+   * - `x` binds the part to x.
+   * - `(t1, t2)` splits a tuple and matches each part; as for tuples, `(t,)`
+   *   has one item and `(t)` is t.
+   * - `x: t` is `x := :t`: the part, named x', is checked by t, and x is
+   *   bound to the result, `x = t(x')`.
+   * - `:t` checks the part with t and binds nothing.
+   * - `x := e` binds the part to x and requires it to equal e: `x = e`.
+   * - An integer requires the part to equal it.
+   *
+   * Parts that the source leaves unnamed get the names '1, '2, …, which no
+   * source name can clash with. Only names, tuples and `x: t` are allowed
+   * outside parentheses, where `n => …` must stay a plain name.
    */
-  private pattern(checks: LocatedExpression[], parenthesized = false): LocatedPattern {
+  private parameter(match: ParameterMatch, parenthesized = false): LocatedPattern {
+    const start = this.current().range.start;
+    if (parenthesized && (this.at(":") || this.current().kind === "integer" || this.at("-"))) {
+      const input = `'${++match.anonymous}`;
+      const source = this.current().range;
+      if (this.at(":")) {
+        this.take();
+        const type = this.application();
+        const range = { start, end: type.source.end };
+        match.statements.push({
+          kind: "apply",
+          callee: this.atom(type),
+          argument: { kind: "variable", name: input, source },
+          source: range,
+        });
+        return { kind: "name", name: input, source: range };
+      }
+      const literal = this.primary();
+      match.statements.push({
+        kind: "equal",
+        left: { kind: "variable", name: input, source: literal.source },
+        right: literal,
+        source: literal.source,
+      });
+      return { kind: "name", name: input, source: literal.source };
+    }
     if (!this.at("(")) {
       const name = this.identifier();
+      match.visible.push(name.text);
       if (parenthesized && this.at(":")) {
-        const check = this.annotation(name);
-        checks.push(check);
-        return { kind: "name", name: name.text, source: check.source };
+        const input = typedName(name.text);
+        const check = this.typed(name, input);
+        match.declared.push(name.text);
+        match.statements.push(check);
+        return { kind: "name", name: input, source: check.source };
+      }
+      if (parenthesized && this.at(":=")) {
+        const definition = this.definition(name);
+        match.statements.push(definition);
+        return { kind: "name", name: name.text, source: definition.source };
       }
       return { kind: "name", name: name.text, source: name.range };
     }
-    const start = this.take().range.start;
+    this.take();
     const items: LocatedPattern[] = [];
     let trailingComma = false;
     while (!this.at(")")) {
-      items.push(this.pattern(checks, true));
+      items.push(this.parameter(match, true));
       trailingComma = this.at(",");
       if (!trailingComma) break;
       this.take();

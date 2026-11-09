@@ -32,6 +32,13 @@ describe("types as checks", () => {
     // An unknown argument waits, whichever side supplies it later.
     ["exists x { int(x); x = 5 }", ["5"]],
     ["exists x { int(x); x = (1 | (2, 3)) }", ["1"]],
+    // A type returns an unknown argument at once; only its check waits.
+    ["exists x { y := int(x); y = 3; x }", ["3"]],
+    ["exists x { y := int(x); y = (1,); x }", []],
+    // A resumed check tests the shape only, never comparing a tuple's items with themselves.
+    ["exists p, a { q := tuple(p); p = (a, 2); a = 1; q }", ["(1, 2)"]],
+    ["exists p { q := tuple(p); p = (int,); q }", ["(int,)"]],
+    ["if (x: tuple; x = (int,)) then { 1 } else { 0 }", ["1"]],
     // Waiting checks do not hold back a later lookup's fork (the notes' i:int; as[i]).
     ["xs := (8, 4, 7); exists i { int(i); i > 0; xs[i] }", ["4", "7"]],
     // The same through a name or a parameter: the callee is resolved, not read from source.
@@ -74,6 +81,12 @@ describe("types as checks", () => {
     expect(result.status).toBe("stuck");
     const suspended = result.events.find((event) => event.kind === "suspend");
     expect(suspended?.message).toBe("int waits until its argument is known.");
+  });
+
+  it("unifies a fresh check's result, as an identity function would", () => {
+    // Comparing the function inside (int,) with itself is unsupported either way.
+    expect(run("p := (int,); p = tuple(p); 1").status).toBe("stuck");
+    expect(run("p := (int,); p = ((v) => v)(p); 1").status).toBe("stuck");
   });
 
   it("treats a type as a function in unification", () => {
