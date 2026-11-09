@@ -338,6 +338,28 @@
 .traceRow:focus-visible {
   outline-offset: -2px;
 }
+/* Inference for the core node in view: shape · count · binder · notes. */
+.inference {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding: 5px 12px;
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+  min-height: 26px;
+}
+.inference code {
+  font: 11px var(--mono);
+  overflow-wrap: anywhere;
+}
+.inferenceMuted {
+  color: var(--muted);
+}
+.inferenceNote {
+  color: #a3412f;
+}
 .lineNumber {
   color: #8c95a3;
   text-align: right;

@@ -176,8 +176,13 @@ semantics is unchanged, so the verifier only rejects programs. Two exceptions:
      where `:t` checks. `:t` is also an expression, an unknown of type `t`.
      A parameter `x := (at) => bt` wraps too. The static `verify{}` is left
      for step 6.
-3. **Inference shown, not enforced:** shapes and cardinality for each node in
+3. ✅ **Inference shown, not enforced:** shapes and cardinality for each node in
    the Core view, so the static semantics can be read beside the dynamic one.
+   Shapes are unions (sets of values), counts are ranges named with Verse's
+   effects, values are unified as terms so aliases survive, references are
+   allocation sites holding every write, calls are analyzed per call site
+   with a fixpoint for recursion, and a line under the Core view shows the
+   highlighted or clicked node.
 4. **Opt-in checking:** `<decides>` and `<succeeds>` annotations on functions,
    and failure contexts. Unannotated programs keep running, a documented departure
    from Verse's default of `<succeeds>`.

@@ -13,6 +13,8 @@ export interface CoreView {
   readonly text: string;
   /** Printed nodes in pre-order, so an enclosing node precedes the nodes inside it. */
   readonly nodes: readonly { readonly source: SourceRange; readonly core: SourceRange }[];
+  /** Every printed node with its extent, in pre-order, for looking up what a range shows. */
+  readonly printed: readonly { readonly expression: Expression; readonly core: SourceRange }[];
 }
 
 /** A node printed on one line when it is at most this long and has no binders or sequences. */
@@ -21,7 +23,37 @@ const INLINE_LENGTH = 56;
 export function printCore(program: Expression): CoreView {
   const writer = new Writer();
   writer.expression(program, 0);
-  return { text: writer.text, nodes: writer.nodes };
+  return { text: writer.text, nodes: writer.nodes, printed: writer.printed };
+}
+
+/** A printed node: the expression and where this occurrence of it is in the text. */
+export type PrintedNode = CoreView["printed"][number];
+
+/**
+ * The printed node a core range shows: the outermost printed exactly there,
+ * else the smallest around it. An offset alone (an empty range) finds the
+ * innermost node containing it, as a click does. A shared node, such as a name
+ * printed twice, is found at the occurrence the range is in.
+ */
+export function corePrinted(view: CoreView, range: SourceRange): PrintedNode | null {
+  if (range.start < range.end) {
+    const exact = view.printed.find(
+      (node) => node.core.start === range.start && node.core.end === range.end,
+    );
+    if (exact) return exact;
+  }
+  let best: PrintedNode | null = null;
+  for (const node of view.printed) {
+    const around =
+      range.start < range.end
+        ? node.core.start <= range.start && range.end <= node.core.end
+        : node.core.start <= range.start && range.start < node.core.end;
+    if (!around) continue;
+    if (best === null || node.core.end - node.core.start < best.core.end - best.core.start) {
+      best = node;
+    }
+  }
+  return best;
 }
 
 /**
@@ -47,6 +79,7 @@ export function coreRange(view: CoreView, source: SourceRange | null): SourceRan
 class Writer {
   text = "";
   nodes: { source: SourceRange; core: SourceRange }[] = [];
+  printed: { expression: Expression; core: SourceRange }[] = [];
   /** A dry run measures a node's one-line form without recording anything. */
   private readonly measuring: boolean;
 
@@ -70,8 +103,11 @@ class Writer {
         ? { source: expression.source, core: { start, end: start } }
         : null;
     if (entry) this.nodes.push(entry);
+    const printed = this.measuring ? null : { expression, core: { start, end: start } };
+    if (printed) this.printed.push(printed);
     print();
     if (entry) entry.core = { start, end: this.text.length };
+    if (printed) printed.core = { start, end: this.text.length };
   }
 
   /** Whether a node reads best on one line: short, with no scope or sequence to show. */

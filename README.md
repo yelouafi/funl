@@ -35,7 +35,9 @@ The **Core** checkbox above the source shows the program as the machine runs
 it, with the parser's sugar removed: `x := e; body` as `exists x { x = e; body }`,
 `x: int` as `x = int[x']` for a new unknown `x'`, a parameter's matches at the
 start of its body, `f(x)` as `check<succeeds> { f[x] }`, and each use of a var
-as `read[x]`. The highlights follow execution there too.
+as `read[x]`. The highlights follow execution there too. Below the Core view
+a line shows what [inference](#inference-shown-not-enforced) says of the
+highlighted node; click a node to inspect another.
 Each task reads `work → destination`: code still to run, or a primitive
 operation, and where its value goes. The arrow means the value must match the
 destination (unification), never that it overwrites it. A bound source variable
@@ -641,6 +643,60 @@ arguments, and in a parameter's parentheses. Inside an operator they need
 parentheses: `1 + (x := 2)`. The parameter's core pattern destructures tuples directly instead of
 matching a single argument variable; the results are the same. Return-type
 annotations and `x: t = e` forms are not supported.
+
+## Inference, shown not enforced
+
+The Core view infers, for each node, the **shape** of its values and how many
+**results** it can give. Nothing is enforced: a program runs the same whether
+inference likes it or not. This is roadmap step 3, so the static semantics can
+be read beside the dynamic one. It is our own design; the authors' verifier
+(symbolic execution with skolems) is a later step.
+
+```text
+fact := n => if (n = 0) then { 1 } else { n * fact(n - 1) };
+fact(5)
+```
+
+Clicking `n = 0` shows `int · decides`, the recursive `check` shows
+`int · succeeds`, and the whole program shows `int · succeeds · fact: function`.
+
+- **Shapes are sets of values**, as Verse's types are: `int`, tuples such as
+  `(int, int)`, `[]int` for tuples of any length, `function`, `ref(int)`,
+  unions such as `int | (int, int)`, `any` and `none`. A choice joins shapes;
+  an equation narrows a variable to the values both sides allow (a meet), so
+  `x := 1 | (2, 3); x + 1` leaves `x: int`. An equation whose sides cannot
+  meet shows `fails`.
+- **Counts are ranges** `min..max`, named with Verse's effects where one fits:
+  `fails` (0), `decides` (0..1) and `succeeds` (1). A choice adds counts and a
+  sequence multiplies them; an equation that binds a fresh variable succeeds,
+  and any other equation decides. `all` succeeds; `one` succeeds or decides.
+  A `check` whose body's count may be wrong is noted `may error`, which is
+  where step 4's failure contexts will apply.
+- **Calls are analyzed per call site**: a known function's body is analyzed
+  again with that call's argument shape, so `id := x => x; id[3]` is `int`.
+  A recursive call iterates to a fixpoint from "no result yet", widening a
+  growing count to ∞, so `fact` succeeds and `nat := n => n | nat[n + 1]`
+  gives `1..∞`. A function that no call reaches is analyzed with `any`.
+
+- **Values keep their identity.** The analysis unifies terms as the machine
+  does: a fresh variable takes a value, two unknowns are linked, tuples unify
+  item by item, and the occurs check fails `x = (x,)`. So
+  `id := x => x; exists i { j := id[i]; (3, 7)[j] }` still forks over both
+  positions. A variable bound on one path of a choice and not the other is
+  _unsure_, and only decides. So is a binding to a value known only by its
+  shape, such as a reference's content or a join of different paths, since
+  it may hide an unknown.
+- **References are allocation sites.** A var's content is the join of every
+  value written to it anywhere, so `var c := 0; set c = (1, 2); c` shows
+  `int | (int, int)`. That ignores order, which ordered choice, `all`, `for`
+  and recursion all change, so it holds for any of them.
+
+It follows evaluation order, not suspension: a variable used before the
+equation that binds it shows what is known at that point. Divergence and stuck
+work are not results, so `loop := x => loop[x]` shows `no result`. Inside a
+nested search, the enclosing search's unknowns are rigid, as in the machine, so
+an equation on one only decides. Tests check that every catalog example's
+answers fall within its inferred count.
 
 ## Vars
 

@@ -1,7 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { coreRange, printCore } from "../coreView.ts";
+import type { MouseEvent } from "react";
+import { corePrinted, coreRange, printCore } from "../coreView.ts";
+import { infer } from "../infer.ts";
+import type { Inference } from "../infer.ts";
+import { countText, shapeText } from "../shape.ts";
+import type { SourceRange } from "../source.ts";
 import { keywords } from "../lexer.ts";
 import { parse } from "../parser.ts";
+import type { Expression } from "../ast.ts";
 import type { ExampleInfo } from "./catalog.ts";
 import { highlightedLines } from "./sourceHighlight.ts";
 import type { SourceHighlight } from "./sourceHighlight.ts";
@@ -26,6 +32,49 @@ function Syntax({ text }: { readonly text: string }) {
   ));
 }
 
+/**
+ * What inference says of the core node in view: its shape, how many results it
+ * can give, the shape of a name it binds, and any problem it may have.
+ */
+function InferenceLine({
+  inference,
+  node,
+}: {
+  readonly inference: Inference;
+  readonly node: Expression | null;
+}) {
+  const info = node === null ? undefined : inference.info(node);
+  return (
+    <div
+      className={styles.inference}
+      aria-live="polite"
+      title="Inferred for this core node, not enforced: the shape of its values and how many results it can give. Click a node to inspect it."
+    >
+      {info === undefined ? (
+        <span className={styles.inferenceMuted}>
+          {node === null ? "Click a node to infer" : "Not reached by inference"}
+        </span>
+      ) : (
+        <>
+          <code>{shapeText(info.shape)}</code>
+          <span>{info.count === null ? "no result" : countText(info.count)}</span>
+          {info.binder !== null && (
+            <code>
+              {info.binder.name}: {shapeText(info.binder.shape)}
+            </code>
+          )}
+          {info.notes.map((note) => (
+            <span key={note} className={styles.inferenceNote}>
+              {note}
+            </span>
+          ))}
+        </>
+      )}
+      {!inference.complete && <span className={styles.inferenceMuted}>partial</span>}
+    </div>
+  );
+}
+
 export function ProgramPanel({
   example,
   highlight,
@@ -36,10 +85,41 @@ export function ProgramPanel({
   const codeRef = useRef<HTMLPreElement>(null);
   const [showCore, setShowCore] = useState(false);
   // Catalog sources always parse; the worker reports any error for the run itself.
-  const core = useMemo(() => printCore(parse(example.source)), [example.source]);
+  const program = useMemo(() => parse(example.source), [example.source]);
+  const core = useMemo(() => printCore(program), [program]);
+  const inference = useMemo(() => (showCore ? infer(program) : null), [program, showCore]);
+  // A core node clicked to inspect, until the step or the program changes.
+  const [inspected, setInspected] = useState<SourceRange | null>(null);
   const sourceRange = highlight?.source ?? null;
-  const range = showCore ? coreRange(core, sourceRange) : sourceRange;
+  useEffect(() => setInspected(null), [sourceRange?.start, sourceRange?.end, example.source]);
+  const stepRange = showCore ? coreRange(core, sourceRange) : sourceRange;
+  const range = showCore && inspected !== null ? inspected : stepRange;
   const text = showCore ? core.text : example.source;
+  const shown = showCore && range !== null ? (corePrinted(core, range)?.expression ?? null) : null;
+  const lines = highlightedLines(text, range);
+  // Where each line starts in the text; core lines end with a plain newline.
+  const lineStarts: number[] = [];
+  let offset = 0;
+  for (const line of lines) {
+    lineStarts.push(offset);
+    offset += line.before.length + line.marked.length + line.after.length + 1;
+  }
+
+  // In the core view a click inspects the innermost node under it.
+  function inspect(event: MouseEvent<HTMLPreElement>): void {
+    if (!showCore) return;
+    const selection = window.getSelection();
+    if (selection === null || !selection.isCollapsed || selection.anchorNode === null) return;
+    const anchor = selection.anchorNode;
+    const element = anchor instanceof Element ? anchor : anchor.parentElement;
+    const line = element?.closest<HTMLElement>("[data-line-start]");
+    if (!line || !event.currentTarget.contains(line)) return;
+    const before = document.createRange();
+    before.setStart(line, 0);
+    before.setEnd(anchor, selection.anchorOffset);
+    const offset = Number(line.dataset.lineStart) + before.toString().length;
+    setInspected(corePrinted(core, { start: offset, end: offset })?.core ?? null);
+  }
   useEffect(() => {
     const code = codeRef.current;
     const first = code?.querySelector<HTMLElement>('[data-highlighted="true"]');
@@ -80,14 +160,19 @@ export function ProgramPanel({
             : "Read-only"}
         </span>
       </div>
-      <pre className={styles.code} ref={codeRef} data-highlight-kind={highlight?.kind}>
+      <pre
+        className={styles.code}
+        ref={codeRef}
+        data-highlight-kind={showCore && inspected !== null ? "preview" : highlight?.kind}
+        onClick={inspect}
+      >
         <code>
-          {highlightedLines(text, range).map((line, index) => (
+          {lines.map((line, index) => (
             <span className={styles.codeLine} key={index} data-highlighted={line.marked.length > 0}>
               <span className={styles.lineNumber} aria-hidden="true">
                 {index + 1}
               </span>
-              <span>
+              <span data-line-start={lineStarts[index]}>
                 <Syntax text={line.before} />
                 {line.marked && (
                   <mark className={styles.sourceMark}>
@@ -100,6 +185,7 @@ export function ProgramPanel({
           ))}
         </code>
       </pre>
+      {inference !== null && <InferenceLine inference={inference} node={shown} />}
       <details className={styles.exampleNotes}>
         <summary>Example notes</summary>
         <div>

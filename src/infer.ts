@@ -1,0 +1,1585 @@
+import { freeVariables, unreachable } from "./ast.ts";
+import type { Atom, CheckEffect, Expression, Pattern } from "./ast.ts";
+import {
+  anyShape,
+  arrayShape,
+  either,
+  functionShape,
+  intShape,
+  isEmpty,
+  join,
+  many,
+  maybe,
+  meet,
+  never,
+  none,
+  once,
+  plus,
+  power,
+  referenceShape,
+  shapeKey,
+  times,
+  tupleItems,
+  tupleShape,
+  within,
+} from "./shape.ts";
+import type { Callee, Closure, Count, Shape } from "./shape.ts";
+
+/**
+ * Inference shown, not enforced: for each core node, the shape of its values
+ * and how many results it can give. Nothing here changes a run.
+ *
+ * The analysis is an abstract run of the core in evaluation order. Values are
+ * terms: cells (logic variables), tuples of terms, and values known only by
+ * their shape. Equations unify terms as the machine does, binding a free cell,
+ * linking two cells, and failing the occurs check, so identity survives
+ * through tuples, parameters, indexing and results. A value known only by its
+ * shape is opaque when it may hide unknowns (a reference's content, a join of
+ * paths, an unknown call's result): binding a free cell to it leaves the cell
+ * unsure, bound on some runs and free on others, and the binding only decides.
+ * A choice runs both alternatives on copies of the cells and joins them. A
+ * call to a known function analyzes its body again with that call's argument,
+ * and a recursive call iterates to a fixpoint from "no result yet".
+ *
+ * References are abstract locations, one per allocation site, whose content
+ * is the join of every value written there anywhere in the program. That is
+ * flow-insensitive, so it holds whatever order ordered choice, all, for or
+ * recursion give the writes; the whole analysis repeats until the contents
+ * stop growing.
+ *
+ * It follows evaluation order, not suspension: a use of a variable before the
+ * equation that binds it sees what is known at that point. Divergence, stuck
+ * work and step limits are not counts; a count says how many results a
+ * finished run can have.
+ */
+export interface Inference {
+  info(node: Expression): NodeInfo | undefined;
+  /** False when the analysis stopped early on its budget; unanalyzed calls are unknown. */
+  readonly complete: boolean;
+}
+
+export interface NodeInfo {
+  readonly shape: Shape;
+  /** Null when no run reaches a result, as a call that only recurses. */
+  readonly count: Count | null;
+  /** The name an exists or var binds, with the shape it ends with (a var's content). */
+  readonly binder: { readonly name: string; readonly shape: Shape } | null;
+  /** Problems it may have, such as a check whose count can be wrong. */
+  readonly notes: readonly string[];
+}
+
+export function infer(program: Expression): Inference {
+  const analysis = new Analysis();
+  analysis.run(program);
+  return {
+    info: (node) => analysis.records.get(node),
+    complete: analysis.complete,
+  };
+}
+
+/**
+ * An abstract value: a cell, a tuple of terms, or a value known only by its
+ * shape, which is opaque when it may be or contain an unbound unknown.
+ */
+type Term =
+  | { readonly kind: "cell"; readonly id: number }
+  | { readonly kind: "tuple"; readonly items: readonly Term[] }
+  | { readonly kind: "value"; readonly shape: Shape; readonly opaque: boolean };
+
+/**
+ * A logic variable. A free cell is unbound, with the shape its waiting type
+ * checks allow; a bound cell holds a term, or only a shape after a join
+ * (opaque when that may hide unknowns); an unsure cell is bound on some runs
+ * and free on others. Linking two cells makes one stand for the other, as
+ * unifying two unknowns does.
+ */
+interface Cell {
+  readonly binding: "free" | "bound" | "unsure";
+  /** The search level that owns it: a nested search cannot bind its outer cells. */
+  readonly level: number;
+  readonly link: number | null;
+  readonly shape: Shape;
+  readonly term: Term | null;
+  readonly opaque: boolean;
+  /**
+   * Whether work waiting on unknowns will check the cell's value later, as a
+   * suspended sum's result is: binding it then only decides.
+   */
+  readonly pending: boolean;
+}
+
+type Store = Map<number, Cell>;
+type Environment = ReadonlyMap<string, number>;
+
+interface Result {
+  readonly term: Term;
+  readonly count: Count | null;
+  readonly binder?: { readonly name: string; readonly shape: Shape };
+  readonly notes?: readonly string[];
+}
+
+interface Approximation {
+  readonly shape: Shape;
+  readonly opaque: boolean;
+  readonly count: Count | null;
+}
+
+/** A call being analyzed: its approximation so far, and whether recursion used it. */
+interface ActiveCall {
+  result: Approximation | null;
+  recursed: boolean;
+}
+
+/** A reference location's content: every value written there, and whether one may hide unknowns. */
+interface Content {
+  readonly shape: Shape;
+  readonly opaque: boolean;
+}
+
+/** Each analyzed node costs one step; past the budget, calls are left unknown. */
+const STEP_BUDGET = 100_000;
+/** Expressions analyzed inside one another, across calls, nest at most this deep. */
+const ANALYSIS_DEPTH = 600;
+/** Copying a store costs a step per this many cells. */
+const STORE_COST = 16;
+/** Nested calls deeper than this are left unknown, so host recursion stays bounded. */
+const CALL_DEPTH = 40;
+/** Fixpoint rounds before a recursive call's count is widened, and before it gives up. */
+const WIDEN_AFTER = 3;
+const ROUND_LIMIT = 8;
+/** Whole-program rounds while reference contents grow. */
+const HEAP_ROUNDS = 8;
+/**
+ * Walks through terms stop this deep: a term can share its parts, as the
+ * argument of `f := x => f[(x, x)]` does, so its tree grows exponentially.
+ * Past the limit a term counts as any shape that may hide unknowns.
+ */
+const TERM_DEPTH = 6;
+/** And they visit at most this many parts, since a wide shared term grows even within the depth. */
+const WALK_PARTS = 2_000;
+
+/** A walk's remaining budget of parts, shared by all its branches. */
+interface Walk {
+  left: number;
+}
+
+function newWalk(): Walk {
+  return { left: WALK_PARTS };
+}
+/** An all or for with an exact count up to this gives a fixed-length tuple shape. */
+const EXACT_TUPLE = 8;
+
+/** A value known by its shape that hides no unknown, as an integer or a computed sum. */
+function known(shape: Shape): Term {
+  return { kind: "value", shape, opaque: false };
+}
+
+/** A value known only by its shape, which may be or contain an unbound unknown. */
+function opaque(shape: Shape): Term {
+  return { kind: "value", shape, opaque: true };
+}
+
+const unit: Term = { kind: "tuple", items: [] };
+const unknown: Result = { term: opaque(anyShape), count: many };
+
+class Analysis {
+  records = new Map<Expression, NodeInfo>();
+  complete = true;
+  private store: Store = new Map();
+  private level = 0;
+  private cells = 0;
+  private steps = 0;
+  private nesting = 0;
+  private closures: Closure[] = [];
+  /** Lambdas some call has analyzed, so the pass over unused ones skips them. */
+  private called = new Set<Expression>();
+  /** Set while analyzing a function no call reaches: its writes never happen. */
+  private speculative = false;
+  private readonly active = new Map<string, ActiveCall>();
+  /** Records replaced while a call is analyzed, so a fixpoint round can be undone. */
+  private journal: { node: Expression; previous: NodeInfo | undefined }[] = [];
+  private readonly lambdaKeys = new Map<Expression, number>();
+  private readonly captures = new Map<Expression, readonly string[]>();
+  /** Each allocation site's location, and what any write has put there. */
+  private readonly locations = new Map<Expression, number>();
+  private readonly heap = new Map<number, Content>();
+  private heapGrew = false;
+  private heapWidened = false;
+
+  run(program: Expression): void {
+    for (let round = 0; ; round++) {
+      this.records = new Map();
+      this.store = new Map();
+      this.level = 0;
+      this.closures = [];
+      this.called = new Set();
+      this.journal = [];
+      this.heapGrew = false;
+      this.analyze(program, new Map());
+      // A function no call reaches is analyzed once with an unknown argument,
+      // so its body still shows what it can.
+      // Each lambda is analyzed once there, whatever closures of it exist.
+      const after = this.store;
+      this.speculative = true;
+      for (let index = 0; index < this.closures.length; index++) {
+        const closure = this.closures[index];
+        if (closure === undefined || this.called.has(closure.lambda)) continue;
+        this.store = this.copy(after);
+        this.level = 0;
+        this.callClosure(closure, opaque(anyShape));
+      }
+      this.speculative = false;
+      if (!this.heapGrew || this.heapWidened) return;
+      if (round >= HEAP_ROUNDS) {
+        // Contents still growing are widened to any value, and one last round
+        // runs with them, so what it shows holds for any order of writes.
+        this.complete = false;
+        this.heapWidened = true;
+        for (const location of this.heap.keys()) {
+          this.heap.set(location, { shape: anyShape, opaque: true });
+        }
+      }
+    }
+  }
+
+  /** A copy of a store for one path; copying costs steps in proportion to its cells. */
+  private copy(store: Store): Store {
+    this.steps += 1 + Math.floor(store.size / STORE_COST);
+    return new Map(store);
+  }
+
+  private analyze(expression: Expression, environment: Environment): Result {
+    this.steps++;
+    // Nesting is bounded so the host stack is too; deeper work is a call it cannot follow.
+    if (this.nesting >= ANALYSIS_DEPTH) {
+      this.complete = false;
+      const result = this.unknownCall();
+      this.record(expression, result);
+      return result;
+    }
+    this.nesting++;
+    try {
+      const result = this.evaluate(expression, environment);
+      this.record(expression, result);
+      return result;
+    } finally {
+      this.nesting--;
+    }
+  }
+
+  private record(expression: Expression, result: Result): void {
+    const earlier = this.records.get(expression);
+    if (this.active.size > 0) this.journal.push({ node: expression, previous: earlier });
+    const shape = this.shapeOf(result.term);
+    const binder = result.binder ?? null;
+    const notes = result.notes ?? [];
+    if (earlier === undefined) {
+      this.records.set(expression, { shape, count: result.count, binder, notes });
+      return;
+    }
+    // A node analyzed in several calls shows what any of them can give.
+    this.records.set(expression, {
+      shape: join(earlier.shape, shape),
+      count: joinCount(earlier.count, result.count),
+      binder:
+        earlier.binder === null || binder === null
+          ? (earlier.binder ?? binder)
+          : { name: binder.name, shape: join(earlier.binder.shape, binder.shape) },
+      notes: [...new Set([...earlier.notes, ...notes])],
+    });
+  }
+
+  private evaluate(expression: Expression, environment: Environment): Result {
+    switch (expression.kind) {
+      case "integer":
+      case "variable":
+      case "current":
+      case "tuple":
+      case "lambda":
+      case "builtin":
+        return { term: this.atomTerm(expression, environment, true), count: once };
+      case "exists": {
+        const id = this.newCell("free", anyShape, null);
+        const body = this.analyze(expression.body, new Map(environment).set(expression.name, id));
+        const binder = { name: expression.name, shape: this.shapeOf({ kind: "cell", id }) };
+        return { term: body.term, count: body.count, binder };
+      }
+      case "var": {
+        const initial = this.analyze(expression.value, environment);
+        const location = this.location(expression);
+        this.write([location], initial.term);
+        const id = this.newCell("bound", anyShape, known(referenceShape([location])));
+        const body = this.analyze(expression.body, new Map(environment).set(expression.name, id));
+        return {
+          term: body.term,
+          count: timesCount(initial.count, body.count),
+          binder: { name: expression.name, shape: this.read(referenceShape([location])).shape },
+        };
+      }
+      case "set": {
+        const written = this.analyze(expression.value, environment);
+        const id = this.cellId(environment, expression.name);
+        const reference = id === undefined ? anyShape : this.shapeOf({ kind: "cell", id });
+        this.writeTo(reference, written.term);
+        return { term: unit, count: written.count };
+      }
+      case "equal": {
+        const right = this.analyze(expression.right, environment);
+        const left = this.atomTerm(expression.left, environment, false);
+        const matched = this.unify(left, right.term);
+        this.analyze(expression.left, environment);
+        const notes =
+          matched.max === 0 && reaches(right.count) ? ["fails: the two sides cannot be equal"] : [];
+        return {
+          term: matched.max === 0 ? known(none) : left,
+          count: timesCount(right.count, matched),
+          notes,
+        };
+      }
+      case "sequence": {
+        const first = this.analyze(expression.first, environment);
+        const second = this.analyze(expression.second, environment);
+        return { term: second.term, count: timesCount(first.count, second.count) };
+      }
+      case "choice":
+        return this.choice(expression.left, expression.right, environment);
+      case "all": {
+        // all keeps no bindings; its writes are in the heap, which every path shares.
+        const body = this.nested(() => this.analyze(expression.body, environment), false);
+        const shape = termShape(body.store, body.result.term);
+        const hidden =
+          termOpaque(body.store, body.result.term) || hasCells(body.store, body.result.term);
+        const items = collected(shape, body.result.count);
+        return { term: hidden ? opaque(items) : known(items), count: once };
+      }
+      case "one": {
+        // one's winner keeps its bindings, and its cells become this branch's.
+        const body = this.nested(() => this.analyze(expression.body, environment), true);
+        return { term: body.result.term, count: atMostOne(body.result.count) };
+      }
+      case "check":
+        return this.check(expression.effect, expression.body, environment);
+      case "if":
+        return this.conditional(expression, environment);
+      case "for":
+        return this.loop(expression, environment);
+      case "fail":
+        return { term: known(none), count: never };
+      case "arithmetic":
+      case "compare": {
+        const operands = [expression.left, expression.right].map((operand) =>
+          this.atomTerm(operand, environment, false),
+        );
+        // An operand that may be something other than an integer is stuck then.
+        // An unbound one of this search waits instead: narrowed to integers, it
+        // is where a later binding to anything else fails.
+        const integers = operands.every((term) => {
+          const target = this.deref(term);
+          return (
+            (target.kind === "cell" && this.isFree(target.id)) ||
+            within(this.shapeOf(term), intShape)
+          );
+        });
+        const [left, right] = operands.map((term) => this.narrow(term, intShape));
+        this.analyze(expression.left, environment);
+        this.analyze(expression.right, environment);
+        if (left === undefined || right === undefined || isEmpty(left) || isEmpty(right)) {
+          return {
+            term: known(none),
+            count: never,
+            notes: ["stuck: an operand is not an integer"],
+          };
+        }
+        // Both wait for known integers; a comparison returns its left operand, or fails.
+        // While an operand may be unknown the operation waits, and its result
+        // is an unknown integer that the operation checks once it resumes.
+        const waits = [expression.left, expression.right].some((operand) =>
+          this.mayHoldUnknowns(this.atomTerm(operand, environment, false)),
+        );
+        const result = waits ? this.newCell("free", intShape, null, true) : null;
+        return {
+          term: result === null ? known(intShape) : { kind: "cell", id: result },
+          count: expression.kind === "arithmetic" && integers ? once : maybe,
+        };
+      }
+      case "apply": {
+        const callee = this.analyze(expression.callee, environment);
+        const argument = this.analyze(expression.argument, environment);
+        return this.call(expression, callee.term, argument.term);
+      }
+      default:
+        return unreachable(expression);
+    }
+  }
+
+  /** An atom's term; record says whether to record its parts as nodes. */
+  private atomTerm(atom: Atom, environment: Environment, record: boolean): Term {
+    switch (atom.kind) {
+      case "integer":
+        return known(intShape);
+      case "variable": {
+        const id = this.cellId(environment, atom.name);
+        return id === undefined ? opaque(anyShape) : { kind: "cell", id };
+      }
+      case "current": {
+        const id = this.cellId(environment, atom.name);
+        const reference = id === undefined ? anyShape : this.shapeOf({ kind: "cell", id });
+        return this.readTerm(reference);
+      }
+      case "tuple":
+        return {
+          kind: "tuple",
+          items: atom.items.map((item) =>
+            record ? this.analyze(item, environment).term : this.atomTerm(item, environment, false),
+          ),
+        };
+      case "lambda":
+        return known(functionShape(this.closure(atom, environment)));
+      case "builtin":
+        return known(functionShape({ kind: "builtin", name: atom.name }));
+      default:
+        return unreachable(atom);
+    }
+  }
+
+  /**
+   * Unify two terms, as the machine does, and say how surely it holds: a free
+   * cell takes the other side (unless it occurs there), two tuples unify item
+   * by item, and anything else must already be equal, which holds at best
+   * maybe, and surely not when the shapes do not meet.
+   */
+  private unify(leftTerm: Term, rightTerm: Term, walk: Walk = newWalk(), depth = 0): Count {
+    if (depth > TERM_DEPTH || --walk.left < 0) return maybe;
+    const left = this.deref(leftTerm);
+    const right = this.deref(rightTerm);
+    if (left.kind === "cell" && right.kind === "cell" && left.id === right.id) return once;
+    if (left.kind === "cell" && this.isFree(left.id)) return this.bindFree(left.id, right);
+    if (right.kind === "cell" && this.isFree(right.id)) return this.bindFree(right.id, left);
+    if (left.kind === "cell") return this.constrain(left.id, right, walk, depth);
+    if (right.kind === "cell") return this.constrain(right.id, left, walk, depth);
+    if (left.kind === "tuple" && right.kind === "tuple") {
+      if (left.items.length !== right.items.length) return never;
+      return left.items.reduce<Count>(
+        (count, item, index) =>
+          times(count, this.unify(item, right.items[index] ?? unit, walk, depth + 1)),
+        once,
+      );
+    }
+    if (left.kind === "tuple" && right.kind === "value") {
+      return this.unifyTuple(left, right, walk, depth);
+    }
+    if (right.kind === "tuple" && left.kind === "value") {
+      return this.unifyTuple(right, left, walk, depth);
+    }
+    if (left.kind === "value" && right.kind === "value") {
+      return isEmpty(meet(left.shape, right.shape)) ? never : maybe;
+    }
+    return maybe;
+  }
+
+  /** A tuple of terms against a value: item by item, if its shape has such tuples. */
+  private unifyTuple(
+    tuple: Extract<Term, { kind: "tuple" }>,
+    other: Extract<Term, { kind: "value" }>,
+    walk: Walk,
+    depth: number,
+  ): Count {
+    const parts = tupleItems(other.shape, tuple.items.length);
+    if (parts === null) return never;
+    const count = tuple.items.reduce<Count>((total, item, index) => {
+      const part = parts.items[index] ?? anyShape;
+      const value = other.opaque ? opaque(part) : known(part);
+      return times(total, this.unify(item, value, walk, depth + 1));
+    }, once);
+    return parts.sure && !other.opaque ? count : either(count, never);
+  }
+
+  /**
+   * A free cell takes a term. Another cell is linked; a term that contains
+   * the cell fails the occurs check. A waiting type check on the cell is where
+   * a binding may fail. A term that may hide unknowns (or this very cell)
+   * leaves the cell unsure, and the binding only decides.
+   */
+  private bindFree(id: number, term: Term): Count {
+    const cell = this.store.get(id);
+    if (cell === undefined) return maybe;
+    const shape = this.shapeOf(term);
+    const allowed = meet(shape, cell.shape);
+    const sure = within(shape, cell.shape);
+    if (term.kind === "cell") {
+      this.store.set(id, { ...cell, link: term.id });
+      this.narrowTerm(term, cell.shape);
+      const target = this.store.get(term.id);
+      // The cell it stands for now carries any check waiting on this one.
+      if (target !== undefined && cell.pending)
+        this.store.set(term.id, { ...target, pending: true });
+      // Linking to a cell that may hold this one can fail the occurs check.
+      if (target?.binding !== "free") return isEmpty(allowed) ? never : maybe;
+      return isEmpty(allowed) ? never : sure ? once : maybe;
+    }
+    // A value for a cell that waiting work will check may fail that check.
+    if (cell.pending) {
+      this.store.set(id, { ...cell, pending: false });
+      const count = this.bindFree(id, term);
+      return { min: 0, max: count.max };
+    }
+    if (this.occurs(id, term) === "yes") {
+      return never;
+    } else if ((term.kind === "value" && term.opaque) || this.occurs(id, term) === "unknown") {
+      this.store.set(id, { ...cell, binding: "unsure", shape: allowed });
+      return isEmpty(allowed) ? never : maybe;
+    } else {
+      const bound = sure ? term : this.narrowTerm(term, cell.shape);
+      this.store.set(id, { ...cell, binding: "bound", shape: anyShape, term: bound });
+      if (this.hidesUnknowns(term)) return isEmpty(allowed) ? never : maybe;
+    }
+    if (isEmpty(allowed)) return never;
+    return sure ? once : maybe;
+  }
+
+  /**
+   * A cell this search cannot bind (outer, unsure, or bound to a shape) meets
+   * a term: both narrow to what they share, and free cells in the term take
+   * the corresponding values. It holds at best maybe.
+   */
+  private constrain(id: number, term: Term, walk: Walk = newWalk(), depth = 0): Count {
+    const cell = this.store.get(id);
+    if (cell === undefined) return maybe;
+    const shape = meet(cell.shape, this.shapeOf(term));
+    this.store.set(id, { ...cell, shape });
+    if (isEmpty(shape)) return never;
+    const inner =
+      term.kind === "cell"
+        ? this.constrain(term.id, known(shape), walk, depth + 1)
+        : this.unify(term, opaque(shape), walk, depth + 1);
+    return { min: 0, max: inner.max };
+  }
+
+  /** Whether the cell occurs in the term; unknown past the depth limit. */
+  private occurs(
+    id: number,
+    term: Term,
+    walk: Walk = newWalk(),
+    depth = 0,
+  ): "yes" | "no" | "unknown" {
+    if (depth > TERM_DEPTH || --walk.left < 0) return "unknown";
+    const target = this.deref(term);
+    if (target.kind === "cell") {
+      if (target.id === id) return "yes";
+      // A cell bound on some runs, or to a summary, may hold this one.
+      return this.store.get(target.id)?.binding === "free" ? "no" : "unknown";
+    }
+    if (target.kind !== "tuple") return target.opaque ? "unknown" : "no";
+    let answer: "yes" | "no" | "unknown" = "no";
+    for (const item of target.items) {
+      const found = this.occurs(id, item, walk, depth + 1);
+      if (found === "yes") return "yes";
+      if (found === "unknown") answer = "unknown";
+    }
+    return answer;
+  }
+
+  /** Whether a term is, holds or may hide an unknown. */
+  private mayHoldUnknowns(term: Term): boolean {
+    return this.hidesUnknowns(term) || hasCells(this.store, term);
+  }
+
+  private mayBeUnknown(term: Term): boolean {
+    if (term.kind === "value") return term.opaque;
+    if (term.kind === "tuple") return false;
+    const cell = this.store.get(term.id);
+    return cell === undefined || cell.binding !== "bound" || cell.opaque;
+  }
+
+  /** Whether a term may hide an unknown behind a shape, so a binding to it is not sure. */
+  private hidesUnknowns(term: Term): boolean {
+    return termOpaque(this.store, term);
+  }
+
+  /** A term with the cells it is bound through replaced by their values. */
+  private deref(term: Term): Term {
+    if (term.kind !== "cell") return term;
+    const id = this.resolve(term.id);
+    const cell = this.store.get(id);
+    if (cell?.binding === "bound" && cell.term !== null) return this.deref(cell.term);
+    return { kind: "cell", id };
+  }
+
+  /** What an operation that needs a type learns: the term holds only values of it. */
+  private narrow(term: Term, type: Shape): Shape {
+    return this.shapeOf(this.narrowTerm(term, type));
+  }
+
+  private narrowTerm(term: Term, type: Shape, walk: Walk = newWalk(), depth = 0): Term {
+    if (depth > TERM_DEPTH || --walk.left < 0) return term;
+    switch (term.kind) {
+      case "value":
+        return { ...term, shape: meet(term.shape, type) };
+      case "tuple": {
+        const parts = tupleItems(type, term.items.length);
+        if (parts === null) return known(none);
+        return {
+          kind: "tuple",
+          items: term.items.map((item, index) =>
+            this.narrowTerm(item, parts.items[index] ?? anyShape, walk, depth + 1),
+          ),
+        };
+      }
+      case "cell": {
+        const id = this.resolve(term.id);
+        const cell = this.store.get(id);
+        if (cell === undefined) return term;
+        if (cell.term !== null) {
+          this.store.set(id, { ...cell, term: this.narrowTerm(cell.term, type, walk, depth + 1) });
+        } else {
+          this.store.set(id, { ...cell, shape: meet(cell.shape, type) });
+        }
+        return { kind: "cell", id };
+      }
+      default:
+        return unreachable(term);
+    }
+  }
+
+  private choice(left: Expression, right: Expression, environment: Environment): Result {
+    const start = this.store;
+    const paths = [left, right].map((alternative) => {
+      this.store = this.copy(start);
+      const result = this.analyze(alternative, environment);
+      return { result, store: this.store };
+    });
+    const count = paths.reduce<Count | null>(
+      (total, { result }) => plusCount(total, result.count),
+      null,
+    );
+    return this.merge(paths, count, start);
+  }
+
+  /**
+   * Paths that ran from one store: what they can give, joined. A path that
+   * surely fails tells nothing about the cells after it. Paths that all give
+   * the same term keep it; otherwise the result is known by its shape.
+   */
+  private merge(
+    paths: readonly { readonly result: Result; readonly store: Store }[],
+    count: Count | null,
+    start: Store,
+  ): Result {
+    const reached = paths.filter(({ result }) => reaches(result.count));
+    const [first, ...rest] = reached;
+    if (first === undefined) {
+      this.store = this.copy(start);
+      return { term: known(none), count };
+    }
+    this.store = rest.reduce((joined, { store }) => joinStores(joined, store), first.store);
+    if (rest.every(({ result }) => sameTerm(result.term, first.result.term))) {
+      return { term: first.result.term, count };
+    }
+    let shape: Shape = none;
+    let hidden = false;
+    for (const { result, store } of reached) {
+      shape = join(shape, termShape(store, result.term));
+      hidden ||= termOpaque(store, result.term) || hasCells(store, result.term);
+    }
+    return { term: hidden ? opaque(shape) : known(shape), count };
+  }
+
+  /**
+   * A nested search runs one level down, where the cells of the searches
+   * around it are rigid. keep says whether its bindings carry on after it, as
+   * one's and check's do for their result; its cells then become this level's.
+   */
+  private nested(
+    run: () => Result,
+    keep: boolean,
+  ): { readonly result: Result; readonly store: Store } {
+    const start = this.store;
+    const firstCell = this.cells + 1;
+    this.store = this.copy(start);
+    this.level++;
+    try {
+      const result = run();
+      return { result, store: this.store };
+    } finally {
+      this.level--;
+      if (keep) this.rebase(firstCell);
+      else this.store = start;
+    }
+  }
+
+  /** Cells made by a nested search whose success this branch takes are this level's now. */
+  private rebase(firstCell: number): void {
+    for (const [id, cell] of this.store) {
+      if (id >= firstCell && cell.level > this.level) {
+        this.store.set(id, { ...cell, level: this.level });
+      }
+    }
+  }
+
+  /**
+   * check<fx>{e}: e's count must suit fx, or the check is an error. The node's
+   * count is that of its results when it is not an error.
+   */
+  private check(effect: CheckEffect, body: Expression, environment: Environment): Result {
+    const { result: inner } = this.nested(() => this.analyze(body, environment), true);
+    // A body with no result yet, as a recursive call's first round, decides nothing.
+    if (inner.count === null) return { term: inner.term, count: null };
+    const allowed = effect === "succeeds" ? once : effect === "decides" ? maybe : never;
+    const counted = inner.count;
+    const low = Math.max(counted.min, allowed.min);
+    const high = Math.min(counted.max, allowed.max);
+    const notes =
+      low > high
+        ? [`errors: its body ${countPhrase(counted)}`]
+        : counted.min < allowed.min || counted.max > allowed.max
+          ? [`may error: its body ${countPhrase(counted)}`]
+          : [];
+    if (low > high) return { term: known(none), count: never, notes };
+    // No result is a failure, so only one result counts as the value.
+    const count = effect === "succeeds" ? once : { min: low, max: high };
+    return { term: count.max === 0 ? known(none) : inner.term, count, notes };
+  }
+
+  /**
+   * The condition is a nested search. Its first success runs the then body
+   * with the condition's variables; no success runs the else body.
+   */
+  private conditional(
+    expression: Extract<Expression, { kind: "if" }>,
+    environment: Environment,
+  ): Result {
+    const start = this.store;
+    const condition = this.condition(expression.condition, environment);
+    const paths: { result: Result; store: Store }[] = [];
+    let count: Count | null = null;
+    if (reaches(condition.result.count)) {
+      this.store = condition.store;
+      const then = this.analyze(expression.thenBody, condition.environment);
+      paths.push({ result: then, store: this.store });
+      count = joinCount(count, then.count);
+    }
+    if (condition.result.count === null || condition.result.count.min === 0) {
+      this.store = this.copy(start);
+      const otherwise = this.analyze(expression.elseBody, environment);
+      paths.push({ result: otherwise, store: this.store });
+      count = joinCount(count, otherwise.count);
+    }
+    if (paths.length === 0) return { term: known(none), count: null };
+    return this.merge(paths, count, start);
+  }
+
+  /**
+   * for (c) { body }: the body runs for each of the condition's successes,
+   * and the for gives the tuple of their results. A body with several results
+   * forks the for, one tuple per combination; a body that fails fails it.
+   * Later iterations run after earlier ones, whose bindings they share, so the
+   * body is analyzed twice: once as the first iteration, once as any later one.
+   */
+  private loop(expression: Extract<Expression, { kind: "for" }>, environment: Environment): Result {
+    const start = this.store;
+    const condition = this.condition(expression.condition, environment);
+    const successes = condition.result.count ?? never;
+    if (successes.max === 0) {
+      this.store = start;
+      return { term: unit, count: once };
+    }
+    this.store = condition.store;
+    const first = this.analyze(expression.body, condition.environment);
+    const afterFirst = this.store;
+    // A later success imports fresh condition variables, as the machine does.
+    let later = first;
+    if (successes.max > 1) {
+      const next = this.condition(expression.condition, environment);
+      this.store = next.store;
+      later = this.analyze(expression.body, next.environment);
+    }
+    const afterLater = this.store;
+    let store = successes.max > 1 ? joinStores(afterFirst, afterLater) : afterFirst;
+    if (successes.min === 0) store = joinStores(store, start);
+    this.store = store;
+    const bodyShape = join(this.shapeOf(first.term), this.shapeOf(later.term));
+    const hidden = [first.term, later.term].some(
+      (term) => this.hidesUnknowns(term) || hasCells(this.store, term),
+    );
+    if (first.count === null || later.count === null) {
+      // Only the run with no success, which gives (), finishes.
+      return successes.min === 0 ? { term: unit, count: once } : { term: known(none), count: null };
+    }
+    const count = iterations(successes, first.count, later.count);
+    const exact = successes.min === successes.max && successes.max <= EXACT_TUPLE;
+    const shape = exact
+      ? tupleShape(Array.from({ length: successes.max }, () => bodyShape))
+      : join(arrayShape(bodyShape), successes.min === 0 ? tupleShape([]) : none);
+    return { term: hidden ? opaque(shape) : known(shape), count };
+  }
+
+  /**
+   * An if or for condition, one level down: its leading declarations become
+   * cells the body can see, and each records the shape it ends with. A success
+   * passes its cells to the body's branch, so they belong to this level after.
+   */
+  private condition(
+    condition: Expression,
+    environment: Environment,
+  ): { result: Result; store: Store; environment: Environment } {
+    const start = this.store;
+    const firstCell = this.cells + 1;
+    this.store = this.copy(start);
+    this.level++;
+    // Each declaration, with the stripped body it stands for.
+    const declared: { node: Expression; name: string; id: number; body: Expression }[] = [];
+    const scope = new Map(environment);
+    const strip = (expression: Expression): Expression => {
+      if (expression.kind === "exists") {
+        const id = this.newCell("free", anyShape, null);
+        scope.set(expression.name, id);
+        const body = strip(expression.body);
+        declared.push({ node: expression, name: expression.name, id, body });
+        return body;
+      }
+      if (expression.kind === "sequence") {
+        return { ...expression, second: strip(expression.second) };
+      }
+      return expression;
+    };
+    const checks = strip(condition);
+    const result = this.analyze(checks, scope);
+    this.level--;
+    this.rebase(firstCell);
+    for (const { node, name, id, body } of declared) {
+      const info = this.records.get(body);
+      const shape = info?.shape ?? this.shapeOf(result.term);
+      this.record(node, {
+        term: known(shape),
+        count: info === undefined ? result.count : info.count,
+        binder: { name, shape: this.shapeOf({ kind: "cell", id }) },
+      });
+    }
+    this.recordCopies(condition, checks);
+    const store = this.store;
+    this.store = start;
+    return { result, store, environment: scope };
+  }
+
+  /** Records of a stripped condition's copied sequences go to the sequences they copy. */
+  private recordCopies(original: Expression, copy: Expression): void {
+    if (original === copy) return;
+    if (original.kind === "exists") return this.recordCopies(original.body, copy);
+    if (original.kind === "sequence" && copy.kind === "sequence") {
+      const info = this.records.get(copy);
+      if (info !== undefined) {
+        this.record(original, { term: known(info.shape), count: info.count, notes: info.notes });
+      }
+      this.recordCopies(original.second, copy.second);
+    }
+  }
+
+  /**
+   * Each thing the callee may be is called on its own copy of the cells, as
+   * separate paths would be; the paths are then joined.
+   */
+  private call(node: Expression, calleeTerm: Term, argument: Term): Result {
+    const callee = this.shapeOf(calleeTerm);
+    if (callee.kind === "any") return this.unknownCall();
+    const targets: (() => Result)[] = [];
+    const hidden = this.mayHoldUnknowns(calleeTerm);
+    const asTerm = (shape: Shape): Term => (hidden ? opaque(shape) : known(shape));
+    const target = this.deref(calleeTerm);
+    for (const items of callee.tuples) {
+      // A tuple written as a term keeps its items' identity.
+      const terms =
+        target.kind === "tuple" && target.items.length === items.length
+          ? target.items
+          : items.map(asTerm);
+      targets.push(() => this.index(terms, null, argument));
+    }
+    const array = callee.array;
+    if (array !== null) targets.push(() => this.index(null, asTerm(array), argument));
+    if (callee.functions === "unknown") targets.push(() => this.unknownCall());
+    else if (callee.functions !== null) {
+      for (const function_ of callee.functions) {
+        targets.push(() => this.callee(node, function_, argument));
+      }
+    }
+    // An integer or a reference applied is stuck: no result, and no failure either.
+    if (targets.length === 0) {
+      return {
+        term: known(none),
+        count: never,
+        notes: ["stuck: the callee is not a function or tuple"],
+      };
+    }
+    const start = this.store;
+    const paths = targets.map((run) => {
+      this.store = this.copy(start);
+      return { result: run(), store: this.store };
+    });
+    const count = paths.reduce<Count | null>(
+      (joined, { result }, index) => (index === 0 ? result.count : joinCount(joined, result.count)),
+      null,
+    );
+    const merged = this.merge(paths, count, start);
+    const notes = [...new Set(paths.flatMap(({ result }) => result.notes ?? []))];
+    return { ...merged, notes };
+  }
+
+  /**
+   * Indexing a tuple: a known index selects at most one item, and an unknown
+   * one forks over every position. fixed is a fixed tuple's item terms; each
+   * is the one term for every item of a tuple of any length.
+   */
+  private index(fixed: readonly Term[] | null, each: Term | null, argument: Term): Result {
+    if (isEmpty(meet(this.shapeOf(argument), intShape))) {
+      return { term: known(none), count: never };
+    }
+    const choices = fixed ?? (each === null ? [] : [each]);
+    if (choices.length === 0) return { term: known(none), count: never };
+    const start = this.store;
+    // Each position is its own path, so selecting a cell keeps it as it is.
+    const paths = choices.map((item) => {
+      this.store = this.copy(start);
+      const result: Result = { term: item, count: once };
+      return { result, store: this.store };
+    });
+    const target = this.deref(argument);
+    const positions = fixed === null ? many : { min: fixed.length, max: fixed.length };
+    let count: Count;
+    if (target.kind === "cell" && this.isFree(target.id)) {
+      // An index that waiting work will check may fail that check.
+      const pending = this.store.get(target.id)?.pending === true;
+      count = pending ? { min: 0, max: positions.max } : positions;
+    } else {
+      // An index that may still be unknown (unsure, hidden behind a shape, or
+      // a cell of a search whose bindings are gone) may fork over every position.
+      count = this.mayBeUnknown(target) ? either(maybe, positions) : maybe;
+    }
+    const merged = this.merge(paths, count, start);
+    if (target.kind === "cell" && this.isFree(target.id)) this.bindFree(target.id, known(intShape));
+    return merged;
+  }
+
+  private callee(node: Expression, callee: Callee, argument: Term): Result {
+    if (callee.kind === "closure") return this.callClosure(callee.closure, argument);
+    switch (callee.name) {
+      case "int":
+      case "tuple": {
+        // A type is a partial identity: it returns its argument when the check holds.
+        const type = callee.name === "int" ? intShape : arrayShape(anyShape);
+        const shape = this.shapeOf(argument);
+        if (isEmpty(meet(shape, type))) return { term: known(none), count: never };
+        const target = this.deref(argument);
+        // An unknown is returned at once and its check waits: the cell now
+        // holds only values of the type, so a later binding in this search is
+        // where it may fail. An outer search's unknown may be bound by that
+        // search to anything, so there the check only decides.
+        if (target.kind === "cell" && this.store.get(target.id)?.binding === "free") {
+          this.narrowTerm(target, type);
+          return { term: target, count: this.isFree(target.id) ? once : maybe };
+        }
+        const narrowed = this.narrowTerm(argument, type);
+        const sure = within(shape, type) && !this.hidesUnknowns(argument);
+        return { term: narrowed, count: sure ? once : maybe };
+      }
+      case "alloc": {
+        const location = this.location(node);
+        this.write([location], argument);
+        return { term: known(referenceShape([location])), count: once };
+      }
+      case "read": {
+        const reference = this.shapeOf(argument);
+        if (reference.kind === "union" && reference.reference === null) {
+          return { term: known(none), count: never, notes: ["stuck: read needs a reference"] };
+        }
+        return { term: this.readTerm(reference), count: once };
+      }
+      case "write": {
+        const target = this.deref(argument);
+        const [reference, written] = target.kind === "tuple" ? target.items : [];
+        if (target.kind === "tuple" && reference !== undefined && written !== undefined) {
+          this.writeTo(this.shapeOf(reference), written);
+        } else {
+          const parts = tupleItems(this.shapeOf(argument), 2);
+          if (parts !== null) {
+            this.writeTo(parts.items[0] ?? anyShape, opaque(parts.items[1] ?? anyShape));
+          }
+        }
+        return { term: unit, count: once };
+      }
+      default:
+        return unreachable(callee.name);
+    }
+  }
+
+  /**
+   * A call to a lambda analyzes its body with this argument. A call already
+   * being analyzed (recursion) gives its approximation so far, starting from
+   * no result; the outer call repeats until that approximation is stable.
+   * Only the round that reaches the fixpoint keeps its records.
+   */
+  private callClosure(closure: Closure, argument: Term): Result {
+    this.called.add(closure.lambda);
+    const key = this.callKey(closure, argument);
+    const active = this.active.get(key);
+    // A key cut short may stand for other arguments too, whose approximation
+    // this call cannot reuse.
+    if (active !== undefined && key.includes("*")) return this.unknownCall();
+    if (active !== undefined) {
+      active.recursed = true;
+      // The recursive call may bind what it can reach, as the whole call does.
+      this.release(closure, argument);
+      return active.result === null
+        ? { term: known(none), count: null }
+        : { term: approximated(active.result), count: active.result.count };
+    }
+    if (this.steps > STEP_BUDGET || this.active.size >= CALL_DEPTH) {
+      this.complete = false;
+      return this.unknownCall();
+    }
+    const entry: ActiveCall = { result: null, recursed: false };
+    this.active.set(key, entry);
+    const start = this.store;
+    try {
+      for (let round = 0; ; round++) {
+        this.store = this.copy(start);
+        entry.recursed = false;
+        const mark = this.journal.length;
+        const result = this.body(closure, argument);
+        if (!entry.recursed) return result;
+        // A later round cannot name this round's cells, so they become hidden unknowns.
+        const found: Approximation = {
+          shape: this.shapeOf(result.term),
+          opaque: this.hidesUnknowns(result.term) || hasCells(this.store, result.term),
+          count: result.count,
+        };
+        const previous = entry.result;
+        const next =
+          previous === null
+            ? found
+            : round >= WIDEN_AFTER
+              ? widen(previous, found)
+              : {
+                  shape: join(previous.shape, found.shape),
+                  opaque: previous.opaque || found.opaque,
+                  count: joinCount(previous.count, found.count),
+                };
+        if (previous !== null && sameApproximation(previous, next)) {
+          return { term: approximated(next), count: next.count };
+        }
+        if (round >= ROUND_LIMIT) return this.unknownCall();
+        entry.result = next;
+        this.undo(mark);
+      }
+    } finally {
+      this.active.delete(key);
+      if (this.active.size === 0) this.journal.length = 0;
+    }
+  }
+
+  /**
+   * A call the analysis cannot follow may bind any free cell it can reach,
+   * which may be any of this search's, and write anything to any reference.
+   */
+  private unknownCall(): Result {
+    this.releaseAll();
+    this.write([...this.locations.values()], opaque(anyShape));
+    return unknown;
+  }
+
+  /** Free cells a call can reach, through its argument and captures, may be bound by it. */
+  private release(closure: Closure, argument: Term): void {
+    const walk = newWalk();
+    const seen = new Set<string>();
+    let truncated = false;
+    const visit = (term: Term, depth: number): void => {
+      if (depth > TERM_DEPTH || --walk.left < 0) {
+        truncated = true;
+        return;
+      }
+      const target = this.deref(term);
+      if (target.kind === "tuple") {
+        for (const item of target.items) visit(item, depth + 1);
+      } else if (target.kind === "cell") {
+        const cell = this.store.get(target.id);
+        if (cell?.binding === "free") this.store.set(target.id, { ...cell, binding: "unsure" });
+        else if (cell !== undefined) shape(cell.shape, depth + 1);
+      } else {
+        shape(target.shape, depth + 1);
+      }
+    };
+    // Functions in a value reach the cells they capture, and those reach theirs.
+    const shape = (value: Shape, depth: number): void => {
+      if (value.kind === "any") return;
+      if (depth > TERM_DEPTH || --walk.left < 0) {
+        truncated = true;
+        return;
+      }
+      if (value.functions !== null && value.functions !== "unknown") {
+        for (const callee of value.functions) {
+          if (callee.kind === "closure") captured(callee.closure, depth + 1);
+        }
+      }
+      for (const part of [...value.tuples.flat(), ...(value.array === null ? [] : [value.array])]) {
+        shape(part, depth + 1);
+      }
+    };
+    const captured = (callee: Closure, depth: number): void => {
+      if (seen.has(callee.key)) return;
+      seen.add(callee.key);
+      for (const name of this.captures.get(callee.lambda) ?? []) {
+        const id = callee.environment.get(name);
+        if (id !== undefined) visit({ kind: "cell", id }, depth);
+      }
+    };
+    visit(argument, 0);
+    captured(closure, 0);
+    // What the walk could not reach may be any of this search's free cells.
+    if (truncated) this.releaseAll();
+  }
+
+  /** Every free cell of this search may be bound by work the analysis cannot follow. */
+  private releaseAll(): void {
+    for (const [id, cell] of this.store) {
+      if (cell.binding === "free" && cell.level === this.level && cell.link === null) {
+        this.store.set(id, { ...cell, binding: "unsure" });
+      }
+    }
+  }
+
+  private undo(mark: number): void {
+    while (this.journal.length > mark) {
+      const entry = this.journal.pop();
+      if (entry === undefined) break;
+      if (entry.previous === undefined) this.records.delete(entry.node);
+      else this.records.set(entry.node, entry.previous);
+    }
+  }
+
+  /** The parameter, as fresh cells unified with the argument, then the body. */
+  private body(closure: Closure, argument: Term): Result {
+    const environment = new Map(closure.environment);
+    const parameter = this.patternTerm(closure.parameter, environment);
+    const matched = this.unify(parameter, argument);
+    const body = this.analyze(closure.body, environment);
+    return { term: body.term, count: timesCount(matched, body.count) };
+  }
+
+  private patternTerm(pattern: Pattern, environment: Map<string, number>): Term {
+    if (pattern.kind === "name") {
+      const id = this.newCell("free", anyShape, null);
+      environment.set(pattern.name, id);
+      return { kind: "cell", id };
+    }
+    return {
+      kind: "tuple",
+      items: pattern.items.map((item) => this.patternTerm(item, environment)),
+    };
+  }
+
+  /** A closure's key is its lambda and the cells its free names stand for. */
+  private closure(lambda: Extract<Atom, { kind: "lambda" }>, environment: Environment): Callee {
+    let number = this.lambdaKeys.get(lambda);
+    if (number === undefined) {
+      number = this.lambdaKeys.size + 1;
+      this.lambdaKeys.set(lambda, number);
+    }
+    let names = this.captures.get(lambda);
+    if (names === undefined) {
+      names = [...freeVariables(lambda)].sort();
+      this.captures.set(lambda, names);
+    }
+    const captured = names.map((name) => environment.get(name) ?? 0).join(",");
+    const closure: Closure = {
+      lambda,
+      key: `${number}@${captured}`,
+      parameter: lambda.parameter,
+      body: lambda.body,
+      environment,
+    };
+    if (!this.closures.some((known) => known.key === closure.key)) this.closures.push(closure);
+    return { kind: "closure", closure };
+  }
+
+  /** Each allocation site's location, as a number. */
+  private location(node: Expression): number {
+    let location = this.locations.get(node);
+    if (location === undefined) {
+      location = this.locations.size + 1;
+      this.locations.set(node, location);
+    }
+    return location;
+  }
+
+  /**
+   * Join a value into locations; growing contents mean another whole-program
+   * round. A value that is or holds a cell may hold an unknown when read.
+   */
+  private write(locations: readonly number[], written: Term): void {
+    if (this.speculative) return;
+    const shape = this.shapeOf(written);
+    const hidden = this.hidesUnknowns(written) || hasCells(this.store, written);
+    for (const location of locations) {
+      const held = this.heap.get(location) ?? { shape: none, opaque: false };
+      const next = { shape: join(held.shape, shape), opaque: held.opaque || hidden };
+      if (shapeKey(next.shape) !== shapeKey(held.shape) || next.opaque !== held.opaque) {
+        this.heap.set(location, next);
+        this.heapGrew = true;
+      }
+    }
+  }
+
+  /** A write through a reference of a shape: an unknown reference may be any location. */
+  private writeTo(reference: Shape, written: Term): void {
+    if (reference.kind === "any" || reference.reference === "unknown") {
+      this.write([...this.locations.values()], written);
+    } else if (reference.reference !== null) {
+      this.write(reference.reference, written);
+    }
+  }
+
+  private read(reference: Shape): Content {
+    if (reference.kind === "any" || reference.reference === "unknown") {
+      return { shape: anyShape, opaque: true };
+    }
+    if (reference.reference === null) return { shape: none, opaque: false };
+    return reference.reference.reduce<Content>(
+      (content, location) => {
+        const held = this.heap.get(location) ?? { shape: none, opaque: false };
+        return { shape: join(content.shape, held.shape), opaque: content.opaque || held.opaque };
+      },
+      { shape: none, opaque: false },
+    );
+  }
+
+  private readTerm(reference: Shape): Term {
+    const content = this.read(reference);
+    return content.opaque ? opaque(content.shape) : known(content.shape);
+  }
+
+  private shapeOf(term: Term): Shape {
+    return termShape(this.store, term);
+  }
+
+  /**
+   * A key for a call: the closure, then its argument and captured cells as
+   * shapes. Free cells are numbered by first appearance, so `(a, a)` and
+   * `(a, b)` differ, and a captured cell bound since an earlier call gives a
+   * different key from when it was free.
+   */
+  private callKey(closure: Closure, argument: Term): string {
+    const numbers = new Map<number, number>();
+    const walk = newWalk();
+    const key = (term: Term, depth: number): string => {
+      if (depth > TERM_DEPTH || --walk.left < 0) return "*";
+      const target = this.deref(term);
+      if (target.kind === "cell") {
+        const whole = this.shapeOf(target);
+        const shape = brief(shapeKey(whole));
+        if (!this.isFree(target.id)) return `~${shape}${functions(whole, depth)}`;
+        let number = numbers.get(target.id);
+        if (number === undefined) {
+          number = numbers.size;
+          numbers.set(target.id, number);
+        }
+        // A pending cell's binding may fail its waiting check; a plain one's may not.
+        const pending = this.store.get(target.id)?.pending === true ? "!" : "";
+        return `?${number}${pending}${shape}`;
+      }
+      if (target.kind === "tuple") {
+        return `(${target.items.map((item) => key(item, depth + 1)).join(",")})`;
+      }
+      return `${target.opaque ? "~" : ""}${brief(shapeKey(target.shape))}${functions(target.shape, depth)}`;
+    };
+    // A closure's state is that of the cells it captures, and of theirs in turn.
+    const seen = new Set<string>();
+    const state = (callee: Closure, depth: number): string => {
+      if (seen.has(callee.key)) return "";
+      seen.add(callee.key);
+      return (this.captures.get(callee.lambda) ?? [])
+        .map((name) => {
+          const id = callee.environment.get(name);
+          return id === undefined ? "" : key({ kind: "cell", id }, depth + 1);
+        })
+        .join(",");
+    };
+    // Closures anywhere in a shape, inside tuples too, bring their captured state.
+    const functions = (shape: Shape, depth: number): string => {
+      if (shape.kind === "any") return "";
+      // State left out makes the key partial, so it is never reused for recursion.
+      if (depth > TERM_DEPTH || --walk.left < 0) return "*";
+      const known = shape.functions;
+      const own =
+        known !== null && known !== "unknown"
+          ? known
+              .map((callee) =>
+                callee.kind === "closure" ? `{${state(callee.closure, depth)}}` : "",
+              )
+              .join("")
+          : "";
+      const parts = [...shape.tuples.flat(), ...(shape.array === null ? [] : [shape.array])];
+      return own + parts.map((part) => functions(part, depth + 1)).join("");
+    };
+    return `${closure.key}:${key(argument, 0)}|${state(closure, 0)}`;
+  }
+
+  /** Whether a cell is free and belongs to this search, so unification can bind it. */
+  private isFree(id: number): boolean {
+    const cell = this.store.get(this.resolve(id));
+    return cell !== undefined && cell.binding === "free" && cell.level === this.level;
+  }
+
+  private cellId(environment: Environment, name: string): number | undefined {
+    const id = environment.get(name);
+    return id === undefined ? undefined : this.resolve(id);
+  }
+
+  private resolve(id: number): number {
+    let current = id;
+    for (let cell = this.store.get(current); cell?.link != null; cell = this.store.get(current)) {
+      current = cell.link;
+    }
+    return current;
+  }
+
+  private newCell(
+    binding: Cell["binding"],
+    shape: Shape,
+    term: Term | null,
+    pending = false,
+  ): number {
+    const id = ++this.cells;
+    this.store.set(id, {
+      binding,
+      level: this.level,
+      link: null,
+      shape,
+      term,
+      opaque: false,
+      pending,
+    });
+    return id;
+  }
+}
+
+/** A key part kept short; a longer one is cut to "*", which marks the key as partial. */
+function brief(key: string): string {
+  return key.length > 120 ? "*" : key;
+}
+
+function resolvedCell(store: ReadonlyMap<number, Cell>, id: number): Cell | undefined {
+  let cell = store.get(id);
+  while (cell?.link != null) cell = store.get(cell.link);
+  return cell;
+}
+
+function termShape(store: Store, term: Term, walk: Walk = newWalk(), depth = 0): Shape {
+  if (depth > TERM_DEPTH || --walk.left < 0) return anyShape;
+  switch (term.kind) {
+    case "value":
+      return term.shape;
+    case "tuple":
+      return tupleShape(term.items.map((item) => termShape(store, item, walk, depth + 1)));
+    case "cell": {
+      const cell = resolvedCell(store, term.id);
+      if (cell === undefined) return anyShape;
+      return cell.term === null ? cell.shape : termShape(store, cell.term, walk, depth + 1);
+    }
+    default:
+      return unreachable(term);
+  }
+}
+
+/** Whether a term may hide an unknown behind a shape (not counting cells it names). */
+function termOpaque(store: Store, term: Term, walk: Walk = newWalk(), depth = 0): boolean {
+  if (depth > TERM_DEPTH || --walk.left < 0) return true;
+  switch (term.kind) {
+    case "value":
+      return term.opaque;
+    case "tuple":
+      return term.items.some((item) => termOpaque(store, item, walk, depth + 1));
+    case "cell": {
+      const cell = resolvedCell(store, term.id);
+      if (cell === undefined) return true;
+      if (cell.term !== null) return termOpaque(store, cell.term, walk, depth + 1);
+      return cell.binding === "bound" && cell.opaque;
+    }
+    default:
+      return unreachable(term);
+  }
+}
+
+/** Whether a term is or holds a cell that is not surely bound. */
+function hasCells(store: Store, term: Term, walk: Walk = newWalk(), depth = 0): boolean {
+  if (depth > TERM_DEPTH || --walk.left < 0) return true;
+  switch (term.kind) {
+    case "value":
+      return false;
+    case "tuple":
+      return term.items.some((item) => hasCells(store, item, walk, depth + 1));
+    case "cell": {
+      const cell = resolvedCell(store, term.id);
+      if (cell === undefined || cell.binding !== "bound") return true;
+      return cell.term !== null && hasCells(store, cell.term, walk, depth + 1);
+    }
+    default:
+      return unreachable(term);
+  }
+}
+
+function sameTerm(left: Term, right: Term, walk: Walk = newWalk(), depth = 0): boolean {
+  if (depth > TERM_DEPTH || --walk.left < 0) return false;
+  if (left.kind === "cell" && right.kind === "cell") return left.id === right.id;
+  if (left.kind === "tuple" && right.kind === "tuple") {
+    return (
+      left.items.length === right.items.length &&
+      left.items.every((item, index) => sameTerm(item, right.items[index] ?? unit, walk, depth + 1))
+    );
+  }
+  if (left.kind === "value" && right.kind === "value") {
+    return left.opaque === right.opaque && shapeKey(left.shape) === shapeKey(right.shape);
+  }
+  return false;
+}
+
+/**
+ * After paths from one store, what any of them knows of each cell. A cell
+ * that both left the same, or linked to the same cell, is kept; otherwise it
+ * keeps the join of its shapes, and is unsure when it is bound on one path
+ * and free on another, or free on both but constrained or linked differently.
+ */
+function joinStores(left: Store, right: Store): Store {
+  const joined = new Map(left);
+  for (const [id, cell] of right) {
+    const other = left.get(id);
+    if (
+      other === undefined ||
+      other === cell ||
+      (other.link !== null && other.link === cell.link)
+    ) {
+      joined.set(id, cell);
+      continue;
+    }
+    const before = resolvedCell(left, id);
+    const after = resolvedCell(right, id);
+    const beforeBinding = before?.binding ?? "unsure";
+    const afterBinding = after?.binding ?? "unsure";
+    const differs =
+      other.link !== cell.link ||
+      before === undefined ||
+      after === undefined ||
+      shapeKey(before.shape) !== shapeKey(after.shape);
+    const same = beforeBinding === afterBinding && !(beforeBinding === "free" && differs);
+    const binding = same ? beforeBinding : "unsure";
+    const cellTerm: Term = { kind: "cell", id };
+    joined.set(id, {
+      binding,
+      level: cell.level,
+      link: null,
+      shape: join(termShape(left, cellTerm), termShape(right, cellTerm)),
+      term: null,
+      pending: (before?.pending ?? false) || (after?.pending ?? false),
+      opaque:
+        binding === "bound" &&
+        (termOpaque(left, cellTerm) ||
+          termOpaque(right, cellTerm) ||
+          hasCells(left, cellTerm) ||
+          hasCells(right, cellTerm)),
+    });
+  }
+  return joined;
+}
+
+/**
+ * How many results a for gives, for k condition successes between the
+ * bounds: the first iteration's count times the later ones' to the k - 1,
+ * and the one result () when k can be zero.
+ */
+function iterations(successes: Count, first: Count, later: Count): Count {
+  const fewest = Math.max(successes.min, 1);
+  const product = (left: number, right: number) => (left === 0 || right === 0 ? 0 : left * right);
+  // More successes multiply by later.min, which only lowers the count when it is 0.
+  const min =
+    later.min === 0 && successes.max > fewest
+      ? 0
+      : product(first.min, power(later.min, fewest - 1));
+  const max =
+    later.max === 0
+      ? fewest === 1
+        ? first.max
+        : 0
+      : product(first.max, power(later.max, successes.max - 1));
+  return successes.min === 0 ? { min: Math.min(min, 1), max: Math.max(max, 1) } : { min, max };
+}
+
+/** all's result: a tuple of its body's results, of a fixed length when the count is exact. */
+function collected(shape: Shape, count: Count | null): Shape {
+  if (count === null || count.max === 0) return tupleShape([]);
+  if (count.min === count.max && count.max <= EXACT_TUPLE) {
+    return tupleShape(Array.from({ length: count.max }, () => shape));
+  }
+  return join(arrayShape(shape), count.min === 0 ? tupleShape([]) : none);
+}
+
+function atMostOne(count: Count | null): Count | null {
+  if (count === null) return null;
+  if (count.max === 0) return never;
+  return count.min >= 1 ? once : maybe;
+}
+
+function reaches(count: Count | null): boolean {
+  return count !== null && count.max > 0;
+}
+
+/** Counts with null for "no result yet": in a product it absorbs (except against none), in a join it is neutral. */
+function timesCount(left: Count | null, right: Count | null): Count | null {
+  // left runs first: when it surely has no result, right never runs, even one
+  // whose result is not known yet. When left's is not known yet, neither is the whole.
+  if (left?.max === 0) return never;
+  if (left === null || right === null) return null;
+  return times(left, right);
+}
+
+function plusCount(left: Count | null, right: Count | null): Count | null {
+  if (left === null) return right;
+  if (right === null) return left;
+  return plus(left, right);
+}
+
+function joinCount(left: Count | null, right: Count | null): Count | null {
+  if (left === null) return right;
+  if (right === null) return left;
+  return either(left, right);
+}
+
+function approximated(approximation: Approximation): Term {
+  return approximation.opaque ? opaque(approximation.shape) : known(approximation.shape);
+}
+
+/** After a few rounds a growing count is taken to grow without bound. */
+function widen(previous: Approximation, next: Approximation): Approximation {
+  const before = previous.count;
+  const after = next.count;
+  const count =
+    before === null || after === null
+      ? (after ?? before)
+      : {
+          min: Math.min(before.min, after.min),
+          max: after.max > before.max ? Infinity : before.max,
+        };
+  return { shape: join(previous.shape, next.shape), opaque: previous.opaque || next.opaque, count };
+}
+
+function sameApproximation(left: Approximation, right: Approximation): boolean {
+  return (
+    shapeKey(left.shape) === shapeKey(right.shape) &&
+    left.opaque === right.opaque &&
+    left.count?.min === right.count?.min &&
+    left.count?.max === right.count?.max
+  );
+}
+
+function countPhrase(count: Count): string {
+  const bound = (value: number) => (value === Infinity ? "∞" : String(value));
+  return count.min === count.max
+    ? `gives ${bound(count.min)} ${count.min === 1 ? "result" : "results"}`
+    : `gives ${bound(count.min)} to ${bound(count.max)} results`;
+}
