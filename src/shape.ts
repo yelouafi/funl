@@ -305,6 +305,14 @@ export function shapeKey(shape: Shape): string {
   );
 }
 
+/** The shape as text with functions written by the caller, as signatures for instance. */
+export function shapeWithFunctions(
+  shape: Shape,
+  functions: Show<readonly Callee[] | "unknown">,
+): string {
+  return text(shape, functions, () => "ref");
+}
+
 /** The shape as funl-like text: `int | (int, int)`, `[]int`, `function`, `ref`. */
 export function shapeText(shape: Shape): string {
   return text(

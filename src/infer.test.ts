@@ -85,6 +85,48 @@ describe("inferred shapes", () => {
   });
 });
 
+describe("function signatures", () => {
+  /** The shape of the name a program's first declaration binds, as the Core view shows it. */
+  function bound(source: string): string {
+    const parsed = parse(source);
+    const inference = infer(parsed);
+    const binder = inference.info(parsed)?.binder;
+    if (binder == null) throw new Error("The program declares no name first.");
+    return inference.shapeText(binder.shape);
+  }
+
+  it.each([
+    ["positive := n => { n > 0; n }; positive[5]", "(int)<decides> => int"],
+    [
+      "fact := n => if (n = 0) then { 1 } else { n * fact(n - 1) }; fact(5)",
+      "(int)<succeeds> => int",
+    ],
+    ["nat := n => n | nat[n + 1]; nat[0]", "(int)<1..∞> => int"],
+    // A tuple domain is the parameter list; a function in it is a signature too.
+    [
+      "twice := (f: type{(:int) => :int}, x: int) => f[f[x]]; twice[(n => n + 1), 3]",
+      "(((int)<succeeds> => int), int)<succeeds> => int",
+    ],
+    // A function no call reaches takes any argument; its parameter still binds surely.
+    ["pair := x => (x, x); 0", "(any)<succeeds> => (any, any)"],
+    ["f := (x => x) | (x => (x,)); f[1]", "((int)<succeeds> => int) | ((int)<succeeds> => (int,))"],
+    // A built-in function is a signature too, never confused with an integer.
+    ["wrap := f => f[3]; wrap[int]; wrap", "((any)<decides> => int)<succeeds> => int"],
+    ["x := 1 | int; x", "int | ((any)<decides> => int)"],
+    // A function inside a tuple or array is grouped.
+    ["xs := all{f := x => x; 1 > 0; f}; xs", "[]((any)<succeeds> => any)"],
+  ])("%s gives %s", (source, expected) => {
+    expect(bound(source)).toBe(expected);
+  });
+
+  it("writes a shared signature out a bounded number of times", () => {
+    const many = Array.from({ length: 100 }, () => "id").join(", ");
+    const text = bound(`id := x => x; id[(${many})]`);
+    expect(text.length).toBeLessThanOrEqual(401);
+    expect(text).toContain("function");
+  });
+});
+
 describe("inferred counts", () => {
   it.each([
     ["1 | 2", "2..2"],

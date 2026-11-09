@@ -672,6 +672,10 @@ Clicking `n = 0` shows `int · decides`, the recursive `check` shows
   and any other equation decides. `all` succeeds; `one` succeeds or decides.
   A `check` whose body's count may be wrong is noted `may error`, which is
   where step 4's failure contexts will apply.
+- **Functions show their signature**, joined over the calls analyzed, with
+  the effect after the parameters as Verse writes it:
+  `positive := n => { n > 0; n }` is `(int)<decides> => int`, and `fact` is
+  `(int)<succeeds> => int`. A function no call reaches takes `any`.
 - **Calls are analyzed per call site**: a known function's body is analyzed
   again with that call's argument shape, so `id := x => x; id[3]` is `int`.
   A recursive call iterates to a fixpoint from "no result yet", widening a

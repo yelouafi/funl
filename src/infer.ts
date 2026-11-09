@@ -1,8 +1,9 @@
 import { freeVariables, unreachable } from "./ast.ts";
-import type { Atom, CheckEffect, Expression, Pattern } from "./ast.ts";
+import type { Atom, BuiltinName, CheckEffect, Expression, Pattern } from "./ast.ts";
 import {
   anyShape,
   arrayShape,
+  countText,
   either,
   functionShape,
   intShape,
@@ -18,6 +19,7 @@ import {
   power,
   referenceShape,
   shapeKey,
+  shapeWithFunctions,
   times,
   tupleItems,
   tupleShape,
@@ -54,6 +56,10 @@ import type { Callee, Closure, Count, Shape } from "./shape.ts";
  */
 export interface Inference {
   info(node: Expression): NodeInfo | undefined;
+  /** What calls to a lambda take, give and how many results, over the calls analyzed. */
+  signature(lambda: Expression): Signature | undefined;
+  /** A shape as text, with each known function as its signature: `(int)<decides> => int`. */
+  shapeText(shape: Shape): string;
   /** False when the analysis stopped early on its budget; unanalyzed calls are unknown. */
   readonly complete: boolean;
 }
@@ -68,13 +74,124 @@ export interface NodeInfo {
   readonly notes: readonly string[];
 }
 
+/**
+ * A function's inferred signature, joined over the calls the analysis
+ * followed: the shapes of their arguments and results, and their count,
+ * which is the function's effect.
+ */
+export interface Signature {
+  readonly domain: Shape;
+  readonly range: Shape;
+  readonly count: Count | null;
+}
+
 export function infer(program: Expression): Inference {
   const analysis = new Analysis();
   analysis.run(program);
+  const signature = (lambda: Expression) => analysis.signatures.get(lambda);
   return {
     info: (node) => analysis.records.get(node),
+    signature,
+    shapeText: (shape) => shapeText(shape, signature),
     complete: analysis.complete,
   };
+}
+
+/** Functions are shown as signatures this deep in a shape, then as `function`. */
+const SIGNATURE_DEPTH = 2;
+/** At most this many signatures are written out in one shape, so shared ones stay compact. */
+const SIGNATURE_BUDGET = 12;
+/** Shape text longer than this is cut short. */
+const SHAPE_TEXT_LENGTH = 400;
+
+/** Built-in functions as signatures, so that the function int never reads as an integer. */
+const builtinSignatures: Readonly<Record<BuiltinName, string>> = {
+  int: "(any)<decides> => int",
+  tuple: "(any)<decides> => []any",
+  alloc: "(any)<succeeds> => ref",
+  read: "(ref)<succeeds> => any",
+  write: "(ref, any)<succeeds> => ()",
+};
+
+interface SignatureContext {
+  readonly signature: (lambda: Expression) => Signature | undefined;
+  /** Signatures still to write out; past it, functions are `function`. */
+  budget: number;
+  /** Lambdas being written out, so a function in its own signature is `function`. */
+  readonly expanding: Set<Expression>;
+}
+
+function shapeText(shape: Shape, signature: (lambda: Expression) => Signature | undefined): string {
+  const text = signatureText(
+    shape,
+    { signature, budget: SIGNATURE_BUDGET, expanding: new Set() },
+    0,
+  );
+  return text.length > SHAPE_TEXT_LENGTH ? `${text.slice(0, SHAPE_TEXT_LENGTH)}…` : text;
+}
+
+/**
+ * A shape with each function written as its signature, the effect after the
+ * parameters as Verse writes it: `(int)<decides> => int`. A shape that is only
+ * one function reads as it is at the top or as a whole parameter list (bare);
+ * anywhere else, as inside a tuple or next to other values, each signature is
+ * parenthesized.
+ */
+function signatureText(
+  shape: Shape,
+  context: SignatureContext,
+  depth: number,
+  bare = depth === 0,
+): string {
+  const alone =
+    bare && shape.kind === "union" && shape.functions !== null && countParts(shape) === 1;
+  return shapeWithFunctions(shape, (callees) => {
+    if (callees === "unknown" || depth >= SIGNATURE_DEPTH) return "function";
+    const shown = callees.map((callee) => calleeText(callee, context, depth));
+    if (alone && shown.length === 1) return shown.join("");
+    return shown.map((text) => (text.includes(" ") ? `(${text})` : text)).join(" | ");
+  });
+}
+
+function calleeText(callee: Callee, context: SignatureContext, depth: number): string {
+  if (callee.kind === "builtin") return builtinSignatures[callee.name];
+  const lambda = callee.closure.lambda;
+  const known = context.signature(lambda);
+  if (known === undefined || context.expanding.has(lambda) || context.budget <= 0) {
+    return "function";
+  }
+  context.budget--;
+  context.expanding.add(lambda);
+  const effect = known.count === null ? "no result" : countText(known.count);
+  const domain = parameters(known.domain, context, depth + 1);
+  const range = signatureText(known.range, context, depth + 1);
+  context.expanding.delete(lambda);
+  return `(${domain})<${effect}> => ${range}`;
+}
+
+/** A domain that is only a tuple is a parameter list: `(f, int)`, not `((f, int))`. */
+function parameters(domain: Shape, context: SignatureContext, depth: number): string {
+  const [items] = domain.kind === "union" ? domain.tuples : [];
+  if (
+    domain.kind === "union" &&
+    countParts(domain) === 1 &&
+    items !== undefined &&
+    items.length !== 1
+  ) {
+    return items.map((item) => signatureText(item, context, depth)).join(", ");
+  }
+  return signatureText(domain, context, depth, true);
+}
+
+/** How many kinds of value a union holds, to know whether a function stands alone. */
+function countParts(shape: Extract<Shape, { kind: "union" }>): number {
+  return (
+    (shape.int ? 1 : 0) +
+    shape.tuples.length +
+    (shape.array === null ? 0 : 1) +
+    (shape.functions === null ? 0 : 1) +
+    (shape.reference === null ? 0 : 1)
+  );
 }
 
 /**
@@ -123,6 +240,15 @@ interface Approximation {
   readonly opaque: boolean;
   readonly count: Count | null;
 }
+
+/** A record or signature replaced while a call is analyzed, with what it was before. */
+type Entry =
+  | { readonly kind: "node"; readonly node: Expression; readonly previous: NodeInfo | undefined }
+  | {
+      readonly kind: "signature";
+      readonly lambda: Expression;
+      readonly previous: Signature | undefined;
+    };
 
 /** A call being analyzed: its approximation so far, and whether recursion used it. */
 interface ActiveCall {
@@ -197,7 +323,9 @@ class Analysis {
   private speculative = false;
   private readonly active = new Map<string, ActiveCall>();
   /** Records replaced while a call is analyzed, so a fixpoint round can be undone. */
-  private journal: { node: Expression; previous: NodeInfo | undefined }[] = [];
+  private journal: Entry[] = [];
+  /** Each lambda's signature, joined over the calls analyzed. */
+  signatures = new Map<Expression, Signature>();
   private readonly lambdaKeys = new Map<Expression, number>();
   private readonly captures = new Map<Expression, readonly string[]>();
   /** Each allocation site's location, and what any write has put there. */
@@ -209,6 +337,7 @@ class Analysis {
   run(program: Expression): void {
     for (let round = 0; ; round++) {
       this.records = new Map();
+      this.signatures = new Map();
       this.store = new Map();
       this.level = 0;
       this.closures = [];
@@ -269,7 +398,9 @@ class Analysis {
 
   private record(expression: Expression, result: Result): void {
     const earlier = this.records.get(expression);
-    if (this.active.size > 0) this.journal.push({ node: expression, previous: earlier });
+    if (this.active.size > 0) {
+      this.journal.push({ kind: "node", node: expression, previous: earlier });
+    }
     const shape = this.shapeOf(result.term);
     const binder = result.binder ?? null;
     const notes = result.notes ?? [];
@@ -1036,6 +1167,7 @@ class Analysis {
       return this.unknownCall();
     }
     const entry: ActiveCall = { result: null, recursed: false };
+    const domain = this.shapeOf(argument);
     this.active.set(key, entry);
     const start = this.store;
     try {
@@ -1044,7 +1176,7 @@ class Analysis {
         entry.recursed = false;
         const mark = this.journal.length;
         const result = this.body(closure, argument);
-        if (!entry.recursed) return result;
+        if (!entry.recursed) return this.signed(closure, domain, result);
         // A later round cannot name this round's cells, so they become hidden unknowns.
         const found: Approximation = {
           shape: this.shapeOf(result.term),
@@ -1063,7 +1195,7 @@ class Analysis {
                   count: joinCount(previous.count, found.count),
                 };
         if (previous !== null && sameApproximation(previous, next)) {
-          return { term: approximated(next), count: next.count };
+          return this.signed(closure, domain, { term: approximated(next), count: next.count });
         }
         if (round >= ROUND_LIMIT) return this.unknownCall();
         entry.result = next;
@@ -1145,12 +1277,37 @@ class Analysis {
     }
   }
 
+  /** Join a finished call into its lambda's signature, and give back its result. */
+  private signed(closure: Closure, domain: Shape, result: Result): Result {
+    const lambda = closure.lambda;
+    const previous = this.signatures.get(lambda);
+    if (this.active.size > 1) this.journal.push({ kind: "signature", lambda, previous });
+    const range = this.shapeOf(result.term);
+    this.signatures.set(
+      lambda,
+      previous === undefined
+        ? { domain, range, count: result.count }
+        : {
+            domain: join(previous.domain, domain),
+            range: join(previous.range, range),
+            count: joinCount(previous.count, result.count),
+          },
+    );
+    return result;
+  }
+
   private undo(mark: number): void {
     while (this.journal.length > mark) {
       const entry = this.journal.pop();
       if (entry === undefined) break;
-      if (entry.previous === undefined) this.records.delete(entry.node);
-      else this.records.set(entry.node, entry.previous);
+      if (entry.kind === "signature") {
+        if (entry.previous === undefined) this.signatures.delete(entry.lambda);
+        else this.signatures.set(entry.lambda, entry.previous);
+      } else if (entry.previous === undefined) {
+        this.records.delete(entry.node);
+      } else {
+        this.records.set(entry.node, entry.previous);
+      }
     }
   }
 
@@ -1158,7 +1315,10 @@ class Analysis {
   private body(closure: Closure, argument: Term): Result {
     const environment = new Map(closure.environment);
     const parameter = this.patternTerm(closure.parameter, environment);
-    const matched = this.unify(parameter, argument);
+    const unified = this.unify(parameter, argument);
+    // A name parameter is a fresh cell no argument can contain, so taking the
+    // argument always holds, even one that may hide unknowns.
+    const matched = closure.parameter.kind === "name" && unified.max > 0 ? once : unified;
     const body = this.analyze(closure.body, environment);
     return { term: body.term, count: timesCount(matched, body.count) };
   }

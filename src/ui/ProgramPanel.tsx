@@ -3,7 +3,7 @@ import type { MouseEvent } from "react";
 import { corePrinted, coreRange, printCore } from "../coreView.ts";
 import { infer } from "../infer.ts";
 import type { Inference } from "../infer.ts";
-import { countText, shapeText } from "../shape.ts";
+import { countText } from "../shape.ts";
 import type { SourceRange } from "../source.ts";
 import { keywords } from "../lexer.ts";
 import { parse } from "../parser.ts";
@@ -56,11 +56,11 @@ function InferenceLine({
         </span>
       ) : (
         <>
-          <code>{shapeText(info.shape)}</code>
+          <code>{inference.shapeText(info.shape)}</code>
           <span>{info.count === null ? "no result" : countText(info.count)}</span>
           {info.binder !== null && (
             <code>
-              {info.binder.name}: {shapeText(info.binder.shape)}
+              {info.binder.name}: {inference.shapeText(info.binder.shape)}
             </code>
           )}
           {info.notes.map((note) => (
