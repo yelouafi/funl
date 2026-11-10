@@ -16,7 +16,8 @@ export type ExampleGroup =
   | "Types as checks"
   | "References"
   | "Type annotations"
-  | "Vars";
+  | "Vars"
+  | "Effects";
 
 export const exampleGroups: readonly ExampleGroup[] = [
   "Values and constraints",
@@ -34,6 +35,7 @@ export const exampleGroups: readonly ExampleGroup[] = [
   "References",
   "Type annotations",
   "Vars",
+  "Effects",
 ];
 export const initialExampleId: ExampleId = "value";
 
@@ -1092,6 +1094,34 @@ b := next();
       "next captures the var count, not its value, so each call reads and sets the same reference. The two calls give different results although nothing else differs: next is not a mathematical function, which is why Verse tracks effects.",
     expectedStatus: "complete",
     expectedAnswers: ["(1, 2)"],
+  },
+  {
+    id: "effectDeclared",
+    group: "Effects",
+    title: "Declared effects",
+    concept: "<decides> and <succeeds>",
+    description: "Two functions with the same body, one declared to always succeed.",
+    source: `positive := (n: int)<decides> => { n > 0; n };
+double := (n: int)<succeeds> => n + n;
+safe := (n: int)<succeeds> => { n > 0; n };
+double[5] | positive[-1] | safe[3]`,
+    insight:
+      "An effect says how many results a call may give: <succeeds> exactly one, <decides> at most one, <fails> none. As in Essential Verse it does not change a run; verify checks it, analyzing each body for an unknown argument after the parameter matches. n > 0 may fail, which <decides> allows and <succeeds> does not, so safe gets a diagnostic below the code although safe[3] runs fine. A function without an effect is not checked, where Verse would assume <succeeds>.",
+    expectedStatus: "complete",
+    expectedAnswers: ["10", "3"],
+  },
+  {
+    id: "effectFunctionType",
+    group: "Effects",
+    title: "An effect on a function type",
+    concept: "Verify trusts contracts",
+    description: "A parameter that must be a function that decides.",
+    source: `apply := (f: type{(:int)<decides> => :int}, x: int)<decides> => f[x];
+apply[(n => { n > 0; n }), 3] | apply[(n => n | 0), 3]`,
+    insight:
+      "Verifying apply, f is unknown, so verify assumes it keeps its type: f[x] decides, and so does apply. The type is checked instead where a known function meets it: n => n | 0 gives two results, so the type (:int)<decides> => :int gets a diagnostic pointing at n | 0. The call apply[(n => n | 0), 3] is listed too: verify proves apply for ground arguments, and a function is not one. The run is unchanged and gives 3, 3 and 0.",
+    expectedStatus: "complete",
+    expectedAnswers: ["3", "3", "0"],
   },
 ];
 

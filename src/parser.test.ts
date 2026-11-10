@@ -328,6 +328,56 @@ describe("parse errors", () => {
   });
 });
 
+describe("declared effects", () => {
+  function lambdaOf(source: string) {
+    const program = parse(source);
+    if (program.kind !== "exists" || program.body.kind !== "sequence") throw new Error("Shape");
+    const definition = program.body.first;
+    if (definition.kind !== "equal" || definition.right.kind !== "lambda") throw new Error("Shape");
+    return definition.right;
+  }
+
+  it("records the effect and how many parameter matches come first", () => {
+    expect(lambdaOf("f := (n)<decides> => n; f").declared).toEqual({
+      effect: "decides",
+      domain: 0,
+    });
+    expect(lambdaOf("f := (n: int, m: int)<succeeds> => n; f").declared).toEqual({
+      effect: "succeeds",
+      domain: 2,
+    });
+    expect(lambdaOf("f := (n) => n; f").declared).toBeUndefined();
+  });
+
+  it("prints the effect in the core and leaves the run unchanged", () => {
+    const declared = "f := (n: int)<succeeds> => n | 0; f[1]";
+    expect(printCore(parse(declared)).text).toContain("(n')<succeeds> =>");
+    const plain = new Machine(parse("f := (n: int) => n | 0; f[1]")).run();
+    const run = new Machine(parse(declared)).run();
+    expect(run.answers.map((answer) => answer.text)).toEqual(["1", "0"]);
+    expect(run.answers.map((answer) => answer.text)).toEqual(
+      plain.answers.map((answer) => answer.text),
+    );
+  });
+
+  it("takes the arrow right after the effect", () => {
+    expect(
+      new Machine(parse("f := (x)<decides>=>x; f[1]")).run().answers.map((a) => a.text),
+    ).toEqual(["1"]);
+  });
+
+  it("still reads (x) < y as a comparison", () => {
+    expect(new Machine(parse("x := 1; (x) < 2")).run().answers.map((a) => a.text)).toEqual(["1"]);
+  });
+
+  it.each(["f := (n)<maybe> => n; f", "f := (n)<decides => n; f", "f := n<decides> => n; f"])(
+    "rejects %s",
+    (source) => {
+      expect(() => parse(source)).toThrow(ParseError);
+    },
+  );
+});
+
 describe("all syntax", () => {
   it("keeps the boundary and body source ranges separate", () => {
     const source = "  all { 1 | 2 } ";

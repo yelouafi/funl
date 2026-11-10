@@ -328,3 +328,429 @@ describe("corePrinted", () => {
     expect(corePrinted(view, { start: last, end: last })?.core.start).toBe(last);
   });
 });
+
+describe("verify", () => {
+  /** Each diagnostic as its node's source, message and culprits' sources. */
+  function diagnosed(source: string): string[] {
+    const text = (node: Expression) =>
+      node.source === undefined ? "?" : source.slice(node.source.start, node.source.end);
+    return infer(parse(source)).diagnostics.map(
+      (diagnostic) =>
+        `${text(diagnostic.node)}: ${diagnostic.message}${diagnostic.culprits
+          .map((culprit) => ` @ ${text(culprit)}`)
+          .join("")}`,
+    );
+  }
+
+  it.each([
+    "positive := (n: int)<decides> => { n > 0; n }; positive[1]",
+    // The parameter's matches are the domain, outside the check.
+    "double := (n: int)<succeeds> => n + n; double[1]",
+    "swap := (a, b)<succeeds> => (b, a); swap[1, 2]",
+    "fact := (n: int)<succeeds> => if (n = 0) then { 1 } else { n * fact[n - 1] }; fact[3]",
+    "abs := (n: int)<succeeds> => if (n > 0) then { n } else { 0 - n }; abs(3)",
+    "never := (n: int)<fails> => { n = (n, 1) }; 0",
+    // A function with no effect is not checked, where Verse assumes <succeeds>.
+    "positive := (n: int) => { n > 0; n }; positive[1]",
+    // Verify assumes an unknown function keeps its contract, tuple ranges too.
+    "apply := (f: type{(:int)<decides> => :int}, x: int)<decides> => f[x]; 0",
+    "k := (f: type{(:int)<succeeds> => :int})<succeeds> => f[1] + 1; k[(n => n)]",
+    "k := (f: type{(:int)<succeeds> => (:int, :int)})<succeeds> => f[1]; k[(n => (n, n))]",
+  ])("accepts %s", (source) => {
+    expect(diagnosed(source)).toEqual([]);
+  });
+
+  it.each([
+    [
+      "safe := (n: int)<succeeds> => { n > 0; n }; safe[3]",
+      "(n: int)<succeeds> => { n > 0; n }: declared <succeeds>, but this function may fail @ n > 0",
+    ],
+    [
+      "pick := (n: int)<decides> => (n | n + 1); pick[3]",
+      "(n: int)<decides> => (n | n + 1): declared <decides>, but this function may give several results @ (n | n + 1)",
+    ],
+    [
+      "z := (n: int)<fails> => { n = 1 }; z[1]",
+      "(n: int)<fails> => { n = 1 }: declared <fails>, but this function may succeed",
+    ],
+    [
+      "f := (x)<succeeds> => fail; 0",
+      "(x)<succeeds> => fail: declared <succeeds>, but this function fails @ fail",
+    ],
+    // An if condition is a failure context: the culprit is in the then body.
+    [
+      "f := (n: int)<succeeds> => if (n > 0) then { n = 1 } else { 0 }; 0",
+      "(n: int)<succeeds> => if (n > 0) then { n = 1 } else { 0 }: declared <succeeds>, but this function may fail @ { n = 1 }",
+    ],
+    // An equation on an assumed result only decides.
+    [
+      "k := (f: type{(:int)<succeeds> => :int})<succeeds> => { f[1] = 2 }; 0",
+      "(f: type{(:int)<succeeds> => :int})<succeeds> => { f[1] = 2 }: declared <succeeds>, but this function may fail @ f[1] = 2",
+    ],
+    // A known function that breaks a contract's effect, at its own culprit.
+    [
+      "apply := (f: type{(:int)<decides> => :int}, x: int) => f[x]; apply[(n => n | 0), 3]",
+      "(:int)<decides> => :int: declared <decides>, but a function of this type may give several results @ n | 0",
+    ],
+    // f(x) is check<succeeds>{f[x]}, an effect written at the call.
+    [
+      "positive := n => { n > 0; n }; positive(-1)",
+      "positive(-1): may error: its body gives 0 to 1 results",
+    ],
+  ])("diagnoses %s", (source, expected) => {
+    expect(diagnosed(source)).toEqual([expected]);
+  });
+
+  // Review repros: each must keep its verdict.
+  it.each([
+    // An equation on a contract's unknown tuple may fail on its length.
+    ["k := (f: type{(:int)<succeeds> => :tuple})<succeeds> => { f[1] = () }; k[(n => (1,))]", 2],
+    // Verify reads what its own call writes.
+    ["f := (x)<fails> => { var r := 1; r + 1 }; 0", 1],
+    ["f := (x)<succeeds> => { var r := 1; r + 1 }; 0", 0],
+    // A closure made inside another call keeps the cells it captured.
+    ["outer := (n: int)<succeeds> => (x)<succeeds> => n + 1; g := outer[2]; g[0]", 0],
+    // A parameter that never matches leaves nothing to check.
+    ["f := (x := fail)<fails> => 1; f[0]", 0],
+    // A contract around functions the analysis follows sees what they bind;
+    // verify takes the captured x as possibly bound already, so x=0 may fail.
+    [
+      "k := (u)<succeeds> => exists x { f := type{(:int)<succeeds> => :int}[one{(a => {x=0; 0}) | (a => a)}]; f[1]; x=1 }; k[0]",
+      2,
+    ],
+    // One around a value it lost track of is not trusted.
+    [
+      "k := (u)<succeeds> => exists x { f := type{(:int)<succeeds> => :int}[one{(a => {x=0; 0}) | int | tuple | alloc | read | write | (a => a)}]; f[1]; x=1 }; k[0]",
+      4,
+    ],
+    // f(x) is checked in verify too, and an uncalled function's pass reports nothing.
+    ["k := (f: type{(:int)<decides> => :int})<succeeds> => f(1); k[(n => n)]", 1],
+    ["k := (f: type{(:int)<succeeds> => :int})<succeeds> => f(1); 0", 0],
+    // A capture bound after the closure is made, on another branch.
+    ["exists x { f := (u)<succeeds> => int[x]; (x=(); f[0]) | 0 }", 1],
+    // A function whose shape was widened to any is not a skolem.
+    [
+      "k := (u)<decides> => { t := all{(((n => n | 0,),),)}; g := type{(:int)<decides> => :int}[t[0][0][0][0]]; g[1] }; k[0]",
+      2,
+    ],
+    // Nor one made only inside another verify.
+    ["mk := x => (y)<succeeds> => fail; f := (x)<succeeds> => (z)<succeeds> => mk[0]; 0", 0],
+    // A check no call can reach is not reported.
+    ["f := (x := fail)<fails> => check<succeeds>{fail}; 0", 0],
+    // A contract holds for ground arguments; an unknown one may give more.
+    [
+      "k := (f: type{(:int)<decides> => :int})<decides> => exists i { f[i] }; k[(i => (1, 2)[i])]",
+      3,
+    ],
+    // Nothing after an assumed call with no result runs.
+    ["k := (f: type{(:int)<fails> => check<succeeds>{fail}})<fails> => f[0]; k[(n => fail)]", 0],
+    // A write in one verify's call is seen by the functions verified after it.
+    [
+      "var r := 1; g := (u)<succeeds> => int[r]; f := (u)<succeeds> => { set r = (); all{g[0]} }; 0",
+      1,
+    ],
+    // The domain's equations narrow the parameter for the body.
+    ["f := (x := 0)<succeeds> => int[x]; f[0]", 0],
+    ["f := (x := 0)<fails> => tuple[x]; f[0]", 0],
+    // A reference argument may reach an unknown through its content.
+    ["k := (f: type{(r)<decides> => :int})<decides> => exists i { p := alloc[i]; f[p] }; 0", 1],
+    // Nothing after a var whose initializer fails runs.
+    ["f := (x)<fails> => { var r := fail; check<succeeds>{fail} }; 0", 0],
+    // An argument of any shape may be a reference to an unknown.
+    [
+      "k := (f: type{(r)<decides> => :int}, r)<decides> => f[r]; exists i { k[(r => (1,2)[read[r]]), alloc[i]] }",
+      3,
+    ],
+    // Nothing after a statement that never returns runs.
+    [
+      "var r := 1; loop := x => loop[x]; f := (u)<fails> => { var x := loop[0]; set r = () }; g := (u)<succeeds> => int[r]; g[0]",
+      0,
+    ],
+    // A body whose parameter cannot match makes no closure and reaches no check.
+    ["mk := () => (y)<succeeds> => fail; mk[0]", 0],
+    ["mk := () => check<succeeds>{fail}; mk[0]", 0],
+    // Parts unpacked from an assumed result are values to come too.
+    [
+      "k := (f: type{(:int)<succeeds> => :tuple})<succeeds> => if (exists a { (a,) = f[0] }) then { a=0; 0 } else { 0 }; k[(n => (1,))]",
+      2,
+    ],
+    // An assumed callback may write what its captures reach.
+    [
+      "var r := 0; mutate := n => { set r = (); 0 }; k := (f: type{(:int)<succeeds> => :int})<succeeds> => { f[0]; int[r] }; k[mutate]",
+      2,
+    ],
+    // A fresh reference stored where a callback can reach it escapes.
+    [
+      "var saved := alloc[0]; k := (f: type{(:int)<succeeds> => :int})<succeeds> => { r := alloc[0]; set saved = r; f[0]; int[read[r]] }; mutate := n => { write[saved, ()]; 0 }; k[mutate]",
+      2,
+    ],
+    // A skolem stays trusted through a branch that keeps it.
+    [
+      "k := (f)<succeeds> => { if (int[f]) then {0} else {0}; g := type{(:int)<succeeds> => :int}[f]; g[0] }; k[(n => n)]",
+      0,
+    ],
+    // A widened function written to the heap may capture any cell.
+    [
+      "var saved := 0; k := (f: type{(:int)<succeeds> => :int})<succeeds> => exists x { set saved = one{(n => {x=0; 0}) | int | tuple | alloc | read | write | (n => n)}; f[0]; x=1 }; k[(n => saved[n])]",
+      4,
+    ],
+    // Parts past the walk's depth are values to come too.
+    [
+      "k := (f: type{(:int)<succeeds> => :tuple})<succeeds> => if (exists a { (((((((a,),),),),),),)=f[0] }) then { a=0 } else { 0 }; 0",
+      1,
+    ],
+    // An assumed result binds a fresh unknown either way round.
+    [
+      "k := (f: type{(:int)<succeeds> => :int})<succeeds> => exists x { f[0] = x; x }; k[(n => n)]",
+      0,
+    ],
+    // A check carried into an outer search's unknown may still fail there.
+    [
+      "f := (u)<fails> => exists x { if (exists z { int[z]; z=x }) then {0} else {0}; x=(); 0 }; f[0]",
+      1,
+    ],
+    [
+      "k := (f: type{(:int)<succeeds> => :int})<decides> => exists x { int[x]; if (f[0]=x) then {0} else {0|0}; x=1; 0 }; k[(n=>0)]",
+      2,
+    ],
+    // An item of a skolem tuple is a skolem too.
+    [
+      "k := (p: tuple)<decides> => { g := type{(:int)<decides> => :int}[p[0]]; g[0] }; k[((n => n),)]",
+      0,
+    ],
+    // A choice between a skolem and another value is not trusted.
+    [
+      "k := (p: tuple)<decides> => { t := all{(((n => n | 0,),),)}; g := type{(:int)<decides> => :int}[one{p[0] | t[0][0][0][0]}]; g[1] }; 0",
+      1,
+    ],
+    // Collecting a skolem keeps it one.
+    [
+      "k := (f)<decides> => { g := type{(:int)<decides> => :int}[all{f}[0]]; g[0] }; k[(n => n)]",
+      0,
+    ],
+    // A capture on a path that ended is still released.
+    [
+      "var saved := (n=>0); k := (f: type{(:int)<succeeds> => :int})<succeeds> => exists x { all{y:=x; set saved = (n => y=0)}; f[0]; x=1 }; k[(n => saved[0])]",
+      4,
+    ],
+    // Trust is part of a recursive call's key.
+    [
+      "k := (f)<decides> => { bad := all{(((n => n | 0,),),)}[0][0][0][0]; go := (g, n) => if (n=0) then { h := type{(:int)<decides> => :int}[g]; h[0] } else { go[bad,n-1] }; go[f,1] }; 0",
+      1,
+    ],
+    // Skolems on every path, or in a tuple, stay trusted.
+    [
+      "k := (f,g)<decides> => { h:=type{(:int)<decides> => :int}[one{f|g}]; h[0] }; k[(n=>n),(n=>n)]",
+      0,
+    ],
+    [
+      "k := (f)<decides> => { h:=type{(:int)<decides> => :int}[all{(f,)}[0][0]]; h[0] }; k[(n=>n)]",
+      0,
+    ],
+    [
+      "k := (f)<decides> => { h:=type{(:int)<decides> => :int}[all{(f,0)}[0][0]]; h[0] }; k[(n=>n)]",
+      0,
+    ],
+    // The machine goes on past a stuck statement, so a later check still errors.
+    ["0[0]; check<succeeds>{fail}", 1],
+    ["var x := 0[0]; check<succeeds>{fail}", 1],
+    // Failure inside a block still stops what follows it.
+    ["f := (u)<fails> => { exists x { fail }; check<succeeds>{fail} }; f[0]", 0],
+    ["f := (u)<fails> => { (fail | fail); check<succeeds>{fail} }; f[0]", 0],
+    ["f := (u)<fails> => { check<decides>{fail}; check<succeeds>{fail} }; f[0]", 0],
+    // A value from stuck work is no mismatch: the machine goes on to the check.
+    ["x := 0[0]; x = 1; check<succeeds>{fail}", 1],
+    ["f := x => check<succeeds>{fail}; f[0[0]]", 1],
+    // A sum still to come is not a value that mismatches.
+    ["exists y { x := y + 1; x = (); check<succeeds>{fail} }", 1],
+    // A stuck condition runs neither body.
+    ["if (0[0]) then {0} else {fail}; check<succeeds>{fail}", 1],
+    // Failures in for, set and type checks stop what follows.
+    // A for's condition may suspend, so its body's failure is not passed on.
+    ["for (1) { fail }; check<succeeds>{fail}", 1],
+    ["var r := 0; set r = fail; check<succeeds>{fail}", 0],
+    ["int[()]; check<succeeds>{fail}", 0],
+    // A condition counted once may still be suspended.
+    ["if (exists y { y+1 }) then {fail} else {fail}; check<succeeds>{fail}", 1],
+    // A parameter mismatch is read before unifying narrows the argument.
+    ["mk := () => (y)<succeeds> => fail; x: int; mk[x]", 0],
+    // A range check's own unknowns are not trusted.
+    [
+      "var r:=0; t:=x=>exists g{set r=g;g}; k:=(f:type{(:int)<succeeds>=>:t})<decides>=>{g:=f[0]; r=(x=>x|0); h:=type{(:int)<decides>=>:int}[g]; h[1]}; 0",
+      1,
+    ],
+    // Verify proves an effect for ground arguments; a call with an unknown
+    // in its argument is checked where it is made.
+    ["f := (i: int)<decides> => (3,7)[i]; exists i { f[i] }", 1],
+    // Composing contract calls: a contract's result is a ground value too.
+    [
+      "twice := (f: type{(:int)<succeeds> => :int}, x: int)<succeeds> => f[f[x]]; twice[(n => n + 1), 3]",
+      0,
+    ],
+    [
+      "compose := (f: type{(:int)<succeeds> => :int}, g: type{(:int)<succeeds> => :int}) => (x: int)<succeeds> => f[g[x]]; h := compose[(n => n + 1), (n => n * 2)]; h[3]",
+      0,
+    ],
+    // A var near a callback, as a fold's accumulator.
+    [
+      "fold := (f: type{(:int, :int)<succeeds> => :int}, xs: tuple)<succeeds> => { var acc := 0; for (i: int; x := int[xs[i]]) { set acc = f[acc, x] }; acc }; fold[((a, b) => a + b), (1,2,3)]",
+      0,
+    ],
+    [
+      "k := (f: type{(:int)<succeeds> => :int})<succeeds> => { var total := 0; for (i := 1 | 2 | 3) { set total = total + f[i] }; total }; k[(n => n)]",
+      0,
+    ],
+    // A tuple argument from outside is ground.
+    [
+      "ap := (f: type{(:tuple)<succeeds> => :int}, x: tuple)<succeeds> => f[x]; ap[(n => 1), (1,2)]",
+      0,
+    ],
+    // The verdict does not depend on how often a function is called.
+    [
+      "inc := (n: int) => n + 1; twice := (n: int) => { step := (x: int)<succeeds> => inc[x]; step[step[n]] }; twice[1] + twice[2] + twice[3] + twice[4] + twice[5] + twice[6] + twice[7] + twice[8] + twice[9]",
+      0,
+    ],
+    // A truncated unification leaves no cell surely free.
+    [
+      "f := (u)<succeeds> => if (exists a { (((((((a,),),),),),),) = (((((((5,),),),),),),) }) then { a = 0; 1 } else { 1 }; f[0]",
+      1,
+    ],
+    // A call the analysis cannot follow may call any function, uncalled ones too.
+    [
+      "f := one{(a => check<succeeds>{fail}) | int | tuple | alloc | read | write | (a => a)}; f[0]",
+      1,
+    ],
+    // Verify assumes a callback keeps its contract and touches no state, as
+    // the authors' rewriter has none; the calls above that break that are
+    // checked where they are made. A cached call reads the heap as it is now.
+    [
+      "f := (x)<succeeds> => { var r := 0; get := u => int[r]; get[0]; set r = (); get[0] }; f[0]",
+      1,
+    ],
+    // A cached call made in an undone round is analyzed again.
+    [
+      "mk := u => check<decides>{1 | 2}; go := n => if (n = 0) then { 0 } else { mk[0]; go[n - 1] }; go[2]",
+      1,
+    ],
+    // A function defined after a call is bound when its block ends.
+    [
+      "id := x => x; main := (n: int)<succeeds> => helper[n]; z := id[0]; helper := (n: int)<succeeds> => n + 1; main[2]",
+      0,
+    ],
+    [
+      "main := (n: int)<succeeds> => helper[n]; z := (1 | 2); helper := (n: int)<succeeds> => n + 1; main[2]",
+      0,
+    ],
+    // A call made while a capture is still unknown is checked at the call.
+    ["exists x { f := (u)<decides> => (3,7)[x]; r := f[0]; (x = 0 | x = 1); r }", 1],
+    // A closure waits for every name it captures, inner and outer blocks alike.
+    [
+      "x := (if (1 = 1) then { a := (n: int)<succeeds> => b[n] + c[n]; b := (n: int)<succeeds> => n + 1; a } else { 0 }); c := (n: int)<succeeds> => n; x[1]",
+      0,
+    ],
+    // Mutual recursion and forward chains wait for every name they reach.
+    [
+      "even := (n: int)<decides> => if (n = 0) then { 0 } else { odd[n - 1] }; odd := (n: int)<decides> => { n > 0; even[n - 1] }; even[4]",
+      0,
+    ],
+    [
+      "a := (n: int)<succeeds> => if (n > 0) then { b[n - 1] } else { 0 }; b := (n: int)<succeeds> => a[n]; a[3]",
+      0,
+    ],
+    [
+      "a := (n: int)<succeeds> => c[n]; b := (n: int)<succeeds> => a[n]; c := (n: int)<succeeds> => n + 1; b[3]",
+      0,
+    ],
+    // A temporary linked to a captured name ending does not settle it.
+    ["exists n { get := u => n; h := (u)<succeeds> => get[0] + 1; r := h[0]; n = 2; r }", 0],
+    [
+      "outer := (n: int) => { get := (u)<succeeds> => n; h := (u)<succeeds> => get[0] + 1; h[0] }; exists y { r := outer[y]; y = 2; r }",
+      0,
+    ],
+    // A condition's names end with its body.
+    [
+      "id := x => x; if (exists z { 1 = 1 }) then { a := (u)<succeeds> => b[0] + z; q := id[0]; b := (u)<succeeds> => 1; z = 3; a[0] } else { 0 }",
+      0,
+    ],
+    // Two assumed results may differ.
+    ["k := (f: type{(:int)<succeeds> => :int})<succeeds> => { f[0] = f[1] }; k[(n => n)]", 2],
+    // A var the verify allocates is its own until a reference to it
+    // escapes, so a callback cannot write it; an older reference of the
+    // same site can be written.
+    [
+      "k := (f: type{(:int)<succeeds> => :int})<succeeds> => { var r := 0; f[0]; r + 1 }; k[(n => n)]",
+      0,
+    ],
+    [
+      "mk := () => alloc[0]; old := mk[]; k := (f: type{(:int)<succeeds> => :int})<succeeds> => { mk[]; f[0]; int[read[old]] }; k[(n => { write[old, ()]; 0 })]",
+      2,
+    ],
+    // A callback may reach what the heap holds, closures and cells included.
+    [
+      "var saved := (n => 0); k := (f: type{(:int)<succeeds> => :int})<succeeds> => { r := alloc[0]; set saved = (n => { write[r, ()]; 0 }); f[0]; int[read[r]] }; k[(n => { saved[0]; 0 })]",
+      5,
+    ],
+    [
+      "var saved := 0; k := (f: type{(:int)<succeeds> => :int})<succeeds> => exists x { set saved = x; f[0]; x = 1 }; k[(n => { saved = 0; 0 })]",
+      2,
+    ],
+    // Each branch that makes a closure binds its captures differently.
+    ["exists x { mk := u => (v)<succeeds> => int[x]; (x=0; mk[0][0]) | (x=(); mk[0][0]) }", 1],
+    ["exists x { mk := u => (v)<succeeds> => int[x]; (x=(); mk[0][0]) | (x=0; mk[0][0]) }", 1],
+    // As in the authors' verify, a closure made inside a verify is not
+    // verified there, only where a run makes it.
+    ["f := (x)<succeeds> => { var r := 0; g := (y)<succeeds> => r + 1; g[0] }; 0", 0],
+    ["f := (x)<succeeds> => { var r := 0; g := (y)<fails> => r + 1; g[0] }; 0", 0],
+    // Nor is one made only inside an uncalled function.
+    ["outer := (x)<succeeds> => (y)<succeeds> => fail; 0", 0],
+    // A contract's result keeps the trust its function had.
+    [
+      "k := (f: type{(:int)<succeeds> => (:int)<succeeds> => :int})<succeeds> => f[1][2]; k[(a => b => a + b)]",
+      0,
+    ],
+  ])("keeps the verdict on %s", (source, count) => {
+    expect(diagnosed(source)).toHaveLength(count);
+  });
+
+  it("verifies a recursive function once per closure, not per call", () => {
+    expect(
+      diagnosed(
+        "range := (lo, hi)<decides> => (lo <= hi; next := lo + 1; lo | range[next, hi]); range[1, 3]",
+      ),
+    ).toEqual([
+      "(lo, hi)<decides> => (lo <= hi; next := lo + 1; lo | range[next, hi]): declared <decides>, but this function may give several results @ range[next, hi]",
+    ]);
+  });
+
+  it("keeps verify's unknown argument out of what calls show", () => {
+    const source = "double := (n: int)<succeeds> => n + n; double[5]";
+    const parsed = parse(source);
+    const inference = infer(parsed);
+    const lambda = nodes(parsed, source).find((entry) => entry.node.kind === "lambda");
+    if (lambda === undefined) throw new Error("No lambda");
+    const signature = inference.signature(lambda.node);
+    expect(signature === undefined ? "" : inference.shapeText(signature.domain)).toBe("int");
+  });
+
+  it("stays fast on many functions and long call chains, without false diagnostics", () => {
+    const functions = Array.from({ length: 100 }, (_, i) => `(y${i})<succeeds> => f[x]`);
+    const wide = `f := (x)<succeeds> => (${functions.join(", ")}); 0`;
+    const chain = ["f0 := (n: int)<succeeds> => n + 1;"];
+    for (let i = 1; i <= 12; i++) {
+      chain.push(`f${i} := (n: int)<succeeds> => f${i - 1}[n] + f${i - 1}[n];`);
+    }
+    chain.push("f12[1]");
+    for (const source of [wide, chain.join("\n")]) {
+      const started = performance.now();
+      const inference = infer(parse(source));
+      expect(performance.now() - started).toBeLessThan(2000);
+      expect(inference.diagnostics).toEqual([]);
+    }
+  });
+
+  it("checks every catalog example without errors", () => {
+    for (const example of catalog) {
+      expect(() => infer(parse(example.source)).diagnostics).not.toThrow();
+    }
+  });
+});

@@ -37,7 +37,8 @@ export function tokenize(source: string): readonly Token[] {
     }
     const integer = /^\d+/.exec(rest)?.[0];
     const identifier = /^[A-Za-z_][A-Za-z_0-9]*/.exec(rest)?.[0];
-    const symbol = /^(?::=|=>|<=|>=|[(){}[\],;|=+*<>:-])/.exec(rest)?.[0];
+    // `>=>` is `>` then `=>`, as in `(x)<decides>=> x`; nothing else continues `>=` with `>`.
+    const symbol = /^(?::=|=>|<=|>(?==>)|>=|[(){}[\],;|=+*<>:-])/.exec(rest)?.[0];
     const text = integer ?? identifier ?? symbol;
     if (text === undefined) {
       throw new ParseError(`Unexpected character ${JSON.stringify(rest[0])}.`, source, {

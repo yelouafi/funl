@@ -670,8 +670,8 @@ Clicking `n = 0` shows `int · decides`, the recursive `check` shows
   `fails` (0), `decides` (0..1) and `succeeds` (1). A choice adds counts and a
   sequence multiplies them; an equation that binds a fresh variable succeeds,
   and any other equation decides. `all` succeeds; `one` succeeds or decides.
-  A `check` whose body's count may be wrong is noted `may error`, which is
-  where step 4's failure contexts will apply.
+  A `check` whose body's count may be wrong is noted `may error`, and listed
+  with the diagnostics below.
 - **Functions show their signature**, joined over the calls analyzed, with
   the effect after the parameters as Verse writes it:
   `positive := n => { n > 0; n }` is `(int)<decides> => int`, and `fact` is
@@ -701,6 +701,70 @@ work are not results, so `loop := x => loop[x]` shows `no result`. Inside a
 nested search, the enclosing search's unknowns are rigid, as in the machine, so
 an equation on one only decides. Tests check that every catalog example's
 answers fall within its inferred count.
+
+## Declared effects, checked by verify
+
+```text
+positive := (n: int)<decides> => { n > 0; n };
+safe := (n: int)<succeeds> => { n > 0; n };
+positive[-1] | safe[3]
+```
+
+A function may declare its effect after its parameter, as Essential Verse's
+`function(at)<fx>{bt}` does: `<succeeds>` (exactly one result), `<decides>`
+(at most one) or `<fails>` (none). The declaration does not change a run, as
+in the authors' rewriter, which ignores `<fx>` outside verify. This program
+gives `3`.
+
+Verify checks it, and its findings are diagnostics listed under the code; the
+program runs regardless. As in the authors' `verify(u){ u ⇝ at; check<fx>{…} }`,
+it runs where the function is made, and analyzes the body once for an unknown
+argument `u`, a skolem: some value from outside, unknown here but ground,
+holding no logic variable. The parameter's matches are outside the check, so
+`(n: int)` failing on a non-integer is not a violation. The rest of the body
+must suit the effect, by the inference above, and verify is conservative like
+Verse's: it reports what _may_ break the effect. Here `n > 0` may fail, which
+`<decides>` allows and `<succeeds>` does not, so `safe` gets
+`declared <succeeds>, but this function may fail`.
+
+- **Failure contexts.** A diagnostic points at the culprits: the innermost
+  parts of the body that may fail or give several results, outside failure
+  contexts. An `if` or `for` condition, `one`, `all`, `check` and a nested
+  function are contexts of their own, so `if (n > 0) then { n } else { 0 }`
+  succeeds while `n > 0` alone may fail.
+- **Ground arguments, and calls with others.** What verify proves holds for
+  ground arguments, as the skolem is, and for the function's captures once
+  their block has bound them. A call outside that (its argument may hold an
+  unknown, as a logic variable or a reference or function that may reach one,
+  or something the function captures is still unknown) is checked itself: `f := (i: int)<decides> => (3, 7)[i]; exists i { f[i] }`
+  gives two results, and the call is listed with
+  `this call may give several results with this argument`.
+- **Effects on function types.** `f: type{(:int)<decides> => :int}` wraps f in
+  a contract as before. Verifying a function that takes f, f is a value from
+  outside, and verify assumes it keeps its type, as the authors' verify does
+  for a skolem function: a ground call to it has the declared effect, and its
+  result is another ground value from outside, which the range's checks
+  narrow and equations only decide. So `f[f[x]]` verifies. The type is checked
+  instead where a known function meets it, and its diagnostic points into
+  that function. Only values from outside are trusted: the analysis tracks
+  this in shapes, and a value it lost track of is plain `any`.
+- **`f(x)` is checked too**: it is `check<succeeds>{f[x]}`, an effect written at
+  the call, so a call whose function may fail or choose is listed.
+- **Opt-in, a departure from Verse:** a function without an effect is not
+  checked, where Verse assumes `<succeeds>`, and any expression may still fail
+  anywhere. Verse also rejects such programs before running them; funl only
+  lists the diagnostics.
+
+Verify follows the analysis's limits, conservatively. A function made inside
+another function is verified where a run makes it, not inside that other
+function's verify, as in the authors' verify; one that captures a name its
+block defines later is verified when that block ends. Verify assumes a
+function from outside keeps its contract and touches no state, as the
+authors' rewriter has none: what it proves holds for ground arguments and such
+functions, and a call that passes a function is checked where it is made,
+against the function passed, so a callback that writes a reference the caller
+reads is caught there. A verify that stops on its budget reports nothing, and
+the list says inference stopped early.
 
 ## Vars
 

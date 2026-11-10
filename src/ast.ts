@@ -47,6 +47,20 @@ export type CheckEffect = "succeeds" | "decides" | "fails";
 
 export const checkEffects: readonly CheckEffect[] = ["succeeds", "decides", "fails"];
 
+/**
+ * A function's declared effect, `(p)<fx> => e`. As in Essential Verse it does
+ * not change a run: the authors' rewriter ignores <fx> outside verify, and
+ * only verify checks the body against it. domain counts the statements at the
+ * start of the body, along its spine of sequences (through exists), that match
+ * the parameter; verify checks the rest, as `p := (u ⇝ at); check<fx>{…}`.
+ */
+export interface DeclaredEffect {
+  readonly effect: CheckEffect;
+  readonly domain: number;
+  /** A contract's wrapper (MFUN): its body calls the function it wraps. */
+  readonly contract?: true;
+}
+
 export type ArithmeticOperator = "+" | "-" | "*";
 export type ComparisonOperator = "<" | "<=" | ">" | ">=";
 
@@ -55,7 +69,12 @@ export type Atom = SourceNode &
     | { readonly kind: "integer"; readonly value: bigint }
     | { readonly kind: "variable"; readonly name: string }
     | { readonly kind: "tuple"; readonly items: readonly Atom[] }
-    | { readonly kind: "lambda"; readonly parameter: Pattern; readonly body: Expression }
+    | {
+        readonly kind: "lambda";
+        readonly parameter: Pattern;
+        readonly body: Expression;
+        readonly declared?: DeclaredEffect;
+      }
     | { readonly kind: "builtin"; readonly name: BuiltinName }
     /**
      * The current value of the var `name`: a read of its reference, taken when
@@ -113,7 +132,17 @@ export type Expression = SourceNode &
         readonly left: Atom;
         readonly right: Atom;
       }
-    | { readonly kind: "apply"; readonly callee: Atom; readonly argument: Atom }
+    | {
+        readonly kind: "apply";
+        readonly callee: Atom;
+        readonly argument: Atom;
+        /**
+         * A contract's call to the function it wraps, when the function term
+         * declares an effect: verify assumes the call has it if the function
+         * is unknown, as the authors' verify assumes it of a skolem function.
+         */
+        readonly assumed?: CheckEffect;
+      }
   );
 
 export function integer(value: number | bigint): Atom {

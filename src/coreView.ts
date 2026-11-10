@@ -284,7 +284,14 @@ class Writer {
           });
           return this.write(atom.items.length === 1 ? ",)" : ")");
         case "lambda":
-          this.write(`(${patternText(atom.parameter)} => `);
+          if (atom.declared === undefined) {
+            this.write(`(${patternText(atom.parameter)} => `);
+          } else {
+            // A name parameter takes parentheses, so the effect cannot read as `<`.
+            const parameter = patternText(atom.parameter);
+            const grouped = atom.parameter.kind === "name" ? `(${parameter})` : parameter;
+            this.write(`(${grouped}<${atom.declared.effect}> => `);
+          }
           this.operand(atom.body, depth);
           return this.write(")");
         default:

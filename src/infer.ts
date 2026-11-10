@@ -1,13 +1,15 @@
 import { freeVariables, unreachable } from "./ast.ts";
-import type { Atom, BuiltinName, CheckEffect, Expression, Pattern } from "./ast.ts";
+import type { Atom, BuiltinName, CheckEffect, DeclaredEffect, Expression, Pattern } from "./ast.ts";
 import {
   anyShape,
   arrayShape,
+  externalShape,
   countText,
   either,
   functionShape,
   intShape,
   isEmpty,
+  isExternal,
   join,
   many,
   maybe,
@@ -60,8 +62,26 @@ export interface Inference {
   signature(lambda: Expression): Signature | undefined;
   /** A shape as text, with each known function as its signature: `(int)<decides> => int`. */
   shapeText(shape: Shape): string;
+  /**
+   * What verify finds: each function whose body may break its declared
+   * effect, and each check whose body may give the wrong count. Diagnostics
+   * only; the program runs as before.
+   */
+  readonly diagnostics: readonly Diagnostic[];
   /** False when the analysis stopped early on its budget; unanalyzed calls are unknown. */
   readonly complete: boolean;
+}
+
+/**
+ * A function, or a check such as `f(x)`, whose count may break its effect.
+ * culprits are the nodes of its body, outside failure contexts (if and for
+ * conditions, one, all, check and nested functions), that may fail or give
+ * several results.
+ */
+export interface Diagnostic {
+  readonly node: Expression;
+  readonly message: string;
+  readonly culprits: readonly Expression[];
 }
 
 export interface NodeInfo {
@@ -93,6 +113,7 @@ export function infer(program: Expression): Inference {
     info: (node) => analysis.records.get(node),
     signature,
     shapeText: (shape) => shapeText(shape, signature),
+    diagnostics: analysis.diagnostics(),
     complete: analysis.complete,
   };
 }
@@ -231,6 +252,12 @@ type Environment = ReadonlyMap<string, number>;
 interface Result {
   readonly term: Term;
   readonly count: Count | null;
+  /**
+   * Certainly fails, as fail or an equation that cannot hold: nothing after
+   * it runs. No result from stuck work is not this, since the machine goes on
+   * past a suspended statement.
+   */
+  readonly failed?: true;
   readonly binder?: { readonly name: string; readonly shape: Shape };
   readonly notes?: readonly string[];
 }
@@ -248,7 +275,36 @@ type Entry =
       readonly kind: "signature";
       readonly lambda: Expression;
       readonly previous: Signature | undefined;
-    };
+    }
+  | {
+      readonly kind: "verification";
+      readonly key: string;
+      readonly previous: Verification | undefined;
+    }
+  | { readonly kind: "deferred"; readonly length: number }
+  | { readonly kind: "settled"; readonly item: Deferred }
+  | { readonly kind: "cache"; readonly key: string };
+
+/** A closure to verify once the definitions around it have bound what it captures. */
+interface Deferred {
+  readonly closure: Closure;
+  readonly declared: DeclaredEffect;
+  /** The store it was made in, for one whose unknowns no exists in view declares. */
+  readonly store: Store;
+  /** The captured cells still unknown when it was made: it is verified when their exists ends. */
+  readonly waits: ReadonlySet<number>;
+}
+
+/**
+ * A node whose count is wanted (verify's range, or a declared function's
+ * range at a call), and how deep inside it the analysis is: a recursive call
+ * analyzes it again inside, and only the outermost analysis counts.
+ */
+interface Target {
+  readonly node: Expression;
+  depth: number;
+  count: Count | null | undefined;
+}
 
 /** A call being analyzed: its approximation so far, and whether recursion used it. */
 interface ActiveCall {
@@ -292,6 +348,16 @@ interface Walk {
 function newWalk(): Walk {
   return { left: WALK_PARTS };
 }
+/** At most this many verifications per round; past it the inference is partial. */
+const VERIFY_LIMIT = 200;
+/** Each verification has a step budget of its own, so the main pass never starves it. */
+const VERIFY_STEPS = 20_000;
+/**
+ * All verifications together take at most this many steps over the whole
+ * analysis, as the main pass's steps are counted over all its rounds.
+ */
+const VERIFY_BUDGET = 3 * STEP_BUDGET;
+
 /** An all or for with an exact count up to this gives a fixed-length tuple shape. */
 const EXACT_TUPLE = 8;
 
@@ -321,6 +387,55 @@ class Analysis {
   private called = new Set<Expression>();
   /** Set while analyzing a function no call reaches: its writes never happen. */
   private speculative = false;
+  /**
+   * Set during verify, which analyzes a function's body for an unknown
+   * argument. A contract's call to an unknown function then assumes the
+   * effect the function term declares.
+   */
+  private verifying = false;
+  /** Nodes whose count is wanted, innermost last. */
+  private targets: Target[] = [];
+  /**
+   * Each verification, by the closure's key and the state of what it
+   * captured, so a closure made again in the same state is verified once.
+   * Journaled like records, since a fixpoint round may be undone.
+   */
+  private verifications = new Map<string, Verification>();
+  private verifies = 0;
+  /** Checks that may error and calls that may break an effect, in the calls followed. */
+  private checkNotes = new Map<Expression, Set<string>>();
+  /** The call verify last assumed, whose range match is assumed with it. */
+  private assumedAt: Expression | null = null;
+  /** The store each closure was first made in, for the pass over uncalled ones. */
+  private madeIn = new Map<string, Store>();
+  /**
+   * Every write verify's hypothetical calls make, which any verify may see:
+   * a function verified here may run after another's call wrote there.
+   */
+  private verifyHeap = new Map<number, Content>();
+  private verifyHeapGrew = false;
+  /** Steps all verifications took so far. */
+  private verifySteps = 0;
+  /** Bumped whenever a heap's content grows, so a cached call never reads a stale heap. */
+  private heapVersion = 0;
+  /**
+   * Ground calls already analyzed, by call key: one per round, and one per
+   * verify. Calling again with the same key gives the same result, since
+   * nothing the call reaches can be bound and its writes are in the heap.
+   */
+  private callCache = new Map<string, Result>();
+  /** Deferred closures verified in this round, before the end of the pass. */
+  private settled = new Set<Deferred>();
+  /** Cells whose exists has ended: their blocks bound what they will. */
+  private ended = new Set<number>();
+  /** Uses of a recursive approximation, so a call that used one is not cached. */
+  private approximations = 0;
+  /** Set when the main pass made a call it could not follow, which may call any function. */
+  private lost = false;
+  /** Closures made while something they capture was still unknown, verified after the pass. */
+  private deferred: Deferred[] = [];
+  /** Keys of the closures made, for finding one at once. */
+  private closureKeys = new Set<string>();
   private readonly active = new Map<string, ActiveCall>();
   /** Records replaced while a call is analyzed, so a fixpoint round can be undone. */
   private journal: Entry[] = [];
@@ -330,21 +445,35 @@ class Analysis {
   private readonly captures = new Map<Expression, readonly string[]>();
   /** Each allocation site's location, and what any write has put there. */
   private readonly locations = new Map<Expression, number>();
-  private readonly heap = new Map<number, Content>();
+  private heap = new Map<number, Content>();
   private heapGrew = false;
   private heapWidened = false;
 
   run(program: Expression): void {
+    this.verifyHeap = new Map();
     for (let round = 0; ; round++) {
       this.records = new Map();
       this.signatures = new Map();
       this.store = new Map();
       this.level = 0;
       this.closures = [];
+      this.closureKeys = new Set();
+      this.madeIn = new Map();
       this.called = new Set();
       this.journal = [];
+      this.verifications = new Map();
+      this.verifies = 0;
+      this.lost = false;
+      this.deferred = [];
+      this.settled = new Set();
+      this.ended = new Set();
+      this.callCache = new Map();
       this.heapGrew = false;
+      this.verifyHeapGrew = false;
       this.analyze(program, new Map());
+      this.verifyDeferred();
+      this.checkNotes = new Map();
+      this.collectChecks(this.records);
       // A function no call reaches is analyzed once with an unknown argument,
       // so its body still shows what it can.
       // Each lambda is analyzed once there, whatever closures of it exist.
@@ -353,12 +482,17 @@ class Analysis {
       for (let index = 0; index < this.closures.length; index++) {
         const closure = this.closures[index];
         if (closure === undefined || this.called.has(closure.lambda)) continue;
-        this.store = this.copy(after);
+        this.store = this.copy(this.madeIn.get(closure.key) ?? after);
         this.level = 0;
         this.callClosure(closure, opaque(anyShape));
       }
       this.speculative = false;
-      if (!this.heapGrew || this.heapWidened) return;
+      this.verifyDeferred();
+      // A call the main pass could not follow may call any function, so what
+      // the pass over uncalled ones finds counts too.
+      if (this.lost) this.collectChecks(this.records);
+      // Growing contents, real or hypothetical, mean another round.
+      if (!(this.heapGrew || this.verifyHeapGrew) || this.heapWidened) return;
       if (round >= HEAP_ROUNDS) {
         // Contents still growing are widened to any value, and one last round
         // runs with them, so what it shows holds for any order of writes.
@@ -367,7 +501,19 @@ class Analysis {
         for (const location of this.heap.keys()) {
           this.heap.set(location, { shape: anyShape, opaque: true });
         }
+        for (const location of this.locations.values()) {
+          this.verifyHeap.set(location, { shape: anyShape, opaque: true });
+        }
       }
+    }
+  }
+
+  /** Remember the checks that may error, and the calls that may break an effect, in records. */
+  private collectChecks(records: ReadonlyMap<Expression, NodeInfo>): void {
+    for (const [node, notes] of reported(records)) {
+      const kept = this.checkNotes.get(node) ?? new Set();
+      for (const note of notes) kept.add(note);
+      this.checkNotes.set(node, kept);
     }
   }
 
@@ -387,12 +533,18 @@ class Analysis {
       return result;
     }
     this.nesting++;
+    const watched = this.targets.filter((target) => target.node === expression);
+    for (const target of watched) target.depth++;
     try {
       const result = this.evaluate(expression, environment);
       this.record(expression, result);
+      // Only the outermost analysis of a watched node counts; a recursive
+      // call analyzes it again inside.
+      for (const target of watched) if (target.depth === 1) target.count = result.count;
       return result;
     } finally {
       this.nesting--;
+      for (const target of watched) target.depth--;
     }
   }
 
@@ -432,11 +584,18 @@ class Analysis {
       case "exists": {
         const id = this.newCell("free", anyShape, null);
         const body = this.analyze(expression.body, new Map(environment).set(expression.name, id));
+        // Its block has bound what it will: closures that waited on it are
+        // verified now, in this store.
+        this.settle(id);
         const binder = { name: expression.name, shape: this.shapeOf({ kind: "cell", id }) };
-        return { term: body.term, count: body.count, binder };
+        return { term: body.term, count: body.count, binder, ...failure(body) };
       }
       case "var": {
         const initial = this.analyze(expression.value, environment);
+        // An initializer that fails or never returns allocates nothing, and
+        // the body never runs.
+        if (initial.failed === true) return { term: known(none), count: never, failed: true };
+        if (initial.count === null) return { term: known(none), count: null };
         const location = this.location(expression);
         this.write([location], initial.term);
         const id = this.newCell("bound", anyShape, known(referenceShape([location])));
@@ -445,6 +604,7 @@ class Analysis {
           term: body.term,
           count: timesCount(initial.count, body.count),
           binder: { name: expression.name, shape: this.read(referenceShape([location])).shape },
+          ...failure(body),
         };
       }
       case "set": {
@@ -452,25 +612,55 @@ class Analysis {
         const id = this.cellId(environment, expression.name);
         const reference = id === undefined ? anyShape : this.shapeOf({ kind: "cell", id });
         this.writeTo(reference, written.term);
-        return { term: unit, count: written.count };
+        return { term: unit, count: written.count, ...failure(written) };
       }
       case "equal": {
         const right = this.analyze(expression.right, environment);
         const left = this.atomTerm(expression.left, environment, false);
+        // A side with no values is stuck work's, not a value that mismatches.
+        // Nor is one still to come, as a suspended sum's result.
+        const valued =
+          !isEmpty(this.shapeOf(left)) &&
+          !isEmpty(this.shapeOf(right.term)) &&
+          !this.mayHoldUnknowns(left) &&
+          !this.mayHoldUnknowns(right.term);
         const matched = this.unify(left, right.term);
+        // On success the two sides are equal, so the left is within the right's shape.
+        if (matched.max > 0) this.narrowTerm(left, this.shapeOf(right.term));
         this.analyze(expression.left, environment);
         const notes =
           matched.max === 0 && reaches(right.count) ? ["fails: the two sides cannot be equal"] : [];
+        // It certainly fails when every run of the right side gives a value
+        // the left cannot equal.
+        const failed =
+          right.failed === true ||
+          (valued && matched.max === 0 && right.count !== null && right.count.min > 0);
         return {
           term: matched.max === 0 ? known(none) : left,
           count: timesCount(right.count, matched),
           notes,
+          ...(failed ? { failed: true as const } : {}),
         };
       }
       case "sequence": {
+        this.assumedAt = null;
         const first = this.analyze(expression.first, environment);
+        // Nothing runs after a statement that fails, or never returns.
+        if (first.failed === true) return { term: known(none), count: never, failed: true };
+        if (first.count === null) return { term: known(none), count: null };
+        const call = expression.first.kind === "equal" ? expression.first.right : null;
+        if (call !== null && this.assumedAt === call) {
+          // A contract's range match after an assumed call is assumed too, as
+          // the authors' verify assumes range assertions.
+          const second = this.analyze(expression.second, environment);
+          return { term: second.term, count: first.count };
+        }
         const second = this.analyze(expression.second, environment);
-        return { term: second.term, count: timesCount(first.count, second.count) };
+        return {
+          term: second.term,
+          count: timesCount(first.count, second.count),
+          ...failure(second),
+        };
       }
       case "choice":
         return this.choice(expression.left, expression.right, environment);
@@ -486,7 +676,11 @@ class Analysis {
       case "one": {
         // one's winner keeps its bindings, and its cells become this branch's.
         const body = this.nested(() => this.analyze(expression.body, environment), true);
-        return { term: body.result.term, count: atMostOne(body.result.count) };
+        return {
+          term: body.result.term,
+          count: atMostOne(body.result.count),
+          ...failure(body.result),
+        };
       }
       case "check":
         return this.check(expression.effect, expression.body, environment);
@@ -495,7 +689,7 @@ class Analysis {
       case "for":
         return this.loop(expression, environment);
       case "fail":
-        return { term: known(none), count: never };
+        return { term: known(none), count: never, failed: true };
       case "arithmetic":
       case "compare": {
         const operands = [expression.left, expression.right].map((operand) =>
@@ -536,7 +730,7 @@ class Analysis {
       case "apply": {
         const callee = this.analyze(expression.callee, environment);
         const argument = this.analyze(expression.argument, environment);
-        return this.call(expression, callee.term, argument.term);
+        return this.call(expression, callee.term, argument.term, expression.assumed);
       }
       default:
         return unreachable(expression);
@@ -580,7 +774,11 @@ class Analysis {
    * maybe, and surely not when the shapes do not meet.
    */
   private unify(leftTerm: Term, rightTerm: Term, walk: Walk = newWalk(), depth = 0): Count {
-    if (depth > TERM_DEPTH || --walk.left < 0) return maybe;
+    // Past the walk, the parts left may bind any free cell of this search.
+    if (depth > TERM_DEPTH || --walk.left < 0) {
+      this.releaseAll();
+      return maybe;
+    }
     const left = this.deref(leftTerm);
     const right = this.deref(rightTerm);
     if (left.kind === "cell" && right.kind === "cell" && left.id === right.id) return once;
@@ -646,19 +844,33 @@ class Analysis {
         this.store.set(term.id, { ...target, pending: true });
       // Linking to a cell that may hold this one can fail the occurs check.
       if (target?.binding !== "free") return isEmpty(allowed) ? never : maybe;
-      return isEmpty(allowed) ? never : sure ? once : maybe;
+      // Two unknowns that both stand for values to come may get different ones.
+      if (cell.pending && target.pending) return isEmpty(allowed) ? never : maybe;
+      // Linking two unknowns of this search never fails: their checks wait
+      // for a value, and the binding that gives one is where a check can
+      // fail. An outer search's unknown may get its value only after this
+      // search ends, when the check it now carries decides there.
+      // A value to come may also differ from the one the outer search gives.
+      if (isEmpty(allowed)) return never;
+      return this.isFree(term.id) || (sure && !cell.pending) ? once : maybe;
     }
     // A value for a cell that waiting work will check may fail that check.
     if (cell.pending) {
       this.store.set(id, { ...cell, pending: false });
       const count = this.bindFree(id, term);
+      // Its parts are values to come as well, as `(a,) = f[0]` unpacks one.
+      this.markPending(term, newWalk(), 0);
       return { min: 0, max: count.max };
     }
     if (this.occurs(id, term) === "yes") {
       return never;
     } else if ((term.kind === "value" && term.opaque) || this.occurs(id, term) === "unknown") {
       this.store.set(id, { ...cell, binding: "unsure", shape: allowed });
-      return isEmpty(allowed) ? never : maybe;
+      if (isEmpty(allowed)) return never;
+      // Only a tuple can fail the occurs check (x = x waits instead), so a
+      // value with no tuple in its shape fails only by its shape.
+      const flat = term.kind === "value" && term.shape.kind === "union" && !hasTuples(term.shape);
+      return flat && sure ? once : maybe;
     } else {
       const bound = sure ? term : this.narrowTerm(term, cell.shape);
       this.store.set(id, { ...cell, binding: "bound", shape: anyShape, term: bound });
@@ -677,13 +889,38 @@ class Analysis {
     const cell = this.store.get(id);
     if (cell === undefined) return maybe;
     const shape = meet(cell.shape, this.shapeOf(term));
-    this.store.set(id, { ...cell, shape });
+    // A value it is bound to narrows too: on success it is within both.
+    const bound =
+      cell.term?.kind === "value"
+        ? { ...cell.term, shape: meet(cell.term.shape, this.shapeOf(term)) }
+        : cell.term;
+    this.store.set(id, { ...cell, shape, term: bound });
     if (isEmpty(shape)) return never;
     const inner =
       term.kind === "cell"
         ? this.constrain(term.id, known(shape), walk, depth + 1)
         : this.unify(term, opaque(shape), walk, depth + 1);
     return { min: 0, max: inner.max };
+  }
+
+  /** Free cells in a term stand for values to come, which equations only decide. */
+  private markPending(term: Term, walk: Walk, depth: number): void {
+    if (depth > TERM_DEPTH || --walk.left < 0) {
+      // Past the walk, any free cell of this search may be such a part.
+      for (const [id, cell] of this.store) {
+        if (cell.binding === "free" && cell.level === this.level) {
+          this.store.set(id, { ...cell, pending: true });
+        }
+      }
+      return;
+    }
+    const target = this.deref(term);
+    if (target.kind === "tuple") {
+      for (const item of target.items) this.markPending(item, walk, depth + 1);
+    } else if (target.kind === "cell") {
+      const cell = this.store.get(target.id);
+      if (cell?.binding === "free") this.store.set(target.id, { ...cell, pending: true });
+    }
   }
 
   /** Whether the cell occurs in the term; unknown past the depth limit. */
@@ -708,6 +945,15 @@ class Analysis {
       if (found === "unknown") answer = "unknown";
     }
     return answer;
+  }
+
+  /**
+   * Whether a term is ground: holding no unknown, even through a reference's
+   * content or a function's captures. Verify proves effects for ground
+   * arguments, as the authors' verify does for a skolem.
+   */
+  private isGround(term: Term): boolean {
+    return !this.mayHoldUnknowns(term) && !reachesMore(this.shapeOf(term), 0);
   }
 
   /** Whether a term is, holds or may hide an unknown. */
@@ -783,7 +1029,8 @@ class Analysis {
       (total, { result }) => plusCount(total, result.count),
       null,
     );
-    return this.merge(paths, count, start);
+    const failed = paths.every(({ result }) => result.failed === true);
+    return { ...this.merge(paths, count, start), ...(failed ? { failed: true as const } : {}) };
   }
 
   /**
@@ -865,10 +1112,16 @@ class Analysis {
         : counted.min < allowed.min || counted.max > allowed.max
           ? [`may error: its body ${countPhrase(counted)}`]
           : [];
-    if (low > high) return { term: known(none), count: never, notes };
+    // A body that fails makes the check fail or error: nothing after it runs.
+    if (low > high) return { term: known(none), count: never, notes, ...failure(inner) };
     // No result is a failure, so only one result counts as the value.
     const count = effect === "succeeds" ? once : { min: low, max: high };
-    return { term: count.max === 0 ? known(none) : inner.term, count, notes };
+    return {
+      term: count.max === 0 ? known(none) : inner.term,
+      count,
+      notes,
+      ...failure(inner),
+    };
   }
 
   /**
@@ -886,6 +1139,8 @@ class Analysis {
     if (reaches(condition.result.count)) {
       this.store = condition.store;
       const then = this.analyze(expression.thenBody, condition.environment);
+      // The condition's names scope over the then body, which has bound them now.
+      for (const id of condition.declared) this.settle(id);
       paths.push({ result: then, store: this.store });
       count = joinCount(count, then.count);
     }
@@ -896,7 +1151,12 @@ class Analysis {
       count = joinCount(count, otherwise.count);
     }
     if (paths.length === 0) return { term: known(none), count: null };
-    return this.merge(paths, count, start);
+    // A stuck condition runs neither body, and a count of one does not show
+    // it resolved (a suspended sum counts one), so only a condition that
+    // surely fails passes the else body's failure on.
+    const failed =
+      condition.result.failed === true && paths.every(({ result }) => result.failed === true);
+    return { ...this.merge(paths, count, start), ...(failed ? { failed: true as const } : {}) };
   }
 
   /**
@@ -916,6 +1176,7 @@ class Analysis {
     }
     this.store = condition.store;
     const first = this.analyze(expression.body, condition.environment);
+    for (const id of condition.declared) this.settle(id);
     const afterFirst = this.store;
     // A later success imports fresh condition variables, as the machine does.
     let later = first;
@@ -923,6 +1184,7 @@ class Analysis {
       const next = this.condition(expression.condition, environment);
       this.store = next.store;
       later = this.analyze(expression.body, next.environment);
+      for (const id of next.declared) this.settle(id);
     }
     const afterLater = this.store;
     let store = successes.max > 1 ? joinStores(afterFirst, afterLater) : afterFirst;
@@ -952,7 +1214,7 @@ class Analysis {
   private condition(
     condition: Expression,
     environment: Environment,
-  ): { result: Result; store: Store; environment: Environment } {
+  ): { result: Result; store: Store; environment: Environment; declared: readonly number[] } {
     const start = this.store;
     const firstCell = this.cells + 1;
     this.store = this.copy(start);
@@ -989,7 +1251,7 @@ class Analysis {
     this.recordCopies(condition, checks);
     const store = this.store;
     this.store = start;
-    return { result, store, environment: scope };
+    return { result, store, environment: scope, declared: declared.map(({ id }) => id) };
   }
 
   /** Records of a stripped condition's copied sequences go to the sequences they copy. */
@@ -1009,9 +1271,18 @@ class Analysis {
    * Each thing the callee may be is called on its own copy of the cells, as
    * separate paths would be; the paths are then joined.
    */
-  private call(node: Expression, calleeTerm: Term, argument: Term): Result {
+  private call(node: Expression, calleeTerm: Term, argument: Term, assumed?: CheckEffect): Result {
     const callee = this.shapeOf(calleeTerm);
-    if (callee.kind === "any") return this.unknownCall();
+    if (callee.kind === "any") {
+      // Only a value from outside the verify (its skolem argument or a
+      // contract's result) is trusted to keep a contract; a value the
+      // analysis lost track of is plain any. The contract holds for ground
+      // arguments, which is also what verify proves.
+      const trusted = isExternal(callee) && !this.hidesUnknowns(calleeTerm);
+      return trusted && this.isGround(argument)
+        ? this.unknownCall(assumed, argument, node)
+        : this.unknownCall();
+    }
     const targets: (() => Result)[] = [];
     const hidden = this.mayHoldUnknowns(calleeTerm);
     const asTerm = (shape: Shape): Term => (hidden ? opaque(shape) : known(shape));
@@ -1051,7 +1322,9 @@ class Analysis {
     );
     const merged = this.merge(paths, count, start);
     const notes = [...new Set(paths.flatMap(({ result }) => result.notes ?? []))];
-    return { ...merged, notes };
+    // A call fails when every function it may call fails.
+    const failed = paths.every(({ result }) => result.failed === true);
+    return { ...merged, notes, ...(failed ? { failed: true as const } : {}) };
   }
 
   /**
@@ -1097,7 +1370,15 @@ class Analysis {
         // A type is a partial identity: it returns its argument when the check holds.
         const type = callee.name === "int" ? intShape : arrayShape(anyShape);
         const shape = this.shapeOf(argument);
-        if (isEmpty(meet(shape, type))) return { term: known(none), count: never };
+        if (isEmpty(meet(shape, type))) {
+          // A value outside the type certainly fails it; stuck work's does not.
+          const definite = !isEmpty(shape) && !this.mayHoldUnknowns(argument);
+          return {
+            term: known(none),
+            count: never,
+            ...(definite ? { failed: true as const } : {}),
+          };
+        }
         const target = this.deref(argument);
         // An unknown is returned at once and its check waits: the cell now
         // holds only values of the type, so a later binding in this search is
@@ -1142,13 +1423,171 @@ class Analysis {
   }
 
   /**
+   * Verify, as in Essential Verse, where a function term is matched (the
+   * authors' matchFun): `verify(u){ p := (u ⇝ at); check<fx>{…} }` with u a
+   * skolem, a ground value from outside. It runs when the closure is made,
+   * in the context there, as a hypothetical call whose records, signatures,
+   * journal and heap are set aside. Its count after the parameter's matches
+   * must suit the declared effect. Closures made inside a verify are not
+   * verified, as in the authors' verify; they are where a run makes them.
+   */
+  private verifyAtCreation(closure: Closure, declared: DeclaredEffect): void {
+    const state = this.callKey(closure, unit);
+    // A key cut short stands for several states, so it is not reused.
+    const key = state.includes("*") ? `${state}#${this.verifies}` : state;
+    if (this.verifications.has(key)) return;
+    if (this.verifies >= VERIFY_LIMIT || this.verifySteps >= VERIFY_BUDGET) {
+      this.complete = false;
+      return;
+    }
+    this.verifies++;
+    const saved = {
+      store: this.store,
+      records: this.records,
+      signatures: this.signatures,
+      journal: this.journal,
+      heap: this.heap,
+      heapGrew: this.heapGrew,
+      speculative: this.speculative,
+      complete: this.complete,
+      steps: this.steps,
+      assumedAt: this.assumedAt,
+      callCache: this.callCache,
+      targets: this.targets,
+    };
+    // A verify is part of the round it runs in: it keeps the level of the
+    // closure's store, and shares the calls being analyzed, so a call there
+    // may take an enclosing call's approximation. Its result is journaled,
+    // so when that round is undone it is too, and the last round verifies
+    // with the fixpoint.
+    this.store = new Map(this.store);
+    this.records = new Map();
+    this.signatures = new Map();
+    this.journal = [];
+    // The hypothetical call's writes are visible to its own reads, in a heap
+    // of its own that real runs never see.
+    this.heap = new Map(saved.heap);
+    for (const [location, content] of this.verifyHeap) joinContent(this.heap, location, content);
+    this.speculative = false;
+    this.verifying = true;
+    this.complete = true;
+    this.steps = STEP_BUDGET - VERIFY_STEPS;
+    this.assumedAt = null;
+    this.callCache = new Map();
+    const target: Target = {
+      node: rangeOf(closure.body, declared.domain),
+      depth: 0,
+      count: undefined,
+    };
+    this.targets = [target];
+    let found: Omit<Verification, "partial"> | null = null;
+    try {
+      // A capture still free here may be bound before the closure runs, by
+      // any branch, so verify takes it as unknown.
+      this.release(closure, unit);
+      const environment = new Map(closure.environment);
+      const parameter = this.patternTerm(closure.parameter, environment);
+      this.unify(parameter, known(externalShape));
+      this.analyze(closure.body, environment);
+      // A body no run gets through, as one whose parameter never matches,
+      // breaks no effect.
+      const domain = domainOf(closure.body, declared.domain);
+      const matches = domain.every((statement) => {
+        const count = this.records.get(statement)?.count;
+        return count !== undefined && count !== null && count.max > 0;
+      });
+      const count = target.count === undefined || !matches ? null : target.count;
+      // A contract's culprits are in the functions it wraps, whose bodies
+      // this verify analyzed through its call.
+      const roots =
+        declared.contract === true ? wrappedBodies(target.node, this.records) : [target.node];
+      const culpritsWhere = (wrong: (count: Count) => boolean) =>
+        roots.flatMap((root) => culprits(root, this.records, wrong));
+      found = {
+        lambda: closure.lambda,
+        declared,
+        count,
+        fails: culpritsWhere((count) => count.min === 0),
+        several: culpritsWhere((count) => count.max > 1),
+        notes: reported(this.records),
+      };
+    } finally {
+      for (const [location, content] of this.heap) {
+        // Values from outside it are only trusted inside it.
+        const shared = { shape: internalized(content.shape), opaque: content.opaque };
+        if (joinContent(this.verifyHeap, location, shared)) this.verifyHeapGrew = true;
+      }
+      // What a fallback on the budget found is not reported, only that the
+      // analysis stopped early.
+      const partial = !this.complete;
+      this.store = saved.store;
+      this.records = saved.records;
+      this.signatures = saved.signatures;
+      this.journal = saved.journal;
+      this.heap = saved.heap;
+      this.heapGrew = saved.heapGrew;
+      this.speculative = saved.speculative;
+      this.verifying = false;
+      this.complete = saved.complete && !partial;
+      this.verifySteps += this.steps - (STEP_BUDGET - VERIFY_STEPS);
+      this.steps = saved.steps;
+      this.assumedAt = saved.assumedAt;
+      this.callCache = saved.callCache;
+      this.targets = saved.targets;
+      if (found !== null) {
+        if (this.active.size > 0) {
+          this.journal.push({ kind: "verification", key, previous: this.verifications.get(key) });
+        }
+        this.verifications.set(key, { ...found, partial });
+      }
+    }
+  }
+
+  /** Verify's findings, then checks and calls that may break an effect, in source order. */
+  diagnostics(): Diagnostic[] {
+    const joined = new Map<Expression, Verification>();
+    const notes = new Map<Expression, Set<string>>();
+    for (const [node, kept] of this.checkNotes) notes.set(node, new Set(kept));
+    for (const verification of this.verifications.values()) {
+      if (verification.partial) continue;
+      for (const [node, found] of verification.notes) {
+        const kept = notes.get(node) ?? new Set();
+        for (const note of found) kept.add(note);
+        notes.set(node, kept);
+      }
+      const earlier = joined.get(verification.lambda);
+      joined.set(
+        verification.lambda,
+        earlier === undefined
+          ? verification
+          : {
+              ...earlier,
+              count: joinCount(earlier.count, verification.count),
+              fails: [...earlier.fails, ...verification.fails],
+              several: [...earlier.several, ...verification.several],
+            },
+      );
+    }
+    const found: Diagnostic[] = [];
+    for (const [lambda, verification] of joined) {
+      found.push(...effectDiagnostics(lambda, verification));
+    }
+    for (const [node, kept] of notes) {
+      for (const message of kept) found.push({ node, message, culprits: [] });
+    }
+    return found.sort(
+      (left, right) => (left.node.source?.start ?? 0) - (right.node.source?.start ?? 0),
+    );
+  }
+
+  /**
    * A call to a lambda analyzes its body with this argument. A call already
    * being analyzed (recursion) gives its approximation so far, starting from
    * no result; the outer call repeats until that approximation is stable.
    * Only the round that reaches the fixpoint keeps its records.
    */
   private callClosure(closure: Closure, argument: Term): Result {
-    this.called.add(closure.lambda);
+    if (!this.verifying) this.called.add(closure.lambda);
     const key = this.callKey(closure, argument);
     const active = this.active.get(key);
     // A key cut short may stand for other arguments too, whose approximation
@@ -1156,16 +1595,72 @@ class Analysis {
     if (active !== undefined && key.includes("*")) return this.unknownCall();
     if (active !== undefined) {
       active.recursed = true;
+      this.approximations++;
       // The recursive call may bind what it can reach, as the whole call does.
       this.release(closure, argument);
       return active.result === null
         ? { term: known(none), count: null }
         : { term: approximated(active.result), count: active.result.count };
     }
+    // A ground call is analyzed once per key and heap: nothing it reaches
+    // can be bound, and what it reads has not changed. A hit gives what
+    // analyzing again would: the first analysis's records stand until its
+    // round is undone, and then so is the entry (see undo).
+    const cache = this.callCache;
+    const cacheable = !key.includes("*") && !key.includes("?") && this.isGround(argument);
+    const cacheKey = `${key}@${this.heapVersion}`;
+    const hit = cacheable ? cache.get(cacheKey) : undefined;
+    if (hit !== undefined) return hit;
     if (this.steps > STEP_BUDGET || this.active.size >= CALL_DEPTH) {
       this.complete = false;
       return this.unknownCall();
     }
+    // Verify proves the effect for ground arguments and settled captures. A
+    // call outside that (an argument that is not ground, or a capture still
+    // unknown when the call is made) is checked itself against the effect,
+    // in the main pass and, once a lost call may have called anything, in
+    // the pass over uncalled functions.
+    const declared = closure.lambda.kind === "lambda" ? closure.lambda.declared : undefined;
+    const outside =
+      declared !== undefined &&
+      !this.verifying &&
+      (!this.speculative || this.lost) &&
+      (!this.isGround(argument) || this.callKey(closure, unit).includes("?"));
+    const target: Target | null =
+      declared !== undefined && outside
+        ? { node: rangeOf(closure.body, declared.domain), depth: 0, count: undefined }
+        : null;
+    const approximations = this.approximations;
+    const result = this.followCall(closure, argument, key, target);
+    // Only a plain value is kept: a result with cells has an identity a
+    // shape cannot give back. Nor is one that used a recursive approximation.
+    const plain = !this.hidesUnknowns(result.term) && !hasCells(this.store, result.term);
+    if (cacheable && plain && this.approximations === approximations) {
+      if (this.active.size > 0) this.journal.push({ kind: "cache", key: cacheKey });
+      cache.set(`${key}@${this.heapVersion}`, {
+        ...result,
+        term: known(this.shapeOf(result.term)),
+      });
+    }
+    if (declared === undefined || target === null || target.count === undefined) return result;
+    if (target.count === null) return result;
+    const problems = effectProblems(declared.effect, target.count);
+    if (problems.length === 0) return result;
+    // Verify proved the effect for ground arguments and settled captures.
+    const reason = this.isGround(argument)
+      ? "before what the function captures is known"
+      : "with this argument";
+    const notes = problems.map(
+      (problem) => `declared <${declared.effect}>, but this call ${problem} ${reason}`,
+    );
+    return { ...result, notes: [...(result.notes ?? []), ...notes] };
+  }
+
+  /**
+   * Analyze a call's body, iterating to a fixpoint when it recurses; target,
+   * when given, records the count of its range in the last round.
+   */
+  private followCall(closure: Closure, argument: Term, key: string, target: Target | null): Result {
     const entry: ActiveCall = { result: null, recursed: false };
     const domain = this.shapeOf(argument);
     this.active.set(key, entry);
@@ -1175,7 +1670,8 @@ class Analysis {
         this.store = this.copy(start);
         entry.recursed = false;
         const mark = this.journal.length;
-        const result = this.body(closure, argument);
+        if (target !== null) target.count = undefined;
+        const result = this.body(closure, argument, target);
         if (!entry.recursed) return this.signed(closure, domain, result);
         // A later round cannot name this round's cells, so they become hidden unknowns.
         const found: Approximation = {
@@ -1211,14 +1707,33 @@ class Analysis {
    * A call the analysis cannot follow may bind any free cell it can reach,
    * which may be any of this search's, and write anything to any reference.
    */
-  private unknownCall(): Result {
-    this.releaseAll();
-    this.write([...this.locations.values()], opaque(anyShape));
-    return unknown;
+  private unknownCall(assumed?: CheckEffect, argument: Term = unit, node?: Expression): Result {
+    if (assumed === undefined || !this.verifying) {
+      // Any function may be the one called, so none is surely uncalled.
+      if (!this.speculative && !this.verifying) this.lost = true;
+      this.write([...this.locations.values()], opaque(anyShape));
+      this.releaseAll();
+      return unknown;
+    }
+    // Verify assumes a contract's unknown function keeps its contract, as
+    // the authors' verify does for a skolem function, and that it touches no
+    // state, as their rewriter has none: what verify proves holds for ground
+    // arguments and such functions. Every call that passes a function is
+    // checked where it is made (callClosure), against the function passed.
+    this.release(null, argument);
+    this.assumedAt = node ?? null;
+    // It has the declared effect, and its result is a ground value from
+    // outside, as the authors' verify binds it to a fresh skolem: equations
+    // on it decide, and the range's checks narrow it. With <fails> it fails.
+    return {
+      term: known(externalShape),
+      count: effectCount(assumed),
+      ...(assumed === "fails" ? { failed: true as const } : {}),
+    };
   }
 
   /** Free cells a call can reach, through its argument and captures, may be bound by it. */
-  private release(closure: Closure, argument: Term): void {
+  private release(closure: Closure | null, argument: Term): void {
     const walk = newWalk();
     const seen = new Set<string>();
     let truncated = false;
@@ -1259,11 +1774,13 @@ class Analysis {
       seen.add(callee.key);
       for (const name of this.captures.get(callee.lambda) ?? []) {
         const id = callee.environment.get(name);
-        if (id !== undefined) visit({ kind: "cell", id }, depth);
+        // A capture made on a path this store left cannot be followed.
+        if (id !== undefined && resolvedCell(this.store, id) === undefined) truncated = true;
+        else if (id !== undefined) visit({ kind: "cell", id }, depth);
       }
     };
     visit(argument, 0);
-    captured(closure, 0);
+    if (closure !== null) captured(closure, 0);
     // What the walk could not reach may be any of this search's free cells.
     if (truncated) this.releaseAll();
   }
@@ -1303,6 +1820,15 @@ class Analysis {
       if (entry.kind === "signature") {
         if (entry.previous === undefined) this.signatures.delete(entry.lambda);
         else this.signatures.set(entry.lambda, entry.previous);
+      } else if (entry.kind === "deferred") {
+        this.deferred.length = entry.length;
+      } else if (entry.kind === "settled") {
+        this.settled.delete(entry.item);
+      } else if (entry.kind === "cache") {
+        this.callCache.delete(entry.key);
+      } else if (entry.kind === "verification") {
+        if (entry.previous === undefined) this.verifications.delete(entry.key);
+        else this.verifications.set(entry.key, entry.previous);
       } else if (entry.previous === undefined) {
         this.records.delete(entry.node);
       } else {
@@ -1312,15 +1838,32 @@ class Analysis {
   }
 
   /** The parameter, as fresh cells unified with the argument, then the body. */
-  private body(closure: Closure, argument: Term): Result {
+  private body(closure: Closure, argument: Term, target: Target | null = null): Result {
     const environment = new Map(closure.environment);
     const parameter = this.patternTerm(closure.parameter, environment);
+    // Read before unifying, which narrows a mismatched argument to nothing.
+    const valued = !isEmpty(this.shapeOf(argument));
     const unified = this.unify(parameter, argument);
     // A name parameter is a fresh cell no argument can contain, so taking the
     // argument always holds, even one that may hide unknowns.
     const matched = closure.parameter.kind === "name" && unified.max > 0 ? once : unified;
-    const body = this.analyze(closure.body, environment);
-    return { term: body.term, count: timesCount(matched, body.count) };
+    // A parameter that cannot match leaves the body unreached; an argument
+    // with no values is stuck work's, which the machine goes on past.
+    if (matched.max === 0 && valued) {
+      return { term: known(none), count: never, failed: true };
+    }
+    if (target !== null) this.targets.push(target);
+    let body: Result;
+    try {
+      body = this.analyze(closure.body, environment);
+    } finally {
+      if (target !== null) this.targets.pop();
+    }
+    return {
+      term: body.term,
+      count: timesCount(matched, body.count),
+      ...(body.failed === true ? { failed: true as const } : {}),
+    };
   }
 
   private patternTerm(pattern: Pattern, environment: Map<string, number>): Term {
@@ -1355,8 +1898,127 @@ class Analysis {
       body: lambda.body,
       environment,
     };
-    if (!this.closures.some((known) => known.key === closure.key)) this.closures.push(closure);
+    // Only closures a run may make: not those made inside a verify.
+    if (!this.verifying) {
+      if (!this.closureKeys.has(closure.key)) {
+        this.closureKeys.add(closure.key);
+        this.closures.push(closure);
+      }
+      if (!this.madeIn.has(closure.key)) this.madeIn.set(closure.key, this.store);
+    }
+    // Verified where it is made; in the pass over uncalled functions only
+    // once a call the main pass could not follow may have called them.
+    const declared = lambda.declared;
+    if (declared !== undefined && !this.verifying && (!this.speculative || this.lost)) {
+      // A definition binds its name after making the closure, as in
+      // `f := (n) => … f[n - 1] …`: one that captures an unknown waits for
+      // the end of the pass, its path's store having bound it by then.
+      const waits = this.unknownCaptures(closure);
+      if (waits.size > 0) {
+        if (this.active.size > 0) {
+          this.journal.push({ kind: "deferred", length: this.deferred.length });
+        }
+        this.deferred.push({ closure, declared, store: this.store, waits });
+      } else {
+        this.verifyAtCreation(closure, declared);
+      }
+    }
     return { kind: "closure", closure };
+  }
+
+  /**
+   * The exists of a cell ends: verify the closures that waited on it, in
+   * the store there, which holds what its block bound. A closure is verified
+   * once every cell it waits on has ended, as the definitions of a block
+   * bind its names together (`f := … g …; g := …`).
+   */
+  private settle(id: number): void {
+    this.ended.add(id);
+    for (const item of this.deferred) {
+      if (!item.waits.has(id) || this.settled.has(item)) continue;
+      // Each name it waits on must have been bound by its block.
+      if (![...item.waits].every((waited) => this.ended.has(waited))) continue;
+      if (this.active.size > 0) this.journal.push({ kind: "settled", item });
+      this.settled.add(item);
+      this.verifyAtCreation(item.closure, item.declared);
+    }
+  }
+
+  /**
+   * The unknown cells a closure reaches through what it captures, and
+   * through the captures of the functions bound there in turn: `odd`
+   * captures `even`, which captures `odd` itself, still unknown while `odd`
+   * is being made. Past the walk, a cell that never ends (-1) keeps the
+   * closure waiting for the end of the pass.
+   */
+  private unknownCaptures(closure: Closure): Set<number> {
+    const found = new Set<number>();
+    const seen = new Set<string>();
+    const walk = newWalk();
+    const visit = (term: Term, depth: number): void => {
+      if (depth > TERM_DEPTH || --walk.left < 0) {
+        found.add(-1);
+        return;
+      }
+      // Every cell on a link chain to an unknown: each one's exists must
+      // end, since one of them ending does not bind the others.
+      if (term.kind === "cell") {
+        const chain: number[] = [];
+        for (let id: number | null = term.id; id !== null;) {
+          chain.push(id);
+          id = this.store.get(id)?.link ?? null;
+        }
+        const root = chain.at(-1);
+        const cell = root === undefined ? undefined : this.store.get(root);
+        if (cell?.binding === "free") {
+          for (const id of chain) found.add(id);
+          return;
+        }
+      }
+      const target = this.deref(term);
+      if (target.kind === "tuple") for (const item of target.items) visit(item, depth + 1);
+      else if (target.kind === "cell") {
+        const cell = this.store.get(target.id);
+        if (cell?.binding === "free") found.add(target.id);
+        else if (cell !== undefined) shape(cell.shape, depth + 1);
+      } else shape(target.shape, depth + 1);
+    };
+    const shape = (value: Shape, depth: number): void => {
+      if (value.kind === "any") return;
+      if (depth > TERM_DEPTH || --walk.left < 0) {
+        found.add(-1);
+        return;
+      }
+      for (const callee of value.functions === "unknown" ? [] : (value.functions ?? [])) {
+        if (callee.kind === "closure") captured(callee.closure, depth + 1);
+      }
+      for (const part of [...value.tuples.flat(), ...(value.array === null ? [] : [value.array])]) {
+        shape(part, depth + 1);
+      }
+    };
+    const captured = (callee: Closure, depth: number): void => {
+      if (seen.has(callee.key)) return;
+      seen.add(callee.key);
+      for (const name of this.captures.get(callee.lambda) ?? []) {
+        const id = callee.environment.get(name);
+        if (id !== undefined) visit({ kind: "cell", id }, depth);
+      }
+    };
+    captured(closure, 0);
+    return found;
+  }
+
+  /** Verify the closures that no exist settled, in the store they were made in. */
+  private verifyDeferred(): void {
+    const store = this.store;
+    for (const item of this.deferred) {
+      if (this.settled.has(item)) continue;
+      this.store = item.store;
+      this.verifyAtCreation(item.closure, item.declared);
+    }
+    this.deferred = [];
+    this.settled = new Set();
+    this.store = store;
   }
 
   /** Each allocation site's location, as a number. */
@@ -1383,6 +2045,7 @@ class Analysis {
       if (shapeKey(next.shape) !== shapeKey(held.shape) || next.opaque !== held.opaque) {
         this.heap.set(location, next);
         this.heapGrew = true;
+        this.heapVersion++;
       }
     }
   }
@@ -1433,6 +2096,7 @@ class Analysis {
       const target = this.deref(term);
       if (target.kind === "cell") {
         const whole = this.shapeOf(target);
+        // Keys tell external values apart, since verify trusts them.
         const shape = brief(shapeKey(whole));
         if (!this.isFree(target.id)) return `~${shape}${functions(whole, depth)}`;
         let number = numbers.get(target.id);
@@ -1518,6 +2182,224 @@ class Analysis {
     });
     return id;
   }
+}
+
+/**
+ * Whether a value of the shape may reach more than its own parts: through a
+ * reference's content or a function's captures. Any value may.
+ */
+function reachesMore(shape: Shape, depth: number): boolean {
+  // An external value is ground, as verify takes its argument; call sites
+  // check calls with other arguments.
+  if (shape.kind === "any") return shape.external !== true;
+  if (depth > TERM_DEPTH) return true;
+  if (shape.reference !== null || shape.functions !== null) return true;
+  const parts = [...shape.tuples.flat(), ...(shape.array === null ? [] : [shape.array])];
+  return parts.some((part) => reachesMore(part, depth + 1));
+}
+
+/** Join content into a heap's location; whether that changed it. */
+function joinContent(heap: Map<number, Content>, location: number, content: Content): boolean {
+  const held = heap.get(location);
+  const next =
+    held === undefined
+      ? content
+      : { shape: join(held.shape, content.shape), opaque: held.opaque || content.opaque };
+  if (
+    held !== undefined &&
+    shapeKey(next.shape) === shapeKey(held.shape) &&
+    next.opaque === held.opaque
+  ) {
+    return false;
+  }
+  heap.set(location, next);
+  return true;
+}
+
+/** What one verification of a closure found. */
+interface Verification {
+  readonly lambda: Expression;
+  readonly declared: DeclaredEffect;
+  /** Null when no run gets through the body, which breaks no effect. */
+  readonly count: Count | null;
+  /** Nodes that may fail, and nodes that may give several results. */
+  readonly fails: readonly Expression[];
+  readonly several: readonly Expression[];
+  /** Checks and calls in it that may break their effect. */
+  readonly notes: ReadonlyMap<Expression, readonly string[]>;
+  /** Stopped on its budget: what it found may come from a fallback, so it reports nothing. */
+  readonly partial: boolean;
+}
+
+/** The notes in records that are diagnostics: checks that may error, calls that may break an effect. */
+function reported(records: ReadonlyMap<Expression, NodeInfo>): Map<Expression, string[]> {
+  const found = new Map<Expression, string[]>();
+  for (const [node, info] of records) {
+    const notes = info.notes.filter(
+      (note) =>
+        (node.kind === "check" && note.includes("error")) ||
+        (node.kind === "apply" && note.startsWith("declared <")),
+    );
+    if (notes.length > 0) found.set(node, notes);
+  }
+  return found;
+}
+
+/** A shape with no value from outside a verify in it: what other verifies may see. */
+function internalized(shape: Shape): Shape {
+  if (shape.kind === "any") return anyShape;
+  return {
+    ...shape,
+    tuples: shape.tuples.map((items) => items.map(internalized)),
+    array: shape.array === null ? null : internalized(shape.array),
+  };
+}
+
+/** Whether a shape has no tuple of any length, so no value of it can contain a cell. */
+function hasTuples(shape: Extract<Shape, { kind: "union" }>): boolean {
+  return shape.tuples.length > 0 || shape.array !== null;
+}
+
+function effectCount(effect: CheckEffect): Count {
+  return effect === "succeeds" ? once : effect === "decides" ? maybe : never;
+}
+
+/**
+ * The part of a function's body that verify checks: past its first domain
+ * statements, along the spine of sequences, through the exists around them.
+ */
+function rangeOf(body: Expression, domain: number): Expression {
+  let node = body;
+  let left = domain;
+  for (;;) {
+    if (node.kind === "exists") node = node.body;
+    else if (left > 0 && node.kind === "sequence") {
+      node = node.second;
+      left--;
+    } else return node;
+  }
+}
+
+/** The domain statements that rangeOf passes. */
+function domainOf(body: Expression, domain: number): Expression[] {
+  const statements: Expression[] = [];
+  let node = body;
+  for (;;) {
+    if (node.kind === "exists") node = node.body;
+    else if (statements.length < domain && node.kind === "sequence") {
+      statements.push(node.first);
+      node = node.second;
+    } else return statements;
+  }
+}
+
+/**
+ * The innermost nodes of a body with a wrong count, outside failure
+ * contexts: a node is a culprit when none of its parts in the same context is.
+ */
+function culprits(
+  node: Expression,
+  records: ReadonlyMap<Expression, NodeInfo>,
+  wrong: (count: Count) => boolean,
+): Expression[] {
+  const info = records.get(node);
+  if (info === undefined || info.count === null || !wrong(info.count)) return [];
+  const inner = sameContext(node).flatMap((part) => culprits(part, records, wrong));
+  return inner.length > 0 ? inner : [node];
+}
+
+/**
+ * A node's parts whose failure or choices are its own. An if or for
+ * condition, one, all, check and a function body are contexts of their own.
+ */
+function sameContext(node: Expression): readonly Expression[] {
+  switch (node.kind) {
+    case "exists":
+      return [node.body];
+    case "var":
+      return [node.value, node.body];
+    case "set":
+      return [node.value];
+    case "equal":
+      return [node.right];
+    case "sequence":
+      return [node.first, node.second];
+    case "choice":
+      return [node.left, node.right];
+    case "if":
+      return [node.thenBody, node.elseBody];
+    case "for":
+      return [node.body];
+    case "integer":
+    case "variable":
+    case "current":
+    case "tuple":
+    case "lambda":
+    case "builtin":
+    case "all":
+    case "one":
+    case "check":
+    case "fail":
+    case "arithmetic":
+    case "compare":
+    case "apply":
+      return [];
+    default:
+      return unreachable(node);
+  }
+}
+
+/** The bodies of the known functions a contract's call reaches. */
+function wrappedBodies(
+  range: Expression,
+  records: ReadonlyMap<Expression, NodeInfo>,
+): Expression[] {
+  const call = assumedCall(range);
+  const shape = call === null ? undefined : records.get(call.callee)?.shape;
+  if (shape === undefined || shape.kind === "any") return [];
+  if (shape.functions === null || shape.functions === "unknown") return [];
+  return shape.functions.flatMap((callee) =>
+    callee.kind === "closure" ? [callee.closure.body] : [],
+  );
+}
+
+function assumedCall(node: Expression): Extract<Expression, { kind: "apply" }> | null {
+  if (node.kind === "apply" && node.assumed !== undefined) return node;
+  for (const part of sameContext(node)) {
+    const found = assumedCall(part);
+    if (found !== null) return found;
+  }
+  return null;
+}
+
+/** How a count breaks an effect: "may fail", "fails", "may give several results"… */
+function effectProblems(effect: CheckEffect, count: Count): string[] {
+  const problems: string[] = [];
+  if (effect === "succeeds" && count.min === 0) {
+    problems.push(count.max === 0 ? "fails" : "may fail");
+  }
+  if (effect !== "fails" && count.max > 1) problems.push("may give several results");
+  if (effect === "fails" && count.max > 0)
+    problems.push(count.min > 0 ? "succeeds" : "may succeed");
+  return problems;
+}
+
+/** What a function's verified count says against its declared effect. */
+function effectDiagnostics(lambda: Expression, verified: Verification): Diagnostic[] {
+  const { count, declared } = verified;
+  if (count === null) return [];
+  const subject = declared.contract === true ? "a function of this type" : "this function";
+  const unique = (nodes: readonly Expression[]) => [...new Set(nodes)];
+  return effectProblems(declared.effect, count).map((problem) => ({
+    node: lambda,
+    message: `declared <${declared.effect}>, but ${subject} ${problem}`,
+    culprits:
+      problem === "may give several results"
+        ? unique(verified.several)
+        : problem === "may fail" || problem === "fails"
+          ? unique(verified.fails)
+          : [],
+  }));
 }
 
 /** A key part kept short; a longer one is cut to "*", which marks the key as partial. */
@@ -1646,6 +2528,11 @@ function joinStores(left: Store, right: Store): Store {
     });
   }
   return joined;
+}
+
+/** A result's definite failure, to carry over to the result around it. */
+function failure(result: Result): { readonly failed?: true } {
+  return result.failed === true ? { failed: true } : {};
 }
 
 /**

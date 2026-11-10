@@ -8,7 +8,19 @@ import type { BuiltinName, Expression, Pattern } from "./ast.ts";
  * items are joined), tuples of any length (`[]t`, Verse's array notation),
  * functions and references.
  */
-export type Shape = { readonly kind: "any" } | Union;
+export type Shape =
+  | {
+      readonly kind: "any";
+      /**
+       * A value from outside a verify: its unknown argument (a skolem), a part
+       * of it, or a contract's result there. Verify trusts it to keep a
+       * contract and takes it as ground. A join with anything but plain data
+       * loses this, and so does widening: what the analysis lost track of is
+       * plain any.
+       */
+      readonly external?: true;
+    }
+  | Union;
 
 export interface Union {
   readonly kind: "union";
@@ -49,6 +61,31 @@ const SIZE_LIMIT = 256;
 const CALLEE_LIMIT = 6;
 
 export const anyShape: Shape = { kind: "any" };
+export const externalShape: Shape = { kind: "any", external: true };
+
+export function isExternal(shape: Shape): boolean {
+  return shape.kind === "any" && shape.external === true;
+}
+
+/** Data with no function or reference in it, external parts allowed: joining it keeps trust. */
+function plainData(shape: Shape): boolean {
+  if (shape.kind === "any") return shape.external === true;
+  if (shape.functions !== null || shape.reference !== null) return false;
+  return (
+    shape.tuples.every((items) => items.every(plainData)) &&
+    (shape.array === null || plainData(shape.array))
+  );
+}
+
+/** The shape with each any part in it external: what an external value of that shape holds. */
+function externalized(shape: Shape): Shape {
+  if (shape.kind === "any") return externalShape;
+  return {
+    ...shape,
+    tuples: shape.tuples.map((items) => items.map(externalized)),
+    array: shape.array === null ? null : externalized(shape.array),
+  };
+}
 
 export const none: Union = {
   kind: "union",
@@ -93,7 +130,11 @@ export function isEmpty(shape: Shape): boolean {
 
 /** Values in either shape: a choice's results. */
 export function join(left: Shape, right: Shape): Shape {
-  if (left.kind === "any" || right.kind === "any") return anyShape;
+  if (left.kind === "any" || right.kind === "any") {
+    // Trust survives only a join of external values with plain data.
+    const trusted = (isExternal(left) || isExternal(right)) && plainData(left) && plainData(right);
+    return trusted ? externalShape : anyShape;
+  }
   if (isEmpty(left)) return right;
   if (isEmpty(right)) return left;
   const tuples = new Map<number, readonly Shape[]>();
@@ -126,8 +167,12 @@ export function join(left: Shape, right: Shape): Shape {
  * equation cannot hold.
  */
 export function meet(left: Shape, right: Shape): Shape {
-  if (left.kind === "any") return right;
-  if (right.kind === "any") return left;
+  // An external value that also has a shape is an external value of that
+  // shape. This makes trust pass through a successful equation with one:
+  // sound, as equal values are data (functions never equal), or the
+  // equation waits.
+  if (left.kind === "any") return isExternal(left) ? externalized(right) : right;
+  if (right.kind === "any") return isExternal(right) ? externalized(left) : left;
   const tuples = new Map<number, readonly Shape[]>();
   const arities = new Set([...left.tuples, ...right.tuples].map((items) => items.length));
   for (const arity of arities) {
@@ -199,7 +244,7 @@ export function tupleItems(
   arity: number,
 ): { readonly items: readonly Shape[]; readonly sure: boolean } | null {
   if (shape.kind === "any")
-    return { items: Array.from({ length: arity }, () => anyShape), sure: false };
+    return { items: Array.from({ length: arity }, () => shape), sure: false };
   const items = itemsAt(shape, arity);
   if (items === null) return null;
   const only =
@@ -302,6 +347,7 @@ export function shapeKey(shape: Shape): string {
     (functions) =>
       functions === "unknown" ? "function" : `function{${functions.map(calleeKey).join(",")}}`,
     (locations) => (locations === "unknown" ? "ref" : `ref{${locations.join(",")}}`),
+    true,
   );
 }
 
@@ -328,16 +374,18 @@ function text(
   shape: Shape,
   functions: Show<readonly Callee[] | "unknown">,
   references: Show<readonly number[] | "unknown">,
+  keyed = false,
 ): string {
-  if (shape.kind === "any") return "any";
+  // Keys tell an external any apart; shown text does not.
+  if (shape.kind === "any") return keyed && shape.external === true ? "any!" : "any";
   const parts: string[] = [];
   if (shape.int) parts.push("int");
   for (const items of shape.tuples) {
-    const shown = items.map((item) => text(item, functions, references));
+    const shown = items.map((item) => text(item, functions, references, keyed));
     parts.push(shown.length === 1 ? `(${shown[0] ?? ""},)` : `(${shown.join(", ")})`);
   }
   if (shape.array !== null) {
-    const item = text(shape.array, functions, references);
+    const item = text(shape.array, functions, references, keyed);
     parts.push(`[]${item.includes(" | ") ? `(${item})` : item}`);
   }
   if (shape.functions !== null) parts.push(functions(shape.functions));

@@ -183,9 +183,16 @@ semantics is unchanged, so the verifier only rejects programs. Two exceptions:
    allocation sites holding every write, calls are analyzed per call site
    with a fixpoint for recursion, and a line under the Core view shows the
    highlighted or clicked node.
-4. **Opt-in checking:** `<decides>` and `<succeeds>` annotations on functions,
-   and failure contexts. Unannotated programs keep running, a documented departure
-   from Verse's default of `<succeeds>`.
+4. ✅ **Opt-in checking:** `<succeeds>`, `<decides>` and `<fails>` on
+   functions, checked by a verify pass built on step 3's inference, as
+   diagnostics that do not stop a run. As in the authors' rewriter the effect
+   does not change a run. Verify runs where a function is made and analyzes
+   its body for a ground skolem argument, outside the parameter's matches,
+   pointing at the culprits outside failure contexts; calls with arguments
+   that are not ground are checked where they are made. Effects on function
+   types are assumed for functions from outside (tracked in shapes) and
+   checked where known ones meet them. Unannotated functions are not
+   checked, a documented departure from Verse's default of `<succeeds>`.
 5. **Side effects** (layer c) on top of references. The authors' implementation
    ignores them, so here funl goes beyond it.
 6. **Domains** (layer d), if we want to go into verification proper, with

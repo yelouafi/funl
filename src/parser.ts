@@ -8,7 +8,7 @@ import {
   typedName,
   unreachable,
 } from "./ast.ts";
-import type { Atom, Expression, Pattern } from "./ast.ts";
+import type { Atom, CheckEffect, Expression, Pattern } from "./ast.ts";
 import { tokenize } from "./lexer.ts";
 import type { Token } from "./lexer.ts";
 import { ParseError } from "./source.ts";
@@ -557,6 +557,7 @@ class Parser {
       if (repeated !== undefined) {
         this.error(`Parameter ${repeated} appears twice in the pattern.`, parameter.source);
       }
+      const effect = this.declaredEffect();
       this.expect("=>");
       // The matches run first, left to right, then the body: `(x: int) => e`
       // is `x' => exists x { x = int[x']; e }`.
@@ -582,7 +583,13 @@ class Parser {
         matched.source,
       );
       const source = { start: parameter.source.start, end: body.source.end };
-      const lambda: LocatedExpression = { kind: "lambda", parameter, body, source };
+      const lambda: LocatedExpression = {
+        kind: "lambda",
+        parameter,
+        body,
+        source,
+        ...(effect === null ? {} : { declared: { effect, domain: match.statements.length } }),
+      };
       this.contracts.set(lambda, (wrapped) => {
         // MFUN's λu. p := (u ⇝ at); q := f[p]; q ⇝ bt, with p the parameter's
         // value and q named like the parameter's unnamed parts.
@@ -593,9 +600,16 @@ class Parser {
           kind: "equal",
           left: q,
           // The wrapped function is called here, in the contract's own code.
-          right: { kind: "apply", callee: { ...wrapped, source }, argument: value, source },
+          right: {
+            kind: "apply",
+            callee: { ...wrapped, source },
+            argument: value,
+            source,
+            ...(effect === null ? {} : { assumed: effect }),
+          },
           source,
         };
+        // Verify checks the call and the range match, after the domain's.
         const steps = [...match.valueStatements, call].reduceRight<LocatedExpression>(
           (second, first) => ({ kind: "sequence", first, second, source }),
           this.rangeMatch(q, rest),
@@ -603,6 +617,11 @@ class Parser {
         return {
           kind: "lambda",
           parameter,
+          ...(effect === null
+            ? {}
+            : {
+                declared: { effect, domain: match.valueStatements.length, contract: true },
+              }),
           body: declareAll(
             [...match.declared, ...match.valueDeclared, result],
             placeBinders(steps, local, this.carried),
@@ -662,9 +681,33 @@ class Parser {
       const text = this.tokens[index]?.text;
       if (text === "(") depth++;
       if (text === ")") depth--;
-      if (depth === 0) return this.tokens[index + 1]?.text === "=>";
+      if (depth === 0) {
+        const next = (offset: number) => this.tokens[index + offset]?.text;
+        // `(p) => e`, or with an effect, `(p)<decides> => e`.
+        if (next(1) === "<" && next(3) === ">") return next(4) === "=>";
+        return next(1) === "=>";
+      }
     }
     return false;
+  }
+
+  /**
+   * A function's effect, `<succeeds>`, `<decides>` or `<fails>`, after its
+   * parameter. Like Essential Verse's function(at)<fx>{bt}, it only states
+   * what verify checks; a function without one is not checked, where Verse
+   * would assume <succeeds>.
+   */
+  private declaredEffect(): CheckEffect | null {
+    if (!this.at("<")) return null;
+    this.take();
+    const token = this.current();
+    const effect = checkEffects.find((name) => name === token.text);
+    if (effect === undefined) {
+      this.error("Expected an effect: succeeds, decides or fails.");
+    }
+    this.take();
+    this.expect(">");
+    return effect;
   }
 
   /**

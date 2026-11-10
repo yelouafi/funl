@@ -360,6 +360,41 @@
 .inferenceNote {
   color: #a3412f;
 }
+.diagnostics {
+  flex: none;
+  margin: 0;
+  padding: 4px 12px;
+  list-style: none;
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+  max-height: 96px;
+  overflow-y: auto;
+}
+.diagnostics li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  padding: 1px 0;
+}
+.diagnostics button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--amber);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.diagnostics button:hover,
+.diagnostics button:focus-visible {
+  text-decoration: underline;
+}
+.diagnostics code {
+  font: 11px var(--mono);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
 .lineNumber {
   color: #8c95a3;
   text-align: right;

@@ -765,6 +765,57 @@ export const varClosure: Expression = ast.declareVar(
   ),
 );
 
+// Declared effects do not change a run: (n: int)<succeeds> => e runs as
+// (n: int) => e, and only verify checks e against the effect.
+const positiveBody = ast.lambda(
+  ast.typedName("n"),
+  ast.exists("n", ast.sequence(ast.typed("n", intType), ast.compare(">", n, int(0n)), n)),
+);
+export const effectDeclared: Expression = ast.letIn(
+  "positive",
+  positiveBody,
+  ast.letIn(
+    "double",
+    ast.lambda(
+      ast.typedName("n"),
+      ast.exists("n", ast.sequence(ast.typed("n", intType), ast.arithmetic("+", n, n))),
+    ),
+    ast.letIn(
+      "safe",
+      positiveBody,
+      ast.choice(
+        ast.apply(double, int(5n)),
+        ast.choice(
+          ast.apply(ast.variable("positive"), int(-1n)),
+          ast.apply(ast.variable("safe"), int(3n)),
+        ),
+      ),
+    ),
+  ),
+);
+const applyFn = ast.variable("apply");
+export const effectFunctionType: Expression = ast.letIn(
+  "apply",
+  ast.lambda(
+    ast.tuplePattern("f'", "x'"),
+    ast.exists(
+      ["f", "x"],
+      ast.sequence(
+        ast.equal(f, ast.apply(intToInt, ast.variable("f'"))),
+        ast.typed("x", intType),
+        ast.apply(f, x),
+      ),
+    ),
+  ),
+  ast.choice(
+    ast.apply(
+      applyFn,
+      ast.tuple(ast.lambda("n", ast.sequence(ast.compare(">", n, int(0n)), n)), int(3n)),
+    ),
+    ast.apply(applyFn, ast.tuple(ast.lambda("n", ast.choice(n, int(0n))), int(3n))),
+  ),
+);
+
 export const examples = {
   value,
   binding,
@@ -838,4 +889,6 @@ export const examples = {
   varSnapshot,
   varLoop,
   varClosure,
+  effectDeclared,
+  effectFunctionType,
 } satisfies Record<string, Expression>;
