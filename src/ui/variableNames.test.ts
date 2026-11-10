@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { Machine } from "../machine.ts";
 import { parse } from "../parser.ts";
 import { findExample } from "./catalog.ts";
-import { ambiguousNames } from "./variableNames.ts";
+import { ambiguousNames, ambiguousNamesIn } from "./variableNames.ts";
 
 function namesAfter(source: string, steps?: number): ReadonlySet<string> {
   const result = new Machine(parse(source)).run(steps);
@@ -35,5 +35,12 @@ describe("ambiguous variable names", () => {
     const source = "g := (p => p); (g[1] | g[2]); g[3]";
     const result = new Machine(parse(source)).run();
     expect(ambiguousNames(null, result.events).has("p")).toBe(true);
+  });
+});
+
+describe("ambiguousNamesIn", () => {
+  it("keeps the number only for a name printed with two ids", () => {
+    const ambiguous = ambiguousNamesIn(["(?a#1, ?b#2)", "?a#1 is not known", "(?b#5, 3)"]);
+    expect([...ambiguous]).toEqual(["b"]);
   });
 });

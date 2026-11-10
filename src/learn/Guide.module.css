@@ -269,6 +269,24 @@
   color: var(--amber-mid);
 }
 
+/* An unknown in text the machine printed, as the debugger draws it. */
+.unknown {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 0 4px;
+  border: 1px dashed var(--unknown-line);
+  border-radius: var(--radius);
+  background: var(--unknown-soft);
+  color: var(--unknown);
+  font-family: var(--mono);
+  line-height: 1.4;
+}
+.unknown small {
+  color: var(--unknown-dim);
+  font-size: 0.8em;
+}
+
 /* A term defined on hover. */
 .term {
   all: unset;
@@ -720,7 +738,7 @@
   background: #f3f4f6;
   color: #6a7280;
 }
-.filmWork li span {
+.filmWork li > span {
   display: block;
   font: italic var(--type-small)/1.35 var(--sans);
   color: var(--dim);

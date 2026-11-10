@@ -4,8 +4,10 @@ import type { BranchSnapshot, MachineSnapshot, StepEvent } from "../machine.ts";
 import { parse } from "../parser.ts";
 import type { SourceRange } from "../source.ts";
 import { innermostEvent, isKeyEvent } from "../ui/eventSignificance.ts";
+import { AmbiguousNamesContext, ambiguousNames } from "../ui/variableNames.ts";
 import { Code } from "./Code.tsx";
 import { filmPrograms } from "./MachineFilm.programs.ts";
+import { Runtime } from "./Runtime.tsx";
 import { Prose } from "./Term.tsx";
 import styles from "./Guide.module.css";
 
@@ -22,13 +24,20 @@ interface Frame {
 /** Programs here end within a few hundred transitions; the cap only guards the page. */
 const FILM_STEPS = 600;
 const PLAY_MS = 900;
+const NO_NAMES: ReadonlySet<string> = new Set();
 
 /**
  * Run the real machine and keep its state after each key event, the ones the
  * debugger's Step stops at. Execution is deterministic, so the frames are the
  * run, not a reenactment.
  */
-function record(source: string): readonly Frame[] {
+/** A recorded run: its frames, and the names that need their number to be told apart. */
+interface Film {
+  readonly frames: readonly Frame[];
+  readonly ambiguous: ReadonlySet<string>;
+}
+
+function record(source: string): Film {
   const machine = new Machine(parse(source));
   const frames: Frame[] = [
     {
@@ -40,9 +49,11 @@ function record(source: string): readonly Frame[] {
       snapshot: machine.snapshot(),
     },
   ];
+  const trace: StepEvent[] = [];
   for (let count = 0; count < FILM_STEPS; count++) {
     const event = machine.step();
     if (event === null) break;
+    trace.push(event);
     if (!isKeyEvent(event)) continue;
     const inner = innermostEvent(event);
     frames.push({
@@ -54,7 +65,12 @@ function record(source: string): readonly Frame[] {
       snapshot: machine.snapshot(),
     });
   }
-  return frames;
+  // One set for the whole film, so a variable is not renamed between frames.
+  const ambiguous = new Set(ambiguousNames(null, trace));
+  for (const frame of frames) {
+    for (const name of ambiguousNames(frame.snapshot, [])) ambiguous.add(name);
+  }
+  return { frames, ambiguous };
 }
 
 /** Names the desugaring made, which would only distract here. */
@@ -78,7 +94,7 @@ function BranchColumn({ branch }: { readonly branch: BranchSnapshot }) {
               <dt>
                 {binding.frame === null ? binding.name : `${binding.name} · ${binding.frame}`}
               </dt>
-              <dd>{binding.binding ?? "?"}</dd>
+              <dd>{binding.binding === null ? "?" : <Runtime text={binding.binding} />}</dd>
             </div>
           ))}
         </dl>
@@ -88,7 +104,9 @@ function BranchColumn({ branch }: { readonly branch: BranchSnapshot }) {
           {branch.references.map((reference) => (
             <div key={reference.name} data-bound="true">
               <dt>{reference.name}</dt>
-              <dd>{reference.value}</dd>
+              <dd>
+                <Runtime text={reference.value} />
+              </dd>
             </div>
           ))}
         </dl>
@@ -97,8 +115,14 @@ function BranchColumn({ branch }: { readonly branch: BranchSnapshot }) {
         <ol className={styles.filmWork}>
           {work.map((task) => (
             <li key={task.id} data-waiting={task.waiting !== null}>
-              <code>{task.description}</code>
-              {task.waiting !== null && <span>{task.waiting.message}</span>}
+              <code>
+                <Runtime text={task.description} />
+              </code>
+              {task.waiting !== null && (
+                <span>
+                  <Runtime text={task.waiting.message} />
+                </span>
+              )}
             </li>
           ))}
         </ol>
@@ -106,10 +130,13 @@ function BranchColumn({ branch }: { readonly branch: BranchSnapshot }) {
         <p className={styles.filmEnd}>
           {branch.status === "succeeded" ? (
             <>
-              gives <code>{branch.output}</code>
+              gives{" "}
+              <code>
+                <Runtime text={branch.output} />
+              </code>
             </>
           ) : (
-            (branch.diagnostic ?? branch.status)
+            <Runtime text={branch.diagnostic ?? branch.status} />
           )}
         </p>
       )}
@@ -138,7 +165,8 @@ export function MachineFilm({ only }: { readonly only?: readonly number[] }) {
   const programs = only ? only.flatMap((index) => filmPrograms[index] ?? []) : filmPrograms;
   const [selected, setSelected] = useState(0);
   const program = programs[selected] ?? programs[0];
-  const frames = useMemo(() => (program ? record(program.source) : []), [program]);
+  const film = useMemo(() => (program ? record(program.source) : null), [program]);
+  const frames = film?.frames ?? [];
   const [index, setIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
   const last = frames.length - 1;
@@ -165,77 +193,81 @@ export function MachineFilm({ only }: { readonly only?: readonly number[] }) {
     setIndex(Math.max(0, Math.min(last, next)));
   };
   return (
-    <div className={styles.film}>
-      {programs.length > 1 && (
-        <div className={styles.tabs} role="tablist" aria-label="Program">
-          {programs.map((item, position) => (
-            <button
-              key={item.title}
-              type="button"
-              role="tab"
-              aria-selected={position === selected}
-              onClick={() => choose(position)}
-            >
-              {item.title}
-            </button>
-          ))}
+    <AmbiguousNamesContext value={film?.ambiguous ?? NO_NAMES}>
+      <div className={styles.film}>
+        {programs.length > 1 && (
+          <div className={styles.tabs} role="tablist" aria-label="Program">
+            {programs.map((item, position) => (
+              <button
+                key={item.title}
+                type="button"
+                role="tab"
+                aria-selected={position === selected}
+                onClick={() => choose(position)}
+              >
+                {item.title}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className={styles.filmStage}>
+          <div className={styles.filmSource}>
+            <pre>
+              <code>
+                <Code
+                  text={program.source}
+                  marks={frame.source === null ? [] : [{ ...frame.source, kind: "step" }]}
+                />
+              </code>
+            </pre>
+            <p className={styles.filmWatch}>
+              <Prose text={program.watch} />
+            </p>
+          </div>
+          <div className={styles.filmBranches} aria-live="off">
+            {frame.snapshot.branches.map((branch) => (
+              <BranchColumn key={branch.id} branch={branch} />
+            ))}
+          </div>
         </div>
-      )}
-      <div className={styles.filmStage}>
-        <div className={styles.filmSource}>
-          <pre>
-            <code>
-              <Code
-                text={program.source}
-                marks={frame.source === null ? [] : [{ ...frame.source, kind: "step" }]}
-              />
-            </code>
-          </pre>
-          <p className={styles.filmWatch}>
-            <Prose text={program.watch} />
-          </p>
+        <div className={styles.filmEvent} aria-live="polite" data-kind={frame.kind}>
+          <span className={styles.filmStep}>
+            {index} / {last}
+          </span>
+          <code>{frame.where}</code>
+          <span>
+            <Runtime text={frame.message} />
+          </span>
         </div>
-        <div className={styles.filmBranches} aria-live="off">
-          {frame.snapshot.branches.map((branch) => (
-            <BranchColumn key={branch.id} branch={branch} />
-          ))}
+        <div className={styles.filmControls}>
+          <button type="button" onClick={() => go(0)} disabled={index === 0}>
+            restart
+          </button>
+          <button type="button" onClick={() => go(index - 1)} disabled={index === 0}>
+            ← back
+          </button>
+          <button type="button" onClick={() => go(index + 1)} disabled={index >= last}>
+            step →
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (index >= last) setIndex(0);
+              setPlaying(!playing);
+            }}
+          >
+            {playing ? "pause" : "play"}
+          </button>
+          <input
+            type="range"
+            aria-label="Frame"
+            min={0}
+            max={last}
+            value={Math.min(index, last)}
+            onChange={(event) => go(Number(event.target.value))}
+          />
         </div>
       </div>
-      <div className={styles.filmEvent} aria-live="polite" data-kind={frame.kind}>
-        <span className={styles.filmStep}>
-          {index} / {last}
-        </span>
-        <code>{frame.where}</code>
-        <span>{frame.message}</span>
-      </div>
-      <div className={styles.filmControls}>
-        <button type="button" onClick={() => go(0)} disabled={index === 0}>
-          restart
-        </button>
-        <button type="button" onClick={() => go(index - 1)} disabled={index === 0}>
-          ← back
-        </button>
-        <button type="button" onClick={() => go(index + 1)} disabled={index >= last}>
-          step →
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            if (index >= last) setIndex(0);
-            setPlaying(!playing);
-          }}
-        >
-          {playing ? "pause" : "play"}
-        </button>
-        <input
-          type="range"
-          aria-label="Frame"
-          min={0}
-          max={last}
-          value={Math.min(index, last)}
-          onChange={(event) => go(Number(event.target.value))}
-        />
-      </div>
-    </div>
+    </AmbiguousNamesContext>
   );
 }

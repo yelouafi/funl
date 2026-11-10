@@ -50,6 +50,12 @@
   --mark: #d7e5ff;
   --mark-line: #8eaee0;
 
+  /* A variable whose value is not known yet, drawn as a dashed chip. */
+  --unknown: #624a1c;
+  --unknown-dim: #88754e;
+  --unknown-line: #b49b65;
+  --unknown-soft: #fffdf6;
+
   /* Syntax colours, for the tokens that sourceHighlight and the guide's Code emit. */
   --syntax-keyword: var(--violet);
   --syntax-number: #245da0;

@@ -1,9 +1,11 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { AmbiguousNamesContext, ambiguousNamesIn } from "../ui/variableNames.ts";
 import { Code } from "./Code.tsx";
 import type { Mark } from "./Code.tsx";
 import { run } from "./runner.ts";
 import { RUN_BUDGET } from "./runProgram.ts";
+import { Runtime } from "./Runtime.tsx";
 import type { RunOutcome } from "./runProgram.ts";
 import { snippets } from "./snippets.ts";
 import type { Snippet, SnippetId } from "./snippets.ts";
@@ -107,7 +109,9 @@ function Answers({ outcome }: { readonly outcome: RunOutcome }) {
   const answers = outcome.answers.map((answer, index) => (
     <span key={index}>
       {index > 0 && <span className={styles.bar}> | </span>}
-      <code>{answer}</code>
+      <code>
+        <Runtime text={answer} />
+      </code>
     </span>
   ));
   const none = outcome.answers.length === 0;
@@ -160,65 +164,72 @@ export function Outcome({
       </div>
     );
   }
+  // Answers and reasons of one run share the top search's ids.
+  const ambiguous = ambiguousNamesIn([
+    ...outcome.answers,
+    ...outcome.branches.map((branch) => branch.reason),
+  ]);
   return (
-    <div className={styles.outcome} aria-live="polite">
-      <div className={styles.outcomeRow}>
-        <span className={styles.outcomeLabel}>gives</span>
-        <span className={styles.answers}>
-          <Answers outcome={outcome} />
-        </span>
-        {outcome.status !== "rejected" && (
-          <span className={styles.steps}>{outcome.steps} steps</span>
+    <AmbiguousNamesContext value={ambiguous}>
+      <div className={styles.outcome} aria-live="polite">
+        <div className={styles.outcomeRow}>
+          <span className={styles.outcomeLabel}>gives</span>
+          <span className={styles.answers}>
+            <Answers outcome={outcome} />
+          </span>
+          {outcome.status !== "rejected" && (
+            <span className={styles.steps}>{outcome.steps} steps</span>
+          )}
+        </div>
+        {outcome.branches.length > 0 && (
+          <div className={styles.outcomeRow}>
+            <span className={styles.outcomeLabel}>
+              {outcome.branches.length === 1 ? "1 branch" : `${outcome.branches.length} branches`}
+            </span>
+            <ul className={styles.reasons}>
+              {outcome.branches.map((branch, index) => (
+                <li key={index} data-status={branch.status}>
+                  <span>{branch.status}</span> <Runtime text={branch.reason} />
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {!outcome.verified && outcome.status !== "rejected" && (
+          <div className={styles.outcomeRow}>
+            <span className={styles.outcomeLabel} data-kind="verify">
+              verify
+            </span>
+            <span className={styles.warn}>stopped early: some functions are unchecked</span>
+          </div>
+        )}
+        {outcome.diagnostics.length > 0 && (
+          <div className={styles.outcomeRow}>
+            <span className={styles.outcomeLabel} data-kind="verify">
+              verify
+            </span>
+            <ul className={styles.reasons}>
+              {outcome.diagnostics.map((diagnostic, index) => (
+                <li key={index} data-status="diagnostic">
+                  {diagnostic.range !== null && (
+                    <span>line {lineOf(source, diagnostic.range.start)}</span>
+                  )}{" "}
+                  {diagnostic.message}
+                  {diagnostic.culprits.length > 0 && (
+                    <>
+                      {" at "}
+                      {diagnostic.culprits.map((culprit, position) => (
+                        <code key={position}>{source.slice(culprit.start, culprit.end)}</code>
+                      ))}
+                    </>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
       </div>
-      {outcome.branches.length > 0 && (
-        <div className={styles.outcomeRow}>
-          <span className={styles.outcomeLabel}>
-            {outcome.branches.length === 1 ? "1 branch" : `${outcome.branches.length} branches`}
-          </span>
-          <ul className={styles.reasons}>
-            {outcome.branches.map((branch, index) => (
-              <li key={index} data-status={branch.status}>
-                <span>{branch.status}</span> {branch.reason}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {!outcome.verified && outcome.status !== "rejected" && (
-        <div className={styles.outcomeRow}>
-          <span className={styles.outcomeLabel} data-kind="verify">
-            verify
-          </span>
-          <span className={styles.warn}>stopped early: some functions are unchecked</span>
-        </div>
-      )}
-      {outcome.diagnostics.length > 0 && (
-        <div className={styles.outcomeRow}>
-          <span className={styles.outcomeLabel} data-kind="verify">
-            verify
-          </span>
-          <ul className={styles.reasons}>
-            {outcome.diagnostics.map((diagnostic, index) => (
-              <li key={index} data-status="diagnostic">
-                {diagnostic.range !== null && (
-                  <span>line {lineOf(source, diagnostic.range.start)}</span>
-                )}{" "}
-                {diagnostic.message}
-                {diagnostic.culprits.length > 0 && (
-                  <>
-                    {" at "}
-                    {diagnostic.culprits.map((culprit, position) => (
-                      <code key={position}>{source.slice(culprit.start, culprit.end)}</code>
-                    ))}
-                  </>
-                )}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-    </div>
+    </AmbiguousNamesContext>
   );
 }
 

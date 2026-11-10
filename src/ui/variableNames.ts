@@ -24,6 +24,24 @@ export function ambiguousNames(
   return ambiguous;
 }
 
+/**
+ * The same question for a handful of printed texts that share one id space,
+ * such as the answers of a finished run: a name printed with two ids.
+ */
+export function ambiguousNamesIn(texts: readonly string[]): ReadonlySet<string> {
+  const idsByName = new Map<string, Set<string>>();
+  for (const text of texts) {
+    for (const match of text.matchAll(variableToken)) {
+      const [, name, id] = match;
+      if (name === undefined || id === undefined) continue;
+      idsByName.set(name, (idsByName.get(name) ?? new Set()).add(id));
+    }
+  }
+  const ambiguous = new Set<string>();
+  for (const [name, ids] of idsByName) if (ids.size > 1) ambiguous.add(name);
+  return ambiguous;
+}
+
 function collectFromSnapshot(snapshot: MachineSnapshot, ambiguous: Set<string>): void {
   for (const branch of snapshot.branches) {
     // A branch store holds every cell its ancestors created, so one store suffices.

@@ -629,10 +629,10 @@ button.treeRow:hover,
   gap: 5px;
   max-width: 100%;
   padding: 0 4px;
-  border: 1px dashed #b49b65;
+  border: 1px dashed var(--unknown-line);
   border-radius: var(--radius);
-  background: #fffdf6;
-  color: #624a1c;
+  background: var(--unknown-soft);
+  color: var(--unknown);
   font-family: var(--mono);
   line-height: 1.5;
   vertical-align: baseline;
@@ -643,7 +643,7 @@ button.treeRow:hover,
 }
 .variableChip small {
   flex: none;
-  color: #88754e;
+  color: var(--unknown-dim);
   font-size: 0.8em;
 }
 .knownValue {
