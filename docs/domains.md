@@ -119,16 +119,17 @@ to a join.
    comparison on an unbound variable, overlapping alternatives). The gap
    today:
 
-   | Needs                                        | Rows                                                                                       |
-   | -------------------------------------------- | ------------------------------------------------------------------------------------------ |
-   | facts on a path (6a)                         | implied, else, offset, minus, equal, sequence, two-vars, alias, disequal, tuple, choice-in |
-   | facts kept where paths meet (6a)             | join                                                                                       |
-   | facts from domains, in bodies and calls (6b) | T50, Dec8a, Fin2b, nat, nat-ge, call, down, down-gt, down-equal                            |
-   | a range on the callee (6c)                   | call-result                                                                                |
-   | beyond the plan (may stay conservative)      | one-cover, exclusive, unbound, ref-read, mult                                              |
-   | a decision on stuck runs                     | T44, Rec2 (silent today; T4 is reported)                                                   |
+   | Needs                                        | Rows                                                            |
+   | -------------------------------------------- | --------------------------------------------------------------- |
+   | facts from domains, in bodies and calls (6b) | T50, Dec8a, Fin2b, nat, nat-ge, call, down, down-gt, down-equal |
+   | a range on the callee (6c)                   | call-result                                                     |
+   | beyond the plan (may stay conservative)      | one-cover, exclusive, unbound, ref-read, mult                   |
+   | a decision on stuck runs                     | T44, Rec2 (silent today; T4 is reported)                        |
 
-   The other 26 rows verify gets right today. The authors' rewriter rejects
+   6a closed the facts-on-a-path rows (implied, else, offset, minus, equal,
+   sequence, two-vars, alias, disequal, tuple, choice-in, join), and two more
+   traps guard it (else-equal, join-identity): 57 rows in all.
+   Before 6a, 26 rows were right. The authors' rewriter rejects
    `offset`, `nat` and `down-equal` from ours: the first two are a gap in
    its `+` handling (it accepts `x - 1 < x`), the last needs sharpening.
 
@@ -139,8 +140,17 @@ to a join.
    against brute force over a box of integers proven large enough: exact for
    difference constraints, sound with disequalities, and a join that
    entails exactly what both paths do. Planted bugs are caught.
-4. **6a:** facts at comparisons, equations, `if` and sequences, shown in the
-   Core view.
+4. ✅ **6a:** facts at comparisons, equations, `if` and sequences, known
+   indexes and joined values, used in the whole inference and shown in the
+   Core view. Facts travel with each path's store; integers carry numbers
+   tagged with the call analysis they belong to, so neither facts nor
+   constants specialize a body shared by a call key. Twelve rows of the
+   table now verify; `src/infer.soundness.test.ts` adds a fuzzer of integer
+   functions run on an argument grid.
+   Review findings fixed with it: a cell a branch copied but did not change
+   keeps its number at the join (without this, facts died after any `if`);
+   when facts reach 32 symbols, ones no cell holds are forgotten first; the
+   frame check has a test (a capture's constant meeting the call cache).
 5. **6b:** domain facts at verify entry (`x: nat`), and domain checks at
    calls.
 6. Step 5 (side effects), so that "the callee touches no state" is checked
@@ -149,5 +159,17 @@ to a join.
    recursion.
 
 Each of 4–7 gets a design discussion and its own verdict rows.
+
+**Open for 6b** (from the 6a review). A callee sees no number from outside
+and no facts cross a call, yet `x: nat` is a call to `nat`, so domain facts
+need both directions designed first: importing a caller's value as a local
+symbol, and exporting a callee's exit facts about imported symbols back.
+Checking a call under facts conflicts with the call cache, keyed by shapes:
+either take a declared function's verified effect as its summary and analyze
+only the domain under the caller's facts (closer to the authors), or put the
+imported facts in the key. Exported facts around a recursive fixpoint need
+widening, or come only from calls that do not recurse. The facts text shows
+a parameter `x'` as `x`, which is wrong once a type changes its argument
+(`x: bump`) and import makes such a fact reachable.
 
 [repo]: https://github.com/augustss/verse-semantics

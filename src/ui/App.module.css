@@ -360,6 +360,9 @@
 .inferenceNote {
   color: #a3412f;
 }
+.inferenceFacts {
+  color: var(--muted);
+}
 .diagnostics {
   flex: none;
   margin: 0;

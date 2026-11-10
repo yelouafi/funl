@@ -38,6 +38,58 @@ function at(source: string, kind: Expression["kind"], text: string): string {
   return shown(infer(parsed).info(found.node));
 }
 
+/** The facts shown at the outermost node of a kind whose source is exactly text. */
+function factsAt(source: string, kind: Expression["kind"], text: string): readonly string[] {
+  const parsed = parse(source);
+  const found = nodes(parsed, source).find(
+    (entry) => entry.node.kind === kind && entry.text === text,
+  );
+  if (found === undefined) throw new Error(`No ${kind} node for ${text}`);
+  return infer(parsed).info(found.node)?.facts ?? [];
+}
+
+describe("facts", () => {
+  it.each([
+    // A comparison that holds is shown once it succeeds, in source names.
+    ["f := (x: int) => { x > 5; x }; f[7]", "compare", "x > 5", ["x ≥ 6"]],
+    ["f := (x: int, y: int) => { x < y; x }; f[1, 2]", "compare", "x < y", ["x ≤ y - 1"]],
+    // An else knows the negation of a single comparison.
+    [
+      "f := (x: int) => if (x > 5) then { 0 } else { x > 0; x }; f[1]",
+      "compare",
+      "x > 0",
+      ["x ≤ 5", "x ≥ 1"],
+    ],
+    // Facts inside all{} do not hold after it.
+    ["f := (x: int) => { all{ x > 5 }; x }; f[1]", "variable", "x", []],
+  ] as const)("%s shows at %s %s: %j", (source, kind, text, expected) => {
+    expect(factsAt(source, kind, text)).toEqual(expected);
+  });
+
+  it.each([
+    // The facts decide comparisons, so counts sharpen.
+    ["x := 7; x > 3", "int · succeeds · x: int"],
+    ["x := 7; x > 9", "none · fails · x: int"],
+    ["x := 1 | 2; y := if (x > 1) then { x } else { 2 }; y = 2", "int · 2..2 · x: int"],
+    ["(3, 7)[1]", "int · succeeds"],
+    ["(3, 7)[2]", "none · fails"],
+  ])("%s gives %s", (source, expected) => {
+    expect(program(source)).toBe(expected);
+  });
+
+  it.each([
+    // A value an if only tested keeps its facts after it.
+    "f := (x: int)<succeeds> => { if (x > 9) then { 0 } else { 0 }; if (x > 5) then { x > 3; 0 } else { 0 } }",
+    "f := (a: int)<succeeds> => { b := if (a > 0) then { a } else { 1 }; if (b > a) then { b > a; 0 } else { 0 } }",
+    // Facts about dead temporaries make room for new ones.
+    `f := (x: int, y: int)<decides> => { ${Array.from({ length: 40 }, (_, i) => `v${i} := y * ${i + 2}; v${i} > 0;`).join(" ")} check<succeeds>{ if (x > 5) then { x > 3; 0 } else { 0 } } }`,
+  ])("verifies %s", (source) => {
+    const inference = infer(parse(`${source}; 0`));
+    expect(inference.complete).toBe(true);
+    expect(inference.diagnostics.map((diagnostic) => diagnostic.message)).toEqual([]);
+  });
+});
+
 describe("inferred shapes", () => {
   it.each([
     ["42", "int · succeeds"],
@@ -114,7 +166,8 @@ describe("function signatures", () => {
     ["wrap := f => f[3]; wrap[int]; wrap", "((any)<decides> => int)<succeeds> => int"],
     ["x := 1 | int; x", "int | ((any)<decides> => int)"],
     // A function inside a tuple or array is grouped.
-    ["xs := all{f := x => x; 1 > 0; f}; xs", "[]((any)<succeeds> => any)"],
+    // 1 > 0 surely holds, so all collects exactly one function.
+    ["xs := all{f := x => x; 1 > 0; f}; xs", "(((any)<succeeds> => any),)"],
   ])("%s gives %s", (source, expected) => {
     expect(bound(source)).toBe(expected);
   });
@@ -133,7 +186,9 @@ describe("inferred counts", () => {
     ["fail", "fails"],
     ["x := 1 | 2; x > 1", "0..2"],
     ["one{1 | 2}", "succeeds"],
-    ["one{x := 1 | 2; x > 5}", "decides"],
+    ["one{x := 1 | 2; x > 1}", "decides"],
+    // Neither 1 nor 2 is greater than 5: the facts say so.
+    ["one{x := 1 | 2; x > 5}", "fails"],
     ["if (x := 1 | 2; x > 1) then { x } else { 0 }", "succeeds"],
     ["for (x := 1 | 2) { x | 10 }", "4..4"],
     ["for (x := 1 | 2) { x > 1 }", "decides"],
@@ -195,6 +250,16 @@ describe("inference against runs", () => {
   // references join every write, and callees and paths stay isolated.
   it.each([
     "mk := x => y => x; f := mk[1] | mk[(2, 3)]; f[0]",
+    // A body's analysis stands for every argument of its call key: a
+    // constant inside an argument must not specialize it.
+    "f := p => { p[0] > 0; 0 }; f[(5, 1)] | f[(-5, 1)]",
+    "f := n => if (n = 0) then { 1 } else { n * f[n - 1] }; f[3]",
+    "n := 5; f := x => { n > 3; x }; f[1] | f[2]",
+    "exists n { (n = 5 | n = -5); f := x => { n > 3; x }; f[1] }",
+    "exists n { (n = 5 | n = -5); f := x => { n > 3; x }; f[1] | f[2] }",
+    // A capture's constant inside a callee must not reach a cached result
+    // that another path, where the capture differs, reuses.
+    "exists a { g := (n => { a > 5; n }); x := (0 | 1); if (x = 0) then { a = 7; g[0] } else { a = 1; g[0] } }",
     "wrap := f => x => f[x]; id := x => x; g := wrap[id]; h := wrap[g]; h[1]",
     "r := alloc[0]; s := r; write[s, (1, 2)]; read[r]",
     "var r := 0; all{set r = (1, 2); 0}; r",

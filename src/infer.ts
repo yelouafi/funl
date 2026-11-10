@@ -28,6 +28,21 @@ import {
   within,
 } from "./shape.ts";
 import type { Callee, Closure, Count, Shape } from "./shape.ts";
+import {
+  ask,
+  assume,
+  comparisons,
+  constant as constantNumber,
+  forget,
+  join as joinFacts,
+  MAX_VARIABLES,
+  negate,
+  noFacts,
+  valueOf,
+  variable as numberVariable,
+  variables,
+} from "./solver.ts";
+import type { Comparison, Facts, Term as Number_ } from "./solver.ts";
 
 /**
  * Inference shown, not enforced: for each core node, the shape of its values
@@ -50,6 +65,14 @@ import type { Callee, Closure, Count, Shape } from "./shape.ts";
  * flow-insensitive, so it holds whatever order ordered choice, all, for or
  * recursion give the writes; the whole analysis repeats until the contents
  * stop growing.
+ *
+ * Each path also carries facts about its integers (docs/domains.md): a ground
+ * value has a number, a constant or a symbol plus an offset, and a comparison
+ * or equation on numbered values asks the facts whether it holds, fails or
+ * may do either, and adds itself to them on success. Facts travel with the
+ * cells of a path, so a branch copies them and a join keeps what both sides
+ * know. They do not cross calls: a body starts with none, and its caller's
+ * stand after it, since they are about values that cannot change.
  *
  * It follows evaluation order, not suspension: a use of a variable before the
  * equation that binds it sees what is known at that point. Divergence, stuck
@@ -92,6 +115,8 @@ export interface NodeInfo {
   readonly binder: { readonly name: string; readonly shape: Shape } | null;
   /** Problems it may have, such as a check whose count can be wrong. */
   readonly notes: readonly string[];
+  /** Facts known about named integers once it succeeds, as `x > 5`. */
+  readonly facts: readonly string[];
 }
 
 /**
@@ -222,7 +247,22 @@ function countParts(shape: Extract<Shape, { kind: "union" }>): number {
 type Term =
   | { readonly kind: "cell"; readonly id: number }
   | { readonly kind: "tuple"; readonly items: readonly Term[] }
-  | { readonly kind: "value"; readonly shape: Shape; readonly opaque: boolean };
+  | {
+      readonly kind: "value";
+      readonly shape: Shape;
+      readonly opaque: boolean;
+      /**
+       * Which value it is, for facts: a constant, or a symbol plus an offset.
+       * Two terms with the same number are the same value.
+       */
+      readonly number?: Number_;
+      /**
+       * The call analysis the number belongs to. A body's analysis stands for
+       * every argument with the same call key, so inside it a value from
+       * outside has no number: not even a constant may specialize it.
+       */
+      readonly frame?: number;
+    };
 
 /**
  * A logic variable. A free cell is unbound, with the shape its waiting type
@@ -246,7 +286,20 @@ interface Cell {
   readonly pending: boolean;
 }
 
-type Store = Map<number, Cell>;
+/**
+ * The cells of one path, and the facts known there about its integers. A
+ * branch copies both and a join joins both, so a fact never reaches a path
+ * where it was not established.
+ */
+class Store extends Map<number, Cell> {
+  facts: Facts = noFacts;
+}
+
+function copyStore(store: Store, facts: Facts = store.facts): Store {
+  const next = new Store(store);
+  next.facts = facts;
+  return next;
+}
 type Environment = ReadonlyMap<string, number>;
 
 interface Result {
@@ -377,7 +430,12 @@ const unknown: Result = { term: opaque(anyShape), count: many };
 class Analysis {
   records = new Map<Expression, NodeInfo>();
   complete = true;
-  private store: Store = new Map();
+  private store: Store = new Store();
+  /** Symbols handed out to numbered values; never reused. */
+  private numbers = 0;
+  /** The call analysis numbers belong to now, and the last one handed out. */
+  private frame = 0;
+  private frames = 0;
   private level = 0;
   private cells = 0;
   private steps = 0;
@@ -454,7 +512,7 @@ class Analysis {
     for (let round = 0; ; round++) {
       this.records = new Map();
       this.signatures = new Map();
-      this.store = new Map();
+      this.store = new Store();
       this.level = 0;
       this.closures = [];
       this.closureKeys = new Set();
@@ -520,7 +578,7 @@ class Analysis {
   /** A copy of a store for one path; copying costs steps in proportion to its cells. */
   private copy(store: Store): Store {
     this.steps += 1 + Math.floor(store.size / STORE_COST);
-    return new Map(store);
+    return copyStore(store);
   }
 
   private analyze(expression: Expression, environment: Environment): Result {
@@ -529,7 +587,7 @@ class Analysis {
     if (this.nesting >= ANALYSIS_DEPTH) {
       this.complete = false;
       const result = this.unknownCall();
-      this.record(expression, result);
+      this.record(expression, result, environment);
       return result;
     }
     this.nesting++;
@@ -537,7 +595,7 @@ class Analysis {
     for (const target of watched) target.depth++;
     try {
       const result = this.evaluate(expression, environment);
-      this.record(expression, result);
+      this.record(expression, result, environment);
       // Only the outermost analysis of a watched node counts; a recursive
       // call analyzes it again inside.
       for (const target of watched) if (target.depth === 1) target.count = result.count;
@@ -548,7 +606,7 @@ class Analysis {
     }
   }
 
-  private record(expression: Expression, result: Result): void {
+  private record(expression: Expression, result: Result, environment?: Environment): void {
     const earlier = this.records.get(expression);
     if (this.active.size > 0) {
       this.journal.push({ kind: "node", node: expression, previous: earlier });
@@ -556,8 +614,9 @@ class Analysis {
     const shape = this.shapeOf(result.term);
     const binder = result.binder ?? null;
     const notes = result.notes ?? [];
+    const facts = environment === undefined ? [] : this.factsText(environment);
     if (earlier === undefined) {
-      this.records.set(expression, { shape, count: result.count, binder, notes });
+      this.records.set(expression, { shape, count: result.count, binder, notes, facts });
       return;
     }
     // A node analyzed in several calls shows what any of them can give.
@@ -569,7 +628,34 @@ class Analysis {
           ? (earlier.binder ?? binder)
           : { name: binder.name, shape: join(earlier.binder.shape, binder.shape) },
       notes: [...new Set([...earlier.notes, ...notes])],
+      // Only what every analysis of it knew.
+      facts: earlier.facts.filter((fact) => facts.includes(fact)),
     });
+  }
+
+  /** The facts of this path about integers the environment names, as text. */
+  private factsText(environment: Environment): string[] {
+    const facts = this.store.facts;
+    if (facts.bounds.size === 0 && facts.disequalities.length === 0) return [];
+    // Names from the source first: a parameter's internal x' or a $1 the
+    // desugaring made only stand in when nothing else names the value.
+    const internal = (name: string): boolean => name.includes("$") || name.includes("'");
+    const names = new Map<number, string>();
+    for (const [name, id] of environment) {
+      const number = this.numberOf({ kind: "cell", id }, false);
+      if (number?.variable == null || number.offset !== 0n) continue;
+      const held = names.get(number.variable);
+      if (held === undefined || (internal(held) && !internal(name))) {
+        names.set(number.variable, name);
+      }
+    }
+    for (const [variable, name] of names) {
+      // A parameter x' is the argument x is matched from: show it as x.
+      if (name.includes("$")) names.delete(variable);
+      else names.set(variable, name.replaceAll("'", ""));
+    }
+    if (names.size === 0) return [];
+    return factTexts(comparisons(facts), names);
   }
 
   private evaluate(expression: Expression, environment: Environment): Result {
@@ -721,10 +807,40 @@ class Analysis {
         const waits = [expression.left, expression.right].some((operand) =>
           this.mayHoldUnknowns(this.atomTerm(operand, environment, false)),
         );
-        const result = waits ? this.newCell("free", intShape, null, true) : null;
+        if (waits) {
+          const result = this.newCell("free", intShape, null, true);
+          return {
+            term: { kind: "cell", id: result },
+            count: expression.kind === "arithmetic" && integers ? once : maybe,
+          };
+        }
+        // Known integers: the facts may decide a comparison, and an
+        // arithmetic result has a number when it is linear in its operands.
+        const [first, second] = operands.map((term) => this.numberOf(term));
+        if (expression.kind === "arithmetic") {
+          const number =
+            (first ?? null) !== null && (second ?? null) !== null
+              ? arithmeticNumber(expression.operator, first ?? null, second ?? null)
+              : null;
+          return {
+            term: this.numbered(
+              number === null ? known(intShape) : valueWithNumber(intShape, number, this.frame),
+            ),
+            count: integers ? once : maybe,
+          };
+        }
+        const [low, relation, high] = comparisonFact(
+          expression.operator,
+          first ?? null,
+          second ?? null,
+        );
+        const decided = integers ? this.decide(low, relation, high) : null;
+        if (decided?.max === 0) return { term: known(none), count: never, failed: true };
+        // A comparison gives its left operand, which is an integer then.
+        const [operand] = operands;
         return {
-          term: result === null ? known(intShape) : { kind: "cell", id: result },
-          count: expression.kind === "arithmetic" && integers ? once : maybe,
+          term: operand === undefined ? known(intShape) : this.narrowTerm(operand, intShape),
+          count: decided ?? maybe,
         };
       }
       case "apply": {
@@ -741,7 +857,7 @@ class Analysis {
   private atomTerm(atom: Atom, environment: Environment, record: boolean): Term {
     switch (atom.kind) {
       case "integer":
-        return known(intShape);
+        return valueWithNumber(intShape, constantNumber(atom.value), this.frame);
       case "variable": {
         const id = this.cellId(environment, atom.name);
         return id === undefined ? opaque(anyShape) : { kind: "cell", id };
@@ -801,9 +917,81 @@ class Analysis {
       return this.unifyTuple(right, left, walk, depth);
     }
     if (left.kind === "value" && right.kind === "value") {
-      return isEmpty(meet(left.shape, right.shape)) ? never : maybe;
+      if (isEmpty(meet(left.shape, right.shape))) return never;
+      // Facts are about integers; other values sharing a number are not
+      // decided here (two closures may not unify).
+      if (!within(left.shape, intShape) || !within(right.shape, intShape)) return maybe;
+      return this.decide(this.numberOf(left), "=", this.numberOf(right)) ?? maybe;
     }
     return maybe;
+  }
+
+  /**
+   * A comparison or equation between two numbered values, decided by the
+   * facts: surely (once), never, or maybe. On success it holds, so it joins
+   * the facts of the path that goes on. Null when a side has no number.
+   */
+  private decide(
+    left: Number_ | null,
+    relation: "<" | "<=" | "=",
+    right: Number_ | null,
+  ): Count | null {
+    if (left === null || right === null) return null;
+    const fact: Comparison = { left, relation, right };
+    const answer = ask(this.store.facts, fact);
+    if (answer === "false") return never;
+    this.remember(this.store, fact);
+    return answer === "true" ? once : maybe;
+  }
+
+  /**
+   * Add a fact to a path's facts. When they are full, symbols no cell of the
+   * path holds any more are forgotten first, then the oldest: forgetting is
+   * exact on what remains, and knowing less is sound. An unsat fact is not
+   * added (the caller has decided it cannot hold, or the path is dead).
+   */
+  private remember(store: Store, fact: Comparison): void {
+    const own = new Set(
+      [fact.left.variable, fact.right.variable].filter((v): v is number => v !== null),
+    );
+    let facts = store.facts;
+    const known = variables(facts);
+    const added = [...own].filter((v) => !known.has(v)).length;
+    if (known.size + added > MAX_VARIABLES) {
+      const live = liveSymbols(store);
+      for (const symbol of known) {
+        if (!live.has(symbol) && !own.has(symbol)) facts = forget(facts, symbol);
+      }
+      const oldest = [...variables(facts)].filter((v) => !own.has(v)).sort((a, b) => a - b);
+      while (variables(facts).size + added > MAX_VARIABLES && oldest.length > 0) {
+        const symbol = oldest.shift();
+        if (symbol !== undefined) facts = forget(facts, symbol);
+      }
+    }
+    const next = assume(facts, fact);
+    if (next !== "unsat") store.facts = next;
+  }
+
+  /**
+   * A term's number when it is a ground value: its constant if the facts fix
+   * it. Without the facts' help, only the number it carries.
+   */
+  private numberOf(term: Term, fold = true): Number_ | null {
+    const target = this.deref(term);
+    if (target.kind !== "value" || target.opaque || target.number === undefined) return null;
+    if (target.frame !== this.frame) return null;
+    const fixed = fold ? valueOf(this.store.facts, target.number) : null;
+    return fixed === null ? target.number : constantNumber(fixed);
+  }
+
+  /**
+   * A ground value without a number of this call's analysis gets a fresh
+   * symbol, which stands for it from now on.
+   */
+  private numbered(term: Term): Term {
+    if (term.kind !== "value" || term.opaque) return term;
+    if (term.number !== undefined && term.frame === this.frame) return term;
+    return { ...term, number: numberVariable(++this.numbers), frame: this.frame };
   }
 
   /** A tuple of terms against a value: item by item, if its shape has such tuples. */
@@ -872,7 +1060,7 @@ class Analysis {
       const flat = term.kind === "value" && term.shape.kind === "union" && !hasTuples(term.shape);
       return flat && sure ? once : maybe;
     } else {
-      const bound = sure ? term : this.narrowTerm(term, cell.shape);
+      const bound = this.numbered(sure ? term : this.narrowTerm(term, cell.shape));
       this.store.set(id, { ...cell, binding: "bound", shape: anyShape, term: bound });
       if (this.hidesUnknowns(term)) return isEmpty(allowed) ? never : maybe;
     }
@@ -1049,17 +1237,37 @@ class Analysis {
       this.store = this.copy(start);
       return { term: known(none), count };
     }
-    this.store = rest.reduce((joined, { store }) => joinStores(joined, store), first.store);
     if (rest.every(({ result }) => sameTerm(result.term, first.result.term))) {
+      this.store = rest.reduce((joined, { store }) => joinStores(joined, store), first.store);
       return { term: first.result.term, count };
     }
+    // Values with numbers on every path are one value after the join: a new
+    // symbol, equal on each path to that path's value, keeps what they share.
+    const numbers = reached.map(({ result, store }) => {
+      this.store = store;
+      return this.numberOf(result.term);
+    });
+    let joinedNumber: Number_ | null = null;
+    if (numbers.every((number) => number !== null)) {
+      joinedNumber = numberVariable(++this.numbers);
+      for (const [index, { store }] of reached.entries()) {
+        const number = numbers[index];
+        if (number === null || number === undefined) continue;
+        this.remember(store, { left: joinedNumber, relation: "=", right: number });
+      }
+    }
+    this.store = rest.reduce((joined, { store }) => joinStores(joined, store), first.store);
     let shape: Shape = none;
     let hidden = false;
     for (const { result, store } of reached) {
       shape = join(shape, termShape(store, result.term));
       hidden ||= termOpaque(store, result.term) || hasCells(store, result.term);
     }
-    return { term: hidden ? opaque(shape) : known(shape), count };
+    if (hidden) return { term: opaque(shape), count };
+    return {
+      term: joinedNumber === null ? known(shape) : valueWithNumber(shape, joinedNumber, this.frame),
+      count,
+    };
   }
 
   /**
@@ -1146,6 +1354,12 @@ class Analysis {
     }
     if (condition.result.count === null || condition.result.count.min === 0) {
       this.store = this.copy(start);
+      // The else runs when the condition failed: when it is one comparison
+      // or equation on known values, its negation holds there.
+      const negation = this.negation(expression.condition, environment);
+      if (negation !== null) {
+        this.remember(this.store, negation);
+      }
       const otherwise = this.analyze(expression.elseBody, environment);
       paths.push({ result: otherwise, store: this.store });
       count = joinCount(count, otherwise.count);
@@ -1157,6 +1371,30 @@ class Analysis {
     const failed =
       condition.result.failed === true && paths.every(({ result }) => result.failed === true);
     return { ...this.merge(paths, count, start), ...(failed ? { failed: true as const } : {}) };
+  }
+
+  /** The negation of a condition that is a single comparison or equation on numbered values. */
+  private negation(condition: Expression, environment: Environment): Comparison | null {
+    const number = (expression: Expression): Number_ | null =>
+      expression.kind === "integer" || expression.kind === "variable"
+        ? this.numberOf(this.atomTerm(expression, environment, false))
+        : null;
+    if (condition.kind === "compare") {
+      const [low, relation, high] = comparisonFact(
+        condition.operator,
+        number(condition.left),
+        number(condition.right),
+      );
+      if (low === null || high === null) return null;
+      return negate({ left: low, relation, right: high });
+    }
+    if (condition.kind === "equal") {
+      const left = number(condition.left);
+      const right = number(condition.right);
+      if (left === null || right === null) return null;
+      return { left, relation: "!=", right };
+    }
+    return null;
   }
 
   /**
@@ -1338,13 +1576,34 @@ class Analysis {
     }
     const choices = fixed ?? (each === null ? [] : [each]);
     if (choices.length === 0) return { term: known(none), count: never };
+    // A known index selects its item, or fails outside the tuple.
+    const index = this.numberOf(argument);
+    if (fixed !== null && index?.variable === null) {
+      const item = index.offset >= 0n ? fixed[Number(index.offset)] : undefined;
+      return item === undefined
+        ? { term: known(none), count: never, failed: true }
+        : { term: item, count: once };
+    }
     const start = this.store;
     // Each position is its own path, so selecting a cell keeps it as it is.
-    const paths = choices.map((item) => {
+    // On a numbered index, the path knows which position it took, and a
+    // position the facts rule out is no path.
+    const paths = choices.flatMap((item, position) => {
       this.store = this.copy(start);
+      if (fixed !== null && index !== null) {
+        const facts = assume(this.store.facts, {
+          left: index,
+          relation: "=",
+          right: constantNumber(BigInt(position)),
+        });
+        if (facts === "unsat") return [];
+        this.store.facts = facts;
+      }
       const result: Result = { term: item, count: once };
-      return { result, store: this.store };
+      return [{ result, store: this.store }];
     });
+    this.store = start;
+    if (paths.length === 0) return { term: known(none), count: never, failed: true };
     const target = this.deref(argument);
     const positions = fixed === null ? many : { min: fixed.length, max: fixed.length };
     let count: Count;
@@ -1460,7 +1719,9 @@ class Analysis {
     // may take an enclosing call's approximation. Its result is journaled,
     // so when that round is undone it is too, and the last round verifies
     // with the fixpoint.
-    this.store = new Map(this.store);
+    // A verify starts with no facts, as a call's body does: its verdict is
+    // memoized by the closure, whatever path made it.
+    this.store = copyStore(this.store, noFacts);
     this.records = new Map();
     this.signatures = new Map();
     this.journal = [];
@@ -1665,9 +1926,14 @@ class Analysis {
     const domain = this.shapeOf(argument);
     this.active.set(key, entry);
     const start = this.store;
+    const outerFrame = this.frame;
     try {
       for (let round = 0; ; round++) {
-        this.store = this.copy(start);
+        // A body starts with no facts and no numbers of its own: the
+        // caller's are about its own path and its own arguments.
+        this.frame = ++this.frames;
+        this.store = copyStore(start, noFacts);
+        this.steps += 1 + Math.floor(start.size / STORE_COST);
         entry.recursed = false;
         const mark = this.journal.length;
         if (target !== null) target.count = undefined;
@@ -1698,6 +1964,9 @@ class Analysis {
         this.undo(mark);
       }
     } finally {
+      // The caller's facts and numbers hold after the call: they are about values.
+      this.frame = outerFrame;
+      this.store.facts = start.facts;
       this.active.delete(key);
       if (this.active.size === 0) this.journal.length = 0;
     }
@@ -2477,7 +2746,12 @@ function sameTerm(left: Term, right: Term, walk: Walk = newWalk(), depth = 0): b
     );
   }
   if (left.kind === "value" && right.kind === "value") {
-    return left.opaque === right.opaque && shapeKey(left.shape) === shapeKey(right.shape);
+    return (
+      left.opaque === right.opaque &&
+      shapeKey(left.shape) === shapeKey(right.shape) &&
+      left.frame === right.frame &&
+      sameNumber(left.number, right.number)
+    );
   }
   return false;
 }
@@ -2489,13 +2763,31 @@ function sameTerm(left: Term, right: Term, walk: Walk = newWalk(), depth = 0): b
  * and free on another, or free on both but constrained or linked differently.
  */
 function joinStores(left: Store, right: Store): Store {
-  const joined = new Map(left);
+  const joined = copyStore(left, joinFacts(left.facts, right.facts));
   for (const [id, cell] of right) {
     const other = left.get(id);
     if (
       other === undefined ||
       other === cell ||
       (other.link !== null && other.link === cell.link)
+    ) {
+      joined.set(id, cell);
+      continue;
+    }
+    // The same value on both sides, in cells a branch copied but did not
+    // change: keep it, number and all, so its facts outlive the branch.
+    if (
+      other.binding === "bound" &&
+      cell.binding === "bound" &&
+      other.link === null &&
+      cell.link === null &&
+      other.term?.kind === "value" &&
+      cell.term?.kind === "value" &&
+      sameTerm(other.term, cell.term) &&
+      other.pending === cell.pending &&
+      other.opaque === cell.opaque &&
+      other.level === cell.level &&
+      shapeKey(other.shape) === shapeKey(cell.shape)
     ) {
       joined.set(id, cell);
       continue;
@@ -2629,4 +2921,95 @@ function countPhrase(count: Count): string {
   return count.min === count.max
     ? `gives ${bound(count.min)} ${count.min === 1 ? "result" : "results"}`
     : `gives ${bound(count.min)} to ${bound(count.max)} results`;
+}
+
+function valueWithNumber(shape: Shape, number: Number_, frame: number): Term {
+  return { kind: "value", shape, opaque: false, number, frame };
+}
+
+function sameNumber(left: Number_ | undefined, right: Number_ | undefined): boolean {
+  if (left === undefined || right === undefined) return left === right;
+  return left.variable === right.variable && left.offset === right.offset;
+}
+
+/** An arithmetic result's number, when it is a constant or a symbol plus a constant. */
+function arithmeticNumber(
+  operator: "+" | "-" | "*",
+  left: Number_ | null,
+  right: Number_ | null,
+): Number_ | null {
+  if (left === null || right === null) return null;
+  const leftConstant = left.variable === null;
+  const rightConstant = right.variable === null;
+  switch (operator) {
+    case "+":
+      if (rightConstant) return { variable: left.variable, offset: left.offset + right.offset };
+      if (leftConstant) return { variable: right.variable, offset: right.offset + left.offset };
+      return null;
+    case "-":
+      if (rightConstant) return { variable: left.variable, offset: left.offset - right.offset };
+      return null;
+    case "*":
+      return leftConstant && rightConstant ? constantNumber(left.offset * right.offset) : null;
+  }
+}
+
+/** A comparison operator as a fact: `a > b` is `b < a`. */
+function comparisonFact(
+  operator: "<" | "<=" | ">" | ">=",
+  left: Number_ | null,
+  right: Number_ | null,
+): [Number_ | null, "<" | "<=", Number_ | null] {
+  switch (operator) {
+    case "<":
+      return [left, "<", right];
+    case "<=":
+      return [left, "<=", right];
+    case ">":
+      return [right, "<", left];
+    case ">=":
+      return [right, "<=", left];
+  }
+}
+
+/** Facts as short text over named symbols; a fact about an unnamed one is left out. */
+function factTexts(facts: readonly Comparison[], names: ReadonlyMap<number, string>): string[] {
+  const side = ({ variable, offset }: Number_): string | null => {
+    if (variable === null) return `${offset}`;
+    const name = names.get(variable);
+    if (name === undefined) return null;
+    return offset === 0n
+      ? name
+      : `${name} ${offset > 0n ? "+" : "-"} ${offset < 0n ? -offset : offset}`;
+  };
+  const texts: string[] = [];
+  for (const { left, relation, right } of facts) {
+    // A bound against zero reads better with the constant on the right.
+    const [a, b] =
+      left.variable === null && right.variable !== null
+        ? [
+            { variable: right.variable, offset: 0n },
+            { variable: null, offset: left.offset - right.offset },
+          ]
+        : [left, right];
+    const flipped = left.variable === null && right.variable !== null;
+    const leftText = side(a);
+    const rightText = side(b);
+    if (leftText === null || rightText === null) continue;
+    const symbol = relation === "!=" ? "≠" : relation === "=" ? "=" : flipped ? "≥" : "≤";
+    texts.push(`${leftText} ${symbol} ${rightText}`);
+  }
+  return [...new Set(texts)];
+}
+
+/** The symbols the cells of a path hold, which facts are still worth keeping about. */
+function liveSymbols(store: Store): Set<number> {
+  const live = new Set<number>();
+  const visit = (term: Term, depth: number): void => {
+    if (depth > TERM_DEPTH) return;
+    if (term.kind === "value" && term.number?.variable != null) live.add(term.number.variable);
+    if (term.kind === "tuple") for (const item of term.items) visit(item, depth + 1);
+  };
+  for (const cell of store.values()) if (cell.term !== null) visit(cell.term, 0);
+  return live;
 }

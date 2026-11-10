@@ -11,6 +11,7 @@ import {
   join,
   MAX_VARIABLES,
   noFacts,
+  valueOf,
   variable,
   variables,
 } from "./solver.ts";
@@ -91,6 +92,13 @@ describe("solver", () => {
     expect(facts(ne(x, y), ne(x, y), ne(y, x)).disequalities).toHaveLength(1);
     // and drops one the bounds already keep apart
     expect(facts(ne(x, y), lt(x, y)).disequalities).toHaveLength(0);
+  });
+
+  it("gives the constant the facts fix a term to", () => {
+    expect(valueOf(facts(eq(x, k(666))), variable(0, -2n))).toBe(664n);
+    expect(valueOf(facts(le(x, k(3)), le(k(3), x)), x)).toBe(3n);
+    expect(valueOf(facts(le(x, k(3))), x)).toBe(null);
+    expect(valueOf(noFacts, k(7))).toBe(7n);
   });
 
   it("joins paths to what both imply", () => {

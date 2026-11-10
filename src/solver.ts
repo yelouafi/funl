@@ -157,6 +157,16 @@ export function entails(facts: Facts, comparison: Comparison): boolean {
   });
 }
 
+/** The constant a term equals under the facts, or null when they do not fix it. */
+export function valueOf(facts: Facts, term: Term): bigint | null {
+  if (term.variable === null) return term.offset;
+  const upper = facts.bounds.get(key(term.variable, ZERO));
+  const lower = facts.bounds.get(key(ZERO, term.variable));
+  // x - 0 ≤ u and 0 - x ≤ l fix x when u = -l.
+  if (upper === undefined || lower === undefined || upper.bound !== -lower.bound) return null;
+  return upper.bound + term.offset;
+}
+
 /** What the facts say about a comparison: it holds, it fails, or either may happen. */
 export function ask(facts: Facts, comparison: Comparison): "true" | "false" | "unknown" {
   if (entails(facts, comparison)) return "true";

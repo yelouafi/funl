@@ -48,7 +48,7 @@ function InferenceLine({
     <div
       className={styles.inference}
       aria-live="polite"
-      title="Inferred for this core node, not enforced: the shape of its values and how many results it can give. Click a node to inspect it."
+      title="Inferred for this core node, not enforced: the shape of its values, how many results it can give, and the facts known about integers once it succeeds. Click a node to inspect it."
     >
       {info === undefined ? (
         <span className={styles.inferenceMuted}>
@@ -61,6 +61,11 @@ function InferenceLine({
           {info.binder !== null && (
             <code>
               {info.binder.name}: {inference.shapeText(info.binder.shape)}
+            </code>
+          )}
+          {info.facts.length > 0 && (
+            <code className={styles.inferenceFacts} title="Facts known once this node succeeds">
+              {info.facts.join(", ")}
             </code>
           )}
           {info.notes.map((note) => (

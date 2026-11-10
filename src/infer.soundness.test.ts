@@ -258,3 +258,90 @@ describe("verify soundness against the Machine", () => {
     },
   );
 });
+
+/**
+ * Integer functions full of what facts reason about: comparisons and
+ * equations, tests inside branches, values joined from two paths, choices,
+ * one and all, vars that are written, and unknowns compared before they are
+ * bound. Each accepted function runs on every argument pair in a grid.
+ */
+function factsBody(random: Random, depth: number, names: readonly string[]): string {
+  const { pick } = random;
+  const small = (): string => String(random.digit() - 2);
+  const atom = (): string => pick([...names, ...names, small()]);
+  const operand = (): string =>
+    pick([
+      atom,
+      atom,
+      () => `${pick(names)} + ${random.digit() % 3}`,
+      () => `${pick(names)} - ${random.digit() % 3}`,
+    ])();
+  const relation = (): string => pick(["<", "<=", ">", ">=", "="]);
+  const simple = (): string => `${atom()} ${relation()} ${atom()}`;
+  const test = (): string => `${operand()} ${relation()} ${operand()}`;
+  if (depth <= 0) return pick([...names, "0", "1"]);
+  const sub = (scope: readonly string[] = names): string => factsBody(random, depth - 1, scope);
+  const name = `v${depth}${random.digit()}`;
+  const forms: (() => string)[] = [
+    () => `if (${simple()}) then { ${simple()}; ${sub()} } else { ${simple()}; ${sub()} }`,
+    () => `if (${simple()}) then { ${sub()} } else { ${simple()}; ${sub()} }`,
+    () =>
+      `{ ${name} := if (${simple()}) then { ${operand()} } else { ${operand()} }; ${name} ${relation()} ${atom()}; ${sub([...names, name])} }`,
+    () => `{ ${simple()}; ${simple()}; ${sub()} }`,
+    () => `if (${test()}) then { ${sub()} } else { ${sub()} }`,
+    () => `if (${simple()}; ${simple()}) then { ${sub()} } else { ${sub()} }`,
+    () => `{ ${test()}; ${sub()} }`,
+    () => `(${sub()} | ${sub()})`,
+    () => `one{ ${sub()} }`,
+    () => `{ all{ ${test()} }; ${sub()} }`,
+    () => `{ ${name} := ${operand()}; ${sub([...names, name])} }`,
+    () =>
+      `{ ${name} := ${pick(names)} * ${pick(["2", "-1", ...names])}; ${sub([...names, name])} }`,
+    () =>
+      `{ ${name} := (${pick(names)}, 7)[${pick(["0", "1", ...names])}]; ${sub([...names, name])} }`,
+    () =>
+      `{ var ${name} := ${operand()}; if (${name} > ${atom()}) then { set ${name} = ${operand()}; ${name} ${relation()} ${atom()}; ${sub()} } else { ${sub()} } }`,
+    () =>
+      `exists ${name} { if (${simple()}) then { ${name} = ${operand()} } else { ${name} = ${operand()} }; ${sub([...names, name])} }`,
+    () =>
+      `exists ${name} { if (${simple()}) then { ${name} > ${atom()}; ${name} = ${operand()}; 0 } else { 0 }; ${sub()} }`,
+    () => `check<decides>{ ${sub()} }`,
+  ];
+  return pick(forms)();
+}
+
+describe("verify soundness on facts against the Machine", () => {
+  const grid = [-2, -1, 0, 1, 2, 3, 4, 5, 6];
+  it.each([1, 2, 3, 4])(
+    "accepts only functions that keep their effect on every argument (seed %i)",
+    (seed) => {
+      const random = generator(seed);
+      const missed: string[] = [];
+      let accepted = 0;
+      for (let i = 0; i < 120; i++) {
+        const effect = random.pick(["succeeds", "decides"] as const);
+        const definition = `f := (x: int, y: int)<${effect}> => ${factsBody(random, 3, ["x", "y"])}; `;
+        const alone = parsed(`${definition}0`);
+        if (alone === null || !vouches(alone)) continue;
+        accepted++;
+        const { min, max } = allowed[effect];
+        for (const x of grid) {
+          for (const y of grid) {
+            const source = `${definition}all{f[${x}, ${y}]}`;
+            const result = new Machine(parse(source)).run(20_000);
+            if (result.status === "error") {
+              missed.push(`error: ${source}`);
+              continue;
+            }
+            if (result.status !== "complete") continue;
+            const results = result.answers[0]?.value;
+            const n = results?.kind === "tuple" ? results.items.length : 0;
+            if (n < min || n > max) missed.push(`${n} results, declared ${effect}: ${source}`);
+          }
+        }
+      }
+      expect(accepted).toBeGreaterThan(20);
+      expect(missed.slice(0, 3)).toEqual([]);
+    },
+  );
+});

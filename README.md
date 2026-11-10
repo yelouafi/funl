@@ -755,6 +755,47 @@ Verse's: it reports what _may_ break the effect. Here `n > 0` may fail, which
   anywhere. Verse also rejects such programs before running them; funl only
   lists the diagnostics.
 
+### Facts about integers
+
+```text
+g := (x: int)<succeeds> => if (x > 5) then { x > 3; x } else { 0 };
+g[7]
+```
+
+The analysis keeps facts about integers along each path, so a comparison that
+earlier ones imply is not a may-fail: inside the `then`, `x > 5` holds, which
+gives `x > 3`, and `g` verifies. A ground integer has a number, a constant or
+a symbol plus an offset (`x`, `x + 1`, `3`), and the facts relate numbers by
+equalities and bounds on differences (`x - y ≤ k`), kept by a small solver
+(`src/solver.ts`). A comparison or equation on numbered values asks the facts
+whether it surely holds, surely fails or may do either, and adds itself to
+them once it succeeds. Facts are shown on the line under the Core view, as
+`n ≥ 1` for a node after `n > 0`. This is the first part of step 6
+([domains.md](docs/domains.md)); the authors' verify gets the same verdicts by
+forking on each comparison, which [verify-explained.md](docs/verify-explained.md)
+walks through.
+
+- **Where facts come from:** a comparison or equation that succeeded; the
+  negation of an `if` condition in its `else`, when the condition is a single
+  comparison or equation; a known index (`t[0]`); and a value joined from two
+  paths, which is each path's own value there (`y := if (x > 0) then { x } else { 1 }`
+  gives `y ≥ 1`). A disequality sharpens a bound it sits on, so `n ≥ 0` and
+  `n ≠ 0` give `n ≥ 1`, which the authors' solver does not do.
+- **Where they stop:** facts are about values, not variables, so a `set`
+  never invalidates one: a read gives a new value with no facts. Facts inside
+  `all` do not hold after it, a compound condition's `else` learns nothing,
+  and a comparison on a variable not yet bound records nothing. A call's body
+  starts with no facts and no numbers of its own, since its analysis stands
+  for every argument of its call key; the caller's facts hold after it.
+- **What they do not do:** they are equalities and differences with constant
+  offsets. `x * 2 >= x`, a case split across alternatives
+  (`one{ (x > 5; 1) | (x <= 5; 2) }` always succeeds) and facts about a
+  call's result are beyond them, and stay conservative.
+
+The verdict table `src/verify.table.test.ts` lists what verify proves and
+rejects, each row confirmed against the machine on concrete arguments and
+compared with the authors' rewriter.
+
 Verify follows the analysis's limits, conservatively. A function made inside
 another function is verified where a run makes it, not inside that other
 function's verify, as in the authors' verify; one that captures a name its
