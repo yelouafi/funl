@@ -819,6 +819,38 @@ is in the analysis's heap already, since the heap holds every write of the
 program's functions. A verify that stops on its budget reports nothing, and
 the list says inference stopped early.
 
+### Declared ranges
+
+```text
+down := (n: nat)<succeeds>: nat => if (n = 0) then { 0 } else { down(n - 1) };
+g := (n: int)<succeeds>: (r => { r > n; r }) => n + 1;
+f := (x: nat)<succeeds> => { y := down(x); y >= 0; g(y) > y; y }
+```
+
+A function may declare its range after its effects, as Verse writes
+`f(p)<fx>:t := e`. The body's result is matched against `:t`, as a function
+contract's range is: `(n)<fx>: t => e` runs `q := e; t[q]`, so a result
+outside the range fails the call (`f[3]` with `: nat => n - 5` gives no
+result), and the call gives what `t` returns. The range is in the
+parameters' scope, so it may mention them, as `g`'s does.
+
+Since every call that returns has passed its range, a caller may assume it,
+proved or not: where a call to such a function is made, the analysis follows
+the body as before, then runs the parameter's matches and the range's check
+again in the caller's frame, on fresh numbers for the result. What the checks
+learn is a fact there. So `f` verifies: `y >= 0` holds by `down`'s range, and
+`g(y) > y` by `g`'s, which no fact about `g`'s body could say across the call.
+Inside `down`'s own verify, the recursive call's result is `nat` the same
+way, which is the invariant recursion needs. The checks are about the
+range's input, so only a range that gives back what it checked, as `nat` and
+`r => { r > n; r }` do, says something at the call; one that changes its
+value still runs as written, but tells the caller nothing.
+
+The range's own check is part of the body, so verify reports a body that may
+miss it, pointing at the range: `(n: int)<succeeds>: nat => n - 5` may fail.
+Facts stay differences with constants, so a range on `n + f(n - 1)` is not
+proved.
+
 ### Heap effects
 
 ```text

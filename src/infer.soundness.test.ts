@@ -313,6 +313,11 @@ function factsBody(random: Random, depth: number, names: readonly string[]): str
     () => `{ ${name} := q(${operand()}); ${sub([...names, name])} }`,
     () => `{ ${name}: nat; ${name} = ${operand()}; ${sub([...names, name])} }`,
     () => `{ ${name} := g[${operand()}]; ${sub([...names, name])} }`,
+    // Declared ranges: what a call's result satisfies.
+    () => `{ ${name} := rn[${operand()}]; ${sub([...names, name])} }`,
+    () => `{ ${name} := dn(${operand()}); ${sub([...names, name])} }`,
+    () => `{ ${name} := up(${operand()}); ${sub([...names, name])} }`,
+    () => `{ ${name} := sh(${operand()}); ${sub([...names, name])} }`,
   ];
   return pick(forms)();
 }
@@ -322,7 +327,10 @@ const factsPrelude =
   "nat := (n => { n >= 0; n }); h := (m: nat)<succeeds> => m + 1; " +
   "r := (k: nat)<succeeds> => if (k < 1) then { 0 } else { r(k - 1) }; " +
   "q := (k: nat)<decides> => if (k = 0) then { 0 } else { q[k - 2] }; " +
-  "g := (a: int)<decides> => { a > 2; a }; ";
+  "g := (a: int)<decides> => { a > 2; a }; " +
+  "rn := (k: int)<decides>: nat => k; dn := (k: nat)<succeeds>: nat => if (k = 0) then { 0 } else { dn(k - 1) }; " +
+  "up := (k: int)<succeeds>: (u => { u > k; u }) => k + 1; " +
+  "sh := (k: int)<succeeds>: (u => { u > 2; u - 3 }) => if (k > 2) then { k } else { 3 }; ";
 
 describe("verify soundness on facts against the Machine", () => {
   const grid = [-2, -1, 0, 1, 2, 3, 4, 5, 6];

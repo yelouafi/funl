@@ -53,7 +53,7 @@ interface Row {
    * The authors' verifier on the original test, or on this row written in
    * Verse, as run at d0eabab. It accepts HO13 and HO15, which its own test
    * file expects to fail, and rejects offsets like `x + 1 > x`. "n/a" for
-   * rows with references, which the rewriter does not have.
+   * rows with references, which the rewriter does not have, or not measured.
    */
   readonly authors: "pass" | "fail" | "n/a";
   /** Arguments to run `f` on; integers from -3 to 7 by default. */
@@ -678,6 +678,90 @@ const rows: readonly Row[] = [
     because: "this function may fail",
     needs: "range",
     authors: "fail",
+  },
+  // Declared ranges (6c): a call that returns satisfies its callee's range.
+  // The authors reject range-down for the sharpening down-equal needs, and
+  // call-range written as `g(n:int)<closed>:type{ r := :int; r > n; r }`.
+  {
+    id: "range-down",
+    source:
+      "down := (n: nat)<succeeds>: nat => if (n = 0) then { 0 } else { down(n - 1) }; f := (x: nat)<succeeds> => { y := down(x); y >= 0; y }",
+    effect: "succeeds",
+    expected: "pass",
+    today: "pass",
+    needs: "none",
+    authors: "fail",
+    args: ["0", "1", "5"],
+  },
+  {
+    id: "call-range",
+    source:
+      "g := (n: int)<succeeds>: (r => { r > n; r }) => n + 1; f := (x: int)<succeeds> => { g(x) > x; 0 }",
+    effect: "succeeds",
+    expected: "pass",
+    today: "pass",
+    needs: "none",
+    authors: "fail",
+  },
+  {
+    id: "range-bad",
+    source: "f := (n: int)<succeeds>: nat => n - 5",
+    effect: "succeeds",
+    expected: "fail",
+    today: "fail",
+    because: "this function may fail",
+    needs: "none",
+    authors: "fail",
+  },
+  // Trap: a range that changes the value; its checks are about its input.
+  {
+    id: "range-shift",
+    source:
+      "t := (k => { k > 0; k - 10 }); g := (n: int)<succeeds>: t => 5; f := (x: int)<succeeds> => { y := g(x); y > 0; y }",
+    effect: "succeeds",
+    expected: "fail",
+    today: "fail",
+    because: "this function may fail",
+    needs: "none",
+    authors: "n/a",
+  },
+  // Trap: a range that returns what it captured, not what it checked.
+  {
+    id: "range-captured",
+    source:
+      "f := (x: int, y: int)<fails> => { g := (a: int): (r => { r > 0; y }) => a; g[x]; y <= 0; 1 }",
+    effect: "fails",
+    expected: "fail",
+    today: "fail",
+    because: "this function may succeed",
+    needs: "none",
+    authors: "n/a",
+    args: pairs.concat(["(1, -5)"]),
+  },
+  // Trap: a range that gives back its input only for the output's shape.
+  {
+    id: "range-dispatch",
+    source:
+      "f := (x: int, y: int)<fails> => { g := (a: int): (r => if (int[r]) then { r > 0; r } else { y }) => (a, a); g[x]; y <= 0; 1 }",
+    effect: "fails",
+    expected: "fail",
+    today: "fail",
+    because: "this function may succeed",
+    needs: "none",
+    authors: "n/a",
+    args: pairs.concat(["(1, -5)"]),
+  },
+  // A range on a sum: n + f(n - 1) is beyond difference constraints.
+  {
+    id: "range-sum",
+    source: "f := (n: nat)<succeeds>: nat => if (n = 0) then { 0 } else { n + f(n - 1) }",
+    effect: "succeeds",
+    expected: "pass",
+    today: "fail",
+    because: "this function may fail",
+    needs: "beyond",
+    authors: "fail",
+    args: ["0", "1", "5"],
   },
   {
     id: "mult",

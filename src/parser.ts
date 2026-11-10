@@ -565,10 +565,26 @@ class Parser {
         this.error(`Parameter ${repeated} appears twice in the pattern.`, parameter.source);
       }
       const effect = this.declaredEffect();
+      // A range, `(p)<fx>: t => e`, in the parameters' scope.
+      const range = this.at(":") ? this.typeTerm() : null;
       this.expect("=>");
       // The matches run first, left to right, then the body: `(x: int) => e`
       // is `x' => exists x { x = int[x']; e }`.
       const rest = this.inBlock(() => this.choice());
+      // With a range the result is matched against it: `q := e; t[q]`.
+      const output = range === null ? null : this.freshMatchName(range.source);
+      const body_ =
+        range === null || output === null
+          ? rest
+          : ({
+              kind: "sequence",
+              first: { kind: "equal", left: output, right: rest, source: rest.source },
+              second: this.rangeMatch(output, range),
+              source: rest.source,
+            } satisfies LocatedExpression);
+      // The same match on its own, for the analysis, made in this block too.
+      const input = range === null ? null : this.freshMatchName(range.source);
+      const rangeCheck = range === null || input === null ? null : this.rangeMatch(input, range);
       const matched = match.statements.reduceRight<LocatedExpression>(
         (second, first) => ({
           kind: "sequence",
@@ -576,7 +592,7 @@ class Parser {
           second,
           source: { start: first.source.start, end: second.source.end },
         }),
-        rest,
+        body_,
       );
       const local = this.blocks.pop();
       if (local === undefined) throw new Error("Blocks are opened and closed in pairs.");
@@ -585,7 +601,7 @@ class Parser {
         this.error(`${clash.name} is already declared in this block.`, clash.range);
       }
       const body = declareAll(
-        match.declared,
+        output === null ? match.declared : [...match.declared, output.name],
         placeBinders(matched, local, this.carried),
         matched.source,
       );
@@ -596,8 +612,15 @@ class Parser {
         body,
         source,
         ...(effect === null ? {} : { declared: { ...effect, domain: match.statements.length } }),
+        ...(rangeCheck === null || input === null
+          ? {}
+          : { range: { input: input.name, check: rangeCheck, domain: match.statements.length } }),
       };
       this.contracts.set(lambda, (wrapped) => {
+        // A function type's range is its body, after the arrow.
+        if (range !== null) {
+          this.error("A function type has its range after =>, as (:int) => :nat.", range.source);
+        }
         // MFUN's λu. p := (u ⇝ at); q := f[p]; q ⇝ bt, with p the parameter's
         // value and q named like the parameter's unnamed parts.
         // Fresh at each build: a nested wrapper must not capture this result.
@@ -690,10 +713,20 @@ class Parser {
       if (text === ")") depth--;
       if (depth === 0) {
         const next = (offset: number) => this.tokens[index + offset]?.text;
-        // `(p) => e`, or with effects, `(p)<decides><reads> => e`.
+        // `(p) => e`, or with effects, `(p)<decides><reads> => e`, or a
+        // range, `(p)<decides>: t => e`: an arrow ends the type, outside brackets.
         let after = 1;
         while (next(after) === "<" && next(after + 2) === ">") after += 3;
-        return next(after) === "=>";
+        if (next(after) !== ":") return next(after) === "=>";
+        let nested = 0;
+        for (let ahead = index + after + 1; ahead < this.tokens.length; ahead++) {
+          const text = this.tokens[ahead]?.text;
+          if (text === "(" || text === "[" || text === "{") nested++;
+          else if (text === ")" || text === "]" || text === "}") nested--;
+          if (nested < 0 || (nested === 0 && (text === ";" || text === "|"))) return false;
+          if (nested === 0 && text === "=>") return true;
+        }
+        return false;
       }
     }
     return false;

@@ -1695,7 +1695,12 @@ class Analysis {
       const typeCheck = node.kind === "apply" && node.typeCheck === true;
       const inlined = typeCheck ? this.typeCall(callee.closure, argument) : null;
       if (inlined !== null) return inlined;
-      return this.summarized(callee.closure, argument, this.callClosure(callee.closure, argument));
+      const called = this.callClosure(callee.closure, argument);
+      return this.ranged(
+        callee.closure,
+        argument,
+        this.summarized(callee.closure, argument, called),
+      );
     }
     switch (callee.name) {
       case "int":
@@ -2012,6 +2017,158 @@ class Analysis {
     const min = Math.max(result.count.min, summary.min);
     const max = Math.min(result.count.max, summary.max);
     return min > max ? result : { ...result, count: { min, max } };
+  }
+
+  /**
+   * A call to a function with a declared range: its body ends matching the
+   * result against the range, so a call that returns satisfies it, proved or
+   * not. Here the range's match runs again, assumed, where the call is made:
+   * the parameter's matches bind the argument in this path's frame (they
+   * held, since the call returned), the result's numbers become this
+   * frame's, and what the range's checks learn about them, and about the
+   * argument where the range mentions a parameter, are facts here. Its
+   * count is the call's own: the match already ran in the body.
+   */
+  private ranged(closure: Closure, argument: Term, result: Result): Result {
+    const range = closure.lambda.kind === "lambda" ? closure.lambda.range : undefined;
+    if (range === undefined || result.count === null || result.count.max === 0) return result;
+    // On a copy, kept only when every step holds.
+    const start = this.store;
+    this.store = this.copy(start);
+    let kept = false;
+    try {
+      let environment = new Map(closure.environment);
+      const parameter = this.patternTerm(closure.parameter, environment);
+      if (this.unify(parameter, argument).max === 0) return result;
+      let node = closure.body;
+      for (let left = range.domain; ;) {
+        if (node.kind === "exists") {
+          environment = new Map(environment).set(node.name, this.newCell("free", anyShape, null));
+          node = node.body;
+        } else if (left > 0 && node.kind === "sequence") {
+          if (this.analyze(node.first, environment).failed === true) return result;
+          node = node.second;
+          left--;
+        } else {
+          break;
+        }
+      }
+      // The result is the range's output for some input its checks passed.
+      // Only a range that gives back what it checked says something here:
+      // then the result is that input, and the checks hold of it. Whether it
+      // does is tried first on a fresh input of any shape, so a range that
+      // returns something it captured, or that branches on its input's
+      // shape, is not taken for one.
+      const probe = this.probe();
+      const gives = this.isolated(() => {
+        const tried = this.analyze(
+          range.check,
+          new Map(environment).set(range.input, this.newCell("bound", anyShape, probe)),
+        );
+        // Its number is new, so a value with it is the probe, narrowed or not.
+        const output = this.deref(tried.term);
+        return (
+          tried.failed !== true &&
+          output.kind === "value" &&
+          probe.kind === "value" &&
+          output.frame === probe.frame &&
+          sameNumber(output.number, probe.number)
+        );
+      });
+      if (!gives) return result;
+      // The result's values get fresh numbers, this frame's; an unknown in
+      // it is the caller's own, which the checks constrain as they did the
+      // input at run time.
+      const local = this.localized(result.term);
+      const value = this.newCell("bound", anyShape, local);
+      const checked = this.analyze(range.check, new Map(environment).set(range.input, value));
+      kept =
+        checked.failed !== true &&
+        checked.count !== null &&
+        checked.count.max > 0 &&
+        sameTerm(this.deref(checked.term), local);
+      return kept ? { ...result, term: local } : result;
+    } finally {
+      if (!kept) this.store = start;
+    }
+  }
+
+  /**
+   * Analysis that leaves nothing behind: what it learns is only its result.
+   * It runs as the pass over uncalled functions does, writing no heap,
+   * calling nothing lost, verifying and checking no call, recording no heap
+   * operation, and on copies of the store, the records, signatures, call
+   * cache, called functions, verifications and closures made, which are put
+   * back after; so is the journal.
+   */
+  private isolated<T>(run: () => T): T {
+    const saved = {
+      store: this.store,
+      records: this.records,
+      signatures: this.signatures,
+      callCache: this.callCache,
+      called: this.called,
+      verifications: this.verifications,
+      closures: this.closures.length,
+      closureKeys: this.closureKeys,
+      madeIn: this.madeIn,
+      journal: this.journal.length,
+      speculative: this.speculative,
+      lost: this.lost,
+      operations: this.operations,
+    };
+    this.store = this.copy(saved.store);
+    this.records = new Map(saved.records);
+    this.signatures = new Map(saved.signatures);
+    this.callCache = new Map(saved.callCache);
+    this.called = new Set(saved.called);
+    this.verifications = new Map(saved.verifications);
+    this.closureKeys = new Set(saved.closureKeys);
+    this.madeIn = new Map(saved.madeIn);
+    this.speculative = true;
+    this.lost = false;
+    this.operations = null;
+    try {
+      return run();
+    } finally {
+      this.store = saved.store;
+      this.records = saved.records;
+      this.signatures = saved.signatures;
+      this.callCache = saved.callCache;
+      this.called = saved.called;
+      this.verifications = saved.verifications;
+      this.closures.length = saved.closures;
+      this.closureKeys = saved.closureKeys;
+      this.madeIn = saved.madeIn;
+      this.journal.length = saved.journal;
+      this.speculative = saved.speculative;
+      this.lost = saved.lost;
+      this.operations = saved.operations;
+    }
+  }
+
+  /**
+   * An input no other term has, and about which nothing is known: not even
+   * the result's shape, since the range's input may differ from its output.
+   * A range that gives it back on every path gives back whatever it checked.
+   */
+  private probe(): Term {
+    return {
+      kind: "value",
+      shape: anyShape,
+      opaque: false,
+      number: numberVariable(++this.numbers),
+      frame: this.frame,
+    };
+  }
+
+  /** A term whose numbers are this frame's: a value from another frame gets a fresh one. */
+  private localized(term: Term, depth = 0): Term {
+    const target = this.deref(term);
+    if (target.kind === "tuple" && depth < TERM_DEPTH) {
+      return { kind: "tuple", items: target.items.map((item) => this.localized(item, depth + 1)) };
+    }
+    return target.kind === "value" ? this.numbered(target) : target;
   }
 
   /**

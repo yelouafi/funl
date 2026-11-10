@@ -82,6 +82,21 @@ export interface DeclaredEffect extends Effects {
   readonly contract?: true;
 }
 
+/**
+ * A function's declared range, `(p)<fx>: t => e`, as Verse writes
+ * `f(p)<fx>:t := e`. The body matches its result against `:t` (it ends
+ * `q := e; t[q]`), so a result outside the range fails the call, and every
+ * call that returns satisfies it. t is in the parameters' scope, so it may
+ * mention them. check is that match on its own, against the variable input,
+ * for the analysis to run where a call is made; domain counts the
+ * parameter's match statements at the start of the body.
+ */
+export interface DeclaredRange {
+  readonly input: string;
+  readonly check: Expression;
+  readonly domain: number;
+}
+
 /** Effects as written: `<decides><reads>`, `<computes>` for no heap effect, `<transacts>` for all. */
 export function effectsText(effects: Effects): string {
   const parts: string[] = [];
@@ -108,6 +123,7 @@ export type Atom = SourceNode &
         readonly parameter: Pattern;
         readonly body: Expression;
         readonly declared?: DeclaredEffect;
+        readonly range?: DeclaredRange;
       }
     | { readonly kind: "builtin"; readonly name: BuiltinName }
     /**

@@ -388,6 +388,19 @@ describe("declared effects", () => {
     expect(printCore(parse("f := (n)<transacts> => n; f")).text).toContain("(n)<transacts> =>");
   });
 
+  it("matches the result against a declared range, which may mention the parameters", () => {
+    const run = (source: string) =>
+      new Machine(parse(source)).run().answers.map((answer) => answer.text);
+    const nat = "nat := (k => { k >= 0; k }); ";
+    expect(run(`${nat}f := (n: int)<decides>: nat => n - 5; all{ f[3] | f[7] }`)).toEqual(["(2,)"]);
+    expect(run(`${nat}f := (n: int): nat => n; f[4]`)).toEqual(["4"]);
+    expect(run("g := (n: int)<succeeds>: (r => { r > n; r }) => n + 1; g(4)")).toEqual(["5"]);
+    // A range that changes the value gives what it returns.
+    expect(run("f := (n: int): (r => r * 10) => n; f[4]")).toEqual(["40"]);
+    expect(lambdaOf(`f := (n)<decides>: int => n; f`).range?.domain).toBe(0);
+    expect(lambdaOf(`f := (n) => n; f`).range).toBeUndefined();
+  });
+
   it.each([
     "f := (n)<maybe> => n; f",
     "f := (n)<decides => n; f",
@@ -397,6 +410,8 @@ describe("declared effects", () => {
     "f := (n)<computes><reads> => n; f",
     "f := (n)<writes><transacts> => n; f",
     "f := (n)<pure> => n; f",
+    // A function type's range is after its arrow.
+    "f := (h: type{(:int)<succeeds>: int => :int}) => h; 0",
   ])("rejects %s", (source) => {
     expect(() => parse(source)).toThrow(ParseError);
   });

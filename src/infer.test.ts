@@ -1016,6 +1016,63 @@ describe("verify", () => {
     },
   );
 
+  // Declared ranges: a call that returns satisfies its callee's range, so
+  // the caller may assume it, a range that mentions the parameter included.
+  it.each([
+    "nat := (n => { n >= 0; n }); down := (n: nat)<succeeds>: nat => if (n = 0) then { 0 } else { down(n - 1) }; f := (x: nat)<succeeds> => { y := down(x); y >= 0; y }; f(2)",
+    "g := (n: int)<succeeds>: (r => { r > n; r }) => n + 1; f := (x: int)<succeeds> => { g(x) > x; 0 }; f(1)",
+    "nat := (n => { n >= 0; n }); half := (n: nat)<decides>: nat => { n > 3; n - 4 }; f := (x: int)<decides> => { y := half[x]; y >= 0; y }; f[5]",
+  ])("accepts what a declared range gives in %s", (source) => {
+    expect(diagnosed(source)).toEqual([]);
+  });
+
+  it.each([
+    // The body's result may be outside its range: the call may fail.
+    [
+      "nat := (k => { k >= 0; k }); bad := (n: int)<succeeds>: nat => n - 5; bad(9)",
+      "declared <succeeds>, but this function may fail @ : nat",
+    ],
+    // A range that changes the value: its checks hold of what it checked,
+    // not of what it gives.
+    [
+      "t := (k => { k > 0; k - 10 }); f := (n: int)<succeeds>: t => 5; g := (x: int)<succeeds> => { y := f(x); y > 0; y }; g(1)",
+      "declared <succeeds>, but this function may fail @ y > 0",
+    ],
+    // A range that changes the shape or drops what it checked tells the
+    // caller nothing: the result is its output, not what it checked.
+    [
+      "g := (n: int): (r => (r, r)) => n; f := (x: int)<fails> => { y := g[x]; y = (x, x); 0 }; 0",
+      "declared <fails>, but this function may succeed",
+    ],
+    [
+      "T := (r => { r[1] = 0; r[0] }); g := (x, y): T => ((x, y), 0); f := (z: int)<fails> => exists v { g[1, v]; v = 7; 5 }; 0",
+      "declared <fails>, but this function succeeds",
+    ],
+    // Without a range, nothing about the result crosses the call.
+    [
+      "f := (n: int)<succeeds> => { y := (m => m - 5)(n); y >= 0; y }; f(9)",
+      "declared <succeeds>, but this function may fail @ y >= 0",
+    ],
+  ])("reports what a declared range does not give in %s", (source, expected) => {
+    const found = diagnosed(source).map((text) => text.slice(text.indexOf(": declared") + 2));
+    expect(found.filter((text) => text.startsWith("declared"))).toEqual([expected]);
+  });
+
+  it.each([
+    "var c := 0; g := (a: int, b: int): (r => { r[1] >= 0; r }) => (a, b); k := (n: int)<succeeds> => { set c = n; c + 1 }; h := (x: int)<computes> => { t := g[x, 1]; 0 }; h(1) + k(2)",
+    "var c := 0; g := (a: int, b: int): (r => { one{ r[0] | 1 }; r }) => (a, b); k := (n: int)<succeeds> => { set c = n; c + 1 }; h := (x: int)<computes> => { t := g[x, 1]; 0 }; h(1) + k(2)",
+    // After a call the analysis lost, a declared function the range makes is not verified on the try.
+    "var slot := 0; set slot = ((((((n => n),),),),),); t := slot; t[0][0][0][0][0][5]; g := (a: int): (r => { k := (m: int)<succeeds> => { int[r]; m }; k[0]; r }) => a; g[3]",
+  ])("tries a declared range without heap effects or other traces in %s", (source) => {
+    // Whether a range gives back what it checked is tried on an unknown
+    // input, which it may index or call: that try leaves nothing behind.
+    // (g[x, 1] itself may fail: an index into a pair decides only.)
+    const found = diagnosed(source);
+    expect(found.filter((text) => text.includes("state") || text.startsWith("(n: int)"))).toEqual(
+      [],
+    );
+  });
+
   it("takes a function type without a heap effect to touch any state, as Verse does", () => {
     const source = "ap := (f: type{(:int)<succeeds> => :int})<succeeds><computes> => f(1); 0";
     expect(diagnosed(source).map((found) => found.slice(found.indexOf(": declared") + 2))).toEqual([

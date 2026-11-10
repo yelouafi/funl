@@ -25,4 +25,4 @@ funl is an exploratory programming language project inspired by Verse. The goal 
 
 # verification
 
-Use codex cli with gpt-6.1-sol and high effort to review.
+Review with a Fable agent (model "fable", effort "medium"): ask for design critique and for adversarial repros checked against the Machine, and resume the same agent for each round until it finds nothing.

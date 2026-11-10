@@ -175,8 +175,27 @@ to a join.
    body, so its writes are in the heap whatever it declares; an unknown
    function's writes are covered by the whole-program heap, so verify no
    longer needs "touches no state" as an assumption for its counts.
-7. **6c:** declared ranges on definitions as call summaries, which gives
-   recursion.
+7. ✅ **6c:** declared ranges, `(p)<fx>: t => e` as Verse's `f(p)<fx>:t := e`.
+   The body ends `q := e; t[q]`, so a result outside the range fails the
+   call, and every call that returns satisfies it. A caller therefore
+   assumes it without a proof: after following the body as before, the
+   parameter's matches and the range's check run again in the caller's
+   frame on fresh numbers for the result, and their facts stay when the
+   range gives back what it checked (a range that changes its value tells
+   the caller nothing; applying it to its own output was unsound). Whether
+   it does is tried first, with nothing left behind, on a fresh input of any
+   shape: the range must return a value with that input's number, so one
+   that returns what it captured or branches on its input's shape is not
+   taken for an identity (traps range-captured and range-dispatch). t may
+   mention the parameters, which closes call-result's gap when the callee
+   declares `(r => { r > n; r })`, and the recursive call inside a verify
+   gets its invariant the same way. Rows range-down, call-range, range-bad,
+   range-shift (a trap: a range that changes its value) and range-sum (a sum,
+   beyond difference constraints). The authors' rewriter rejects range-down
+   (the sharpening down-equal needs) and call-range.
+   Known limit, older than 6c: a type whose body keeps a var of its
+   argument (`var t := n; set t = t + 1`) may fail where it is inlined in
+   the checked part of a body, as the var's content is only known by shape.
 
 Each of 4–7 gets a design discussion and its own verdict rows.
 
