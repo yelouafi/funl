@@ -196,7 +196,9 @@ semantics is unchanged, so the verifier only rejects programs. Two exceptions:
 5. **Side effects** (layer c) on top of references. The authors' implementation
    ignores them, so here funl goes beyond it.
 6. **Domains** (layer d), if we want to go into verification proper, with
-   the authors' skolem-based `verify` as the reference design.
+   the authors' skolem-based `verify` as the reference design. The plan and
+   its decisions (facts inside the existing analysis, the soundness
+   statement, the stop line) are in [domains.md](domains.md).
 
 Move 1's remaining sugar (`for (x : xs)`, definitions) can be added at any point as
 small, independent steps.

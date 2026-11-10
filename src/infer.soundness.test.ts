@@ -1,0 +1,260 @@
+import { describe, expect, it } from "vite-plus/test";
+import type { Expression } from "./ast.ts";
+import { infer } from "./infer.ts";
+import { Machine } from "./machine.ts";
+import { parse } from "./parser.ts";
+import type { Value } from "./runtime.ts";
+import { countText, intShape, shapeText, tupleShape, within } from "./shape.ts";
+import type { Shape } from "./shape.ts";
+
+/*
+ * Soundness of the static analysis, checked against the Machine on random
+ * programs. Inference is sound when every finished run's answers fall within
+ * the inferred shape and count; verify is sound when a function it accepts
+ * (complete, no diagnostic) gives, for every argument, a number of results its
+ * declared effect allows. Runs that stop early (stuck, limited) say nothing.
+ * Seeds are fixed so a failure reproduces; the printed program is the repro.
+ */
+
+/** A small deterministic generator, so each seed gives the same programs. */
+function generator(seed: number): {
+  pick: <T>(items: readonly T[]) => T;
+  digit: () => number;
+} {
+  let state = seed;
+  const next = (): number => {
+    state = (state * 1103515245 + 12345) % 2147483648;
+    return state / 2147483648;
+  };
+  const pick = <T>(items: readonly T[]): T => {
+    const item = items[Math.floor(next() * items.length)];
+    if (item === undefined) throw new Error("pick from an empty list");
+    return item;
+  };
+  return { pick, digit: () => Math.floor(next() * 9) };
+}
+
+type Random = ReturnType<typeof generator>;
+const effects = ["succeeds", "decides", "fails"] as const;
+type Effect = (typeof effects)[number];
+
+/** The answer's shape, for answers made of integers and tuples only. */
+function answerShape(value: Value): Shape | null {
+  if (value.kind === "integer") return intShape;
+  if (value.kind !== "tuple") return null;
+  const items: Shape[] = [];
+  for (const item of value.items) {
+    const shape = answerShape(item);
+    if (shape === null) return null;
+    items.push(shape);
+  }
+  return tupleShape(items);
+}
+
+/** Programs over the whole language: choice, search, functions, references. */
+function inferenceProgram(random: Random, depth: number, names: readonly string[]): string {
+  const { pick } = random;
+  const atoms = ["0", "1", "2", "(1, 2)", "()", ...names, ...names];
+  if (depth <= 0) return pick(atoms);
+  const sub = (scope: readonly string[] = names): string =>
+    inferenceProgram(random, depth - 1, scope);
+  const name = `v${depth}${random.digit()}`;
+  const forms: (() => string)[] = [
+    () => pick(atoms),
+    () => `${sub()} | ${sub()}`,
+    () => `(${sub()}, ${sub()})`,
+    () => `{${name} := ${sub()}; ${sub([...names, name])}}`,
+    () => `{${pick(atoms)} = ${sub()}; ${sub()}}`,
+    () => `${pick(atoms)} + ${pick(atoms)}`,
+    () => `${pick(atoms)} > ${pick(atoms)}`,
+    () => `all{${sub()}}`,
+    () => `one{${sub()}}`,
+    () =>
+      `if (${name} := ${sub()}; ${name} > 0) then { ${sub([...names, name])} } else { ${sub()} }`,
+    () => `for (${name} := ${sub()}) { ${sub([...names, name])} }`,
+    () => `int[${sub()}]`,
+    () => `{f${depth} := (${name} => ${sub([...names, name])}); f${depth}[${sub()}]}`,
+    () => `{f${depth} := (${name} => ${sub([...names, name])}); f${depth}(${sub()})}`,
+    () => `{t${depth} := ${sub()}; t${depth}[${pick(["0", "1"])}]}`,
+    () => `check<decides>{${sub()}}`,
+    () => `{exists ${name} { ${name} = ${sub()}; ${name} }}`,
+    () => `{var ${name} := ${sub()}; set ${name} = ${sub()}; ${name}}`,
+    () => `{r${depth} := alloc[${sub()}]; write[r${depth}, ${sub()}]; read[r${depth}]}`,
+    () =>
+      `{w${depth} := (${name} => (u => ${sub([...names, name, "u"])})); w${depth}[${sub()}][${sub()}]}`,
+    () => `{exists ${name} { (${name}, 1) = (${sub()}, ${pick(atoms)}); (3, 7)[${name}] }}`,
+    () => `{exists ${name} { ${sub([...names, name])}; (3, 7)[${name}] }}`,
+    () =>
+      `{g${depth} := (int | tuple); exists ${name} { g${depth}[${name}]; ${name} = ${sub()}; ${name} }}`,
+  ];
+  return pick(forms)();
+}
+
+/** Function bodies for verify, optionally calling functions behind contracts. */
+function verifyBody(
+  random: Random,
+  depth: number,
+  names: readonly string[],
+  higherOrder: boolean,
+): string {
+  const { pick } = random;
+  const atoms = ["0", "1", "2", "(1, 2)", "()", ...names, ...names, ...names];
+  if (depth <= 0) return pick(atoms);
+  const sub = (scope: readonly string[] = names): string =>
+    verifyBody(random, depth - 1, scope, higherOrder);
+  const name = `v${depth}${random.digit()}`;
+  const someName = (fallback: string): string => pick(names.length > 0 ? names : [fallback]);
+  const forms: (() => string)[] = [
+    () => pick(atoms),
+    () => `(${sub()} | ${sub()})`,
+    () => `(${sub()}, ${sub()})`,
+    () => `{${name} := ${sub()}; ${sub([...names, name])}}`,
+    () => `{${pick(atoms)} = ${sub()}; ${sub()}}`,
+    () => `${pick(atoms)} + ${pick(atoms)}`,
+    () => `${pick(atoms)} > ${pick(atoms)}`,
+    () => `all{${sub()}}`,
+    () => `one{${sub()}}`,
+    () =>
+      `if (${name} := ${sub()}; ${name} > 0) then { ${sub([...names, name])} } else { ${sub()} }`,
+    () => `for (${name} := ${sub()}) { ${sub([...names, name])} }`,
+    () => `int[${sub()}]`,
+    () => `tuple[${sub()}]`,
+    () => `{f${depth} := (${name} => ${sub([...names, name])}); f${depth}[${sub()}]}`,
+    () => `${someName("(1, 2)")}[${pick(["0", "1", ...names])}]`,
+    () => `check<${pick(effects)}>{${sub()}}`,
+    () => `{exists ${name} { ${name} = ${sub()}; ${name} }}`,
+    () => `{exists ${name} { ${sub([...names, name])}; ${name} }}`,
+    () => `{var ${name} := ${sub()}; set ${name} = ${sub()}; ${name}}`,
+    () => `{r${depth} := alloc[${sub()}]; write[r${depth}, ${sub()}]; read[r${depth}]}`,
+    () => `{exists ${name} { ${sub([...names, name])}; (3, 7)[${name}] }}`,
+    () =>
+      `{g${depth} := (${name})<${pick(effects)}> => ${sub([...names, name])}; g${depth}[${sub()}]}`,
+  ];
+  if (higherOrder) {
+    forms.push(
+      () =>
+        `{h${depth} := type{(:int)<${pick(effects)}> => :${pick(["int", "tuple"])}}[${someName("int")}]; h${depth}[${sub()}]}`,
+      () =>
+        `{h${depth} := type{(:int)<${pick(["decides", "succeeds"])}> => :int}[${someName("int")}]; ${name} := h${depth}[${pick(["0", "1"])}]; ${sub([...names, name])}}`,
+    );
+  }
+  return pick(forms)();
+}
+
+const allowed: Record<Effect, { min: number; max: number }> = {
+  succeeds: { min: 1, max: 1 },
+  decides: { min: 0, max: 1 },
+  fails: { min: 0, max: 0 },
+};
+
+/** The program, or null when the generator made one that does not parse. */
+function parsed(source: string): Expression | null {
+  try {
+    return parse(source);
+  } catch {
+    return null;
+  }
+}
+
+/** Whether a program's analysis reports nothing: then it vouches for every run. */
+function vouches(program: Expression): boolean {
+  const inference = infer(program);
+  return inference.complete && inference.diagnostics.length === 0;
+}
+
+describe("inference soundness against the Machine", () => {
+  it.each([1, 2, 3])("keeps every answer within its shape and count (seed %i)", (seed) => {
+    const random = generator(seed);
+    const unsound: string[] = [];
+    let checked = 0;
+    for (let i = 0; i < 400; i++) {
+      const source = inferenceProgram(random, 3, []);
+      const program = parsed(source);
+      if (program === null) continue;
+      const result = new Machine(program).run(3000);
+      if (result.status !== "complete") continue;
+      checked++;
+      const info = infer(program).info(program);
+      for (const answer of result.answers) {
+        const shape = answerShape(answer.value);
+        if (shape !== null && info !== undefined && !within(shape, info.shape)) {
+          unsound.push(`answer ${answer.text} outside ${shapeText(info.shape)}: ${source}`);
+        }
+      }
+      const count = info?.count ?? null;
+      const n = result.answers.length;
+      const ok = count === null ? n === 0 : count.min <= n && n <= count.max;
+      if (!ok) {
+        unsound.push(
+          `${n} answers, inferred ${count === null ? "no result" : countText(count)}: ${source}`,
+        );
+      }
+    }
+    expect(checked).toBeGreaterThan(100);
+    expect(unsound).toEqual([]);
+  });
+});
+
+describe("verify soundness against the Machine", () => {
+  const firstOrder = [
+    "0",
+    "1",
+    "(1, 2)",
+    "()",
+    "((1, 2), 0)",
+    "(x => x)",
+    "int",
+    "(0, (x => (x | 1)))",
+  ];
+  const functions = [
+    "(n => n)",
+    "(n => (n | n + 1))",
+    "(n => {n > 0; n})",
+    "(n => (n, n))",
+    "int",
+    "(n => fail)",
+    "(n => n + 1)",
+  ];
+
+  it.each([
+    [1, false],
+    [2, false],
+    [1, true],
+    [2, true],
+  ])(
+    "accepts only functions whose calls keep the effect (seed %i, higher-order %s)",
+    (seed, higherOrder) => {
+      const random = generator(seed);
+      const missed: string[] = [];
+      let checked = 0;
+      for (let i = 0; i < 300; i++) {
+        const effect = random.pick(effects);
+        const definition = `f := (p)<${effect}> => ${verifyBody(random, 3, ["p"], higherOrder)}; `;
+        const alone = parsed(`${definition}0`);
+        if (alone === null || !vouches(alone)) continue;
+        for (const argument of higherOrder ? functions : firstOrder) {
+          const source = `${definition}all{f[${argument}]}`;
+          const program = parsed(source);
+          if (program === null) continue;
+          const result = new Machine(program).run(4000);
+          // An error status (a failed check) must be reported somewhere.
+          if (result.status === "error") {
+            if (vouches(program)) missed.push(`error with no diagnostic: ${source}`);
+            continue;
+          }
+          if (result.status !== "complete") continue;
+          checked++;
+          const results = result.answers[0]?.value;
+          const n = results?.kind === "tuple" ? results.items.length : 0;
+          const { min, max } = allowed[effect];
+          // A call made here may show its own diagnostic, which then reports it.
+          if ((n < min || n > max) && vouches(program)) {
+            missed.push(`${n} results, declared ${effect}: ${source}`);
+          }
+        }
+      }
+      expect(checked).toBeGreaterThan(50);
+      expect(missed).toEqual([]);
+    },
+  );
+});
