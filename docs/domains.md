@@ -70,8 +70,22 @@ not cross calls, except a callee's declared domain at its verify entry. This
 keeps the per-call-site fixpoint convergent.
 
 **Stop line.** Equalities, plus difference constraints with literal
-offsets. Anything else is unknown and falls back to today's answer. No SMT,
-no invariant inference.
+offsets, plus disequalities used to refute and to sharpen a bound they sit
+on (`n ≥ 0, n ≠ 0` gives `n ≥ 1`, the shape of `fact`; the authors' solver
+does not do this). Anything else is unknown and falls back to today's
+answer. No SMT, no invariant inference.
+
+**What joining gives up.** Joining facts where paths meet, rather than
+forking as the authors do, cannot count across alternatives:
+`one{ (x > 5; 1) | (x <= 5; 2) }` always succeeds, but proving it takes a
+case split. Such rows stay conservative (`one-cover`, `exclusive` in the
+table).
+
+**For 6a to settle.** A value the facts fix to a constant should be used as
+that constant (`708 - z` with `z = 666`, row Dec8a). Call results cached
+under facts must not be reused without them (`callCache` keys), the likeliest
+soundness bug in the integration. A dead path (unsat) contributes nothing
+to a join.
 
 ## Oracles
 
@@ -85,17 +99,46 @@ no invariant inference.
 - The solver alone, checked against brute-force enumeration over small int
   ranges.
 - The authors' verdicts, translated by hand where funl has the features.
-  Their tester is not built here; their table is read as data.
+  Their tester builds in Docker (`haskell:9.10`, `cabal build exe:tester`)
+  and runs both their table and ours written in Verse. Their file's
+  expectations and their rewriter's results differ on 27 of 204 tests, so
+  each row records what the rewriter does.
 
 ## Route
 
-1. An explainer, tracing about eight of the authors' tests by hand (T16,
-   T39, T43/T44, T49/T50, Rec1, Rec0a, Guard10/11/11b, HO13).
-2. A verdict table: program, expected verdict, step 4's verdict, and the
-   mechanism needed (shape, equality, difference, contract). Rows step 4
-   already gets right are not step 6 work.
-3. The solver as a pure module with `entails` and `unsat`, property-tested
-   against brute force.
+1. ✅ An explainer, [verify-explained.md](verify-explained.md), tracing
+   about eight of the authors' tests by hand (T16, T39, T43/T44, T49/T50,
+   Rec1, Rec0a, Guard10/11/11b, HO13).
+2. ✅ A verdict table, `src/verify.table.test.ts`: 55 small functions, 22
+   translated from the authors' tests and 33 of ours, each with the verdict
+   verify should reach, its verdict today, the authors' rewriter's verdict,
+   and what closes the gap. The Machine confirms every expected verdict on
+   concrete arguments; a function that breaks its effect must fail today,
+   for a recorded reason. Five rows are traps for unsound facts (a compound
+   condition's `else`, facts escaping `all`, a write after a fact, a
+   comparison on an unbound variable, overlapping alternatives). The gap
+   today:
+
+   | Needs                                        | Rows                                                                                       |
+   | -------------------------------------------- | ------------------------------------------------------------------------------------------ |
+   | facts on a path (6a)                         | implied, else, offset, minus, equal, sequence, two-vars, alias, disequal, tuple, choice-in |
+   | facts kept where paths meet (6a)             | join                                                                                       |
+   | facts from domains, in bodies and calls (6b) | T50, Dec8a, Fin2b, nat, nat-ge, call, down, down-gt, down-equal                            |
+   | a range on the callee (6c)                   | call-result                                                                                |
+   | beyond the plan (may stay conservative)      | one-cover, exclusive, unbound, ref-read, mult                                              |
+   | a decision on stuck runs                     | T44, Rec2 (silent today; T4 is reported)                                                   |
+
+   The other 26 rows verify gets right today. The authors' rewriter rejects
+   `offset`, `nat` and `down-equal` from ours: the first two are a gap in
+   its `+` handling (it accepts `x - 1 < x`), the last needs sharpening.
+
+3. ✅ The solver, `src/solver.ts`: facts `x + k ≤ y + k'`, `<`, `=` as a
+   closed difference-bound matrix, `≠` used to refute and to sharpen, with
+   `assume`, `entails`, `ask`, `join`, `forget`, `equals`, and a cap of
+   32 variables past which facts are dropped. `src/solver.test.ts` checks it
+   against brute force over a box of integers proven large enough: exact for
+   difference constraints, sound with disequalities, and a join that
+   entails exactly what both paths do. Planted bugs are caught.
 4. **6a:** facts at comparisons, equations, `if` and sequences, shown in the
    Core view.
 5. **6b:** domain facts at verify entry (`x: nat`), and domain checks at

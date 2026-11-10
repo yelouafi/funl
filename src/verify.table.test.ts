@@ -1,0 +1,754 @@
+import { describe, expect, it } from "vite-plus/test";
+import { infer } from "./infer.ts";
+import { Machine } from "./machine.ts";
+import { parse } from "./parser.ts";
+
+/*
+ * The verdict table for step 6 (docs/domains.md): small functions with the
+ * verdict verify should reach, the verdict it reaches today, and what it
+ * needs to close the gap. Rows named like T16 are translations of the
+ * authors' tests (tests/verify.versetest in augustss/verse-semantics); the
+ * others are ours, for the facts their table does not test.
+ *
+ * Every row is checked twice:
+ * - against the Machine, so the expected verdict is a fact about runs and not
+ *   an opinion: a "pass" row keeps its effect on every listed argument, a
+ *   "fail" row breaks it on at least one, and a "stuck" row gets stuck on one;
+ * - against verify today, so a change in verdict shows up here. A row that
+ *   should fail must fail today: a miss is a soundness bug.
+ */
+
+type Effect = "succeeds" | "decides" | "fails";
+
+/**
+ * pass: every call keeps the effect. fail: some call breaks it.
+ * stuck: some call gets stuck. The authors reject such a function; funl's
+ * soundness statement covers runs that finish, so verify may stay silent.
+ */
+type Verdict = "pass" | "fail" | "stuck";
+
+/**
+ * What verify needs to reach the expected verdict:
+ * none: it does already.
+ * facts: facts from comparisons and equations on a path (6a).
+ * join: as facts, kept where two paths meet (6a).
+ * domain: facts a parameter's type establishes, in the body and at calls (6b).
+ * range: a declared range on a callee, so facts cross the call (6c).
+ * beyond: more than the plan covers (other arithmetic, a case split across
+ *   alternatives, facts about unbound or mutable values); staying
+ *   conservative is allowed.
+ * stuck: a decision on stuck runs (verify-explained.md, end).
+ */
+type Needs = "none" | "facts" | "join" | "domain" | "range" | "beyond" | "stuck";
+
+interface Row {
+  readonly id: string;
+  /** Definitions, ending with the function `f` under test. */
+  readonly source: string;
+  readonly effect: Effect;
+  readonly expected: Verdict;
+  readonly today: "pass" | "fail";
+  readonly needs: Needs;
+  /**
+   * The authors' verifier on the original test, or on this row written in
+   * Verse, as run at d0eabab. It accepts HO13 and HO15, which its own test
+   * file expects to fail, and rejects offsets like `x + 1 > x`. "n/a" for
+   * rows with references, which the rewriter does not have.
+   */
+  readonly authors: "pass" | "fail" | "n/a";
+  /** Arguments to run `f` on; integers from -3 to 7 by default. */
+  readonly args?: readonly string[];
+  /** A use of `f` analyzed with the definitions, for contracts met at a call. */
+  readonly use?: string;
+  /** For a row verify rejects today: part of the diagnostic that rejects it. */
+  readonly because?: string;
+}
+
+/** Types the rows share. */
+const prelude = "nat := (n => { n >= 0; n }); three := (n => { n = 3; n }); ";
+const pairs = ["(1, 2)", "(0, 0)", "(-1, 5)"];
+
+const rows: readonly Row[] = [
+  // ---- the authors' tests
+  {
+    id: "T3",
+    source: "f := (x: int)<succeeds> => x + 1",
+    effect: "succeeds",
+    expected: "pass",
+    today: "pass",
+    needs: "none",
+    authors: "pass",
+  },
+  {
+    // Adding a tuple gets stuck in funl; verify reports it already.
+    id: "T4",
+    source: "f := (x: int)<succeeds> => x + ()",
+    effect: "succeeds",
+    expected: "stuck",
+    today: "fail",
+    because: "this function fails",
+    needs: "none",
+    authors: "fail",
+  },
+  {
+    id: "T15",
+    source: "f := (x: int, y: int)<decides> => x > 0",
+    effect: "decides",
+    expected: "pass",
+    today: "pass",
+    needs: "none",
+    authors: "pass",
+    args: pairs,
+  },
+  {
+    id: "T16",
+    source: "f := (x: int, y: int)<succeeds> => if (x > 0) then { 1 } else { 2 }",
+    effect: "succeeds",
+    expected: "pass",
+    today: "pass",
+    needs: "none",
+    authors: "pass",
+    args: pairs,
+  },
+  {
+    id: "T39",
+    source: "f := (x: int)<succeeds> => if (0 <= x) then { 1 } else { 2 }",
+    effect: "succeeds",
+    expected: "pass",
+    today: "pass",
+    needs: "none",
+    authors: "pass",
+  },
+  {
+    id: "T43",
+    source:
+      "f := (x: int)<succeeds> => { exists y { if (x > 1) then { y = 1 } else { y = 2 }; y } }",
+    effect: "succeeds",
+    expected: "pass",
+    today: "pass",
+    needs: "none",
+    authors: "pass",
+  },
+  {
+    id: "T44",
+    source:
+      "f := (x: int)<succeeds> => { exists y { if (y > 1) then { y = 1 } else { y = 2 }; y } }",
+    effect: "succeeds",
+    expected: "stuck",
+    today: "pass",
+    needs: "stuck",
+    authors: "fail",
+  },
+  {
+    id: "T49",
+    source: "f := (x: int)<succeeds> => { x = 3 }",
+    effect: "succeeds",
+    expected: "fail",
+    today: "fail",
+    because: "this function may fail",
+    needs: "none",
+    authors: "fail",
+  },
+  {
+    // `where x=3` in the original; a user type says the same.
+    id: "T50",
+    source: "f := (x: three)<succeeds> => { x = 3 }",
+    effect: "succeeds",
+    expected: "pass",
+    today: "fail",
+    because: "this function may fail",
+    needs: "domain",
+    authors: "pass",
+    args: ["3"],
+  },
+  {
+    id: "Rec1",
+    source: "f := (n: int)<succeeds> => if (n < 1) then { 0 } else { n + f(n - 1) }",
+    effect: "succeeds",
+    expected: "pass",
+    today: "pass",
+    needs: "none",
+    authors: "pass",
+  },
+  {
+    id: "Rec2",
+    source: "f := (n)<succeeds> => if (0 < n) then { n + f(n - 1) } else { 0 }",
+    effect: "succeeds",
+    expected: "stuck",
+    today: "pass",
+    needs: "stuck",
+    authors: "fail",
+    args: ["0", "2", "(1, 2)"],
+  },
+  {
+    id: "Rec3",
+    source: "f := (n: int)<succeeds> => if (0 < n) then { n + f(n - 1) } else { n }",
+    effect: "succeeds",
+    expected: "pass",
+    today: "pass",
+    needs: "none",
+    authors: "pass",
+  },
+  {
+    id: "Dec11",
+    source: "g := (x: int)<decides> => 2; f := (y: int)<succeeds> => g[y]",
+    effect: "succeeds",
+    expected: "pass",
+    today: "pass",
+    needs: "none",
+    authors: "pass",
+  },
+  {
+    // A tuple where the original passes a character.
+    id: "FO20-suc",
+    source: "g := (x: int)<succeeds> => x; f := (u)<succeeds> => g[(1, 2)]",
+    effect: "succeeds",
+    expected: "fail",
+    today: "fail",
+    because: "this function fails",
+    needs: "none",
+    authors: "fail",
+    args: ["0"],
+  },
+  {
+    id: "FO20-dec",
+    source: "g := (x: int)<succeeds> => x; f := (u)<decides> => g[(1, 2)]",
+    effect: "decides",
+    expected: "pass",
+    today: "pass",
+    needs: "none",
+    authors: "pass",
+    args: ["0"],
+  },
+  {
+    // The domain is a type that keeps only 666. `708 - z` is not a term the
+    // solver knows: this needs the rule that a value the facts fix to a
+    // constant is that constant, so the subtraction can be computed.
+    id: "Dec8a",
+    source: "g := (x: int)<decides> => { x = 666; x }; f := (z: g)<succeeds> => { 708 - z = 42 }",
+    effect: "succeeds",
+    expected: "pass",
+    today: "fail",
+    because: "this function may fail",
+    needs: "domain",
+    authors: "pass",
+    args: ["666"],
+  },
+  {
+    id: "Fin2b",
+    source: "f := (y: three)<succeeds> => if (y = 3) then { 1 } else { fail }",
+    effect: "succeeds",
+    expected: "pass",
+    today: "fail",
+    because: "this function may fail",
+    needs: "domain",
+    authors: "pass",
+    args: ["3"],
+  },
+  {
+    id: "HO1",
+    source: "f := (g: type{(:int)<succeeds> => :int})<succeeds> => g(3)",
+    effect: "succeeds",
+    expected: "pass",
+    today: "pass",
+    needs: "none",
+    authors: "pass",
+    args: ["(n => n)", "(n => n + 1)"],
+  },
+  {
+    id: "HO2",
+    source: "f := (g: type{(:int)<succeeds> => :int})<succeeds> => g(())",
+    effect: "succeeds",
+    expected: "fail",
+    today: "fail",
+    because: "this function fails",
+    needs: "none",
+    authors: "fail",
+    args: ["(n => n)"],
+  },
+  {
+    // Not the original, which passes gg to an unknown function whose
+    // parameter demands an int -> int function, and which the rewriter
+    // accepts against its own expectation. Here gg meets f's parameter type
+    // where f is used, and f may call it on a negative int.
+    id: "HO13-arg",
+    source:
+      "gg := (x: nat)<succeeds> => 1; f := (h: type{(:int)<succeeds> => :int}, x: int)<succeeds> => h(x)",
+    effect: "succeeds",
+    expected: "fail",
+    today: "fail",
+    because: "a function of this type may fail",
+    needs: "none",
+    authors: "fail",
+    args: ["(gg, 3)", "(gg, -1)"],
+    use: "f[gg, 3]",
+  },
+  {
+    id: "HO14-arg",
+    source:
+      "gg := (x)<succeeds> => 1; f := (h: type{(:int)<succeeds> => :int}, x: int)<succeeds> => h(x)",
+    effect: "succeeds",
+    expected: "pass",
+    today: "pass",
+    needs: "none",
+    authors: "pass",
+    args: ["(gg, 3)", "(gg, -1)"],
+    use: "f[gg, 3]",
+  },
+  {
+    // Like HO13-arg: gg does not return an int.
+    id: "HO15-arg",
+    source:
+      "gg := (x: int)<succeeds> => (); f := (h: type{(:int)<succeeds> => :int}, x: int)<succeeds> => h(x)",
+    effect: "succeeds",
+    expected: "fail",
+    today: "fail",
+    because: "a function of this type",
+    needs: "none",
+    authors: "fail",
+    args: ["(gg, 3)"],
+    use: "f[gg, 3]",
+  },
+  // ---- ours: facts on a path (6a)
+  {
+    id: "implied",
+    source: "f := (x: int)<succeeds> => if (x > 5) then { x > 3; x } else { 0 }",
+    effect: "succeeds",
+    expected: "pass",
+    today: "fail",
+    because: "this function may fail",
+    needs: "facts",
+    authors: "pass",
+  },
+  {
+    id: "not-implied",
+    source: "f := (x: int)<succeeds> => if (x > 5) then { x > 6; x } else { 0 }",
+    effect: "succeeds",
+    expected: "fail",
+    today: "fail",
+    because: "this function may fail",
+    needs: "none",
+    authors: "fail",
+  },
+  {
+    id: "else",
+    source: "f := (x: int)<succeeds> => if (x > 5) then { 0 } else { 5 >= x; x }",
+    effect: "succeeds",
+    expected: "pass",
+    today: "fail",
+    because: "this function may fail",
+    needs: "facts",
+    authors: "pass",
+  },
+  {
+    // The rewriter rejects this and `nat` below, though it accepts
+    // `x - 1 < x`: its `+` edges do not take effect, an implementation gap
+    // rather than a design verdict.
+    id: "offset",
+    source: "f := (x: int)<succeeds> => { x + 1 > x; x }",
+    effect: "succeeds",
+    expected: "pass",
+    today: "fail",
+    because: "this function may fail",
+    needs: "facts",
+    authors: "fail",
+  },
+  {
+    id: "equal",
+    source: "f := (x: int)<succeeds> => if (x = 3) then { x > 2; x } else { 0 }",
+    effect: "succeeds",
+    expected: "pass",
+    today: "fail",
+    because: "this function may fail",
+    needs: "facts",
+    authors: "pass",
+  },
+  {
+    id: "join",
+    source: "f := (x: int)<succeeds> => { y := if (x > 0) then { x } else { 1 }; y > 0; y }",
+    effect: "succeeds",
+    expected: "pass",
+    today: "fail",
+    because: "this function may fail",
+    needs: "join",
+    authors: "pass",
+  },
+  // ---- ours: facts from domains, in the body and at calls (6b)
+  {
+    id: "nat",
+    source: "f := (x: nat)<succeeds> => { x + 1 > 0; x }",
+    effect: "succeeds",
+    expected: "pass",
+    today: "fail",
+    because: "this function may fail",
+    needs: "domain",
+    authors: "fail",
+    args: ["0", "1", "5"],
+  },
+  {
+    id: "nat-not",
+    source: "f := (x: nat)<succeeds> => { x > 0; x }",
+    effect: "succeeds",
+    expected: "fail",
+    today: "fail",
+    because: "this function may fail",
+    needs: "none",
+    authors: "fail",
+    args: ["0", "1", "5"],
+  },
+  {
+    id: "call",
+    source:
+      "half := (n: nat)<succeeds> => n; f := (x: int)<succeeds> => if (x >= 0) then { half(x) } else { 0 }",
+    effect: "succeeds",
+    expected: "pass",
+    today: "fail",
+    because: "may error",
+    needs: "domain",
+    authors: "pass",
+  },
+  {
+    id: "call-not",
+    source: "half := (n: nat)<succeeds> => n; f := (x: int)<succeeds> => half(x)",
+    effect: "succeeds",
+    expected: "fail",
+    today: "fail",
+    because: "may error",
+    needs: "none",
+    authors: "fail",
+  },
+  {
+    id: "down",
+    source: "f := (n: nat)<succeeds> => if (n < 1) then { 0 } else { f(n - 1) }",
+    effect: "succeeds",
+    expected: "pass",
+    today: "fail",
+    because: "may error",
+    needs: "domain",
+    authors: "pass",
+    args: ["0", "1", "4"],
+  },
+  {
+    // The shape of the README's fact. n ≥ 0 and n ≠ 0 give n ≥ 1 by
+    // sharpening a bound with a disequality, which the rewriter's solver
+    // does not do: here funl goes beyond the authors.
+    id: "down-equal",
+    source: "f := (n: nat)<succeeds> => if (n = 0) then { 0 } else { f(n - 1) }",
+    effect: "succeeds",
+    expected: "pass",
+    today: "fail",
+    because: "may error",
+    needs: "domain",
+    authors: "fail",
+    args: ["0", "1", "4"],
+  },
+  {
+    id: "down-not",
+    source: "f := (n: nat)<succeeds> => if (n < 0) then { 0 } else { f(n - 1) }",
+    effect: "succeeds",
+    expected: "fail",
+    today: "fail",
+    because: "may error",
+    needs: "none",
+    authors: "fail",
+    args: ["0", "1"],
+  },
+  // ---- ours, from review: more facts (6a, 6b)
+  {
+    id: "nat-ge",
+    source: "f := (x: nat)<succeeds> => { x >= 0; x }",
+    effect: "succeeds",
+    expected: "pass",
+    today: "fail",
+    because: "this function may fail",
+    needs: "domain",
+    authors: "pass",
+    args: ["0", "1", "5"],
+  },
+  {
+    id: "minus",
+    source: "f := (x: int)<succeeds> => { x - 1 < x; x }",
+    effect: "succeeds",
+    expected: "pass",
+    today: "fail",
+    because: "this function may fail",
+    needs: "facts",
+    authors: "pass",
+  },
+  {
+    id: "sequence",
+    source: "f := (x: int)<decides> => { x > 5; check<succeeds>{ x > 3 }; x }",
+    effect: "decides",
+    expected: "pass",
+    today: "fail",
+    because: "may error",
+    needs: "facts",
+    authors: "pass",
+  },
+  {
+    id: "two-vars",
+    source: "f := (x: int, y: int)<succeeds> => if (x < y) then { y > x; 0 } else { 0 }",
+    effect: "succeeds",
+    expected: "pass",
+    today: "fail",
+    because: "this function may fail",
+    needs: "facts",
+    authors: "pass",
+    args: ["(1, 2)", "(2, 1)", "(0, 0)"],
+  },
+  {
+    id: "alias",
+    source:
+      "f := (x: int)<succeeds> => exists y { y = x; if (y > 5) then { x > 3; x } else { 0 } }",
+    effect: "succeeds",
+    expected: "pass",
+    today: "fail",
+    because: "this function may fail",
+    needs: "facts",
+    authors: "pass",
+  },
+  {
+    id: "disequal",
+    source:
+      "f := (x: int)<succeeds> => if (x = 3) then { 0 } else { if (x = 3) then { fail } else { 0 } }",
+    effect: "succeeds",
+    expected: "pass",
+    today: "fail",
+    because: "this function may fail",
+    needs: "facts",
+    authors: "pass",
+  },
+  {
+    id: "tuple",
+    source:
+      "f := (x: int)<succeeds> => { t := (x, 7); if (x > 0) then { t[0] > 0; 0 } else { 0 } }",
+    effect: "succeeds",
+    expected: "pass",
+    today: "fail",
+    because: "this function may fail",
+    needs: "facts",
+    authors: "pass",
+  },
+  {
+    id: "down-gt",
+    source: "f := (n: nat)<succeeds> => if (n > 0) then { f(n - 1) } else { 0 }",
+    effect: "succeeds",
+    expected: "pass",
+    today: "fail",
+    because: "may error",
+    needs: "domain",
+    authors: "pass",
+    args: ["0", "1", "4"],
+  },
+  {
+    id: "choice-in",
+    source:
+      "f := (x: int)<succeeds> => if (x > 5) then { one{ (x > 9; 1) | (x > 3; 2) } } else { 0 }",
+    effect: "succeeds",
+    expected: "pass",
+    today: "fail",
+    because: "this function may fail",
+    needs: "facts",
+    authors: "pass",
+  },
+  // ---- ours, from review: traps, where a careless 6a would accept a
+  // function that breaks its effect
+  {
+    // The else of a compound condition is not the negation of each part.
+    id: "compound-else",
+    source: "f := (x: int)<succeeds> => if (x > 5; x < 10) then { 0 } else { x <= 5; x }",
+    effect: "succeeds",
+    expected: "fail",
+    today: "fail",
+    because: "this function may fail",
+    needs: "none",
+    authors: "fail",
+    args: ["3", "7", "12"],
+  },
+  {
+    // Facts inside all{} do not hold after it.
+    id: "all-escape",
+    source: "f := (x: int)<succeeds> => { all{ x > 5 }; x > 3; x }",
+    effect: "succeeds",
+    expected: "fail",
+    today: "fail",
+    because: "this function may fail",
+    needs: "none",
+    authors: "fail",
+  },
+  {
+    // A fact about a cell's value does not survive a write to it.
+    id: "ref-write",
+    source:
+      "f := (x: int)<succeeds> => { var c := x; if (c > 5) then { set c = 0; c > 3; 0 } else { 0 } }",
+    effect: "succeeds",
+    expected: "fail",
+    today: "fail",
+    because: "this function may fail",
+    needs: "none",
+    authors: "n/a",
+  },
+  {
+    // A comparison on an unbound variable waits, and records nothing.
+    id: "unbound-bad",
+    source:
+      "f := (x: int)<succeeds> => exists y { if (x > 5) then { y > 9; y = x; 0 } else { 0 } }",
+    effect: "succeeds",
+    expected: "fail",
+    today: "fail",
+    because: "this function may fail",
+    needs: "none",
+    authors: "fail",
+  },
+  {
+    // Alternatives are not exclusive: both may succeed.
+    id: "not-exclusive",
+    source: "f := (x: int)<decides> => { (x > 5; 1) | (x > 3; 2) }",
+    effect: "decides",
+    expected: "fail",
+    today: "fail",
+    because: "may give several results",
+    needs: "none",
+    authors: "fail",
+  },
+  // ---- ours, from review: beyond the plan
+  {
+    // Counting across alternatives needs a case split, which the authors'
+    // forking does and joining facts does not: a known cost of design A.
+    id: "one-cover",
+    source: "f := (x: int)<succeeds> => one{ (x > 5; 1) | (x <= 5; 2) }",
+    effect: "succeeds",
+    expected: "pass",
+    today: "fail",
+    because: "this function may fail",
+    needs: "beyond",
+    authors: "pass",
+  },
+  {
+    id: "exclusive",
+    source: "f := (x: int)<decides> => { (x > 5; 1) | (x < 3; 2) }",
+    effect: "decides",
+    expected: "pass",
+    today: "fail",
+    because: "may give several results",
+    needs: "beyond",
+    authors: "pass",
+  },
+  {
+    // y is unbound when y > 3 runs, so its fact is not recorded.
+    id: "unbound",
+    source:
+      "f := (x: int)<succeeds> => exists y { if (x > 5) then { y > 3; y = x; 0 } else { 0 } }",
+    effect: "succeeds",
+    expected: "pass",
+    today: "fail",
+    because: "this function may fail",
+    needs: "beyond",
+    authors: "pass",
+  },
+  {
+    // A read gives a fresh value with no facts.
+    id: "ref-read",
+    source: "f := (x: int)<succeeds> => { var c := x; if (c > 5) then { c > 3; 0 } else { 0 } }",
+    effect: "succeeds",
+    expected: "pass",
+    today: "fail",
+    because: "this function may fail",
+    needs: "beyond",
+    authors: "n/a",
+  },
+  {
+    id: "call-result",
+    source: "g := (n: int)<succeeds> => n + 1; f := (x: int)<succeeds> => { g(x) > x; 0 }",
+    effect: "succeeds",
+    expected: "pass",
+    today: "fail",
+    because: "this function may fail",
+    needs: "range",
+    authors: "fail",
+  },
+  {
+    id: "mult",
+    source: "f := (x: nat)<succeeds> => { x * 2 >= x; x }",
+    effect: "succeeds",
+    expected: "pass",
+    today: "fail",
+    because: "this function may fail",
+    needs: "beyond",
+    authors: "pass",
+    args: ["0", "1", "5"],
+  },
+];
+
+const ints = ["-3", "-2", "-1", "0", "1", "2", "3", "4", "5", "6", "7"];
+const allowed: Record<Effect, { min: number; max: number }> = {
+  succeeds: { min: 1, max: 1 },
+  decides: { min: 0, max: 1 },
+  fails: { min: 0, max: 0 },
+};
+
+/** How one call of `f` went: kept its effect, broke it, got stuck, or ran out of steps. */
+function call(row: Row, argument: string): "kept" | "broke" | "stuck" | "limited" {
+  const result = new Machine(parse(`${prelude}${row.source}; all{f[${argument}]}`)).run(20_000);
+  if (result.status === "stuck") return "stuck";
+  if (result.status === "limited") return "limited";
+  // An error is a check that saw the wrong count, inside f or at a contract.
+  if (result.status === "error") return "broke";
+  const results = result.answers[0]?.value;
+  const n = results?.kind === "tuple" ? results.items.length : 0;
+  const { min, max } = allowed[row.effect];
+  return min <= n && n <= max ? "kept" : "broke";
+}
+
+/** Verify's verdict today, and its diagnostics: pass when complete and silent. */
+function verdict(row: Row): { verdict: "pass" | "fail" | "partial"; messages: string[] } {
+  const inference = infer(parse(`${prelude}${row.source}; ${row.use ?? "0"}`));
+  const messages = inference.diagnostics.map((diagnostic) => diagnostic.message);
+  if (!inference.complete) return { verdict: "partial", messages };
+  return { verdict: messages.length === 0 ? "pass" : "fail", messages };
+}
+
+describe("verdict table", () => {
+  it.each(rows.map((row) => [row.id, row] as const))(
+    "%s: the Machine agrees with the expected verdict",
+    (_, row) => {
+      const outcomes = (row.args ?? ints).map((argument) => call(row, argument));
+      expect(outcomes).not.toContain("limited");
+      if (row.expected === "pass") expect(outcomes.every((o) => o === "kept")).toBe(true);
+      if (row.expected === "fail") expect(outcomes).toContain("broke");
+      if (row.expected === "stuck") {
+        expect(outcomes).toContain("stuck");
+        expect(outcomes).not.toContain("broke");
+      }
+    },
+  );
+
+  it.each(rows.map((row) => [row.id, row] as const))(
+    "%s: verify's verdict today is the recorded one",
+    (_, row) => {
+      const today = verdict(row);
+      expect(today.verdict).toBe(row.today);
+      // A row rejected today is rejected for the recorded reason, so a later
+      // step that removes the right diagnostic shows even if another stays.
+      expect(row.today === "fail").toBe(row.because !== undefined);
+      if (row.because !== undefined) {
+        expect(today.messages.some((message) => message.includes(row.because ?? ""))).toBe(true);
+      }
+    },
+  );
+
+  it.each(rows.map((row) => [row.id, row] as const))(
+    "%s: names what closes its gap, if any",
+    (_, row) => {
+      // A function that breaks its effect is never accepted.
+      if (row.expected === "fail") expect(row.today).toBe("fail");
+      if (row.expected === "pass" && row.today === "fail") {
+        expect(["none", "stuck"]).not.toContain(row.needs);
+      } else if (row.expected === "stuck" && row.today === "pass") {
+        expect(row.needs).toBe("stuck");
+      } else {
+        expect(row.needs).toBe("none");
+      }
+    },
+  );
+});
