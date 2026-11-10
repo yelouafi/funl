@@ -142,6 +142,12 @@ export type Expression = SourceNode &
          * is unknown, as the authors' verify assumes it of a skolem function.
          */
         readonly assumed?: CheckEffect;
+        /**
+         * A type checking a value, from `x: t` or `:t`: t[x']. The analysis
+         * runs such a call where it is made, so what the type's checks learn
+         * about the value (`n >= 0`) becomes a fact of the caller's path.
+         */
+        readonly typeCheck?: true;
       }
   );
 
@@ -247,7 +253,12 @@ export function typedName(name: string): string {
  * matching x' against `:t`, that is `x = t[x']`.
  */
 export function typed(name: string, type: Atom): Expression {
-  return equal(variable(name), apply(type, variable(typedName(name))));
+  return equal(variable(name), typeCheck(type, variable(typedName(name))));
+}
+
+/** A type checking a value, `t[x]` from `x: t` or `:t`. */
+export function typeCheck(type: Atom, argument: Atom): Expression {
+  return { kind: "apply", callee: type, argument, typeCheck: true };
 }
 
 /**

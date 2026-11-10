@@ -431,6 +431,8 @@ class Analysis {
   records = new Map<Expression, NodeInfo>();
   complete = true;
   private store: Store = new Store();
+  /** Closures whose verify is running: a call to one there assumes its effect, by induction. */
+  private proving = new Set<string>();
   /** Symbols handed out to numbered values; never reused. */
   private numbers = 0;
   /** The call analysis numbers belong to now, and the last one handed out. */
@@ -713,6 +715,7 @@ class Analysis {
         const matched = this.unify(left, right.term);
         // On success the two sides are equal, so the left is within the right's shape.
         if (matched.max > 0) this.narrowTerm(left, this.shapeOf(right.term));
+        this.settleBound();
         this.analyze(expression.left, environment);
         const notes =
           matched.max === 0 && reaches(right.count) ? ["fails: the two sides cannot be equal"] : [];
@@ -834,13 +837,19 @@ class Analysis {
           first ?? null,
           second ?? null,
         );
-        const decided = integers ? this.decide(low, relation, high) : null;
-        if (decided?.max === 0) return { term: known(none), count: never, failed: true };
+        // A comparison succeeds only on integers, so its fact holds after it
+        // even when an operand may be something else, which gets it stuck.
+        const decided = this.decide(low, relation, high);
+        if (decided?.max === 0) {
+          return integers
+            ? { term: known(none), count: never, failed: true }
+            : { term: known(none), count: never };
+        }
         // A comparison gives its left operand, which is an integer then.
         const [operand] = operands;
         return {
           term: operand === undefined ? known(intShape) : this.narrowTerm(operand, intShape),
-          count: decided ?? maybe,
+          count: integers ? (decided ?? maybe) : maybe,
         };
       }
       case "apply": {
@@ -918,10 +927,12 @@ class Analysis {
     }
     if (left.kind === "value" && right.kind === "value") {
       if (isEmpty(meet(left.shape, right.shape))) return never;
-      // Facts are about integers; other values sharing a number are not
-      // decided here (two closures may not unify).
-      if (!within(left.shape, intShape) || !within(right.shape, intShape)) return maybe;
-      return this.decide(this.numberOf(left), "=", this.numberOf(right)) ?? maybe;
+      // On success the two are equal, whatever they are, so that is a fact
+      // after it. Only integers are surely equal by it: two closures that
+      // are the same value may still not unify.
+      const decided = this.decide(this.numberOf(left), "=", this.numberOf(right)) ?? maybe;
+      const integers = within(left.shape, intShape) && within(right.shape, intShape);
+      return integers || decided.max === 0 ? decided : maybe;
     }
     return maybe;
   }
@@ -1622,7 +1633,12 @@ class Analysis {
   }
 
   private callee(node: Expression, callee: Callee, argument: Term): Result {
-    if (callee.kind === "closure") return this.callClosure(callee.closure, argument);
+    if (callee.kind === "closure") {
+      const typeCheck = node.kind === "apply" && node.typeCheck === true;
+      const inlined = typeCheck ? this.typeCall(callee.closure, argument) : null;
+      if (inlined !== null) return inlined;
+      return this.summarized(callee.closure, argument, this.callClosure(callee.closure, argument));
+    }
     switch (callee.name) {
       case "int":
       case "tuple": {
@@ -1700,6 +1716,7 @@ class Analysis {
       return;
     }
     this.verifies++;
+    this.proving.add(key);
     const saved = {
       store: this.store,
       records: this.records,
@@ -1781,6 +1798,7 @@ class Analysis {
       // What a fallback on the budget found is not reported, only that the
       // analysis stopped early.
       const partial = !this.complete;
+      this.proving.delete(key);
       this.store = saved.store;
       this.records = saved.records;
       this.signatures = saved.signatures;
@@ -1847,6 +1865,110 @@ class Analysis {
    * no result; the outer call repeats until that approximation is stable.
    * Only the round that reaches the fixpoint keeps its records.
    */
+  /**
+   * A type's check, run where it is made: in this path's frame and with its
+   * facts, so what the type's checks learn about the value (`n >= 0`) is a
+   * fact of this path, and the facts here may decide them. It is not cached,
+   * since its result depends on the facts. A type that recurses is an
+   * ordinary call; null then.
+   */
+  private typeCall(closure: Closure, argument: Term): Result | null {
+    // A declared type outside what its verify proves is checked as a call is
+    // (callClosure), against its effect.
+    const declared = closure.lambda.kind === "lambda" && closure.lambda.declared !== undefined;
+    if (declared && (!this.isGround(argument) || this.callKey(closure, unit).includes("?"))) {
+      return null;
+    }
+    const key = this.callKey(closure, argument);
+    if (this.active.has(key)) return null;
+    if (this.steps > STEP_BUDGET || this.active.size >= CALL_DEPTH) return null;
+    if (!this.verifying) this.called.add(closure.lambda);
+    const entry: ActiveCall = { result: null, recursed: false };
+    const domain = this.shapeOf(argument);
+    const start = this.store;
+    const mark = this.journal.length;
+    this.active.set(key, entry);
+    this.store = this.copy(start);
+    let result: Result;
+    try {
+      result = this.body(closure, argument);
+    } finally {
+      this.active.delete(key);
+    }
+    if (entry.recursed) {
+      this.undo(mark);
+      this.store = start;
+    }
+    if (this.active.size === 0) this.journal.length = 0;
+    return entry.recursed ? null : this.signed(closure, domain, result);
+  }
+
+  /**
+   * A call to a function that declares its effect, as the authors' verify
+   * takes it: the argument is checked against the domain under this path's
+   * facts, and the rest has the declared effect, once verify has proved it
+   * (or, inside its own verify, by induction, which holds for finished runs).
+   * The count is what both this and the analysis of the body allow.
+   */
+  private summarized(closure: Closure, argument: Term, result: Result): Result {
+    const declared = closure.lambda.kind === "lambda" ? closure.lambda.declared : undefined;
+    if (declared === undefined || declared.contract === true || result.count === null) {
+      return result;
+    }
+    // Verify proves the effect for ground arguments and settled captures.
+    const key = this.callKey(closure, unit);
+    if (!this.isGround(argument) || key.includes("?")) return result;
+    const verification = this.verifications.get(key);
+    const proved =
+      this.proving.has(key) ||
+      (verification !== undefined &&
+        !verification.partial &&
+        (verification.count === null ||
+          effectProblems(declared.effect, verification.count).length === 0));
+    if (!proved) return result;
+    const domain = this.domainCount(closure, argument, declared.domain);
+    if (domain === null) return result;
+    const summary = times(domain, effectCount(declared.effect));
+    const min = Math.max(result.count.min, summary.min);
+    const max = Math.min(result.count.max, summary.max);
+    return min > max ? result : { ...result, count: { min, max } };
+  }
+
+  /**
+   * How many ways the argument matches a function's domain statements, under
+   * this path's facts and in its frame; on a copy, which is dropped after.
+   * Null when a statement has no result yet.
+   */
+  private domainCount(closure: Closure, argument: Term, statements: number): Count | null {
+    const start = this.store;
+    this.store = this.copy(start);
+    try {
+      let environment = new Map(closure.environment);
+      const parameter = this.patternTerm(closure.parameter, environment);
+      const unified = this.unify(parameter, argument);
+      if (unified.max === 0) return never;
+      let count: Count | null = closure.parameter.kind === "name" ? once : unified;
+      let node = closure.body;
+      let left = statements;
+      for (;;) {
+        if (node.kind === "exists") {
+          environment = new Map(environment).set(node.name, this.newCell("free", anyShape, null));
+          node = node.body;
+        } else if (left > 0 && node.kind === "sequence") {
+          const statement = this.analyze(node.first, environment);
+          if (statement.failed === true) return never;
+          count = timesCount(count, statement.count);
+          node = node.second;
+          left--;
+        } else {
+          return count;
+        }
+      }
+    } finally {
+      this.store = start;
+    }
+  }
+
   private callClosure(closure: Closure, argument: Term): Result {
     if (!this.verifying) this.called.add(closure.lambda);
     const key = this.callKey(closure, argument);
@@ -2275,6 +2397,28 @@ class Analysis {
     };
     captured(closure, 0);
     return found;
+  }
+
+  /**
+   * Verify the deferred closures whose waited cells an equation has just
+   * bound, as `f := … f …` binds f: then calls of f later in the block take
+   * its proved effect as their summary. Only on the store it was made in,
+   * before any fork: a binding on one branch is not what another sees, and
+   * the verdict is memoized by cells, not by their values.
+   */
+  private settleBound(): void {
+    if (this.verifying) return;
+    // A snapshot: verifying may defer more closures.
+    for (const item of this.deferred.slice()) {
+      if (this.settled.has(item) || item.store !== this.store) continue;
+      const bound = [...item.waits].every(
+        (waited) => this.store.get(this.resolve(waited))?.binding === "bound",
+      );
+      if (!bound || this.unknownCaptures(item.closure).size > 0) continue;
+      if (this.active.size > 0) this.journal.push({ kind: "settled", item });
+      this.settled.add(item);
+      this.verifyAtCreation(item.closure, item.declared);
+    }
   }
 
   /** Verify the closures that no exist settled, in the store they were made in. */
@@ -2873,7 +3017,9 @@ function timesCount(left: Count | null, right: Count | null): Count | null {
   // left runs first: when it surely has no result, right never runs, even one
   // whose result is not known yet. When left's is not known yet, neither is the whole.
   if (left?.max === 0) return never;
-  if (left === null || right === null) return null;
+  if (left === null) return null;
+  // right has no finished run, but a run where left fails finishes with none.
+  if (right === null) return left.min === 0 ? never : null;
   return times(left, right);
 }
 

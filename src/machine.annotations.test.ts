@@ -93,7 +93,7 @@ describe("type annotations", () => {
         ast.tuplePattern("'1", "'2", "z"),
         ast.sequence(
           ast.equal(ast.variable("'1"), ast.integer(0)),
-          ast.apply(ast.builtin("int"), ast.variable("'2")),
+          ast.typeCheck(ast.builtin("int"), ast.variable("'2")),
           ast.equal(ast.variable("z"), ast.choice(ast.integer(1), ast.integer(2))),
           ast.variable("z"),
         ),

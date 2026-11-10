@@ -306,9 +306,23 @@ function factsBody(random: Random, depth: number, names: readonly string[]): str
     () =>
       `exists ${name} { if (${simple()}) then { ${name} > ${atom()}; ${name} = ${operand()}; 0 } else { 0 }; ${sub()} }`,
     () => `check<decides>{ ${sub()} }`,
+    // Types and declared functions: facts from domains, and summaries.
+    () => `{ h(${operand()}); ${sub()} }`,
+    () => `{ ${name} := h[${operand()}]; ${sub([...names, name])} }`,
+    () => `{ ${name} := r(${operand()}); ${sub([...names, name])} }`,
+    () => `{ ${name} := q(${operand()}); ${sub([...names, name])} }`,
+    () => `{ ${name}: nat; ${name} = ${operand()}; ${sub([...names, name])} }`,
+    () => `{ ${name} := g[${operand()}]; ${sub([...names, name])} }`,
   ];
   return pick(forms)();
 }
+
+/** The helpers factsBody calls: a type, and declared functions verify proves. */
+const factsPrelude =
+  "nat := (n => { n >= 0; n }); h := (m: nat)<succeeds> => m + 1; " +
+  "r := (k: nat)<succeeds> => if (k < 1) then { 0 } else { r(k - 1) }; " +
+  "q := (k: nat)<decides> => if (k = 0) then { 0 } else { q[k - 2] }; " +
+  "g := (a: int)<decides> => { a > 2; a }; ";
 
 describe("verify soundness on facts against the Machine", () => {
   const grid = [-2, -1, 0, 1, 2, 3, 4, 5, 6];
@@ -320,7 +334,7 @@ describe("verify soundness on facts against the Machine", () => {
       let accepted = 0;
       for (let i = 0; i < 120; i++) {
         const effect = random.pick(["succeeds", "decides"] as const);
-        const definition = `f := (x: int, y: int)<${effect}> => ${factsBody(random, 3, ["x", "y"])}; `;
+        const definition = `${factsPrelude}f := (x: int, y: int)<${effect}> => ${factsBody(random, 3, ["x", "y"])}; `;
         const alone = parsed(`${definition}0`);
         if (alone === null || !vouches(alone)) continue;
         accepted++;

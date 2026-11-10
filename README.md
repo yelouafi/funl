@@ -787,10 +787,22 @@ walks through.
   and a comparison on a variable not yet bound records nothing. A call's body
   starts with no facts and no numbers of its own, since its analysis stands
   for every argument of its call key; the caller's facts hold after it.
+- **Types and declared functions (6b):** a type check `x: t` runs t's body
+  where it is made, on this path's facts, so `n: nat` gives `n ≥ 0` in the
+  body, and a check the facts already imply surely holds. A call to a
+  function that declares its effect is taken as the authors' verify takes
+  it: its argument is checked against its domain under the caller's facts,
+  and the rest has the declared effect, once verify has proved it, or by
+  induction inside its own verify. So
+  `half := (n: nat)<succeeds> => n` may be called as `half(x)` where
+  `x >= 0` is known, and `f := (n: nat)<succeeds> => if (n < 1) then { 0 } else { f(n - 1) }`
+  verifies: in the else, `n ≥ 1`, so `n - 1` is a `nat`. As in the authors'
+  verify this is partial correctness: a call that never returns is not a
+  violation. Other functions' calls still carry no facts across.
 - **What they do not do:** they are equalities and differences with constant
   offsets. `x * 2 >= x`, a case split across alternatives
   (`one{ (x > 5; 1) | (x <= 5; 2) }` always succeeds) and facts about a
-  call's result are beyond them, and stay conservative.
+  call's result (step 6c) are beyond them, and stay conservative.
 
 The verdict table `src/verify.table.test.ts` lists what verify proves and
 rejects, each row confirmed against the machine on concrete arguments and

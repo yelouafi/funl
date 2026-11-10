@@ -119,12 +119,11 @@ to a join.
    comparison on an unbound variable, overlapping alternatives). The gap
    today:
 
-   | Needs                                        | Rows                                                            |
-   | -------------------------------------------- | --------------------------------------------------------------- |
-   | facts from domains, in bodies and calls (6b) | T50, Dec8a, Fin2b, nat, nat-ge, call, down, down-gt, down-equal |
-   | a range on the callee (6c)                   | call-result                                                     |
-   | beyond the plan (may stay conservative)      | one-cover, exclusive, unbound, ref-read, mult                   |
-   | a decision on stuck runs                     | T44, Rec2 (silent today; T4 is reported)                        |
+   | Needs                                   | Rows                                          |
+   | --------------------------------------- | --------------------------------------------- |
+   | a range on the callee (6c)              | call-result                                   |
+   | beyond the plan (may stay conservative) | one-cover, exclusive, unbound, ref-read, mult |
+   | a decision on stuck runs                | T44, Rec2 (silent today; T4 is reported)      |
 
    6a closed the facts-on-a-path rows (implied, else, offset, minus, equal,
    sequence, two-vars, alias, disequal, tuple, choice-in, join), and two more
@@ -151,8 +150,26 @@ to a join.
    keeps its number at the join (without this, facts died after any `if`);
    when facts reach 32 symbols, ones no cell holds are forgotten first; the
    frame check has a test (a capture's constant meeting the call cache).
-5. **6b:** domain facts at verify entry (`x: nat`), and domain checks at
-   calls.
+5. ✅ **6b:** domain facts at verify entry (`x: nat`), and domain checks at
+   calls. A type check (`x: t`, `:t`, marked at parse time) runs the type's
+   body in the caller's frame and facts, uncached, so what its checks learn
+   is a fact there; a type that recurses is an ordinary call. A call to a
+   function with a declared effect, with a ground argument and settled
+   captures, is summarized once verify proved the effect (or by induction
+   in its own verify): its domain statements run under the caller's facts,
+   times the declared effect, met with the analysis of the body. Fixed with
+   it: a statement that may fail before one with no finished run gives
+   0 results, not "no result" (`f(-1)` failing its domain was lost).
+   From its review: a declared type with an argument that is not ground
+   stays an ordinary call, so its call-site check still applies; and a
+   deferred closure is verified as soon as an equation binds what it waits
+   for, on the store it was made in, so `dec := … dec(n - 1) …; dec(2)`
+   takes the proved summary. Known limit: mutual recursion (`ev` calling
+   `od` calling `ev`) is not assumed as a cycle, so it still gets a false
+   "may error".
+   Nine table rows now verify (T50, Dec8a, Fin2b, nat, nat-ge, call, down,
+   down-gt, down-equal); a trap row and a test keep an unproved effect from
+   being a summary.
 6. Step 5 (side effects), so that "the callee touches no state" is checked
    rather than assumed before calls are summarized.
 7. **6c:** declared ranges on definitions as call summaries, which gives

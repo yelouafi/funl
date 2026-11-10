@@ -777,13 +777,66 @@ describe("verify", () => {
     expect(diagnosed(source)).toHaveLength(count);
   });
 
+  it("takes a declared effect as a call's summary only once verify proved it", () => {
+    // bad's <succeeds> is wrong, so f's call to it is analyzed, and may fail.
+    expect(
+      diagnosed(
+        "bad := (a: int)<succeeds> => { a > 2; a }; f := (x: int)<succeeds> => { bad[x]; 0 }; 0",
+      ),
+    ).toEqual([
+      "(a: int)<succeeds> => { a > 2; a }: declared <succeeds>, but this function may fail @ a > 2",
+      "(x: int)<succeeds> => { bad[x]; 0 }: declared <succeeds>, but this function may fail @ bad[x]",
+    ]);
+    // A proved one is a summary: the domain under the caller's facts, then its effect.
+    expect(
+      diagnosed(
+        "nat := (n => { n >= 0; n }); half := (n: nat)<succeeds> => n; f := (x: int)<succeeds> => if (x >= 0) then { half(x) } else { 0 }; 0",
+      ),
+    ).toEqual([]);
+  });
+
+  it.each([
+    // A declared type outside what verify proves is checked as a call is.
+    [
+      "t := (i: int)<decides> => (3, 7)[i]; g := (x: t) => x; exists i { g[i] }",
+      [
+        "declared <decides>, but this call may give several results before what the function captures is known",
+      ],
+    ],
+    [
+      "t := (i: int)<decides> => (3, 7)[i]; exists i { :t = i }",
+      [
+        "declared <decides>, but this call may give several results before what the function captures is known",
+      ],
+    ],
+    // A recursive declared function is proved once its definition binds it,
+    // so its uses later in the block take it as their summary.
+    [
+      "nat := (n => { n >= 0; n }); dec := (n: nat)<succeeds> => if (n = 0) then { 0 } else { dec(n - 1) }; dec(2)",
+      [],
+    ],
+    [
+      "nat := (n => { n >= 0; n }); dec := (n: nat)<succeeds> => if (n = 0) then { 0 } else { dec(n - 1) }; f := (x: nat)<succeeds> => dec(x); 0",
+      [],
+    ],
+    // Only before any fork: c is verified where a is known on every path.
+    [
+      "exists a { c := (n: int)<succeeds> => { a > 5; n }; x := (0 | 1); if (x = 0) then { a = 7; r := all{ c[0] }; r = (0,); 1 } else { a = 1; r := all{ c[0] }; r = (0,); 1 } }",
+      ["declared <succeeds>, but this function may fail"],
+    ],
+  ])("reports %s as %j", (source, expected) => {
+    expect(infer(parse(source)).diagnostics.map((diagnostic) => diagnostic.message)).toEqual(
+      expected,
+    );
+  });
+
   it("verifies a recursive function once per closure, not per call", () => {
     expect(
       diagnosed(
         "range := (lo, hi)<decides> => (lo <= hi; next := lo + 1; lo | range[next, hi]); range[1, 3]",
       ),
     ).toEqual([
-      "(lo, hi)<decides> => (lo <= hi; next := lo + 1; lo | range[next, hi]): declared <decides>, but this function may give several results @ range[next, hi]",
+      "(lo, hi)<decides> => (lo <= hi; next := lo + 1; lo | range[next, hi]): declared <decides>, but this function may give several results @ lo | range[next, hi]",
     ]);
   });
 

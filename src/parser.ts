@@ -524,7 +524,13 @@ class Parser {
     const type = this.application();
     const source = { start: name.range.start, end: type.source.end };
     const check = (argument: Atom): LocatedExpression =>
-      this.named((atom) => ({ kind: "apply", callee: atom(type), argument, source }));
+      this.named((atom) => ({
+        kind: "apply",
+        callee: atom(type),
+        argument,
+        source,
+        typeCheck: true,
+      }));
     const left: Atom = { kind: "variable", name: name.text, source: name.range };
     const annotation: LocatedExpression = {
       kind: "equal",
@@ -752,6 +758,7 @@ class Parser {
             callee: atom(type),
             argument: variable(input, source),
             source: range,
+            typeCheck: true,
           }));
         match.statements.push(check());
         const result = `'${++match.anonymous}`;
@@ -1071,7 +1078,13 @@ class Parser {
     const type = this.application();
     const source = { start, end: type.source.end };
     const check = (input: Atom): LocatedExpression =>
-      this.named((atom) => ({ kind: "apply", callee: atom(type), argument: input, source }));
+      this.named((atom) => ({
+        kind: "apply",
+        callee: atom(type),
+        argument: input,
+        source,
+        typeCheck: true,
+      }));
     const unknown = `$${++this.temporaries}`;
     const node: LocatedExpression = {
       kind: "exists",
