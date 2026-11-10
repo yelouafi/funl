@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { findExample, initialExampleId } from "./catalog.ts";
+import { catalog, findExample, initialExampleId } from "./catalog.ts";
 import { ExamplePicker } from "./ExamplePicker.tsx";
 import type { ExampleId, ExampleInfo } from "./catalog.ts";
 import { Inspector, TracePanel } from "./panels.tsx";
@@ -66,8 +66,14 @@ const initialView: ViewOptions = {
   showInternalVariables: false,
 };
 
+/** The example a link from the guide asks for, as `?example=id`; otherwise the first. */
+function linkedExampleId(): ExampleId {
+  const asked = new URLSearchParams(window.location.search).get("example");
+  return catalog.find((example) => example.id === asked)?.id ?? initialExampleId;
+}
+
 export function App() {
-  const [exampleId, setExampleId] = useState<ExampleId>(initialExampleId);
+  const [exampleId, setExampleId] = useState<ExampleId>(linkedExampleId);
   const [view, setView] = useState<ViewOptions>(initialView);
   const changeView = (change: Partial<ViewOptions>) => setView((old) => ({ ...old, ...change }));
   return (
@@ -79,6 +85,9 @@ export function App() {
         <h1>
           funl <span>/ debugger</span>
         </h1>
+        <a className={styles.guideLink} href="./learn.html">
+          guide ↗
+        </a>
       </header>
       <main id="playground" className={styles.main}>
         <Workbench

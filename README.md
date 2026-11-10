@@ -4,6 +4,19 @@ An exploration project to implement a PL using verse ideas
 
 https://github.com/augustss/verse-semantics
 
+## Guide
+
+`learn.html`, next to the debugger and linked from its header, teaches funl in
+three parts. **The language** is a tutorial whose examples can be edited and run
+again on the machine, with verify's findings under each. **The machine** and
+**The verifier** explain the implementation with figures that are the real
+thing: the machine recorded step by step, inference for each core node of a
+program you can change, the fact solver on facts you type, and the authors'
+fork-and-discharge verify next to funl's facts on one function. Terms from
+logic programming and program analysis are defined on hover. The guide's
+programs are in `src/learn/snippets.ts`, and a test checks that each gives what
+the text says.
+
 ## Browser debugger
 
 The React debugger uses CSS Modules. Choose from 32 numbered examples, then Step

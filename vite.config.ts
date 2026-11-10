@@ -18,6 +18,7 @@ export default defineConfig(({ mode }) => ({
           minify: false,
           lib: { entry: "src/index.ts", formats: ["es"], fileName: "funl" },
         }
-      : {}),
+      : // Two pages: the debugger and the guide, which shares the machine and verifier.
+        { rollupOptions: { input: { index: "index.html", learn: "learn.html" } } }),
   },
 }));

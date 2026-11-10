@@ -1,0 +1,269 @@
+import type { ExampleId } from "../ui/catalog.ts";
+
+/**
+ * A program the guide shows. The reader may edit it, so what it gives is
+ * computed on the page; `answers` and `status` are what the unedited source
+ * gives, checked by snippets.test.ts so the prose around it stays true.
+ */
+export interface Snippet {
+  readonly source: string;
+  readonly status: "complete" | "stuck" | "error" | "limited";
+  readonly answers: readonly string[];
+  /** How many diagnostics verify lists for it. */
+  readonly diagnostics: number;
+  /** The debugger example closest to it, to step through there. */
+  readonly debug?: ExampleId;
+}
+
+const snippet = (
+  source: string,
+  answers: readonly string[],
+  extra: Partial<Omit<Snippet, "source" | "answers">> = {},
+): Snippet => ({ source, answers, status: "complete", diagnostics: 0, ...extra });
+
+export const snippets = {
+  // 1. Equations
+  bind: snippet(`x := 7;\nx + 1`, ["8"], { debug: "binding" }),
+  conflict: snippet(`exists x { x = 1; x = 2; x }`, [], { debug: "contradiction" }),
+  tupleMatch: snippet(`exists a, b { (a, 2) = (1, b); (a, b) }`, ["(1, 2)"], {
+    debug: "tupleMatching",
+  }),
+
+  // 2. Choice
+  filter: snippet(`x := (1 | 2 | 3);\nx > 1;\nx * 10`, ["20", "30"], { debug: "filteredChoice" }),
+  pairs: snippet(
+    `x := (1 | 2);\ny := (10 | 20);\n(x, y)`,
+    ["(1, 10)", "(1, 20)", "(2, 10)", "(2, 20)"],
+    { debug: "independentChoices" },
+  ),
+
+  // 3. Unknowns
+  forward: snippet(`y := x + 1;\nx := 2;\ny`, ["3"], { debug: "delayedAddition" }),
+  stuck: snippet(`exists x { x + 1 }`, [], { status: "stuck", debug: "missingInput" }),
+  constrainedSum: snippet(
+    `exists x, y, total {
+  total = x + y;
+  total = 12;
+  (x, y) = ((1, 10) | (2, 10) | (2, 20));
+  (x, y, total)
+}`,
+    ["(2, 10, 12)"],
+    { debug: "constrainedSum" },
+  ),
+
+  // 4. Functions
+  calls: snippet(
+    `positive := n => { n > 0; n };\npositive[5] | positive[-1] | positive(-1)`,
+    ["5"],
+    { status: "error", diagnostics: 1, debug: "checkedCall" },
+  ),
+  backwards: snippet(`f := x => { x = 7; x };\nexists y { f[y]; y }`, ["7"]),
+  backwardsChecked: snippet(`f := x => { x = 7; x };\nexists y { f(y); y }`, [], {
+    status: "stuck",
+    diagnostics: 1,
+  }),
+  indexAll: snippet(`xs := (3, 8, 9);\nexists i { (i, xs[i]) }`, ["(0, 3)", "(1, 8)", "(2, 9)"], {
+    debug: "tupleIndex",
+  }),
+  indexReverse: snippet(`xs := (3, 8, 9);\nexists i { xs[i] = 8; i }`, ["1"], {
+    debug: "reverseIndex",
+  }),
+
+  // 5. Searches
+  all: snippet(`all { x := (1 | 2 | 3); x > 1; x * 10 }`, ["(20, 30)"], {
+    debug: "collectResults",
+  }),
+  one: snippet(`one { x := (1 | 2 | 3); x > 1; x }`, ["2"], { debug: "firstMatching" }),
+  oneCommits: snippet(`x := one { 1 | 2 };\nx = 2;\nx`, [], { debug: "firstCommitted" }),
+  ifFinds: snippet(
+    `xs := (3, 8, 9);\nif (i := (0 | 1 | 2); y := xs[i]; y > 5) then { (i, y) } else { 0 }`,
+    ["(1, 8)"],
+    { debug: "conditionFinds" },
+  ),
+  forEach: snippet(
+    `xs := (3, 8, 9);\nfor (exists i, x { x = xs[i]; x > 4 }) { (i, x) }`,
+    ["((1, 8), (2, 9))"],
+    { debug: "forIndex" },
+  ),
+  forProduct: snippet(
+    `for (x := (10 | 20)) { x | x + 1 }`,
+    ["(10, 20)", "(10, 21)", "(11, 20)", "(11, 21)"],
+    { debug: "forBodyChoice" },
+  ),
+  rigid: snippet(
+    `exists x, answers {
+  answers = all { x = 1; 99 };
+  x = 2;
+  (x, answers)
+}`,
+    ["(2, ())"],
+    { debug: "collectCheckOuter" },
+  ),
+
+  // 6. Recursion
+  fact: snippet(`fact := n => if (n = 0) then { 1 } else { n * fact(n - 1) };\nfact(5)`, ["120"], {
+    debug: "recursiveFactorial",
+  }),
+  range: snippet(
+    `range := (lo, hi) => (lo <= hi; next := lo + 1; lo | range[next, hi]);\nall { range[1, 3] }`,
+    ["(1, 2, 3)"],
+    { debug: "recursiveRange" },
+  ),
+  from: snippet(
+    `from := n => (next := n + 1; n | from[next]);\none { x := from[1]; x * x > 50; x }`,
+    ["8"],
+    { debug: "infiniteFirst" },
+  ),
+  append: snippet(
+    `append := (xs, ys) =>
+  (xs = (); ys) | (exists h, t { xs = (h, t); r := append[t, ys]; (h, r) });
+w := (1, (2, ()));
+exists a, b { w = append[a, b]; (a, b) }`,
+    ["((), (1, (2, ())))", "((1, ()), (2, ()))", "((1, (2, ())), ())"],
+    { debug: "appendBackwards" },
+  ),
+
+  // 7. Types
+  typeFilter: snippet(`x := (1 | (2, 3) | 4);\nint[x]`, ["1", "4"], { debug: "typeFilters" }),
+  typeWaits: snippet(`xs := (8, 4, 7);\nexists i { int[i]; i > 0; xs[i] }`, ["4", "7"], {
+    debug: "typeWaits",
+  }),
+  keep: snippet(
+    `nat := n => { int[n]; n >= 0; n };
+keep := (t, xs) => for (exists i, x { x = xs[i]; t[x] }) { x };
+mixed := (3, (1, 2), -1, 5);
+keep(int, mixed) | keep(nat, mixed)`,
+    ["(3, -1, 5)", "(3, 5)"],
+    { debug: "typeAsArgument" },
+  ),
+  annotation: snippet(`xs := (3, 7, 4);\ni: int;\ni > 0;\nxs[i]`, ["7", "4"], {
+    debug: "annotDeclare",
+  }),
+  userType: snippet(
+    `nat := (n: int) => { n >= 0; n };
+double := (k: nat) => k * 2;
+double[4] | double[-1] | double[(1, 2)]`,
+    ["8"],
+    { debug: "annotUserType" },
+  ),
+  contract: snippet(
+    `twice := (f: type{(:int) => :int}, x: int) => f[f[x]];
+twice[(n => n + 1), 3] | twice[(n => (n, n)), 3]`,
+    ["5"],
+    { debug: "annotFunction" },
+  ),
+
+  // 8. Effects and verify
+  effects: snippet(
+    `positive := (n: int)<decides> => { n > 0; n };
+safe := (n: int)<succeeds> => { n > 0; n };
+positive[-1] | safe[3]`,
+    ["3"],
+    { diagnostics: 1, debug: "effectDeclared" },
+  ),
+  facts: snippet(`g := (x: int)<succeeds> => if (x > 5) then { x > 3; x } else { 0 };\ng[7]`, [
+    "7",
+  ]),
+  ranges: snippet(
+    `nat := (n: int) => { n >= 0; n };
+down := (n: nat)<succeeds>: nat => if (n = 0) then { 0 } else { down(n - 1) };
+down(3)`,
+    ["0"],
+  ),
+  heapEffects: snippet(
+    `var total := 0;
+count := (n: int)<succeeds><computes> => { var t := 0; set t = t + n; t };
+add := (n: int)<succeeds><writes> => { set total = total + n; total };
+a := count(2);
+b := add(3);
+a + b`,
+    ["5"],
+    { diagnostics: 1, debug: "effectHeap" },
+  ),
+
+  // 9. State
+  vars: snippet(`var x := 0;\nset x = x + 1;\nset x = x * 10;\nx`, ["10"], {
+    debug: "varCounter",
+  }),
+  rollback: snippet(
+    `r := alloc(0);\nif (write(r, 1); fail) then { 1 } else { 2 };\nread(r)`,
+    ["0"],
+    { debug: "refIfRollback" },
+  ),
+  turns: snippet(`var n := 0;\nx := (1 | 2 | 3);\nset n = n + x;\nn`, ["1", "3", "6"], {
+    debug: "refBranches",
+  }),
+  oneKeeps: snippet(
+    `var hits := 0;\none { (set hits = hits + 1; fail) | (set hits = hits + 10; hits) }`,
+    ["10"],
+    { debug: "refOneCommits" },
+  ),
+
+  // The verifier chapters: each is a verdict the prose states.
+  verifyJoin: snippet(
+    `h := (x: int)<succeeds> => {
+  y := if (x > 0) then { x } else { 1 };
+  y >= 1;
+  y
+};
+h[3]`,
+    ["3"],
+  ),
+  verifyEscape: snippet(
+    `k := (x: int)<succeeds> => {
+  all { x > 5; x };
+  x > 3;
+  x
+};
+k[9]`,
+    ["9"],
+    { diagnostics: 1 },
+  ),
+  verifyCover: snippet(
+    `h := (x: int)<succeeds> => one { (x > 5; 1) | (x <= 5; 2) };\nh[1]`,
+    ["2"],
+    { diagnostics: 1 },
+  ),
+  verifyRigid: snippet(`f := (x: int)<succeeds> => { x = 3 };\nf[3]`, ["3"], { diagnostics: 1 }),
+  verifyDomain: snippet(
+    `three := n => { n = 3; n };\nf := (x: three)<succeeds> => { x = 3 };\nf[3]`,
+    ["3"],
+  ),
+  verifyGround: snippet(`f := (i: int)<decides> => (3, 7)[i];\nexists i { f[i] }`, ["3", "7"], {
+    diagnostics: 1,
+  }),
+  verifyInduction: snippet(
+    `nat := (n: int) => { n >= 0; n };
+f := (n: nat)<succeeds> => if (n < 1) then { 0 } else { f(n - 1) };
+f(4)`,
+    ["0"],
+  ),
+  verifyRanges: snippet(
+    `nat := (n: int) => { n >= 0; n };
+down := (n: nat)<succeeds>: nat => if (n = 0) then { 0 } else { down(n - 1) };
+g := (n: int)<succeeds>: (r => { r > n; r }) => n + 1;
+f := (x: nat)<succeeds> => { y := down(x); y >= 0; g(y) > y; y };
+f(2)`,
+    ["0"],
+  ),
+  verifyHigherOrder: snippet(
+    `apply := (f: type{(:int)<succeeds> => :int}, x: int)<succeeds> => f[f[x]];
+nat := (n: int) => { n >= 0; n };
+gg := (x: nat) => 1;
+apply[gg, 2]`,
+    ["1"],
+    { diagnostics: 2 },
+  ),
+  verifyLeak: snippet(
+    `leak := (n: int)<succeeds><computes> => { var t := n; (() => t) };\nleak(1)`,
+    ["<function ()>"],
+    { diagnostics: 1 },
+  ),
+  verifyMult: snippet(
+    `nat := (n: int) => { n >= 0; n };\nf := (x: nat)<succeeds> => { x * 2 >= 0; x };\nf[1]`,
+    ["1"],
+    { diagnostics: 1 },
+  ),
+} satisfies Record<string, Snippet>;
+
+export type SnippetId = keyof typeof snippets;
