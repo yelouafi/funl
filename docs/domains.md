@@ -170,8 +170,11 @@ to a join.
    Nine table rows now verify (T50, Dec8a, Fin2b, nat, nat-ge, call, down,
    down-gt, down-equal); a trap row and a test keep an unproved effect from
    being a summary.
-6. Step 5 (side effects), so that "the callee touches no state" is checked
-   rather than assumed before calls are summarized.
+6. ✅ Step 5 (side effects): heap effects are declared and checked (see the
+   roadmap and the README). A summarized call is still followed into its
+   body, so its writes are in the heap whatever it declares; an unknown
+   function's writes are covered by the whole-program heap, so verify no
+   longer needs "touches no state" as an assumption for its counts.
 7. **6c:** declared ranges on definitions as call summaries, which gives
    recursion.
 

@@ -866,6 +866,165 @@ describe("verify", () => {
     }
   });
 
+  // Heap effects: the call's own state does not count, outside state does.
+  it.each([
+    "count := (n: int)<succeeds><computes> => { var t := 0; set t = t + n; t }; count(3)",
+    "local := (n: int)<computes> => { r := alloc(n); write(r, n + 1); read(r) }; local(1)",
+    // A helper's own state is the caller's own too.
+    "loc := (z: int) => { var t := z; set t = t + 1; t }; f := (x: int)<computes> => loc(x); f(1)",
+    "g := alloc(0); get := (x: int)<reads> => read(g) + x; get(1)",
+    "mk := (x: int)<allocates> => alloc(x); mk(1)",
+    "counter := (x: int)<allocates> => { var c := x; () => { set c = c + 1; c } }; counter(1)",
+    "ap := (f: type{(:int)<succeeds><computes> => :int})<succeeds><computes> => f(1); ap((x) => x)",
+    "w := (r)<writes> => write(r, 1); w(alloc(0))",
+    "f := (x)<transacts> => { r := alloc(x); write(r, read(r)) }; f(1)",
+    // A value read through a reference from outside holds none of the call's
+    // references, though the analysis knows only its shape.
+    "f := (r)<reads> => { var c := 0; set c = 1; read[r] }; f[alloc[4]]",
+    "f := (src, dst)<reads><writes> => { var n := 0; set n = n + 1; write[dst, read[src]]; n }; f[alloc[1], alloc[0]]",
+    "f := (r)<reads> => { var t := read[r]; set t = t + 1; t }; f[alloc[1]]",
+    // A value bound on both paths, written outside.
+    "var g := 0; f := (x: int)<writes> => { var t := 0; set t = 1; exists v { if (x > 0) then { v = 1 } else { v = 2 }; set g = v }; 0 }; f[1]; g",
+    // An argument with an unknown, which the call leaves alone.
+    "f := (x)<computes> => { r := alloc[7]; 0 }; exists u { f[u]; 0 }",
+  ])("accepts the heap effects of %s", (source) => {
+    expect(diagnosed(source)).toEqual([]);
+  });
+
+  it.each([
+    [
+      "g := alloc(0); bump := (x: int)<reads> => write(g, read(g) + x); bump(1)",
+      "(x: int)<reads> => write(g, read(g) + x): declared <reads>, but this function may write state outside it @ write(g, read(g) + x)",
+    ],
+    [
+      "g := alloc(0); get := (x: int)<computes> => read(g) + x; get(1)",
+      "(x: int)<computes> => read(g) + x: declared <computes>, but this function may read state from outside it @ read(g)",
+    ],
+    [
+      "var gv := 0; get := (x: int)<computes> => gv + x; get(1)",
+      "(x: int)<computes> => gv + x: declared <computes>, but this function may read state from outside it @ gv",
+    ],
+    // A reference in the result, or a var a returned closure captures, outlives the call.
+    [
+      "mk := (x: int)<computes> => alloc(x); mk(1)",
+      "(x: int)<computes> => alloc(x): declared <computes>, but this function may allocate state that outlives the call @ alloc(x)",
+    ],
+    [
+      "counter := (x: int)<computes> => { var c := x; () => c }; counter(1)",
+      "(x: int)<computes> => { var c := x; () => c }: declared <computes>, but this function may allocate state that outlives the call @ { var c := x; () => c }",
+    ],
+    // A reference from outside is outside state.
+    [
+      "w := (r)<computes> => write(r, 1); w(alloc(0))",
+      "(r)<computes> => write(r, 1): declared <computes>, but this function may write state outside it @ write(r, 1)",
+    ],
+    // mk's site holds the call's own reference and q's older one: what is
+    // read from outside state is outside.
+    [
+      "mk := (z) => alloc(z); q := alloc(mk(9)); f := (x: int)<reads><allocates> => { a := mk(x); b := read(q); write(b, 1); a }; f(1)",
+      "(x: int)<reads><allocates> => { a := mk(x); b := read(q); write(b, 1); a }: declared <reads><allocates>, but this function may write state outside it @ write(b, 1)",
+    ],
+    // So is one the function captures.
+    [
+      "mk := (z) => alloc(z); old := mk(9); f := (x: int)<allocates> => { a := mk(x); write(old, 1); a }; f(1)",
+      "(x: int)<allocates> => { a := mk(x); write(old, 1); a }: declared <allocates>, but this function may write state outside it @ write(old, 1)",
+    ],
+    // Stored outside, even deeper than the walk follows, a reference outlives the call.
+    [
+      "p := alloc(0); f := (x: int)<writes> => { r := alloc(x); write(p, (r,)) }; f(1)",
+      "(x: int)<writes> => { r := alloc(x); write(p, (r,)) }: declared <writes>, but this function may allocate state that outlives the call @ alloc(x)",
+    ],
+    [
+      "p := alloc(0); f := (x: int)<writes> => { r := alloc(x); write(p, ((((((((r,),),),),),),),)) }; f(1)",
+      "(x: int)<writes> => { r := alloc(x); write(p, ((((((((r,),),),),),),),)) }: declared <writes>, but this function may allocate state that outlives the call @ alloc(x)",
+    ],
+    // A call whose argument holds an unknown may bind it to a reference it
+    // makes: verify's argument is ground, so the call is checked itself.
+    [
+      "f := (x)<computes> => { r := alloc[7]; x = r; 0 }; exists u { f[u]; read[u] }",
+      "f[u]: declared <computes>, but this call may allocate state that outlives the call with this argument",
+    ],
+    // A result bound on one path only may hold a new reference.
+    [
+      "f := (x)<computes> => { exists u { if (x = 0) then { u = alloc[1] } else { 0 }; u } }; r := f[0]; read[r]",
+      "(x)<computes> => { exists u { if (x = 0) then { u = alloc[1] } else { 0 }; u } }: declared <computes>, but this function may allocate state that outlives the call @ alloc[1]",
+    ],
+    // An unknown written outside and bound later.
+    [
+      "g := alloc[0]; f := (x)<writes> => { exists u { write[g, u]; if (x = 0) then { u = alloc[1] } else { u = alloc[2] }; 0 } }; f[0]; read[read[g]]",
+      "(x)<writes> => { exists u { write[g, u]; if (x = 0) then { u = alloc[1] } else { u = alloc[2] }; 0 } }: declared <writes>, but this function may allocate state that outlives the call @ alloc[1] @ alloc[2]",
+    ],
+    // Checked inside another call's check too, whose effects may allow it.
+    [
+      "g := (x)<computes> => { r := alloc[7]; x = r; 0 }; h := (y)<allocates> => { g[y]; 0 }; exists u { h[u]; read[u] }",
+      "g[y]: declared <computes>, but this call may allocate state that outlives the call with this argument",
+    ],
+    // Its operations are the outer call's too: here h passes on g's reference.
+    [
+      "g := (x)<allocates> => { r := alloc[7]; x = r; 0 }; h := (y)<computes> => { g[y]; 0 }; exists u { h[u]; read[u] }",
+      "h[u]: declared <computes>, but this call may allocate state that outlives the call with this argument",
+    ],
+    // A var's content is followed even after a write through an unknown reference.
+    [
+      "f := (x: int)<reads> => { var t := 0; r := alloc(1); set t = r; t }; f(1)",
+      "(x: int)<reads> => { var t := 0; r := alloc(1); set t = r; t }: declared <reads>, but this function may allocate state that outlives the call @ alloc(1)",
+    ],
+    // A known function that breaks a contract's heap effect.
+    [
+      "g := alloc(0); ap := (f: type{(:int)<succeeds><computes> => :int})<succeeds> => f(1); ap((x) => { write(g, x); x })",
+      "(:int)<succeeds><computes> => :int: declared <computes>, but a function of this type may write state outside it @ write(g, x)",
+    ],
+  ])("reports the heap effects of %s", (source, expected) => {
+    expect(diagnosed(source)).toEqual([expected]);
+  });
+
+  // The call's own location holds what the call put there: read back, it
+  // names those references even when the analysis knows its content only as any.
+  it.each([
+    [
+      "f := (x)<computes> => { r := alloc[1]; var t := x; set t = r; t }; v := f[5]; read[v]",
+      "declared <computes>, but this function may allocate state that outlives the call @ alloc[1]",
+    ],
+    [
+      "p := alloc[0]; f := (x)<writes> => { r := alloc[1]; var t := x; set t = r; write[p, t]; 0 }; f[5]; read[read[p]]",
+      "declared <writes>, but this function may allocate state that outlives the call @ alloc[1]",
+    ],
+    [
+      "f := (x)<computes> => { r := alloc[1]; b := alloc[r]; write[b, x]; write[b, r]; read[b] }; f[5]",
+      "declared <computes>, but this function may allocate state that outlives the call @ alloc[1]",
+    ],
+    // Written there while unknown, bound after.
+    [
+      "f := (x)<computes> => { var t := 0; exists u { set t = u; if (x = 0) then { u = alloc[1] } else { u = alloc[2] } }; t }; v := f[0]; read[v]",
+      "declared <computes>, but this function may allocate state that outlives the call @ { var t := 0; exists u { set t = u; if (x = 0) then { u = alloc[1] } else { u = alloc[2] } }; t } @ alloc[1] @ alloc[2]",
+    ],
+    // Its initial value too.
+    [
+      "f := (x, k: int)<computes> => { r := alloc[1]; b := alloc[r]; if (k = 0) then { write[b, x] } else { 0 }; read[b] }; f[5, 1]",
+      "declared <computes>, but this function may allocate state that outlives the call @ alloc[1]",
+    ],
+    [
+      "g := alloc[0]; f := (q, x: int)<reads> => { r := alloc[1]; var t := r; if (x = 0) then { set t = read[q] } else { 0 }; t }; f[g, 5]",
+      "declared <reads>, but this function may allocate state that outlives the call @ alloc[1]",
+    ],
+  ])(
+    "reports the heap effects of a reference held by the call's own location in %s",
+    (source, expected) => {
+      expect(
+        diagnosed(source).map((found) => found.slice(found.indexOf(": declared") + 2)),
+      ).toEqual([expected]);
+    },
+  );
+
+  it("takes a function type without a heap effect to touch any state, as Verse does", () => {
+    const source = "ap := (f: type{(:int)<succeeds> => :int})<succeeds><computes> => f(1); 0";
+    expect(diagnosed(source).map((found) => found.slice(found.indexOf(": declared") + 2))).toEqual([
+      "declared <computes>, but this function may read state from outside it @ (:int)<succeeds> => :int",
+      "declared <computes>, but this function may write state outside it @ (:int)<succeeds> => :int",
+      "declared <computes>, but this function may allocate state that outlives the call @ (:int)<succeeds> => :int",
+    ]);
+  });
+
   it("checks every catalog example without errors", () => {
     for (const example of catalog) {
       expect(() => infer(parse(example.source)).diagnostics).not.toThrow();

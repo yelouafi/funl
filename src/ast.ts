@@ -48,17 +48,51 @@ export type CheckEffect = "succeeds" | "decides" | "fails";
 export const checkEffects: readonly CheckEffect[] = ["succeeds", "decides", "fails"];
 
 /**
- * A function's declared effect, `(p)<fx> => e`. As in Essential Verse it does
+ * Shipped Verse's heap effects: what state outside the call a function may
+ * read, write or allocate. `<transacts>` is all three and `<computes>` none.
+ * They come from shipped Verse, not from the notes or the authors' rewriter,
+ * which ignores side effects.
+ */
+export type HeapEffect = "reads" | "writes" | "allocates";
+
+export const heapEffects: readonly HeapEffect[] = ["reads", "writes", "allocates"];
+
+/**
+ * The effects written on a function or a function type, `(p)<decides><reads>`.
+ * Each part is checked only when written: without a count no count is
+ * checked, and without a heap effect the function may touch any state, as
+ * Verse's default allows. heap lists the effects in heapEffects' order; it is
+ * empty for `<computes>`.
+ */
+export interface Effects {
+  readonly effect?: CheckEffect;
+  readonly heap?: readonly HeapEffect[];
+}
+
+/**
+ * A function's declared effects, `(p)<fx> => e`. As in Essential Verse they do
  * not change a run: the authors' rewriter ignores <fx> outside verify, and
  * only verify checks the body against it. domain counts the statements at the
  * start of the body, along its spine of sequences (through exists), that match
  * the parameter; verify checks the rest, as `p := (u ⇝ at); check<fx>{…}`.
  */
-export interface DeclaredEffect {
-  readonly effect: CheckEffect;
+export interface DeclaredEffect extends Effects {
   readonly domain: number;
   /** A contract's wrapper (MFUN): its body calls the function it wraps. */
   readonly contract?: true;
+}
+
+/** Effects as written: `<decides><reads>`, `<computes>` for no heap effect, `<transacts>` for all. */
+export function effectsText(effects: Effects): string {
+  const parts: string[] = [];
+  if (effects.effect !== undefined) parts.push(effects.effect);
+  const heap = effects.heap;
+  if (heap !== undefined) {
+    if (heap.length === 0) parts.push("computes");
+    else if (heap.length === heapEffects.length) parts.push("transacts");
+    else parts.push(...heap);
+  }
+  return parts.map((part) => `<${part}>`).join("");
 }
 
 export type ArithmeticOperator = "+" | "-" | "*";
@@ -138,10 +172,10 @@ export type Expression = SourceNode &
         readonly argument: Atom;
         /**
          * A contract's call to the function it wraps, when the function term
-         * declares an effect: verify assumes the call has it if the function
-         * is unknown, as the authors' verify assumes it of a skolem function.
+         * declares effects: verify assumes the call has them if the function
+         * is unknown, as the authors' verify assumes a count of a skolem function.
          */
-        readonly assumed?: CheckEffect;
+        readonly assumed?: Effects;
         /**
          * A type checking a value, from `x: t` or `:t`: t[x']. The analysis
          * runs such a call where it is made, so what the type's checks learn

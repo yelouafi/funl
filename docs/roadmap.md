@@ -193,8 +193,16 @@ semantics is unchanged, so the verifier only rejects programs. Two exceptions:
    types are assumed for functions from outside (tracked in shapes) and
    checked where known ones meet them. Unannotated functions are not
    checked, a documented departure from Verse's default of `<succeeds>`.
-5. **Side effects** (layer c) on top of references. The authors' implementation
-   ignores them, so here funl goes beyond it.
+5. ✅ **Side effects** (layer c) on top of references. The authors' implementation
+   ignores them, so here funl goes beyond it, with shipped Verse's heap
+   effects: `<reads>`, `<writes>`, `<allocates>`, `<transacts>` (all three) and
+   `<computes>` (none), checked by the same verify pass as diagnostics. A
+   function's own state (vars and references made in the call that never
+   leave it) does not count. Without a heap effect a function may touch any
+   state, as Verse's default allows, including a function type's unknown
+   function; with one, it is checked like a count. `<suspends>` and
+   `<varies>` are left out: funl has no concurrency, and its effects are all
+   transactional, so Verse's `<no_rollback>` restriction has nothing to forbid.
 6. **Domains** (layer d), if we want to go into verification proper, with
    the authors' skolem-based `verify` as the reference design. The plan and
    its decisions (facts inside the existing analysis, the soundness

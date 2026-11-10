@@ -359,3 +359,119 @@ describe("verify soundness on facts against the Machine", () => {
     },
   );
 });
+
+/**
+ * Functions that touch state: local vars and references, which do not
+ * count, and outside state, a reference g, a var gv and a reference p that
+ * may receive a new reference, directly or through helpers. Each declares a
+ * random set of heap effects. q holds a reference from the helper mk's
+ * site, made before the call, which the call's own mk references share. When verify accepts one, runs show it keeps
+ * them: without <writes> the outside state is unchanged after each result,
+ * without <reads> the results are the same whatever the outside state held,
+ * and without <allocates> no reference made in the call is in a result or
+ * in p. (A closure that captures a new var is not seen by these runs.)
+ */
+function heapBody(random: Random, depth: number, names: readonly string[]): string {
+  const pick = random.pick;
+  const atom = (): string => pick([...names, ...names, String(random.digit() - 2)]);
+  const operand = (): string => pick([atom, () => `${pick(names)} + ${random.digit() % 3}`])();
+  const relation = (): string => pick(["<", "<=", ">", ">=", "="]);
+  if (depth <= 0) return pick([...names, "0", "alloc(x)", "x"]);
+  const sub = (scope: readonly string[] = names): string => heapBody(random, depth - 1, scope);
+  const name = `v${depth}${random.digit()}`;
+  const forms: (() => string)[] = [
+    // The call's own state.
+    () => `{ var ${name} := ${operand()}; set ${name} = ${name} + 1; ${sub([...names, name])} }`,
+    () =>
+      `{ ${name} := alloc(${operand()}); write(${name}, ${operand()}); ${name}0 := read(${name}); ${sub([...names, `${name}0`])} }`,
+    () => `{ ${name} := loc(${operand()}); ${sub([...names, name])} }`,
+    // Outside state.
+    () => `{ write(g, ${operand()}); ${sub()} }`,
+    () => `{ set gv = ${operand()}; ${sub()} }`,
+    () => `{ ${name} := read(g); ${sub([...names, name])} }`,
+    () => `{ ${name} := gv; ${sub([...names, name])} }`,
+    () => `{ k(${operand()}); ${sub()} }`,
+    () => `{ ${name} := rd(${operand()}); ${sub([...names, name])} }`,
+    () => `{ ${name} := alloc(${operand()}); write(p, ${name}); ${sub()} }`,
+    () => `{ ${name} := mk(${operand()}); ${sub()} }`,
+    () => `{ ${name} := mk(${operand()}); write(p, ${name}); ${sub()} }`,
+    // mk's site holds both the call's own references and q's, made before it.
+    () => `{ ${name} := mk(${operand()}); write(${name}, ${operand()}); ${sub()} }`,
+    () => `{ ${name} := read(q); write(${name}, ${operand()}); ${sub()} }`,
+    // Control.
+    () => `if (${atom()} ${relation()} ${atom()}) then { ${sub()} } else { ${sub()} }`,
+    () => `(${sub()} | ${sub()})`,
+    () => `one{ ${sub()} }`,
+  ];
+  return pick(forms)();
+}
+
+/** Helpers heapBody calls: one with local state, one that writes g, one that reads it, one that allocates. */
+const heapPrelude =
+  "loc := (z: int) => { var t := z; set t = t + 1; t }; k := (z) => write(g, z); " +
+  "rd := (z: int) => read(g) + z; mk := (z) => alloc(z); ";
+
+describe("verify soundness on heap effects against the Machine", () => {
+  const heaps = [
+    [],
+    ["reads"],
+    ["writes"],
+    ["allocates"],
+    ["reads", "writes"],
+    ["reads", "allocates"],
+  ];
+  const written = (heap: readonly string[]): string =>
+    heap.length === 0 ? "<computes>" : heap.map((effect) => `<${effect}>`).join("");
+  // p, g, gv, q's content and q come first: a later reference was made in the call.
+  const madeInCall = (text: string): boolean =>
+    [...text.matchAll(/ref(\d+)/g)].some((match) => Number(match[1]) > 5);
+  it.each([1, 2, 3, 4])("accepts only functions that keep their heap effects (seed %i)", (seed) => {
+    const random = generator(seed);
+    const missed: string[] = [];
+    let accepted = 0;
+    let checked = 0;
+    for (let i = 0; i < 150; i++) {
+      const heap = random.pick(heaps);
+      const definition = `${heapPrelude}q := alloc(mk(9)); f := (x: int)${written(heap)} => ${heapBody(random, 3, ["x"])}; `;
+      const program = (start: number, rest: string) =>
+        `p := alloc(0); g := alloc(${start}); var gv := ${start}; ${definition}${rest}`;
+      const alone = parsed(program(0, "0"));
+      if (alone === null || !vouches(alone)) continue;
+      accepted++;
+      for (const x of [-1, 0, 1, 2, 3]) {
+        // Each query's answer text, or null when a run stops early.
+        const answer = (start: number, query: string): string | null => {
+          const result = new Machine(parse(program(start, query))).run(20_000);
+          return result.status === "complete" ? (result.answers[0]?.text ?? "") : null;
+        };
+        const results = [0, 5].map((start) => answer(start, `all{ f[${x}] }`));
+        const kept = [0, 5].map((start) =>
+          answer(
+            start,
+            `all{ f[${x}]; read(g) = ${start}; gv = ${start}; read(p) = 0; read(read(q)) = 9; 1 }`,
+          ),
+        );
+        const counted = [0, 5].map((start) => answer(start, `all{ f[${x}]; 1 }`));
+        const published = answer(0, `all{ f[${x}]; read(p) }`);
+        if ([...results, ...kept, ...counted, published].includes(null)) continue;
+        checked++;
+        const repro = program(0, `all{ f[${x}] }`);
+        if (!heap.includes("writes") && (kept[0] !== counted[0] || kept[1] !== counted[1])) {
+          missed.push(`writes: ${repro}`);
+        }
+        if (
+          !heap.includes("allocates") &&
+          (madeInCall(results[0] ?? "") || madeInCall(published ?? ""))
+        ) {
+          missed.push(`allocates (${results[0]}, p ${published}): ${repro}`);
+        }
+        if (!heap.includes("reads") && results[0] !== results[1]) {
+          missed.push(`reads (${results.join(" / ")}): ${repro}`);
+        }
+      }
+    }
+    expect(accepted).toBeGreaterThan(15);
+    expect(checked).toBeGreaterThan(40);
+    expect(missed.slice(0, 3)).toEqual([]);
+  });
+});

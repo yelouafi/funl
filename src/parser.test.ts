@@ -370,12 +370,36 @@ describe("declared effects", () => {
     expect(new Machine(parse("x := 1; (x) < 2")).run().answers.map((a) => a.text)).toEqual(["1"]);
   });
 
-  it.each(["f := (n)<maybe> => n; f", "f := (n)<decides => n; f", "f := n<decides> => n; f"])(
-    "rejects %s",
-    (source) => {
-      expect(() => parse(source)).toThrow(ParseError);
-    },
-  );
+  it("records heap effects, each written in its own brackets", () => {
+    expect(lambdaOf("f := (n)<decides><writes><reads> => n; f").declared).toEqual({
+      effect: "decides",
+      heap: ["reads", "writes"],
+      domain: 0,
+    });
+    expect(lambdaOf("f := (n)<computes> => n; f").declared).toEqual({ heap: [], domain: 0 });
+    expect(lambdaOf("f := (n)<transacts><fails> => n; f").declared).toEqual({
+      effect: "fails",
+      heap: ["reads", "writes", "allocates"],
+      domain: 0,
+    });
+    expect(printCore(parse("f := (n)<allocates><succeeds> => n; f")).text).toContain(
+      "(n)<succeeds><allocates> =>",
+    );
+    expect(printCore(parse("f := (n)<transacts> => n; f")).text).toContain("(n)<transacts> =>");
+  });
+
+  it.each([
+    "f := (n)<maybe> => n; f",
+    "f := (n)<decides => n; f",
+    "f := n<decides> => n; f",
+    "f := (n)<succeeds><decides> => n; f",
+    "f := (n)<reads><reads> => n; f",
+    "f := (n)<computes><reads> => n; f",
+    "f := (n)<writes><transacts> => n; f",
+    "f := (n)<pure> => n; f",
+  ])("rejects %s", (source) => {
+    expect(() => parse(source)).toThrow(ParseError);
+  });
 });
 
 describe("all syntax", () => {

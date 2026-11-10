@@ -1,4 +1,4 @@
-import { patternText, unreachable } from "./ast.ts";
+import { effectsText, patternText, unreachable } from "./ast.ts";
 import type { Atom, Expression } from "./ast.ts";
 import type { SourceRange } from "./source.ts";
 
@@ -290,7 +290,7 @@ class Writer {
             // A name parameter takes parentheses, so the effect cannot read as `<`.
             const parameter = patternText(atom.parameter);
             const grouped = atom.parameter.kind === "name" ? `(${parameter})` : parameter;
-            this.write(`(${grouped}<${atom.declared.effect}> => `);
+            this.write(`(${grouped}${effectsText(atom.declared)} => `);
           }
           this.operand(atom.body, depth);
           return this.write(")");

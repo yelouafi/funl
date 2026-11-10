@@ -1,5 +1,14 @@
-import { freeVariables, unreachable } from "./ast.ts";
-import type { Atom, BuiltinName, CheckEffect, DeclaredEffect, Expression, Pattern } from "./ast.ts";
+import { effectsText, freeVariables, heapEffects, unreachable } from "./ast.ts";
+import type {
+  Atom,
+  BuiltinName,
+  CheckEffect,
+  DeclaredEffect,
+  Effects,
+  Expression,
+  HeapEffect,
+  Pattern,
+} from "./ast.ts";
 import {
   anyShape,
   arrayShape,
@@ -284,6 +293,8 @@ interface Cell {
    * suspended sum's result is: binding it then only decides.
    */
   readonly pending: boolean;
+  /** The value known only by its shape an unsure cell was bound to, as a read's. */
+  readonly opaqueValue?: Term;
 }
 
 /**
@@ -314,6 +325,39 @@ interface Result {
   readonly binder?: { readonly name: string; readonly shape: Shape };
   readonly notes?: readonly string[];
 }
+
+/**
+ * A heap operation a verify's hypothetical call performs. Whether it touches
+ * state outside the call is decided when the verify ends, once it is known
+ * which locations allocated in the call may stand for older ones or escape.
+ * store is the path's store where it ran, to follow the cells of its value.
+ */
+type Operation =
+  | {
+      readonly kind: "read" | "write";
+      readonly node: Expression;
+      /** The locations it may touch; "unknown" for any. */
+      readonly locations: readonly number[] | "unknown";
+      /** What was read or written. */
+      readonly value: Term;
+      readonly store: Store;
+    }
+  | {
+      readonly kind: "allocate";
+      readonly node: Expression;
+      readonly location: number;
+      /** The initial value, the first thing the call puts there. */
+      readonly value: Term;
+      readonly store: Store;
+    }
+  | {
+      /** A call to a function the analysis cannot follow, with the heap effects it may have. */
+      readonly kind: "call";
+      readonly node: Expression | null;
+      readonly effects: readonly HeapEffect[];
+      readonly argument: Term;
+      readonly store: Store;
+    };
 
 interface Approximation {
   readonly shape: Shape;
@@ -431,6 +475,8 @@ class Analysis {
   records = new Map<Expression, NodeInfo>();
   complete = true;
   private store: Store = new Store();
+  /** Inside a verify, the heap operations of its hypothetical call; null outside. */
+  private operations: Operation[] | null = null;
   /** Closures whose verify is running: a call to one there assumes its effect, by induction. */
   private proving = new Set<string>();
   /** Symbols handed out to numbered values; never reused. */
@@ -685,6 +731,13 @@ class Analysis {
         if (initial.failed === true) return { term: known(none), count: never, failed: true };
         if (initial.count === null) return { term: known(none), count: null };
         const location = this.location(expression);
+        this.operations?.push({
+          kind: "allocate",
+          node: expression,
+          location,
+          value: initial.term,
+          store: this.store,
+        });
         this.write([location], initial.term);
         const id = this.newCell("bound", anyShape, known(referenceShape([location])));
         const body = this.analyze(expression.body, new Map(environment).set(expression.name, id));
@@ -699,6 +752,7 @@ class Analysis {
         const written = this.analyze(expression.value, environment);
         const id = this.cellId(environment, expression.name);
         const reference = id === undefined ? anyShape : this.shapeOf({ kind: "cell", id });
+        this.access("write", expression, reference, written.term);
         this.writeTo(reference, written.term);
         return { term: unit, count: written.count, ...failure(written) };
       }
@@ -874,7 +928,9 @@ class Analysis {
       case "current": {
         const id = this.cellId(environment, atom.name);
         const reference = id === undefined ? anyShape : this.shapeOf({ kind: "cell", id });
-        return this.readTerm(reference);
+        const value = this.readTerm(reference);
+        this.access("read", atom, reference, value);
+        return value;
       }
       case "tuple":
         return {
@@ -1064,7 +1120,8 @@ class Analysis {
     if (this.occurs(id, term) === "yes") {
       return never;
     } else if ((term.kind === "value" && term.opaque) || this.occurs(id, term) === "unknown") {
-      this.store.set(id, { ...cell, binding: "unsure", shape: allowed });
+      const value = term.kind === "value" && term.opaque ? { opaqueValue: term } : {};
+      this.store.set(id, { ...cell, binding: "unsure", shape: allowed, ...value });
       if (isEmpty(allowed)) return never;
       // Only a tuple can fail the occurs check (x = x waits instead), so a
       // value with no tuple in its shape fails only by its shape.
@@ -1520,7 +1577,7 @@ class Analysis {
    * Each thing the callee may be is called on its own copy of the cells, as
    * separate paths would be; the paths are then joined.
    */
-  private call(node: Expression, calleeTerm: Term, argument: Term, assumed?: CheckEffect): Result {
+  private call(node: Expression, calleeTerm: Term, argument: Term, assumed?: Effects): Result {
     const callee = this.shapeOf(calleeTerm);
     if (callee.kind === "any") {
       // Only a value from outside the verify (its skolem argument or a
@@ -1530,7 +1587,7 @@ class Analysis {
       const trusted = isExternal(callee) && !this.hidesUnknowns(calleeTerm);
       return trusted && this.isGround(argument)
         ? this.unknownCall(assumed, argument, node)
-        : this.unknownCall();
+        : this.unknownCall(undefined, argument, node);
     }
     const targets: (() => Result)[] = [];
     const hidden = this.mayHoldUnknowns(calleeTerm);
@@ -1546,8 +1603,9 @@ class Analysis {
     }
     const array = callee.array;
     if (array !== null) targets.push(() => this.index(null, asTerm(array), argument));
-    if (callee.functions === "unknown") targets.push(() => this.unknownCall());
-    else if (callee.functions !== null) {
+    if (callee.functions === "unknown") {
+      targets.push(() => this.unknownCall(undefined, argument, node));
+    } else if (callee.functions !== null) {
       for (const function_ of callee.functions) {
         targets.push(() => this.callee(node, function_, argument));
       }
@@ -1669,6 +1727,13 @@ class Analysis {
       }
       case "alloc": {
         const location = this.location(node);
+        this.operations?.push({
+          kind: "allocate",
+          node,
+          location,
+          value: argument,
+          store: this.store,
+        });
         this.write([location], argument);
         return { term: known(referenceShape([location])), count: once };
       }
@@ -1677,17 +1742,22 @@ class Analysis {
         if (reference.kind === "union" && reference.reference === null) {
           return { term: known(none), count: never, notes: ["stuck: read needs a reference"] };
         }
-        return { term: this.readTerm(reference), count: once };
+        const value = this.readTerm(reference);
+        this.access("read", node, reference, value);
+        return { term: value, count: once };
       }
       case "write": {
         const target = this.deref(argument);
         const [reference, written] = target.kind === "tuple" ? target.items : [];
         if (target.kind === "tuple" && reference !== undefined && written !== undefined) {
+          this.access("write", node, this.shapeOf(reference), written);
           this.writeTo(this.shapeOf(reference), written);
         } else {
           const parts = tupleItems(this.shapeOf(argument), 2);
           if (parts !== null) {
-            this.writeTo(parts.items[0] ?? anyShape, opaque(parts.items[1] ?? anyShape));
+            const value = opaque(parts.items[1] ?? anyShape);
+            this.access("write", node, parts.items[0] ?? anyShape, value);
+            this.writeTo(parts.items[0] ?? anyShape, value);
           }
         }
         return { term: unit, count: once };
@@ -1730,6 +1800,7 @@ class Analysis {
       assumedAt: this.assumedAt,
       callCache: this.callCache,
       targets: this.targets,
+      operations: this.operations,
     };
     // A verify is part of the round it runs in: it keeps the level of the
     // closure's store, and shares the calls being analyzed, so a call there
@@ -1752,6 +1823,7 @@ class Analysis {
     this.steps = STEP_BUDGET - VERIFY_STEPS;
     this.assumedAt = null;
     this.callCache = new Map();
+    this.operations = [];
     const target: Target = {
       node: rangeOf(closure.body, declared.domain),
       depth: 0,
@@ -1766,7 +1838,7 @@ class Analysis {
       const environment = new Map(closure.environment);
       const parameter = this.patternTerm(closure.parameter, environment);
       this.unify(parameter, known(externalShape));
-      this.analyze(closure.body, environment);
+      const result = this.analyze(closure.body, environment);
       // A body no run gets through, as one whose parameter never matches,
       // breaks no effect.
       const domain = domainOf(closure.body, declared.domain);
@@ -1788,6 +1860,7 @@ class Analysis {
         fails: culpritsWhere((count) => count.min === 0),
         several: culpritsWhere((count) => count.max > 1),
         notes: reported(this.records),
+        heap: this.outsideEffects(closure, result.term, this.operations),
       };
     } finally {
       for (const [location, content] of this.heap) {
@@ -1813,6 +1886,7 @@ class Analysis {
       this.assumedAt = saved.assumedAt;
       this.callCache = saved.callCache;
       this.targets = saved.targets;
+      this.operations = saved.operations;
       if (found !== null) {
         if (this.active.size > 0) {
           this.journal.push({ kind: "verification", key, previous: this.verifications.get(key) });
@@ -1844,6 +1918,7 @@ class Analysis {
               count: joinCount(earlier.count, verification.count),
               fails: [...earlier.fails, ...verification.fails],
               several: [...earlier.several, ...verification.several],
+              heap: joinHeap(earlier.heap, verification.heap),
             },
       );
     }
@@ -1912,7 +1987,13 @@ class Analysis {
    */
   private summarized(closure: Closure, argument: Term, result: Result): Result {
     const declared = closure.lambda.kind === "lambda" ? closure.lambda.declared : undefined;
-    if (declared === undefined || declared.contract === true || result.count === null) {
+    const effect = declared?.effect;
+    if (
+      declared === undefined ||
+      effect === undefined ||
+      declared.contract === true ||
+      result.count === null
+    ) {
       return result;
     }
     // Verify proves the effect for ground arguments and settled captures.
@@ -1923,12 +2004,11 @@ class Analysis {
       this.proving.has(key) ||
       (verification !== undefined &&
         !verification.partial &&
-        (verification.count === null ||
-          effectProblems(declared.effect, verification.count).length === 0));
+        (verification.count === null || effectProblems(effect, verification.count).length === 0));
     if (!proved) return result;
     const domain = this.domainCount(closure, argument, declared.domain);
     if (domain === null) return result;
-    const summary = times(domain, effectCount(declared.effect));
+    const summary = times(domain, effectCount(effect));
     const min = Math.max(result.count.min, summary.min);
     const max = Math.min(result.count.max, summary.max);
     return min > max ? result : { ...result, count: { min, max } };
@@ -2004,8 +2084,11 @@ class Analysis {
     // in the main pass and, once a lost call may have called anything, in
     // the pass over uncalled functions.
     const declared = closure.lambda.kind === "lambda" ? closure.lambda.declared : undefined;
+    const effect = declared?.effect;
+    // A call's heap effects need no check here: verify's skolem argument may
+    // be any value, so it covers every argument.
     const outside =
-      declared !== undefined &&
+      effect !== undefined &&
       !this.verifying &&
       (!this.speculative || this.lost) &&
       (!this.isGround(argument) || this.callKey(closure, unit).includes("?"));
@@ -2014,7 +2097,49 @@ class Analysis {
         ? { node: rangeOf(closure.body, declared.domain), depth: 0, count: undefined }
         : null;
     const approximations = this.approximations;
-    const result = this.followCall(closure, argument, key, target);
+    // Verify's skolem argument is ground: a call whose argument may hold an
+    // unknown can bind it to a reference it makes, so it is checked here.
+    const heapCheck =
+      declared?.heap !== undefined &&
+      !this.verifying &&
+      (!this.speculative || this.lost) &&
+      !this.isGround(argument);
+    // Inside another call's check it is checked on its own too, and its
+    // operations are the outer call's as well.
+    const outer = this.operations;
+    if (heapCheck) this.operations = [];
+    let followed: Result;
+    let effects: Map<HeapEffect, Expression[]> | null = null;
+    try {
+      followed = this.followCall(closure, argument, key, target);
+      if (heapCheck && this.operations !== null) {
+        effects = this.outsideEffects(closure, followed.term, this.operations, argument);
+      }
+    } finally {
+      if (heapCheck && outer !== null && this.operations !== null) {
+        outer.push(...this.operations);
+      }
+      this.operations = outer;
+    }
+    const heapNotes =
+      effects === null || declared?.heap === undefined
+        ? []
+        : heapEffects
+            // What verify already reports of the function is not repeated.
+            .filter(
+              (effect) =>
+                !(declared.heap ?? []).includes(effect) &&
+                effects.has(effect) &&
+                this.verifications.get(this.callKey(closure, unit))?.heap.has(effect) !== true,
+            )
+            .map(
+              (effect) =>
+                `declared ${effectsText({ heap: declared.heap ?? [] })}, but this call ${heapProblems[effect]} with this argument`,
+            );
+    const result =
+      heapNotes.length === 0
+        ? followed
+        : { ...followed, notes: [...(followed.notes ?? []), ...heapNotes] };
     // Only a plain value is kept: a result with cells has an identity a
     // shape cannot give back. Nor is one that used a recursive approximation.
     const plain = !this.hidesUnknowns(result.term) && !hasCells(this.store, result.term);
@@ -2025,16 +2150,16 @@ class Analysis {
         term: known(this.shapeOf(result.term)),
       });
     }
-    if (declared === undefined || target === null || target.count === undefined) return result;
+    if (effect === undefined || target === null || target.count === undefined) return result;
     if (target.count === null) return result;
-    const problems = effectProblems(declared.effect, target.count);
+    const problems = effectProblems(effect, target.count);
     if (problems.length === 0) return result;
     // Verify proved the effect for ground arguments and settled captures.
     const reason = this.isGround(argument)
       ? "before what the function captures is known"
       : "with this argument";
     const notes = problems.map(
-      (problem) => `declared <${declared.effect}>, but this call ${problem} ${reason}`,
+      (problem) => `declared <${effect}>, but this call ${problem} ${reason}`,
     );
     return { ...result, notes: [...(result.notes ?? []), ...notes] };
   }
@@ -2098,19 +2223,30 @@ class Analysis {
    * A call the analysis cannot follow may bind any free cell it can reach,
    * which may be any of this search's, and write anything to any reference.
    */
-  private unknownCall(assumed?: CheckEffect, argument: Term = unit, node?: Expression): Result {
-    if (assumed === undefined || !this.verifying) {
+  private unknownCall(assumed?: Effects, argument: Term = unit, node?: Expression): Result {
+    // Without a declared heap effect it may touch any state, as Verse's default allows.
+    this.operations?.push({
+      kind: "call",
+      node: node ?? null,
+      effects: assumed?.heap ?? heapEffects,
+      argument,
+      store: this.store,
+    });
+    const effect = assumed?.effect;
+    if (effect === undefined || !this.verifying) {
       // Any function may be the one called, so none is surely uncalled.
       if (!this.speculative && !this.verifying) this.lost = true;
       this.write([...this.locations.values()], opaque(anyShape));
       this.releaseAll();
       return unknown;
     }
-    // Verify assumes a contract's unknown function keeps its contract, as
-    // the authors' verify does for a skolem function, and that it touches no
-    // state, as their rewriter has none: what verify proves holds for ground
-    // arguments and such functions. Every call that passes a function is
-    // checked where it is made (callClosure), against the function passed.
+    // Verify assumes a contract's unknown function keeps its count, as the
+    // authors' verify does for a skolem function: what verify proves holds
+    // for ground arguments and such functions. Every call that passes a
+    // function is checked where it is made (callClosure), against the
+    // function passed. What it may write is in the heap already: the heap
+    // holds every write of the program's functions, and the call's heap
+    // effects are those it declares, or any.
     this.release(null, argument);
     this.assumedAt = node ?? null;
     // It has the declared effect, and its result is a ground value from
@@ -2118,8 +2254,8 @@ class Analysis {
     // on it decide, and the range's checks narrow it. With <fails> it fails.
     return {
       term: known(externalShape),
-      count: effectCount(assumed),
-      ...(assumed === "fails" ? { failed: true as const } : {}),
+      count: effectCount(effect),
+      ...(effect === "fails" ? { failed: true as const } : {}),
     };
   }
 
@@ -2434,6 +2570,242 @@ class Analysis {
     this.store = store;
   }
 
+  /** A read or a write, for the running verify's operations. */
+  private access(kind: "read" | "write", node: Expression, reference: Shape, value: Term): void {
+    if (this.operations === null) return;
+    const locations =
+      reference.kind === "any" || reference.reference === "unknown"
+        ? "unknown"
+        : (reference.reference ?? []);
+    this.operations.push({ kind, node, locations, value, store: this.store });
+  }
+
+  /**
+   * The heap effects a verify's call has on state outside it, each with the
+   * nodes that have it. The call's own state does not count, as Verse lets a
+   * function keep local vars. Locations are allocation sites, so a site the
+   * call allocates may also stand for references earlier calls made there,
+   * which are outside state. Those reach the call only through its captures
+   * or what it reads from outside state: its argument and an unknown call's
+   * result are values from outside, whose references are unknown, and an
+   * unknown reference is always outside. So a site the call allocates is its
+   * own unless its references may reach outside: through the captures, what
+   * is read or written in outside state, or an unknown call's argument. An
+   * allocation also counts when the result may hold it. Where the walk loses
+   * track of what a value holds (a shape widened to any), it may hold any of
+   * the call's sites: then none of them is its own.
+   */
+  private outsideEffects(
+    closure: Closure,
+    result: Term,
+    operations: readonly Operation[],
+    argument: Term = unit,
+  ): Map<HeapEffect, Expression[]> {
+    const own = new Set<number>();
+    for (const operation of operations) {
+      if (operation.kind === "allocate") own.add(operation.location);
+    }
+    const shared = new Set<number>();
+    let lost = false;
+    const outside = (locations: readonly number[] | "unknown") =>
+      locations === "unknown" ||
+      locations.some((location) => !own.has(location) || shared.has(location));
+    // The captures and the argument are walked as the call leaves them: an
+    // unknown of the caller's that the call bound holds what it was bound to.
+    let early = false;
+    for (const name of this.captures.get(closure.lambda) ?? []) {
+      const id = closure.environment.get(name);
+      if (id !== undefined && !this.reach({ kind: "cell", id }, this.store, shared)) early = true;
+    }
+    if (!this.reach(argument, this.store, shared)) early = true;
+    for (const operation of operations) {
+      if (
+        operation.kind === "call" &&
+        !this.reach(operation.argument, operation.store, shared, true)
+      ) {
+        early = true;
+      }
+    }
+    // A read gives what writes put there. Outside state held, before the
+    // call, none of its references, and its writes there are walked as
+    // escapes: what the walk misses in such a value is none of the call's.
+    // The call's own location holds what the call put there, its initial
+    // value and its writes, whose walks are kept per location: a read of it
+    // names their references, and loses track where one of them did.
+    const reads = new Map<Term, readonly number[] | "unknown">();
+    for (const operation of operations) {
+      if (operation.kind === "read") reads.set(operation.value, operation.locations);
+    }
+    const holds = new Map<number, Set<number>>();
+    const lossy = new Set<number>();
+    const expand = (value: Term, into: Set<number>): boolean | null => {
+      const locations = reads.get(value);
+      if (locations === undefined) return null;
+      this.reach(value, this.store, into);
+      if (locations === "unknown") return true;
+      let whole = true;
+      for (const location of locations) {
+        if (!own.has(location) || shared.has(location)) continue;
+        for (const held of holds.get(location) ?? []) into.add(held);
+        if (lossy.has(location)) whole = false;
+      }
+      return whole;
+    };
+    const measure = () =>
+      shared.size + lossy.size + [...holds.values()].reduce((sum, held) => sum + held.size, 0);
+    for (;;) {
+      const size = measure();
+      lost = false;
+      for (const operation of operations) {
+        if (operation.kind === "read" && outside(operation.locations)) {
+          this.reach(operation.value, operation.store, shared);
+        }
+      }
+      for (const operation of operations) {
+        if (operation.kind !== "write" && operation.kind !== "allocate") continue;
+        const locations =
+          operation.kind === "allocate" ? [operation.location] : operation.locations;
+        // A value written may hold unknowns bound after, which the walk cannot see.
+        if (outside(locations)) {
+          if (!this.reach(operation.value, operation.store, shared, true, expand)) lost = true;
+        }
+        if (locations === "unknown") continue;
+        for (const location of locations) {
+          if (!own.has(location) || shared.has(location)) continue;
+          const held = holds.get(location) ?? new Set<number>();
+          holds.set(location, held);
+          if (!this.reach(operation.value, operation.store, held, true, expand)) {
+            lossy.add(location);
+          }
+        }
+      }
+      if (measure() === size) break;
+    }
+    if (lost || early) for (const location of own) shared.add(location);
+    const returned = new Set<number>();
+    const whole = this.reach(result, this.store, returned, false, expand);
+    const found = new Map<HeapEffect, Expression[]>();
+    const add = (effect: HeapEffect, node: Expression | null) => {
+      const nodes = found.get(effect) ?? [];
+      if (node !== null) nodes.push(node);
+      found.set(effect, nodes);
+    };
+    for (const operation of operations) {
+      switch (operation.kind) {
+        case "read":
+          if (outside(operation.locations)) add("reads", operation.node);
+          break;
+        case "write":
+          if (outside(operation.locations)) add("writes", operation.node);
+          break;
+        case "allocate": {
+          const location = operation.location;
+          if (!whole || shared.has(location) || returned.has(location)) {
+            add("allocates", operation.node);
+          }
+          break;
+        }
+        case "call":
+          for (const effect of operation.effects) add(effect, operation.node);
+          break;
+        default:
+          unreachable(operation);
+      }
+    }
+    return found;
+  }
+
+  /**
+   * Add the locations a term's references may be, through its parts and the
+   * captures of its closures, in a store; false when the walk lost track,
+   * as at a shape widened to any or a value hiding unknowns. An unknown bound
+   * on some paths (unsure) may hold what its shape allows. One still unbound
+   * holds nothing yet; when the term is walked as it was then (later), what
+   * binds it after is unseen, so the walk loses track there.
+   */
+  private reach(
+    term: Term,
+    store: Store,
+    into: Set<number>,
+    later = false,
+    expand: (value: Term, into: Set<number>) => boolean | null = () => null,
+  ): boolean {
+    const saved = this.store;
+    this.store = store;
+    const walk = newWalk();
+    const seen = new Set<string>();
+    let whole = true;
+    const visit = (part: Term, depth: number): void => {
+      if (depth > TERM_DEPTH || --walk.left < 0) {
+        whole = false;
+        return;
+      }
+      const target = this.deref(part);
+      // A value a read gave: what it may hold is what was written there.
+      const read = expand(part, into) ?? (target === part ? null : expand(target, into));
+      if (read !== null) {
+        if (!read) whole = false;
+        return;
+      }
+      if (target.kind === "tuple") {
+        for (const item of target.items) visit(item, depth + 1);
+      } else if (target.kind === "cell") {
+        const cell = this.store.get(target.id);
+        // One bound to a value a read gave, though only by shape.
+        const bound = cell?.opaqueValue === undefined ? null : expand(cell.opaqueValue, into);
+        if (bound !== null) {
+          if (!bound) whole = false;
+          return;
+        }
+        // A cell bound on every path whose term a join dropped is no unknown,
+        // and one whose shape holds no reference nor function stays without one.
+        if (cell === undefined) whole = false;
+        else if (later && cell.binding !== "bound" && !referenceFree(cell.shape)) whole = false;
+        else if (cell.binding !== "free") shape(cell.shape, depth + 1);
+      } else {
+        if (target.opaque) whole = false;
+        shape(target.shape, depth + 1);
+      }
+    };
+    const shape = (value: Shape, depth: number): void => {
+      if (value.kind === "any") {
+        if (value.external !== true) whole = false;
+        return;
+      }
+      if (depth > TERM_DEPTH || --walk.left < 0) {
+        whole = false;
+        return;
+      }
+      if (value.reference === "unknown") whole = false;
+      else if (value.reference !== null) for (const location of value.reference) into.add(location);
+      if (value.functions === "unknown") whole = false;
+      else if (value.functions !== null) {
+        for (const callee of value.functions) {
+          if (callee.kind === "closure") captured(callee.closure, depth + 1);
+        }
+      }
+      for (const part of [...value.tuples.flat(), ...(value.array === null ? [] : [value.array])]) {
+        shape(part, depth + 1);
+      }
+    };
+    const captured = (closure: Closure, depth: number): void => {
+      if (seen.has(closure.key)) return;
+      seen.add(closure.key);
+      for (const name of this.captures.get(closure.lambda) ?? []) {
+        const id = closure.environment.get(name);
+        if (id === undefined) continue;
+        if (resolvedCell(this.store, id) === undefined) whole = false;
+        else visit({ kind: "cell", id }, depth);
+      }
+    };
+    try {
+      visit(term, 0);
+    } finally {
+      this.store = saved;
+    }
+    return whole;
+  }
+
   /** Each allocation site's location, as a number. */
   private location(node: Expression): number {
     let location = this.locations.get(node);
@@ -2638,6 +3010,8 @@ interface Verification {
   /** Nodes that may fail, and nodes that may give several results. */
   readonly fails: readonly Expression[];
   readonly several: readonly Expression[];
+  /** The heap effects its call may have on state outside it, each with the nodes that have it. */
+  readonly heap: ReadonlyMap<HeapEffect, readonly Expression[]>;
   /** Checks and calls in it that may break their effect. */
   readonly notes: ReadonlyMap<Expression, readonly string[]>;
   /** Stopped on its budget: what it found may come from a fallback, so it reports nothing. */
@@ -2800,19 +3174,63 @@ function effectProblems(effect: CheckEffect, count: Count): string[] {
 /** What a function's verified count says against its declared effect. */
 function effectDiagnostics(lambda: Expression, verified: Verification): Diagnostic[] {
   const { count, declared } = verified;
-  if (count === null) return [];
   const subject = declared.contract === true ? "a function of this type" : "this function";
   const unique = (nodes: readonly Expression[]) => [...new Set(nodes)];
-  return effectProblems(declared.effect, count).map((problem) => ({
-    node: lambda,
-    message: `declared <${declared.effect}>, but ${subject} ${problem}`,
-    culprits:
-      problem === "may give several results"
-        ? unique(verified.several)
-        : problem === "may fail" || problem === "fails"
-          ? unique(verified.fails)
-          : [],
-  }));
+  const found: Diagnostic[] = [];
+  // Heap effects hold for any run, finished or not: they happen as it goes.
+  const allowed = declared.heap;
+  if (allowed !== undefined) {
+    for (const effect of heapEffects) {
+      const nodes = verified.heap.get(effect);
+      if (allowed.includes(effect) || nodes === undefined) continue;
+      found.push({
+        node: lambda,
+        message: `declared ${effectsText({ heap: allowed })}, but ${subject} ${heapProblems[effect]}`,
+        culprits: unique(nodes),
+      });
+    }
+  }
+  const effect = declared.effect;
+  if (count === null || effect === undefined) return found;
+  return found.concat(
+    effectProblems(effect, count).map((problem) => ({
+      node: lambda,
+      message: `declared <${effect}>, but ${subject} ${problem}`,
+      culprits:
+        problem === "may give several results"
+          ? unique(verified.several)
+          : problem === "may fail" || problem === "fails"
+            ? unique(verified.fails)
+            : [],
+    })),
+  );
+}
+
+/** Whether no value of a shape is or holds a reference or a function. */
+function referenceFree(shape: Shape): boolean {
+  if (shape.kind === "any") return false;
+  if (shape.reference !== null || shape.functions !== null) return false;
+  return (
+    shape.tuples.every((items) => items.every(referenceFree)) &&
+    (shape.array === null || referenceFree(shape.array))
+  );
+}
+
+/** What a heap effect on outside state is, in a diagnostic. */
+const heapProblems: Record<HeapEffect, string> = {
+  reads: "may read state from outside it",
+  writes: "may write state outside it",
+  allocates: "may allocate state that outlives the call",
+};
+
+function joinHeap(
+  left: ReadonlyMap<HeapEffect, readonly Expression[]>,
+  right: ReadonlyMap<HeapEffect, readonly Expression[]>,
+): Map<HeapEffect, readonly Expression[]> {
+  const joined = new Map(left);
+  for (const [effect, nodes] of right)
+    joined.set(effect, [...(joined.get(effect) ?? []), ...nodes]);
+  return joined;
 }
 
 /** A key part kept short; a longer one is cut to "*", which marks the key as partial. */

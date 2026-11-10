@@ -812,12 +812,74 @@ Verify follows the analysis's limits, conservatively. A function made inside
 another function is verified where a run makes it, not inside that other
 function's verify, as in the authors' verify; one that captures a name its
 block defines later is verified when that block ends. Verify assumes a
-function from outside keeps its contract and touches no state, as the
-authors' rewriter has none: what it proves holds for ground arguments and such
-functions, and a call that passes a function is checked where it is made,
-against the function passed, so a callback that writes a reference the caller
-reads is caught there. A verify that stops on its budget reports nothing, and
+function from outside keeps its contract: what it proves holds for ground
+arguments and such functions, and a call that passes a function is checked
+where it is made, against the function passed. What such a function may write
+is in the analysis's heap already, since the heap holds every write of the
+program's functions. A verify that stops on its budget reports nothing, and
 the list says inference stopped early.
+
+### Heap effects
+
+```text
+var total := 0;
+count := (n: int)<succeeds><computes> => { var t := 0; set t = t + n; t };
+add := (n: int)<succeeds><writes> => { set total = total + n; total };
+a := count(2);
+b := add(3);
+a + b
+```
+
+A function may also declare which state outside the call it touches, with
+shipped Verse's heap effects: `<reads>`, `<writes>`, `<allocates>`, or
+`<transacts>` for all three and `<computes>` for none. Each is written in its
+own brackets, next to a count: `(r)<decides><reads> => …`. They come from
+shipped Verse, not from the notes or the authors' rewriter, which has no side
+effects, so this goes beyond the reference. Like counts, they do not change a
+run (this program gives `5`), and verify checks them in the same pass.
+
+- **Only outside state counts.** `count`'s var `t` is made in each call and
+  never leaves it, so `count` is `<computes>`; `add` writes `total`, which
+  `<writes>` allows, but reads it too, so it gets
+  `declared <writes>, but this function may read state from outside it`,
+  pointing at the reads. A helper's own state is its caller's own too.
+- **Allocation counts when the reference outlives the call:** when the result
+  may hold it, directly or through a closure that captures a var, or when it
+  is stored in outside state or passed to an unknown function.
+- **Locations are allocation sites**, so a site the call allocates may also
+  stand for references earlier calls made there. Those can reach the call
+  only through what it captures or reads from outside state (its argument and
+  an unknown function's result are values from outside, whose references are
+  unknown, and an unknown reference is outside state). A reference from one of
+  those, or one stored in outside state, makes its site outside for the whole
+  call. Where the analysis loses track of what a value written or returned
+  holds, every site the call allocates counts as outside. A value read from
+  outside state is the exception: it held none of the call's references
+  before the call, and the call's writes there are checked where they write.
+  A value read from the call's own location holds what the call put there,
+  its initial value and its writes, so it names their references. When a
+  function does leak one of its references where the analysis loses track,
+  its own vars count as outside too, so it may also get a "may read" that
+  goes away once the leak is fixed.
+  So a reference passed in from a site the call also allocates at (both made
+  by one helper) makes the call's own references from that site outside too.
+- **Unknown functions:** a function type's heap effects are assumed of the
+  function it stands for and checked where a known function meets it, like
+  its count. Without one, a function may touch any state, as Verse's default
+  allows, so a `<computes>` function that calls an unannotated parameter is
+  listed three times, once per effect.
+- **As counts do,** a heap effect is checked only when written, and a function
+  made inside another is verified where a run makes it. Verify's argument may
+  be any ground value, references included. A call whose argument may hold
+  an unknown can bind it to a reference the call makes, so such a call is
+  checked itself: `f := (x)<computes> => { r := alloc[7]; x = r; 0 }` is
+  listed at `exists u { f[u] }` with
+  `this call may allocate state that outlives the call with this argument`.
+- **Which runs:** the effects hold for runs that finish, and for runs that go
+  on forever up to any point. A run that gets stuck is not covered, as for
+  counts: in `{ x > 5; x < 3; set g = 1 }` the analysis takes `x` to be an
+  integer after `x > 5`, so it sees that `x < 3` fails, while on a tuple both
+  comparisons wait and the `set` still runs.
 
 ## Vars
 

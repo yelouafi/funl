@@ -1,6 +1,7 @@
 import {
   builtinNames,
   checkEffects,
+  heapEffects,
   isTypeName,
   freeVariables,
   patternNames,
@@ -8,7 +9,7 @@ import {
   typedName,
   unreachable,
 } from "./ast.ts";
-import type { Atom, CheckEffect, Expression, Pattern } from "./ast.ts";
+import type { Atom, Effects, Expression, HeapEffect, Pattern } from "./ast.ts";
 import { tokenize } from "./lexer.ts";
 import type { Token } from "./lexer.ts";
 import { ParseError } from "./source.ts";
@@ -594,7 +595,7 @@ class Parser {
         parameter,
         body,
         source,
-        ...(effect === null ? {} : { declared: { effect, domain: match.statements.length } }),
+        ...(effect === null ? {} : { declared: { ...effect, domain: match.statements.length } }),
       };
       this.contracts.set(lambda, (wrapped) => {
         // MFUN's λu. p := (u ⇝ at); q := f[p]; q ⇝ bt, with p the parameter's
@@ -626,7 +627,7 @@ class Parser {
           ...(effect === null
             ? {}
             : {
-                declared: { effect, domain: match.valueStatements.length, contract: true },
+                declared: { ...effect, domain: match.valueStatements.length, contract: true },
               }),
           body: declareAll(
             [...match.declared, ...match.valueDeclared, result],
@@ -689,31 +690,64 @@ class Parser {
       if (text === ")") depth--;
       if (depth === 0) {
         const next = (offset: number) => this.tokens[index + offset]?.text;
-        // `(p) => e`, or with an effect, `(p)<decides> => e`.
-        if (next(1) === "<" && next(3) === ">") return next(4) === "=>";
-        return next(1) === "=>";
+        // `(p) => e`, or with effects, `(p)<decides><reads> => e`.
+        let after = 1;
+        while (next(after) === "<" && next(after + 2) === ">") after += 3;
+        return next(after) === "=>";
       }
     }
     return false;
   }
 
   /**
-   * A function's effect, `<succeeds>`, `<decides>` or `<fails>`, after its
-   * parameter. Like Essential Verse's function(at)<fx>{bt}, it only states
-   * what verify checks; a function without one is not checked, where Verse
-   * would assume <succeeds>.
+   * A function's effects after its parameter, each in its own brackets: at
+   * most one count, `<succeeds>`, `<decides>` or `<fails>`, and heap effects,
+   * `<reads>`, `<writes>`, `<allocates>`, or `<transacts>` (all three) or
+   * `<computes>` (none), as Verse writes them. Like Essential Verse's
+   * function(at)<fx>{bt}, they only state what verify checks. A function
+   * without a count has none checked, where Verse would assume <succeeds>;
+   * one without a heap effect may touch any state, as Verse's default allows.
    */
-  private declaredEffect(): CheckEffect | null {
+  private declaredEffect(): Effects | null {
     if (!this.at("<")) return null;
-    this.take();
-    const token = this.current();
-    const effect = checkEffects.find((name) => name === token.text);
-    if (effect === undefined) {
-      this.error("Expected an effect: succeeds, decides or fails.");
+    let effect: Effects["effect"];
+    const heap = new Set<HeapEffect>();
+    let exclusive: "computes" | "transacts" | null = null;
+    let written = false;
+    while (this.at("<")) {
+      this.take();
+      const token = this.current();
+      const name = token.text;
+      const count = checkEffects.find((known) => known === name);
+      const touched = heapEffects.find((known) => known === name);
+      if (count !== undefined) {
+        if (effect !== undefined)
+          this.error(`A function has one count: <${effect}> or <${count}>.`);
+        effect = count;
+      } else if (touched !== undefined || name === "computes" || name === "transacts") {
+        if (exclusive !== null || (written && touched === undefined)) {
+          this.error(
+            "<computes> and <transacts> stand alone: write them or <reads>, <writes>, <allocates>.",
+          );
+        }
+        if (touched !== undefined && heap.has(touched))
+          this.error(`<${touched}> is written twice.`);
+        if (touched !== undefined) heap.add(touched);
+        else if (name === "transacts") for (const all of heapEffects) heap.add(all);
+        if (touched === undefined) exclusive = name === "computes" ? "computes" : "transacts";
+        written = true;
+      } else {
+        this.error(
+          "Expected an effect: succeeds, decides, fails, reads, writes, allocates, transacts or computes.",
+        );
+      }
+      this.take();
+      this.expect(">");
     }
-    this.take();
-    this.expect(">");
-    return effect;
+    return {
+      ...(effect === undefined ? {} : { effect }),
+      ...(written ? { heap: heapEffects.filter((known) => heap.has(known)) } : {}),
+    };
   }
 
   /**

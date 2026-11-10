@@ -1123,6 +1123,23 @@ apply[(n => { n > 0; n }), 3] | apply[(n => n | 0), 3]`,
     expectedStatus: "complete",
     expectedAnswers: ["3", "3", "0"],
   },
+  {
+    id: "effectHeap",
+    group: "Effects",
+    title: "Heap effects",
+    concept: "<computes>, <reads>, <writes>",
+    description: "A function with a local var, and one that updates a var outside it.",
+    source: `var total := 0;
+count := (n: int)<succeeds><computes> => { var t := 0; set t = t + n; t };
+add := (n: int)<succeeds><writes> => { set total = total + n; total };
+a := count(2);
+b := add(3);
+a + b`,
+    insight:
+      "Heap effects say what state outside a call a function may touch: <reads>, <writes>, <allocates>, <transacts> for all three, <computes> for none. They come from shipped Verse; the authors' rewriter has no side effects. count's var t is made in each call and never leaves it, so count touches nothing outside and is <computes>. add writes total, which <writes> allows, but also reads it, which it does not: the diagnostic points at the reads. A function without a heap effect may touch any state, as in Verse. Like counts, heap effects do not change a run.",
+    expectedStatus: "complete",
+    expectedAnswers: ["5"],
+  },
 ];
 
 export function findExample(id: string): ExampleInfo {

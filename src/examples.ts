@@ -816,6 +816,35 @@ export const effectFunctionType: Expression = ast.letIn(
   ),
 );
 
+// Heap effects do not change a run either.
+const intParameter = (body: Expression): Atom =>
+  ast.lambda(ast.typedName("n"), ast.exists("n", ast.sequence(ast.typed("n", intType), body)));
+export const effectHeap: Expression = ast.declareVar(
+  "total",
+  int(0n),
+  ast.letIn(
+    "count",
+    intParameter(
+      ast.declareVar(
+        "t",
+        int(0n),
+        ast.sequence(ast.set("t", ast.arithmetic("+", cur("t"), n)), cur("t")),
+      ),
+    ),
+    ast.letIn(
+      "add",
+      intParameter(
+        ast.sequence(ast.set("total", ast.arithmetic("+", cur("total"), n)), cur("total")),
+      ),
+      ast.letIn(
+        "a",
+        ast.call(ast.variable("count"), int(2n)),
+        ast.letIn("b", ast.call(ast.variable("add"), int(3n)), ast.arithmetic("+", a, b)),
+      ),
+    ),
+  ),
+);
+
 export const examples = {
   value,
   binding,
@@ -891,4 +920,5 @@ export const examples = {
   varClosure,
   effectDeclared,
   effectFunctionType,
+  effectHeap,
 } satisfies Record<string, Expression>;
