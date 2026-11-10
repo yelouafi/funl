@@ -18,14 +18,14 @@
   color: var(--muted);
 }
 .stepButton:first-child {
-  border-radius: 3px 0 0 3px;
+  border-radius: var(--radius) 0 0 var(--radius);
 }
 .stepButton:last-child {
-  border-radius: 0 3px 3px 0;
+  border-radius: 0 var(--radius) var(--radius) 0;
 }
 .stepButton:hover:not(:disabled),
 .trigger:hover {
-  background: #e3eaf5;
+  background: var(--accent-wash);
 }
 .stepButton:disabled {
   color: var(--line);
@@ -40,15 +40,15 @@
   padding: 0 26px 0 8px;
   position: relative;
   text-align: left;
-  font-size: 12px;
+  font-size: var(--type-base);
 }
 .trigger[data-popup-open] {
-  border-color: #98afd3;
+  border-color: var(--accent-line);
   z-index: 1;
 }
 .triggerNumber {
   flex: none;
-  font: 11px var(--mono);
+  font: var(--type-small) var(--mono);
   color: var(--muted);
 }
 .triggerTitle {
@@ -89,7 +89,7 @@
   margin: 8px;
   padding: 6px 8px;
   border: 1px solid var(--line);
-  border-radius: 3px;
+  border-radius: var(--radius);
   background: var(--surface);
   color: var(--ink);
 }
@@ -113,7 +113,7 @@
 }
 .groups {
   border-right: 1px solid var(--line);
-  background: #f7f8fa;
+  background: var(--canvas);
 }
 .group {
   display: block;
@@ -123,14 +123,14 @@
   background: none;
   color: var(--ink);
   text-align: left;
-  font-size: 11px;
+  font-size: var(--type-small);
 }
 .group:hover {
   background: #e9edf3;
 }
 .group[aria-pressed="true"] {
   background: var(--accent-soft);
-  color: #214d95;
+  color: var(--accent-strong);
   font-weight: 600;
 }
 .group[data-current]::after {
@@ -149,7 +149,7 @@
 }
 .exampleNumber {
   flex: none;
-  font: 11px var(--mono);
+  font: var(--type-small) var(--mono);
   color: var(--muted);
 }
 .exampleText {
@@ -160,13 +160,13 @@
   gap: 1px;
 }
 .exampleTitle {
-  font-size: 12px;
+  font-size: var(--type-base);
 }
 .example[aria-selected="true"] .exampleTitle {
   font-weight: 600;
 }
 .exampleConcept {
-  font-size: 10px;
+  font-size: var(--type-micro);
   color: var(--muted);
 }
 .check {
@@ -195,7 +195,7 @@
   .group {
     width: auto;
     padding: 3px 7px;
-    border-radius: 3px;
+    border-radius: var(--radius);
   }
   .trigger {
     flex: 1;
