@@ -201,6 +201,19 @@
   margin: 0 0 15px;
   font: 18.5px/1.62 var(--serif);
 }
+.section > ol,
+.section > ul {
+  margin: 0 0 15px;
+  padding-left: 26px;
+  font: 18.5px/1.62 var(--serif);
+}
+.section > ol li + li,
+.section > ul li + li {
+  margin-top: 4px;
+}
+.section strong {
+  font-weight: 600;
+}
 .section blockquote {
   padding: 2px 0 2px 16px;
   border-left: 2px solid var(--ink);

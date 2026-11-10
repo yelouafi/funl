@@ -18,35 +18,35 @@ const presets: readonly Preset[] = [
     facts: "x > 5",
     question: "x > 3",
     watch:
-      "`x > 5` is the edge `0 → x` of weight −6 (over the integers, `x ≥ 6`). The question `x > 3` asks for `0 − x ≤ −4`; the matrix already holds a tighter bound, so it is entailed.",
+      "`x > 5` is the edge `0 → x` of weight −6 (over the integers, that's `x ≥ 6`). The question `x > 3` asks for `0 − x ≤ −4`. The matrix already holds a tighter bound, so it's entailed.",
   },
   {
     title: "the discharged copy",
     facts: "x > 5\nx <= 3",
     question: "",
     watch:
-      "The path condition of the copy the authors' verify throws away. The cycle `0 → x → 0` weighs −6 + 3 = −3, so the facts claim `0 ≤ −3`.",
+      "This is the path condition of the copy that the authors' verify throws away. The cycle `0 → x → 0` weighs −6 + 3 = −3, in other words the facts claim `0 ≤ −3`.",
   },
   {
     title: "a chain",
     facts: "x < y\ny <= z - 2",
     question: "x < z - 2",
     watch:
-      "No fact mentions `x` and `z` together. Closing the matrix adds the path through `y`: `x − z ≤ −3`. That derived cell answers the question.",
+      "No fact mentions `x` and `z` together. But closing the matrix adds the path through `y`: `x − z ≤ −3`. That derived cell answers the question.",
   },
   {
     title: "sharpening",
     facts: "n >= 0\nn != 0",
     question: "n >= 1",
     watch:
-      "A disequality is not a difference constraint. funl uses it in two ways: to refute, when the bounds force both sides equal, and to sharpen a tight bound it sits on. This is the shape of `fact`: in the else of `n = 0`, a natural `n` is at least 1.",
+      "A disequality isn't a difference constraint. funl uses it in 2 ways: to refute, when the bounds force both sides to be equal, and to sharpen a tight bound it sits on. This is the shape of `fact`: in the else of `n = 0`, a natural `n` is at least 1.",
   },
   {
     title: "out of reach",
     facts: "x >= 1\ny >= x",
     question: "y = 1",
     watch:
-      "Neither entailed nor refuted, so the comparison may do either, and verify must assume it can fail. Try adding `y <= 1`.",
+      "Here the facts neither entail nor refute the question. So the comparison may do either, and verify has to assume it can fail. Try adding `y <= 1`.",
   },
 ];
 

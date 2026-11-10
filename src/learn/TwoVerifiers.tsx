@@ -25,14 +25,14 @@ const steps: readonly Step[] = [
     title: "Call the function on a skolem",
     theirs:
       "One copy of the run. The argument is a skolem u, and matching it against the domain adds the assumption isInt(x).",
-    ours: "One path. The parameter is bound to a ground value from outside, of shape int, with a fresh number. No facts yet.",
+    ours: "We start with one path. The parameter is bound to a ground value from outside, of shape int, with a fresh number. No facts yet.",
   },
   {
     focus: at("x > 5"),
     title: "A comparison on the skolem",
     theirs:
-      "Nobody knows whether x > 5, so the run forks: one copy assumes it, one assumes its negation. A third, where x is not an integer, contradicts the domain and is discharged.",
-    ours: "The facts say nothing of x > 5, so the condition decides. An if has two bodies anyway: then starts from the facts plus x ≥ 6, else from the facts plus x ≤ 5.",
+      "Nobody knows whether x > 5, so the run forks: one copy assumes it, another assumes its negation. There's also a third one where x is not an integer, but it contradicts the domain and is discharged.",
+    ours: "The facts say nothing about x > 5, so the condition decides. An if has 2 bodies anyway: then starts from the facts plus x ≥ 6, and else from the facts plus x ≤ 5.",
   },
   {
     focus: at("{ 0 }"),
@@ -44,22 +44,22 @@ const steps: readonly Step[] = [
     focus: at("x > 3"),
     title: "A second comparison, already settled",
     theirs:
-      "The rule does not look at what is assumed: the copy forks again, into x > 3 and x ≤ 3 (and a not-an-integer copy, discharged as before and left out here). The second would fail inside check<succeeds>, which is a violation, if that copy describes any argument.",
-    ours: "Before deciding, ask the facts. x ≥ 6 entails x > 3, so the comparison succeeds. No second path exists.",
+      "The rule doesn't look at what is already assumed, so the copy forks again, into x > 3 and x ≤ 3 (and a not-an-integer copy, discharged as before and left out here). The second one would fail inside check<succeeds>, which is a violation, if that copy describes any argument.",
+    ours: "Before deciding, we ask the facts. x ≥ 6 entails x > 3, so the comparison succeeds. There is no second path.",
   },
   {
     focus: at("x > 3"),
     title: "Discharge",
     theirs:
-      "The solver checks each copy's assumptions. x > 5 with x ≤ 3 has a negative cycle: no integer is both. The copy is thrown away before it can count as a violation.",
-    ours: "Nothing to discharge. The then body is succeeds × succeeds.",
+      "The solver checks the assumptions of each copy. x > 5 with x ≤ 3 has a negative cycle: no integer is both. So the copy is thrown away before it can count as a violation.",
+    ours: "Nothing to discharge here. The then body is succeeds × succeeds.",
   },
   {
     focus: at("if (x > 5) then { x > 3; x } else { 0 }"),
     title: "Verdict",
     theirs:
-      "Two copies remain and each ends in one value. Every integer follows exactly one of them, so g keeps <succeeds>.",
-    ours: "The two bodies join: succeeds ⊔ succeeds is succeeds. Their facts join too, and x ≥ 6 with x ≤ 5 have nothing in common, so nothing about x is known after the if. No diagnostic.",
+      "Two copies remain and each one ends in one value. Every integer follows exactly one of them, so g keeps <succeeds>.",
+    ours: "The two bodies join: succeeds ⊔ succeeds is succeeds. Their facts join too, but x ≥ 6 and x ≤ 5 have nothing in common, so we know nothing about x after the if. No diagnostic.",
   },
 ];
 

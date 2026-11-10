@@ -13,40 +13,40 @@ export const glossary = {
   logicVariable: {
     term: "logic variable",
     means:
-      "A variable that stands for one value not yet known. It is never assigned: equations constrain it until a single value fits, and from then on it is that value everywhere.",
-    also: "In funl, `exists x { … }` makes one. The machine calls it a cell; the trace prints an unbound one as `?x`.",
+      "A variable that stands for one value we don't know yet. It's never assigned: equations constrain it until a single value fits, and from then on it is that value everywhere.",
+    also: "In funl, `exists x { … }` makes one. The machine calls it a cell. In this guide an unbound one shows as `?` in the bindings of a branch, and as a dashed chip with its name elsewhere.",
   },
   unification: {
     term: "unification",
     means:
-      "Solving `a = b` by finding what the unknowns in both must be: an unknown takes the other side, tuples are solved item by item, and two different integers have no solution.",
-    also: "Every value moves by unification in funl, including a function's result reaching its caller.",
+      "Solving `a = b` by finding what the unknowns on both sides must be: an unknown takes the other side, tuples are solved item by item, and two different integers have no solution.",
+    also: "In funl every value moves by unification, including the result of a function reaching its caller.",
   },
   occursCheck: {
     term: "occurs check",
     means:
-      "Refusing `x = (x,)`: an unknown may not be bound to a term containing itself, since no finite value satisfies it.",
+      "Refusing `x = (x,)`: an unknown can't be bound to a term containing itself, since no finite value satisfies it.",
   },
   suspension: {
     term: "suspension",
     means:
-      "Work that cannot run yet because an input is unknown stays pending instead of failing or guessing, and resumes when the input arrives. Logic programming calls this residuation.",
+      "Work that can't run yet because an input is unknown stays pending instead of failing or guessing, and resumes when the input arrives (logic programming calls this residuation).",
     also: "`x + 1` with `x` unknown suspends. It never searches the integers for an `x`.",
   },
   stuck: {
     term: "stuck",
     means:
-      "A branch with pending work and nothing runnable: something waits on an unknown that no equation will ever bind, or an operation was given a value it has no rule for, as `(1, 2) + 1`. Not a failure (there is no contradiction) and not an answer.",
+      "A branch with pending work and nothing runnable: something waits on an unknown that no equation will ever bind, or an operation was given a value it has no rule for, as `(1, 2) + 1`. It is not a failure (there's no contradiction) and it's not an answer either.",
   },
   failure: {
     term: "failure",
     means:
-      "An expression that gives no value: a false comparison, an equation with no solution, or `fail`. It is the empty result, not an exception, and the alternatives next to it go on.",
+      "An expression that gives no value: a false comparison, an equation with no solution, or `fail`. It is the empty result, not an exception: the alternatives next to it just go on.",
   },
   choice: {
     term: "choice",
     means:
-      "`a | b` gives the results of `a`, then those of `b`. An expression denotes a sequence of values; choice concatenates sequences and failure is the empty one.",
+      "`a | b` gives the results of `a`, then those of `b`. An expression denotes a sequence of values, choice concatenates sequences, and failure is the empty one.",
   },
   branch: {
     term: "branch",
@@ -71,7 +71,7 @@ export const glossary = {
   rigid: {
     term: "rigid",
     means:
-      "A variable that may be read but not bound from where you stand. An equation that would need to bind it waits instead.",
+      "A variable we can read but can't bind from where we stand. An equation that would need to bind it waits instead.",
     also: "Inside `all`, `one`, `if`, `for` and `f(x)`, the unknowns of the enclosing code are rigid. Otherwise a search could leak a guess out of an alternative that later fails.",
   },
   search: {
@@ -108,30 +108,30 @@ export const glossary = {
   partialIdentity: {
     term: "partial identity",
     means:
-      "A function that returns its argument unchanged or does not return: `λx. if P(x) then x else fail`. It is a predicate packaged as a function.",
+      "A function that either returns its argument unchanged or doesn't return: `λx. if P(x) then x else fail`. In other words, a predicate packaged as a function.",
     also: "Every funl type is one. `int[3]` is `3`; `int[(1, 2)]` fails.",
   },
   refinementType: {
     term: "refinement type",
     means:
       "A base type narrowed by a predicate, `{ x: int | x ≥ 0 }`. Checking one means proving the predicate, usually by handing implications to a solver.",
-    also: "funl has no syntax for them: a function such as `nat` is the predicate, and verify proves that its checks cannot fail.",
+    also: "funl has no syntax for them: a function like `nat` is the predicate, and verify proves that its checks can't fail.",
   },
   contract: {
     term: "contract",
     means:
-      "A check that cannot be done when a function arrives, so it is attached to the function: a wrapper that checks each argument on the way in and each result on the way out (Findler and Felleisen, 2002).",
+      "A check that can't be done when a function arrives, so it's attached to the function instead: a wrapper that checks each argument on the way in and each result on the way out (Findler and Felleisen, 2002).",
   },
   curryHoward: {
     term: "propositions as types",
     means:
       "Reading a type as a proposition and a program of that type as its proof. A total function `A → B` proves that A implies B.",
-    also: "Here the proposition is the effect: `(n: nat)<succeeds>: nat` claims that for every natural the body gives exactly one result, and that it is a natural. The body is not the proof; verify has to find one.",
+    also: "Here the proposition is the effect: `(n: nat)<succeeds>: nat` claims that for every natural the body gives exactly one result, and that it is a natural. The body isn't the proof though, verify has to find one.",
   },
   count: {
     term: "count",
     means:
-      "How many results an expression can give, as a range `min..max`. `0..0` is fails, `0..1` decides, `1..1` succeeds. It is the judgement verify cares about.",
+      "How many results an expression can give, as a range `min..max`. `0..0` is fails, `0..1` decides, `1..1` succeeds. That's the judgement verify cares about.",
   },
   effect: {
     term: "effect",
@@ -152,8 +152,8 @@ export const glossary = {
   skolem: {
     term: "skolem",
     means:
-      "An unknown constant: some fixed value you know nothing about and may not choose. To prove `∀x. P(x)`, prove `P(c)` for a fresh `c`. The opposite of a logic variable, which stands for `∃x` and may be bound.",
-    also: "Verify runs a function's body once on a skolem argument. An equation `u = 3` on it cannot bind it, so it may fail.",
+      "An unknown constant: some fixed value you know nothing about, and that you can't choose. To prove `∀x. P(x)`, prove `P(c)` for a fresh `c`. It's the opposite of a logic variable, which stands for `∃x` and may be bound.",
+    also: "Verify runs a function's body once on a skolem argument. An equation `u = 3` on it can't bind it, so it may fail.",
   },
   symbolicExecution: {
     term: "symbolic execution",
@@ -178,12 +178,12 @@ export const glossary = {
   meet: {
     term: "meet",
     means:
-      "The greatest description inside two others: what both allow. An equation narrows each side to the meet of their shapes; an empty meet means it cannot hold.",
+      "The greatest description inside two others: what both allow. An equation narrows each side to the meet of their shapes, and an empty meet means it can't hold.",
   },
   widening: {
     term: "widening",
     means:
-      "Jumping to a coarse description when an iteration keeps growing, so it ends: a count that grows 1, 2, 3 becomes `1..∞`.",
+      "Jumping to a coarse description when an iteration keeps growing, so that it ends: a count that grows 1, 2, 3 becomes `1..∞`.",
   },
   fixpoint: {
     term: "fixpoint",
@@ -213,7 +213,7 @@ export const glossary = {
   sound: {
     term: "sound",
     means:
-      "Never wrong in the direction that matters: if verify is silent, no finished run breaks the effect. The price is conservatism, flagging some programs that are in fact fine.",
+      "Never wrong in the direction that matters: if verify is silent, no finished run breaks the effect. The price to pay is conservatism, i.e. flagging some programs that are in fact fine.",
   },
   partialCorrectness: {
     term: "partial correctness",
@@ -223,12 +223,12 @@ export const glossary = {
   inductionHypothesis: {
     term: "induction hypothesis",
     means:
-      "Assuming the claim for the recursive calls while proving it for the body. Valid for partial correctness: a finished run made finitely many calls, so there is a first one that could have broken the claim, and it did not.",
+      "Assuming the claim for the recursive calls while proving it for the body. Valid for partial correctness: a finished run made finitely many calls, so there is a first one that could have broken the claim, and it didn't.",
   },
   summary: {
     term: "summary",
     means:
-      "What a caller may assume of a function without looking inside: here its declared effect and range. funl still follows the body and uses the summary to tighten the result; it is also what recursion assumes.",
+      "What a caller may assume about a function without looking inside: here its declared effect and range. funl still follows the body and uses the summary to tighten the result. It's also what recursion assumes.",
   },
   polyvariant: {
     term: "per argument shape",
@@ -238,7 +238,7 @@ export const glossary = {
   contravariant: {
     term: "contravariant",
     means:
-      "Function types flip direction on arguments: a function fits `(:int) => …` only if it accepts every int, so a function with a smaller domain does not fit.",
+      "Function types flip direction on arguments: a function fits `(:int) => …` only if it accepts every int, so a function with a smaller domain doesn't fit.",
   },
   allocationSite: {
     term: "allocation site",
@@ -248,7 +248,7 @@ export const glossary = {
   flowInsensitive: {
     term: "flow-insensitive",
     means:
-      "Ignoring the order of statements: a location's content is everything ever written to it. Coarse, but true whatever order backtracking and searches give the writes.",
+      "Ignoring the order of statements: a location's content is everything ever written to it. It's coarse, but it stays true whatever order backtracking and searches give the writes.",
   },
   transactional: {
     term: "transactional",
@@ -272,7 +272,7 @@ export const glossary = {
     term: "normalizing",
     means:
       "An evaluation strategy that reaches a result whenever some order of the rewrite rules would.",
-    also: "funl's leftmost scheduler is not: endless work on the left starves a failure on the right.",
+    also: "funl's leftmost scheduler isn't: endless work on the left starves a failure on the right.",
   },
 } satisfies Record<string, Entry>;
 

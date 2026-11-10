@@ -9,11 +9,13 @@ export const tour: Part = {
   title: "The language",
   lede: (
     <>
-      funl is a small language built on the ideas of Verse: the calculus of the ICFP 2023 paper and
-      the authors' later Essential Verse. Three things set it apart from the functional languages
-      you know. An expression gives zero, one or many values. Variables are bound by equations, in
-      any order. And there are no booleans: an expression succeeds or fails, and that is the control
-      flow. Every program below is live. Edit it; it runs again on the real machine.
+      In this part we're going to learn funl, a small language built on the ideas of Verse (the
+      calculus of the ICFP 2023 paper, and the authors' later Essential Verse). There are 3 things
+      that set it apart from the functional languages you may know. An expression can give zero, one
+      or many values. Variables are bound by equations, in any order. And there are no booleans: an
+      expression either succeeds or fails, and that is the control flow. We'll go through small
+      programs, one feature at a time. All the programs below are live: you can edit them and they
+      run again on the real machine.
     </>
   ),
   sections: [
@@ -22,38 +24,41 @@ export const tour: Part = {
       title: "Equations, not assignments",
       body: (
         <>
+          <p>Let's start with the following program:</p>
           <Run id="bind">
-            <code>x := e</code> declares <code>x</code> and equates it with <code>e</code>. A
-            program's value is the value of its last expression.
+            <code>x := e</code> declares <code>x</code> and equates it with <code>e</code>. The
+            value of a program is the value of its last expression.
           </Run>
           <p>
-            That looks like <code>let</code>, and for this program it behaves like one. But{" "}
-            <code>:=</code> is sugar for two separate things: <code>exists x</code> brings a{" "}
+            This looks like a <code>let</code>, and for this program it behaves like one. But{" "}
+            <code>:=</code> is actually sugar for 2 separate things: <code>exists x</code> brings a{" "}
             <T k="logicVariable" /> into scope, and <code>x = 7</code> is an equation on it. The
             equation is solved by <T k="unification" />. Nothing is ever assigned.
           </p>
           <Pair
-            left={{ label: "what you write", code: "x := 7;\nx + 1" }}
+            left={{ label: "what we write", code: "x := 7;\nx + 1" }}
             right={{ label: "what it means", code: "exists x {\n  x = 7;\n  x + 1\n}" }}
           />
           <p>
-            Because <code>=</code> is an equation, a second one on the same variable is a second
-            constraint. If the two cannot both hold, the program has no value. This is{" "}
-            <T k="failure" />, the first of the three outcomes a funl program can have.
+            So what happens if we write a second equation on the same variable? Since <code>=</code>{" "}
+            is an equation and not an assignment, we just get a second constraint. If the two can't
+            both hold, the program has no value at all. This is what we call <T k="failure" />, the
+            first of the 3 outcomes a funl program can have.
           </p>
           <Run id="conflict">
-            Change the <code>2</code> to <code>1</code>: two equations that agree are fine.
+            Try changing the <code>2</code> to <code>1</code>: two equations that agree are
+            perfectly fine.
           </Run>
           <Aside label="sequencing">
-            <code>a; b</code> runs both and gives the value of <code>b</code>. Both must succeed.
-            There is no statement that is not also an expression.
+            <code>a; b</code> runs both and gives the value of <code>b</code> (both must succeed).
+            BTW there are no statements here, everything is an expression.
           </Aside>
           <p>
-            Equations are symmetric and work through structure. Each side below has a hole the other
-            fills.
+            Equations are also symmetric, and they work through structure. In the next example each
+            side has a hole that the other side fills.
           </p>
           <Run id="tupleMatch">
-            Pattern matching is the special case where one side is fully known. Try{" "}
+            Pattern matching is just the special case where one side is fully known. Try{" "}
             <code>(a, 2) = (1, 3)</code>.
           </Run>
         </>
@@ -65,27 +70,30 @@ export const tour: Part = {
       body: (
         <>
           <p>
-            An expression denotes a <em>sequence</em> of values. Most give a sequence of one.{" "}
-            <code>fail</code> gives the empty sequence, and <T k="choice">choice</T>,{" "}
-            <code>a | b</code>, concatenates.
+            Next, we need to change what an expression means. In funl an expression does not denote
+            a value, it denotes a <em>sequence</em> of values. Most expressions give a sequence of
+            one. <code>fail</code> gives the empty sequence, and <T k="choice">choice</T>, written{" "}
+            <code>a | b</code>, concatenates two sequences.
           </p>
           <Run id="filter">
-            <code>x &gt; 1</code> is not a boolean. A comparison gives its left operand when it
-            holds and fails otherwise. In sequence, it is a filter.
+            Observe that <code>x &gt; 1</code> is not a boolean. A comparison gives back its left
+            operand when it holds, and fails otherwise. So when we put it in sequence with the rest
+            of the program (using <code>;</code>), it acts as a filter.
           </Run>
           <p>
-            Read the program as a Haskell list comprehension and you have the semantics:{" "}
-            <code>[x * 10 | x &lt;- [1, 2, 3], x &gt; 1]</code>. The rest of the program runs once
-            per alternative, each in its own <T k="branch" />, and the answers come out in the order
-            the alternatives were written. That order is part of the meaning: <code>one</code> and{" "}
-            <code>if</code>, below, depend on which answer is first.
+            If you know Haskell, read the program as a list comprehension and you have the
+            semantics: <code>[x * 10 | x &lt;- [1, 2, 3], x &gt; 1]</code>. More concretely, the
+            rest of the program runs once per alternative, each one in its own <T k="branch" />, and
+            the answers come out in the order the alternatives were written. That order is part of
+            the meaning. As we'll see below, <code>one</code> and <code>if</code> depend on which
+            answer comes first.
           </p>
           <Run id="pairs">
-            Two choices in sequence multiply. Delete the <code>y</code> line and return{" "}
-            <code>(x, x)</code>: two answers, not four. A variable is one value per branch.
+            Two choices in sequence multiply. Now delete the <code>y</code> line and return{" "}
+            <code>(x, x)</code>: we get 2 answers, not 4. A variable is one value per branch.
           </Run>
           <Aside label="theory">
-            In the paper's denotational reading an expression is a function from environments to
+            In the paper's denotational reading, an expression is a function from environments to
             sequences of values. <code>|</code> is append, <code>;</code> is the list monad's bind,
             and <code>fail</code> is its zero.
           </Aside>
@@ -98,31 +106,33 @@ export const tour: Part = {
       body: (
         <>
           <p>
-            A declaration scopes over its whole block, and equations are not ordered. So this is a
-            program, and it gives 3:
+            A declaration scopes over its whole block, and equations aren't ordered. So the
+            following is a valid program, and it gives 3:
           </p>
           <Run id="forward">
-            <code>x + 1</code> cannot run when it is reached. It <T k="suspension">suspends</T>{" "}
-            until <code>x</code> is known, then resumes.
+            <code>x + 1</code> can't run when we reach it. It <T k="suspension">suspends</T> until{" "}
+            <code>x</code> is known, then resumes.
           </Run>
           <p>
-            Arithmetic and comparisons wait for their operands. They do not solve backwards:{" "}
-            <code>x + 1 = 3</code> will not find <code>x</code>. If the operand never arrives the
-            branch is <T k="stuck" />, the second outcome. It is not failure. Nothing was
-            contradicted; the program asked a question nobody answered.
+            Arithmetic and comparisons wait for their operands. But they don't solve backwards:{" "}
+            <code>x + 1 = 3</code> won't find <code>x</code> for us. What if the operand never
+            arrives? Then the branch is <T k="stuck" />, and that's our second outcome. This is not
+            the same thing as failure (nothing was contradicted, the program just asked a question
+            that nobody answered).
           </p>
           <Run id="stuck">
             Add <code>x = 4;</code> before the sum, or after it. Either works.
           </Run>
           <p>
-            Waiting composes with choice. Below, the sum is requested first, its result is pinned to
-            12 second, and only then do candidates for the operands appear.
+            Waiting also works with choice. In the next program we ask for the sum first, then we
+            pin its result to 12, and only after that the candidates for the operands show up.
           </p>
           <Run id="constrainedSum">
-            The suspended addition is copied into each of the three alternatives and checks each
-            candidate pair when it wakes. Generate-and-test, with the test written before the
-            generator.
+            The suspended addition is copied into each of the 3 alternatives, and checks each
+            candidate pair when it wakes up. It's the good old generate-and-test, except the test is
+            written before the generator.
           </Run>
+          <p>Here are the outcomes we've seen so far:</p>
           <Table
             head={["Outcome", "Meaning", "Looks like"]}
             rows={[
@@ -148,44 +158,50 @@ export const tour: Part = {
       body: (
         <>
           <p>
-            A function is <code>parameter =&gt; body</code>. Like any expression its body may fail
-            or give several results, so a call may too. Verse makes you say at the call which you
-            expect.
+            A function is written <code>parameter =&gt; body</code>. Like any other expression, its
+            body may fail or give several results, which means a call may too. Verse makes us say,
+            at the call, which one we expect.
           </p>
           <Run id="calls">
             <code>f[x]</code> is the plain call: whatever the body does, the call does.{" "}
             <code>f(x)</code> insists on exactly one result. The third call breaks that promise.
           </Run>
           <p>
-            Note what the third call is: an <em>error</em>, not a failure. A failure is a normal
-            result that the alternatives around it absorb. An error means the program claimed
-            something false, and no search continues past it. Under the hood <code>f(x)</code> is{" "}
+            Notice that the third call gives an <em>error</em> and not a failure. It's important to
+            distinguish between the 2. A failure is a normal result, the alternatives around it just
+            absorb it. An error means the program claimed something false, and no search continues
+            past it. Under the hood <code>f(x)</code> is just{" "}
             <code>check&lt;succeeds&gt; {"{ f[x] }"}</code>: run the call as a nested search, count
-            the results, and insist on one. In Verse proper, this claim is discharged before the
-            program runs. Part III is about how.
+            the results, and insist on one. (In Verse proper this claim is discharged before the
+            program runs, we'll see how in Part III.)
           </p>
           <p>
-            Parameters are logic variables like any other, so a call can be given an unknown and
-            constrain it. The function runs backwards.
+            Parameters are logic variables like any other. So nothing prevents us from giving a call
+            an unknown and letting the body constrain it. In other words, the function runs
+            backwards.
           </p>
           <Run id="backwards">
-            The body's equation <code>x = 7</code> binds the caller's <code>y</code>.
+            The equation <code>x = 7</code> in the body binds the caller's <code>y</code>.
           </Run>
           <Run id="backwardsChecked">
-            The same with <code>f(y)</code> is stuck. A check is a search, and a search may not bind
-            unknowns from outside it. More on that rule in the next section.
+            Hmm... the same program with <code>f(y)</code> is stuck. A check is a search, and a
+            search isn't allowed to bind unknowns from outside it. We'll come back to this rule in
+            the next section.
           </Run>
           <p>
-            A tuple is also something you can apply: <code>xs[i]</code> indexes it. With an unknown
-            index, indexing does the only sensible thing and offers every position.
+            A tuple is also something we can apply: <code>xs[i]</code> indexes it. What about an
+            unknown index? Indexing does the only sensible thing, it offers every position.
           </p>
-          <Run id="indexAll">This is how you iterate: no bounds, no counter.</Run>
+          <Run id="indexAll">
+            This is how we iterate in funl, we don't need bounds or a counter.
+          </Run>
           <Run id="indexReverse">
-            And how you search. Constrain the element, read off the index.
+            And this is how we search: constrain the element, then read off the index.
           </Run>
           <Aside label="patterns">
-            A parameter can be a tuple pattern, <code>(lo, hi) =&gt; …</code>. Several arguments are
-            one tuple: <code>f[a, b]</code>. An argument of the wrong shape fails the call.
+            A parameter can also be a tuple pattern, <code>(lo, hi) =&gt; …</code>. Several
+            arguments are just one tuple: <code>f[a, b]</code>. An argument of the wrong shape fails
+            the call.
           </Aside>
         </>
       ),
@@ -196,57 +212,61 @@ export const tour: Part = {
       body: (
         <>
           <p>
-            So far alternatives only multiply. Four constructs consume them. Each runs its body as a
-            nested <T k="search" /> and turns the body's whole sequence of results into one value.
+            So far, all we can do with alternatives is multiply them. We also need a way to consume
+            them. funl has 4 constructs for that. Each one runs its body as a nested{" "}
+            <T k="search" /> and turns the body's whole sequence of results into a single value.
           </p>
           <Run id="all">
             <code>all</code> collects every result into a tuple. No result gives <code>()</code>, so{" "}
             <code>all</code> itself never fails.
           </Run>
           <Run id="one">
-            <code>one</code> takes the first result and drops the rest unexplored. No result:{" "}
-            <code>one</code> fails.
+            <code>one</code> takes the first result and drops the rest without exploring it. If
+            there is no result, <code>one</code> fails.
           </Run>
           <p>
-            <code>one</code> <T k="commit">commits</T>. Later constraints cannot reopen what it
-            discarded:
+            An important thing about <code>one</code> is that it <T k="commit">commits</T>. Later
+            constraints can not reopen what it has discarded. For example:
           </p>
           <Run id="oneCommits">
-            Fails, because <code>one</code> already settled on 1. Put the test inside, as{" "}
-            <code>one {"{ y := (1 | 2); y = 2; y }"}</code>, and it decides which answer wins.
+            Oops, this one fails, because <code>one</code> has already settled on 1. If we put the
+            test inside, like <code>one {"{ y := (1 | 2); y = 2; y }"}</code>, then it decides which
+            answer wins.
           </Run>
           <p>
             <code>if</code> is <code>one</code> applied to a condition. The condition is run for its
-            first success, not for a value, and whatever it bound is in scope in <code>then</code>.
+            first success, not for a value, and whatever it has bound stays in scope in{" "}
+            <code>then</code>.
           </p>
           <Run id="ifFinds">
-            The condition is a three-way search that finds the first element over 5. Its{" "}
+            Here the condition is a 3-way search which finds the first element over 5. Its{" "}
             <code>i</code> and <code>y</code> carry into the body.
           </Run>
           <p>
-            <code>for</code> runs its body once per success of the condition and collects the
-            bodies' values. Failing alternatives of the condition are skipped, so the condition both
-            generates and filters.
+            <code>for</code> runs its body once per success of the condition and collects the values
+            of the bodies. The failing alternatives of the condition are skipped, so the condition
+            is both the generator and the filter.
           </p>
           <Run id="forEach" />
           <Run id="forProduct">
-            A body with two results does not lengthen the tuple, it forks the loop: one tuple per
-            combination. <code>for</code> is <code>map</code>, not <code>flatMap</code>.
+            A body with 2 results doesn't make the tuple longer, it forks the loop: we get one tuple
+            per combination. So <code>for</code> is a <code>map</code>, not a <code>flatMap</code>.
           </Run>
           <p>
-            One rule governs all four, and <code>f(x)</code> too. Inside a search, the unknowns of
-            the enclosing code are <T k="rigid" />: readable, not bindable. An equation that would
-            bind one waits for the outside to do it.
+            There is one rule that governs the 4 of them (and <code>f(x)</code> too, remember it's a
+            search). Inside a search, the unknowns of the enclosing code are <T k="rigid" />: we can
+            read them, but we can not bind them. An equation that would bind one has to wait until
+            the outside does it.
           </p>
           <Run id="rigid">
-            Inside <code>all</code>, <code>x = 1</code> cannot bind <code>x</code>, so the search
-            waits. The outer <code>x = 2</code> runs; the search resumes, now comparing 2 with 1,
-            and collects nothing. Change the outer equation to <code>x = 1</code>.
+            Inside <code>all</code>, <code>x = 1</code> can't bind <code>x</code>, so the search
+            waits. Then the outer <code>x = 2</code> runs and the search resumes (now it's comparing
+            2 with 1), and collects nothing. Try changing the outer equation to <code>x = 1</code>.
           </Run>
           <Aside label="why rigid">
-            Without it, <code>one {"{ (x = 1; fail) | 2 }"}</code> would leak <code>x = 1</code> out
-            of an alternative that failed. A search's result must not depend on a guess made inside
-            it.
+            Why such a rule? Without it, <code>one {"{ (x = 1; fail) | 2 }"}</code> would leak{" "}
+            <code>x = 1</code> out of an alternative that has failed. The result of a search must
+            not depend on a guess made inside it.
           </Aside>
         </>
       ),
@@ -256,30 +276,32 @@ export const tour: Part = {
       title: "Recursion and generators",
       body: (
         <>
+          <p>Recursion works as you'd expect:</p>
           <Run id="fact">
-            A function calls itself through the name it is bound to. The recursive call is{" "}
-            <code>fact(n - 1)</code>: exactly one result expected.
+            A function calls itself through the name it's bound to. The recursive call is{" "}
+            <code>fact(n - 1)</code>, i.e. we expect exactly one result.
           </Run>
           <p>
-            Recursion plus choice gives generators: functions that return a sequence by offering a
-            value <em>or</em> recursing.
+            The interesting stuff happens when we mix recursion with choice. We get generators:
+            functions that return a sequence by offering a value <em>or</em> recursing.
           </p>
           <Run id="range">
-            <code>range</code> offers <code>lo</code> or the rest of the range. Its guard ends the
-            recursion by failing. Called with <code>[ ]</code>, since it has many results.
+            <code>range</code> offers <code>lo</code>, or the rest of the range. Its guard ends the
+            recursion by failing. We call it with <code>[ ]</code>, since it has many results.
           </Run>
           <Run id="from">
             An endless generator is fine under <code>one</code>, which stops at the first success.
-            Replace <code>one</code> with <code>all</code> and the run hits its step budget: every
-            later square also passes, and the machine cannot know the sequence never ends.
+            Now replace <code>one</code> with <code>all</code> and the run hits its step budget:
+            every later square passes the test too, and the machine has no way to know the sequence
+            never ends.
           </Run>
           <p>
-            And since parameters may be unknown, a recursive function is a relation. Lists here are
-            nested pairs ending in <code>()</code>.
+            Since parameters can be unknown, a recursive function is really a relation (lists here
+            are nested pairs ending in <code>()</code>).
           </p>
           <Run id="append">
-            <code>append</code> is called with both lists unknown and the result known. It
-            enumerates every way to split <code>w</code>, as Prolog's <code>append/3</code> does.
+            We call <code>append</code> with both lists unknown and the result known. It enumerates
+            every way to split <code>w</code>, just like Prolog's <code>append/3</code> does.
           </Run>
         </>
       ),
@@ -290,32 +312,33 @@ export const tour: Part = {
       body: (
         <>
           <p>
-            funl has no type language. A type is an ordinary function, a <T k="partialIdentity" />:
-            it returns its argument if the argument belongs, and fails otherwise. <code>int</code>{" "}
-            and <code>tuple</code> are built in.
+            First thing to know: funl has no type language. A type is an ordinary function, more
+            precisely a <T k="partialIdentity" />: it returns its argument if the argument belongs
+            to the type, and fails otherwise. <code>int</code> and <code>tuple</code> are built in.
           </p>
           <Run id="typeFilter">
             A type check is a call, and a failed check is an ordinary failure. So a type filters
-            alternatives exactly as a comparison does.
+            alternatives exactly like a comparison does.
           </Run>
           <Run id="typeWaits">
-            On an unknown, <code>int[i]</code> neither fails nor enumerates the integers. It waits
-            with <code>i &gt; 0</code> until indexing forks over the positions.
+            On an unknown, <code>int[i]</code> neither fails nor starts enumerating the integers. It
+            just waits, along with <code>i &gt; 0</code>, until indexing forks over the positions.
           </Run>
           <p>
-            Your own types are functions you write, and since types are values, a function can take
-            one.
+            Our own types are just functions we write. And since types are values, a function can
+            take one as an argument.
           </p>
           <Run id="keep">
-            <code>nat</code> checks and returns its argument. <code>keep</code> filters a tuple by
-            any type it is handed.
+            <code>nat</code> checks its argument and returns it. <code>keep</code> filters a tuple
+            by whatever type we hand it.
           </Run>
           <p>
-            The annotation syntax is sugar over this. <code>x: t</code> declares <code>x</code> as
-            the <em>result</em> of applying <code>t</code> to a fresh unknown.
+            What about the usual annotation syntax? It's just sugar over the same thing.{" "}
+            <code>x: t</code> declares <code>x</code> as the <em>result</em> of applying{" "}
+            <code>t</code> to a fresh unknown.
           </p>
           <Pair
-            left={{ label: "what you write", code: "succ := (x: int) => x + 1" }}
+            left={{ label: "what we write", code: "succ := (x: int) => x + 1" }}
             right={{
               label: "what it means",
               code: "succ := x' => exists x {\n  x = int[x'];\n  x + 1\n}",
@@ -323,22 +346,22 @@ export const tour: Part = {
           />
           <Run id="annotation">A declaration with a type and no value: an unknown integer.</Run>
           <Run id="userType">
-            A parameter's annotation is its domain. Outside the domain, the call fails. With{" "}
-            <code>double(-1)</code> it would be an error.
+            The annotation of a parameter is its domain. Outside the domain, the call fails (with{" "}
+            <code>double(-1)</code> it would be an error).
           </Run>
           <p>
-            One kind of type cannot be checked when the value arrives. Whether a function maps
-            integers to integers shows only when it is called. So a function type is a{" "}
+            But there is one kind of type we can't check when the value arrives. Does a function map
+            integers to integers? We'll only know when it's called. So a function type is a{" "}
             <T k="contract" />: matching a function against it wraps the function, and the wrapper
             checks every argument going in and every result coming out.
           </p>
           <Run id="contract">
-            <code>type{"{ … }"}</code> turns a term into a type. The second call fails at the moment
-            the wrapped <code>n =&gt; (n, n)</code> returns a pair.
+            <code>type{"{ … }"}</code> turns a term into a type. The second call fails at the very
+            moment the wrapped <code>n =&gt; (n, n)</code> returns a pair.
           </Run>
           <Aside label="departure">
-            Verse checks all of this statically as well. In funl the run-time checks are the
-            semantics, and the static half is the opt-in verifier of the next section.
+            Verse checks all of this statically as well. In funl the run-time checks <em>are</em>{" "}
+            the semantics, and the static half is the opt-in verifier of the next section.
           </Aside>
         </>
       ),
@@ -351,35 +374,41 @@ export const tour: Part = {
           <p>
             A function can declare how many results its calls give: <code>&lt;succeeds&gt;</code>{" "}
             for exactly one, <code>&lt;decides&gt;</code> for at most one,{" "}
-            <code>&lt;fails&gt;</code> for none. The declaration does not change a run. It is a
-            claim, and <em>verify</em> checks it without running the program. Its findings appear
-            under the code, and the code it blames is underlined.
+            <code>&lt;fails&gt;</code> for none. The declaration doesn't change anything in a run.
+            It is a claim, and <em>verify</em> checks the claim without running the program. Its
+            findings show up under the code, and the code it blames is underlined.
           </p>
           <Run id="effects">
-            <code>n &gt; 0</code> may fail. <code>&lt;decides&gt;</code> allows that;{" "}
-            <code>&lt;succeeds&gt;</code> does not. The program still runs.
+            <code>n &gt; 0</code> may fail. <code>&lt;decides&gt;</code> allows that,{" "}
+            <code>&lt;succeeds&gt;</code> does not. Remember the program still runs, verify only
+            reports.
           </Run>
           <p>
-            Verify is conservative: it reports what <em>may</em> break the claim. To be useful it
-            must not cry wolf, so it tracks what is known about integers along each path.
+            Verify is conservative: it reports what <em>may</em> break the claim. But if every
+            comparison counted as "may fail", verify would flag almost every function. So it also
+            keeps track of what is known about integers along each path.
           </p>
           <Run id="facts">
-            No finding. Inside <code>then</code>, <code>x &gt; 5</code> holds, so{" "}
-            <code>x &gt; 3</code> cannot fail. Change the 3 to a 7.
+            Here verify reports nothing. Inside <code>then</code> we know that <code>x &gt; 5</code>{" "}
+            holds, so <code>x &gt; 3</code> can't fail. Now change the 3 to a 7.
           </Run>
           <p>
-            A function can also declare its range, after the effects. The body's result is checked
-            against it at run time, and callers, including the function itself, may then rely on it.
+            A function can also declare its range, after the effects. The result of the body is
+            checked against it at run time, and the callers (including the function itself) may then
+            rely on it.
           </p>
           <Run id="ranges">
             <code>down(n - 1)</code> needs <code>n - 1</code> to be a <code>nat</code>. In the else,{" "}
             <code>n ≥ 0</code> and <code>n ≠ 0</code> give <code>n ≥ 1</code>, so it is.
           </Run>
-          <p>The second family of effects is about state, which the next section introduces.</p>
+          <p>
+            There is a second family of effects, and it's about state. We'll introduce state in the
+            next section, but here's an early taste:
+          </p>
           <Run id="heapEffects">
-            <code>count</code> uses a var, but one that lives and dies inside the call:{" "}
+            <code>count</code> uses a var, but one that lives and dies inside the call, so{" "}
             <code>&lt;computes&gt;</code> holds. <code>add</code> declares that it writes outside
-            state, and also reads it, which it did not declare.
+            state. It also reads it, which it didn't declare.
           </Run>
           <Table
             head={["Effect", "Claims that a call"]}
@@ -405,16 +434,17 @@ export const tour: Part = {
       title: "State that backtracks",
       body: (
         <>
+          <p>Our last topic is mutable state:</p>
           <Run id="vars">
             <code>var</code> declares a mutable variable, <code>set</code> writes it, and a plain
             use reads its current value.
           </Run>
           <p>
-            A var is sugar over a reference: <code>alloc</code>, <code>read</code>,{" "}
-            <code>write</code>. A logic variable still never changes. A reference is a value whose
-            content can. The question a language with failure must answer is what happens to a write
-            when the code that made it fails. Verse's answer is that effects are{" "}
-            <T k="transactional" />.
+            A var is sugar over a reference, which comes with 3 operations: <code>alloc</code>,{" "}
+            <code>read</code> and <code>write</code>. A logic variable still never changes (a
+            reference is a value whose <em>content</em> can). Now, a language with failure has to
+            answer a question: what happens to a write when the code that made it fails? Verse's
+            answer is that effects are <T k="transactional" />.
           </p>
           <Run id="rollback">
             The condition writes 1, then fails. The <code>if</code> takes <code>else</code> and the
@@ -424,22 +454,23 @@ export const tour: Part = {
             <code>one</code> keeps the writes of the alternative it commits to, and only those.
           </Run>
           <p>
-            Alternatives that all succeed are not isolated from each other, though. They take turns,
-            in order, each starting from the heap the previous success left.
+            But alternatives that all succeed aren't isolated from each other. They take turns, in
+            order, and each one starts from the heap that the previous success left.
           </p>
           <Run id="turns">
-            Three alternatives, one counter: 1, then 1 + 2, then 3 + 3. Part II shows how the
-            machine orders this.
+            Here we have 3 alternatives and one counter: 1, then 1 + 2, then 3 + 3. We'll see in
+            Part II how the machine orders this.
           </Run>
           <Aside label="in Haskell terms">
-            Between <code>StateT s []</code>, where each alternative restarts from the state at the
-            fork, and <code>LogicT (State s)</code>, where a failed alternative's writes would
-            survive.
+            If you think in monad transformers, I'd say this sits between <code>StateT s []</code>,
+            where each alternative restarts from the state at the fork, and{" "}
+            <code>LogicT (State s)</code>, where the writes of a failed alternative would survive.
           </Aside>
           <p>
-            That is the language. Not here, and in Verse: classes, strings, maps, concurrency, and{" "}
-            <code>for (x : xs)</code>. Any example above opens in the debugger with <em>step it</em>
-            , where you can watch the tasks and branches behind each answer.
+            Voilà, that's the language. What you won't find here (but will find in Verse): classes,
+            strings, maps, concurrency, and <code>for (x : xs)</code>. Any of the examples above can
+            be opened in the debugger with <em>step it</em>, where you can watch the tasks and
+            branches behind each answer.
           </p>
           <Listing
             label="the whole surface, in one place"

@@ -43,7 +43,7 @@ function record(source: string): Film {
     {
       step: 0,
       where: "root",
-      message: "The whole program is one pending task.",
+      message: "We start with the whole program as one pending task.",
       kind: "start",
       source: null,
       snapshot: machine.snapshot(),

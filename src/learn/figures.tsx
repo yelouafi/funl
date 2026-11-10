@@ -110,7 +110,7 @@ const anatomy = [
   },
   {
     code: "  u ⇝ (n: nat);",
-    note: "The domain match. Outside the check: where it fails, this was not a call of f. What it learns (n ≥ 0) is a fact in the body.",
+    note: "The domain match. It's outside the check: where it fails, this simply wasn't a call of f. What it learns (n ≥ 0) is a fact in the body.",
     tone: "domain",
   },
   {
@@ -120,7 +120,7 @@ const anatomy = [
   },
   {
     code: "    body ⇝ :nat",
-    note: "The body, then the range match. Checked here; assumed by every caller.",
+    note: "The body, then the range match. Checked here, and assumed by every caller.",
     tone: "body",
   },
   { code: "  }", note: "", tone: "check" },

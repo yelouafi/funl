@@ -10,10 +10,12 @@ export const runner: Part = {
   title: "The machine",
   lede: (
     <>
-      The paper defines Verse by rewrite rules that may fire anywhere, in any order. That is a fine
-      specification and a poor debugger. funl runs programs on an abstract machine instead: explicit
-      branches, each with a store and an ordered list of pending tasks. This part is a short tour of
-      its four ideas. The figures are the real machine, recorded step by step.
+      The paper defines Verse through rewrite rules that may fire anywhere, in any order. That is a
+      fine way to specify a language, but it doesn't help much when we want to step through a
+      program and see what happens. So funl runs programs on an abstract machine instead, with
+      explicit branches, each one having a store and an ordered list of pending tasks. In this part
+      we'll take a short tour of its 4 ideas. All the figures are the real machine, recorded step by
+      step.
     </>
   ),
   sections: [
@@ -23,8 +25,8 @@ export const runner: Part = {
       body: (
         <>
           <p>
-            The parser removes everything that is notation. What reaches the machine is the{" "}
-            <T k="core" />, close to the calculus of the paper:
+            First, the parser gets rid of everything that is just notation. What reaches the machine
+            is the <T k="core" />, which is close to the calculus of the paper
           </p>
           <Listing
             code={`atom ::= integer | variable | (atom, …) | pattern => expression
@@ -41,8 +43,8 @@ expression ::= atom
              | var x := e { e } | set x = e`}
           />
           <p>
-            Operands are atoms, so compound ones are named first, which is{" "}
-            <T k="anf">A-normal form</T>. Everything else in Part I is a rewrite into this:
+            Operands are atoms, which means compound ones have to be named first (this is known as{" "}
+            <T k="anf">A-normal form</T>). Everything else we saw in Part I is rewritten into this
           </p>
           <Table
             head={["Surface", "Core"]}
@@ -76,10 +78,10 @@ expression ::= atom
             highlighting as the source.
           </Aside>
           <p>
-            Matching is the unifying idea, taken from Essential Verse. A parameter, the left of{" "}
-            <code>:=</code>, and a type annotation are all terms matched against a value, and the
-            parser compiles each match into equations at the start of the body. The machine never
-            learns that types exist.
+            The unifying idea here is matching, and it's taken from Essential Verse. A parameter,
+            the left of <code>:=</code> and a type annotation are all terms matched against a value,
+            and the parser compiles each match into equations at the start of the body. In fact, the
+            machine never learns that types exist.
           </p>
         </>
       ),
@@ -90,11 +92,12 @@ expression ::= atom
       body: (
         <>
           <p>
-            A <T k="branch" /> owns three things: a <T k="store" />, an ordered list of{" "}
-            <T k="task">tasks</T>, and a result variable. Running a task replaces it with smaller
-            ones until only primitive operations remain. There is no value stack and no
-            continuation. Every task carries a <T k="destination" /> instead, and finishing a task
-            means unifying its value with that destination.
+            A <T k="branch" /> owns 3 things: a <T k="store" />, an ordered list of{" "}
+            <T k="task">tasks</T>, and a result variable. When we run a task we replace it with
+            smaller ones, until only primitive operations remain. You may expect to find a value
+            stack or some continuation somewhere. There is none. Instead, every task carries a{" "}
+            <T k="destination" />, and finishing a task just means unifying its value with that
+            destination.
           </p>
           <Listing
             label="the evaluator's one entry point"
@@ -105,49 +108,51 @@ expression ::= atom
 // a; b   with destination d   becomes   evaluate(a) → fresh ;  evaluate(b) → d`}
           />
           <p>
-            This is what makes waiting cheap. A task whose operands are unknown simply stays in the
-            list, in place. The scheduler scans left to right, runs the first task that can run, and
-            after any binding looks at the blocked ones again. Nothing is captured, nothing is
-            resumed by callback.
+            This is what makes waiting cheap. A task whose operands are unknown just stays in the
+            list, in place. We scan the list from left to right, run the first task that can run,
+            and after any binding we look at the blocked ones again. Nothing is captured, and
+            nothing is resumed by a callback.
           </p>
           <Fig
             caption={
               <>
-                The machine's state after each key event. Each column is a branch: its bindings (
-                <code>?</code> is unbound), then its pending tasks in order. A greyed task is
-                waiting, with the reason beside it. Step through the first program and watch the
-                addition.
+                The state of the machine after each key event. Each column is a branch: first its
+                bindings (<code>?</code> is unbound), then its pending tasks in order. A greyed task
+                is waiting, with the reason beside it. Step through the first program and watch what
+                happens to the addition.
               </>
             }
           >
             <MachineFilm only={[0, 1]} />
           </Fig>
           <p>
-            A fork is the only expensive operation, and it is blunt: the branch is replaced by one
-            child per alternative, and each child gets its own copy of the store map and of every
-            pending task, including the suspended ones. Values and syntax are immutable, so they are
-            shared. From then on no child can see a sibling.
+            The only expensive operation is the fork, and it's not a subtle one: we replace the
+            branch by one child per alternative, and each child gets its own copy of the store map
+            and of every pending task (including the suspended ones). Values and syntax are
+            immutable, so they are shared. From then on, no child can see a sibling.
           </p>
           <Aside label="theory">
-            In the calculus, choice floats outward through its context by rewrite rules until it
-            reaches a <code>one</code> or <code>all</code>. Copying the pending work into each child
-            is that rule, done in one step.
+            In the calculus, a choice floats outward through its context by rewrite rules, until it
+            reaches a <code>one</code> or an <code>all</code>. Copying the pending work into each
+            child is the same rule, done in one step.
           </Aside>
         </>
       ),
     },
     {
       id: "order",
-      title: "What order means",
+      title: "What does order mean?",
       body: (
         <>
           <p>
-            Results must come out in the order the alternatives were written, even though work runs
-            out of order. One rule keeps that true: a choice may fork only when no earlier pending
-            task could still introduce a choice of its own. An unresolved call is such a task.
+            We said in Part I that results come out in the order the alternatives were written. But
+            we've just seen that work runs out of order. So how do we keep the results ordered? With
+            one rule: a choice may fork only when no earlier pending task could still introduce a
+            choice of its own. An unresolved call is such a task.
           </p>
           <Run id="constrainedSum">
-            Here the fork is free to go: the only earlier work is an addition, which can never fork.
+            Here the fork is free to go: the only earlier work is an addition, and an addition can
+            never fork.
           </Run>
           <Listing
             label="a fork that has to wait"
@@ -160,20 +165,23 @@ expression ::= atom
 // (1, 10) | (1, 20) | (2, 10) | (2, 20), f's choice outermost`}
           />
           <p>
-            The second scheduling rule exists for programs run backwards. Depth-first, leftmost
-            order unfolds the recursive call of <code>append</code>, and forks again, before it
-            reaches the check that would reject the split. So before a fork, the machine tries the
-            later work that <em>cannot</em> fork (unifications, arithmetic, comparisons) on a
-            scratch copy of the branch. If that fails on the copy, it would fail in every child, and
-            the branch fails at once without forking.
+            There is a second scheduling rule, and it exists for programs that run backwards. Take{" "}
+            <code>append</code> from Part I. With a plain depth-first, leftmost order the machine
+            would unfold the recursive call (and fork again) before reaching the check that would
+            reject the split. So before a fork, we try the later work that <em>cannot</em> fork
+            (unifications, arithmetic, comparisons) on a scratch copy of the branch. If that fails
+            on the copy, it would fail in every child as well, so the branch fails right away
+            without forking.
           </p>
           <Run id="append">
-            Without the check ahead, this search never ends. The rewrite rules may fire in any
-            order, so trying the checks first is an admissible strategy, not a change of meaning.
+            Without the check ahead, this search never ends. You may wonder if this is cheating.
+            It's not: the rewrite rules may fire in any order, so trying the checks first is an
+            admissible strategy, not a change of meaning.
           </Run>
           <p>
-            What the scheduler is not is <T k="normalizing" />. Leftmost-first means endlessly
-            runnable work on the left starves everything to its right, including a failure:
+            One thing the scheduler is not, though, is <T k="normalizing" />. Leftmost-first means
+            that endlessly runnable work on the left starves everything to its right, including a
+            failure. For example:
           </p>
           <Listing
             code={`loop := u => loop[u];
@@ -181,8 +189,9 @@ loop[()];
 fail            // never reached: the run ends at its step budget, not in failure`}
           />
           <Aside label="a deliberate trade">
-            A fair scheduler would interleave tasks and find the failure. It would also make every
-            trace a shuffle. funl keeps source order, so a step is predictable from the code.
+            A fair scheduler would interleave the tasks and find the failure. But then the steps in
+            the trace would no longer follow the order of the source code. We keep the source order
+            here, so a step stays predictable from the code.
           </Aside>
         </>
       ),
@@ -194,23 +203,25 @@ fail            // never reached: the run ends at its step budget, not in failur
         <>
           <p>
             <code>all</code>, <code>one</code>, <code>if</code>, <code>for</code> and{" "}
-            <code>check</code> all work the same way. The task starts a child machine with its own
-            branches and stores, and each step of the outer machine advances the child by one step.
-            When the child settles, the task is replaced by its outcome.
+            <code>check</code> all work the same way. We start a child machine with its own branches
+            and stores, and at each step of the outer machine we advance the child by one step. When
+            the child settles, the task is replaced by its outcome.
           </p>
           <p>
-            The child's store imports the enclosing variables as <T k="rigid" /> proxies. Inner
-            equations can read a proxy, and alias a local to it, but an equation that would bind one
-            blocks. Before each retry the machine copies newly arrived outer bindings inward, which
-            is what wakes the search. On the way out, a result's local cells are copied into the
-            enclosing store with fresh identities.
+            Where does the rigid rule of Part I come from? The store of the child imports the
+            enclosing variables as <T k="rigid" /> proxies. Inner equations can read a proxy, and
+            alias a local to it, but an equation that would bind one blocks. Before each retry we
+            copy the newly arrived outer bindings inward, and that's what wakes the search up. On
+            the way out, the local cells of a result are copied into the enclosing store with fresh
+            identities.
           </p>
           <Fig
             caption={
               <>
-                Nested searches appear inside the branch that runs them. In the first program, watch{" "}
-                <code>x</code> inside the <code>all</code>: it stays <code>?</code> until the outer
-                branch binds it. In the second, <code>one</code> never starts its third alternative.
+                Nested searches show up inside the branch that runs them. In the first program,
+                watch <code>x</code> inside the <code>all</code>: it stays <code>?</code> until the
+                outer branch binds it. In the second one, <code>one</code> never starts its third
+                alternative.
               </>
             }
           >
@@ -242,10 +253,10 @@ fail            // never reached: the run ends at its step budget, not in failur
             ]}
           />
           <p>
-            <code>if</code> and <code>for</code> are defined in the paper by translation into{" "}
-            <code>one</code>, <code>all</code> and lambdas. funl keeps them as constructs so that
-            the debugger shows a condition holding or failing, not the plumbing of the encoding. The
-            results are the same.
+            The paper actually defines <code>if</code> and <code>for</code> by translation into{" "}
+            <code>one</code>, <code>all</code> and lambdas. We keep them as constructs here, so that
+            the debugger shows a condition holding or failing and not the plumbing of the encoding.
+            The results are the same.
           </p>
         </>
       ),
@@ -256,22 +267,22 @@ fail            // never reached: the run ends at its step budget, not in failur
       body: (
         <>
           <p>
-            The <T k="heap" /> lives in each branch's store, like its bindings, so a fork copies it
-            and a failed branch's writes vanish with the branch. That gives rollback for free. What
-            needs work is the other half of the semantics: an alternative must see the writes of the
-            successful alternatives <em>before</em> it.
+            The <T k="heap" /> lives in the store of each branch, just like the bindings. So a fork
+            copies it, and the writes of a failed branch vanish with the branch. In other words, we
+            get rollback for free. The part that needs some work is the other half of the semantics:
+            an alternative must see the writes of the successful alternatives <em>before</em> it.
           </p>
           <p>
-            The machine still forks eagerly. But a read or write in a branch waits until every
-            branch before it in the same search has succeeded or failed. Then the branch takes the
-            heap of the nearest earlier success and proceeds. Pure work in later alternatives is not
-            held back.
+            We still fork eagerly. But a read or a write in a branch waits until every branch before
+            it in the same search has either succeeded or failed. Then the branch takes the heap of
+            the nearest earlier success and goes on. Pure work in later alternatives is not held
+            back though.
           </p>
           <Fig
             caption={
               <>
-                Three alternatives and one var. Each <code>set</code> waits for the alternative on
-                its left; the heap row shows what each branch then starts from.
+                Here we have 3 alternatives and one var. Each <code>set</code> waits for the
+                alternative on its left, and the heap row shows what each branch then starts from.
               </>
             }
           >
@@ -287,9 +298,10 @@ fail            // never reached: the run ends at its step budget, not in failur
           />
           <p>
             Searches commit heaps the same way they commit bindings. <code>one</code> and a holding{" "}
-            <code>if</code> condition pass their winner's heap to the enclosing branch;{" "}
-            <code>all</code> passes its last success's; <code>for</code> commits each success before
-            running its body, so the condition's next alternative sees what the body wrote.
+            <code>if</code> condition pass the heap of their winner to the enclosing branch,{" "}
+            <code>all</code> passes the heap of its last success, and <code>for</code> commits each
+            success before running its body, so the next alternative of the condition sees what the
+            body wrote.
           </p>
           <Pair
             left={{
@@ -328,15 +340,16 @@ for (x := (1 | 2 | 3); n := read(r)) {
             ]}
           />
           <p>
-            The four are kept apart on purpose. A budget is not a failure, and stuck is not either.
-            Answers are published only up to the first unresolved branch: if an earlier alternative
-            is stuck, a later one that finished is visible in the debugger but is not reported as an
-            answer, because the stuck one might still produce results that belong before it.
+            We keep those 4 statuses separate on purpose. Hitting the budget doesn't mean the
+            program has failed, and the same goes for a stuck branch. Also, answers are published
+            only up to the first unresolved branch. The reason is that if an earlier alternative is
+            stuck, a later one that has finished is visible in the debugger but is not reported as
+            an answer, since the stuck one might still produce results that belong before it.
           </p>
           <p>
-            Execution is deterministic and the machine can copy itself, which the debugger uses
-            twice: it shows what the next step <em>will</em> do by running it on a copy, and it
-            travels back in time by replaying from the start.
+            Finally, execution is deterministic and the machine can copy itself. The debugger
+            exploits this twice: it shows what the next step <em>will</em> do by running it on a
+            copy, and it travels back in time by replaying from the start.
           </p>
         </>
       ),
