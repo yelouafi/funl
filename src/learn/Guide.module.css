@@ -251,6 +251,15 @@
   font: var(--type-large)/1.5 var(--sans);
   color: var(--ink-3);
 }
+/*
+ * A block that reaches into the margin starts below any note still hanging
+ * there, so a long note pushes it down instead of running under its caption.
+ */
+.run,
+.fig,
+.tableScroll {
+  clear: right;
+}
 .asideLabel {
   display: block;
   margin-bottom: 2px;
