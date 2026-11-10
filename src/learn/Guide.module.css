@@ -3,6 +3,18 @@
  * for notes and captions, and figures that may span both. It keeps the
  * debugger's colours and monospace, so code looks the same in both.
  */
+/*
+ * The guide is read, not scanned, so it sets the theme's type scale a step
+ * larger than the debugger does. A glossary popup is drawn outside .guide and
+ * takes the same scale.
+ */
+.guide,
+.termPositioner {
+  --type-micro: 11px;
+  --type-small: 12px;
+  --type-base: 13px;
+  --type-large: 14px;
+}
 .guide {
   --paper: #fbfaf6;
   --rule: #e2ded3;
@@ -152,11 +164,11 @@
 }
 .partHead h1 {
   margin: 6px 0 18px;
-  font: 400 44px/1.05 var(--serif);
+  font: 400 48px/1.05 var(--serif);
   letter-spacing: -0.015em;
 }
 .lede {
-  font: 18px/1.6 var(--serif);
+  font: 20px/1.6 var(--serif);
   color: var(--ink-2);
 }
 
@@ -169,7 +181,7 @@
   margin: 34px 0 14px;
   padding-top: 14px;
   border-top: 1px solid var(--rule-strong);
-  font: 400 25px/1.2 var(--serif);
+  font: 400 28px/1.2 var(--serif);
   letter-spacing: -0.005em;
 }
 .num {
@@ -187,7 +199,7 @@
 .section p,
 .section blockquote {
   margin: 0 0 15px;
-  font: 16.5px/1.62 var(--serif);
+  font: 18.5px/1.62 var(--serif);
 }
 .section blockquote {
   padding: 2px 0 2px 16px;
@@ -236,7 +248,7 @@
   clear: right;
   width: var(--margin);
   margin: 2px calc(-1 * (var(--margin) + var(--gap))) 14px 0;
-  font: 12.5px/1.5 var(--sans);
+  font: var(--type-large)/1.5 var(--sans);
   color: var(--ink-3);
 }
 .asideLabel {
@@ -273,7 +285,7 @@
   background: var(--surface);
   border: 1px solid #2b3038;
   box-shadow: 3px 3px 0 rgb(35 39 46 / 12%);
-  font: 12.5px/1.5 var(--sans);
+  font: var(--type-large)/1.5 var(--sans);
   color: var(--ink);
   outline: none;
 }
@@ -318,7 +330,7 @@
 }
 .caption {
   padding-top: 9px;
-  font: 12.5px/1.5 var(--sans);
+  font: var(--type-large)/1.5 var(--sans);
   color: var(--ink-3);
 }
 .editor {
@@ -368,7 +380,7 @@
   padding: 2px 5px;
   border: 0;
   background: var(--surface);
-  font: 10.5px var(--mono);
+  font: var(--type-small) var(--mono);
   color: var(--muted);
   text-decoration: none;
 }
@@ -420,7 +432,7 @@
   margin: 0;
   padding: 0;
   color: var(--ink-3);
-  font-size: 11.5px;
+  font-size: var(--type-base);
 }
 .reasons li > span:first-child {
   color: var(--faint);
@@ -459,12 +471,12 @@
 .figCaption {
   max-width: var(--text);
   margin-top: 9px;
-  font: 12.5px/1.5 var(--sans);
+  font: var(--type-large)/1.5 var(--sans);
   color: var(--ink-3);
 }
 .figCaption::before {
   content: "Fig. " counter(figure) "  ";
-  font: 600 10.5px var(--mono);
+  font: 600 var(--type-small) var(--mono);
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--ink);
@@ -488,7 +500,7 @@
   overflow-x: auto;
   border-left: 2px solid var(--rule-strong);
   background: var(--wash);
-  font: 12.5px/1.65 var(--mono);
+  font: var(--type-large)/1.65 var(--mono);
 }
 .listing pre code {
   font-size: inherit;
@@ -510,7 +522,7 @@
 }
 .table {
   border-collapse: collapse;
-  font: 12.5px/1.45 var(--sans);
+  font: var(--type-large)/1.45 var(--sans);
 }
 .table th {
   padding: 5px 18px 5px 0;
@@ -578,7 +590,7 @@
 }
 .filmSource pre {
   margin: 0 0 12px;
-  font: 12.5px/1.7 var(--mono);
+  font: var(--type-large)/1.7 var(--mono);
   white-space: pre-wrap;
 }
 .filmSource pre code {
@@ -606,7 +618,7 @@
   min-width: 168px;
   padding: 10px 12px 12px;
   border-right: 1px solid var(--rule);
-  font: 11.5px/1.5 var(--mono);
+  font: var(--type-base)/1.5 var(--mono);
 }
 .filmBranch:last-child {
   border-right: 0;
@@ -701,12 +713,12 @@
 }
 .filmWork li span {
   display: block;
-  font: italic 10.5px/1.35 var(--sans);
+  font: italic var(--type-small)/1.35 var(--sans);
   color: var(--dim);
 }
 .filmEnd {
   margin: 0 !important;
-  font: 11.5px/1.5 var(--mono) !important;
+  font: var(--type-base)/1.5 var(--mono) !important;
 }
 .filmSearch {
   margin-top: 8px;
@@ -733,7 +745,7 @@
   padding: 8px 14px;
   border-top: 1px solid var(--rule);
   background: var(--paper-raised);
-  font-size: 12.5px;
+  font-size: var(--type-large);
   min-height: 36px;
 }
 .filmEvent code {
@@ -798,14 +810,14 @@
 .xrayPane .editorText,
 .xrayPane .editorInput {
   padding: 4px 14px 14px;
-  font-size: 12.5px;
+  font-size: var(--type-large);
 }
 .xrayCore {
   margin: 0;
   padding: 4px 14px 14px;
   max-height: 340px;
   overflow: auto;
-  font: 12.5px/1.65 var(--mono);
+  font: var(--type-large)/1.65 var(--mono);
   cursor: default;
 }
 .xrayCore code {
@@ -829,7 +841,7 @@
 .xrayNode {
   padding: 1px 5px;
   background: var(--mark);
-  font-size: 11.5px !important;
+  font-size: var(--type-base) !important;
 }
 .xrayInfo dl {
   display: flex;
@@ -859,7 +871,7 @@
   padding: 7px 14px;
   list-style: none;
   border-top: 1px solid var(--rule);
-  font: 11.5px/1.5 var(--mono);
+  font: var(--type-base)/1.5 var(--mono);
   color: var(--amber-deep);
   background: var(--amber-soft);
 }
@@ -986,7 +998,7 @@
 }
 .zoneMatrix {
   border-collapse: collapse;
-  font: 11.5px var(--mono);
+  font: var(--type-base) var(--mono);
 }
 .zoneMatrix caption {
   caption-side: bottom;
@@ -1042,7 +1054,7 @@
 }
 .duelSides h4 {
   margin: 0 0 10px;
-  font: 600 12.5px var(--sans);
+  font: 600 var(--type-large) var(--sans);
 }
 .duelSides h4 span {
   font-weight: 400;
@@ -1050,13 +1062,13 @@
 }
 .duelSides section > p {
   margin: 10px 0 0;
-  font: 12.5px/1.5 var(--sans) !important;
+  font: var(--type-large)/1.5 var(--sans) !important;
   color: var(--ink-2);
 }
 .duelSides .duelTally {
   margin-top: auto;
   padding-top: 10px;
-  font: 10.5px var(--mono) !important;
+  font: var(--type-small) var(--mono) !important;
   color: var(--muted);
 }
 .copies,
@@ -1095,7 +1107,7 @@
   background: var(--surface);
 }
 .copy code {
-  font-size: 11.5px;
+  font-size: var(--type-base);
 }
 .copy em {
   font: var(--type-small) var(--sans);
@@ -1149,7 +1161,7 @@
 .laneJoin code {
   padding: 2px 6px;
   border: 1px solid var(--rule-strong);
-  font-size: 11.5px;
+  font-size: var(--type-base);
 }
 .laneJoin {
   margin-top: 8px;
@@ -1179,8 +1191,9 @@
   fill: var(--surface);
   stroke: var(--ink);
 }
+/* A box label is sized with its box, in the drawing's units, not by the type scale. */
 .svgBox text {
-  font: var(--type-small) var(--mono);
+  font: 11px var(--mono);
   fill: var(--ink);
 }
 .svgBox[data-tone="dead"] rect {
@@ -1237,7 +1250,7 @@
   white-space: pre;
 }
 .anatomy li span {
-  font: 12.5px/1.45 var(--sans);
+  font: var(--type-large)/1.45 var(--sans);
   color: var(--ink-2);
 }
 .anatomy li[data-tone="domain"] {
@@ -1257,7 +1270,7 @@
   border-top: 1px solid var(--ink);
 }
 .next a {
-  font: 24px/1.2 var(--serif);
+  font: 27px/1.2 var(--serif);
   color: var(--ink);
   text-decoration: none;
 }
@@ -1326,7 +1339,7 @@
     padding: 32px 18px 80px;
   }
   .partHead h1 {
-    font-size: 34px;
+    font-size: 36px;
   }
   .duelSides,
   .pair {
