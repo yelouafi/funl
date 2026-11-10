@@ -422,7 +422,7 @@
 }
 .outcomeRow {
   display: grid;
-  grid-template-columns: 78px minmax(0, 1fr) auto;
+  grid-template-columns: 96px minmax(0, 1fr) auto;
   align-items: baseline;
 }
 .outcomeRow + .outcomeRow {
@@ -464,11 +464,27 @@
 .reasons li > span:first-child {
   color: var(--faint);
 }
+/*
+ * A branch's status is a small tag in the status's colour, as in the machine
+ * film. Failure is ordinary control flow and stuck is not an error, so only an
+ * error is filled.
+ */
+.reasons li[data-status="failed"] > span:first-child,
+.reasons li[data-status="stuck"] > span:first-child,
 .reasons li[data-status="error"] > span:first-child {
+  margin-right: 4px;
+  font-size: var(--type-micro);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
   color: var(--danger);
 }
 .reasons li[data-status="stuck"] > span:first-child {
   color: var(--amber);
+}
+.reasons li[data-status="error"] > span:first-child {
+  padding: 1px 4px;
+  border-radius: 2px;
+  background: var(--danger-soft);
 }
 .reasons li[data-status="diagnostic"] {
   color: var(--amber-deep);
