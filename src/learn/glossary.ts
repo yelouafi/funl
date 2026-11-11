@@ -257,7 +257,7 @@ export const glossary = {
   inductionHypothesis: {
     term: "induction hypothesis",
     means:
-      "Assuming the claim for the recursive calls while proving it for the body. Valid for partial correctness: a run that ends made finitely many steps, each recursive call in it is a shorter run, and the claim is only used on those.",
+      "Assuming the claim for the recursive calls while proving it for the body. The argument works for partial correctness: a run that ends made finitely many steps, each recursive call in it is a shorter run, and the claim is only used on those.",
   },
   summary: {
     term: "summary",

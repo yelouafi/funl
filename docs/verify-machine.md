@@ -1071,9 +1071,7 @@ that are right but worth knowing:
   is violated though every run keeps the effect: without a declared range
   the recursive result has a kind and no bound. Conservative, not unsound.
 
-The table's recorded `authors` column differs from what was measured on
-mult (recorded pass, measured fail), range-shift (recorded n/a, measured
-fail, with a control that passes) and mutual (recorded n/a).
+The table's recorded `authors` column (`src/verify.table.test.ts`) now holds the measured values on the three rows where it differed: mult (was pass, measured fail), range-shift (was n/a, measured fail, with a control that passes) and mutual (was n/a, measured timeout as written). For the recursive rows it records the verdict with a range added (note 1).
 
 ## Decision
 

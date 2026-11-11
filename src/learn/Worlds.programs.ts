@@ -35,7 +35,7 @@ g[7]`,
 h[1]`,
     verdicts: ["proved"],
     watch:
-      "Each alternative of the `one` may fail, but not in the same world. Where `5 < x` the first one gives 1. Where `x ≤ 5` the first one fails and the second gives 2. Change `<=` to `<` and a third world shows up, the one of `x = 5`, with no result.",
+      "Each alternative of the `one` may fail, but not in the same world. Where `5 < x` the first one gives 1. Where `x ≤ 5` the first one fails and the second gives 2. Change `<=` to `<` and a new world shows up under `x ≤ 5`, the one of `5 ≤ x` (so `x` is 5), with no result.",
   },
   stuck: {
     title: "A world that can't finish",

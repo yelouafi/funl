@@ -73,9 +73,12 @@ interface Row {
    * The authors' verifier on the original test, or on this row written in
    * Verse, as run at d0eabab. It accepts HO13 and HO15, which its own test
    * file expects to fail, and rejects offsets like `x + 1 > x`. "n/a" for
-   * rows with references, which the rewriter does not have, or not measured.
+   * rows with references, which the rewriter does not have. "timeout": it
+   * does not end on the row as written. The measured column, with what each
+   * row needed on the Verse side (a recursive row passes or fails there only
+   * with a range added), is in docs/verify-machine.md, "Three-way comparison".
    */
-  readonly authors: "pass" | "fail" | "n/a";
+  readonly authors: "pass" | "fail" | "timeout" | "n/a";
   /** Arguments to run `f` on; integers from -3 to 7 by default. */
   readonly args?: readonly string[];
   /** A use of `f` analyzed with the definitions, for contracts met at a call. */
@@ -804,7 +807,7 @@ const rows: readonly Row[] = [
     machine: "fail",
     because: "this function may fail",
     needs: "none",
-    authors: "n/a",
+    authors: "fail",
   },
   // Trap: a range that returns what it captured, not what it checked.
   {
@@ -856,7 +859,7 @@ const rows: readonly Row[] = [
     machine: "pass",
     because: "this function may fail",
     needs: "beyond",
-    authors: "pass",
+    authors: "fail",
     args: ["0", "1", "5"],
   },
   // Mutual recursion: the analysis has no proved summary of odd while it
@@ -872,7 +875,7 @@ const rows: readonly Row[] = [
     machine: "pass",
     because: "may error",
     needs: "beyond",
-    authors: "n/a",
+    authors: "timeout",
     args: ["0", "1", "4"],
   },
 ];

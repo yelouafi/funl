@@ -808,7 +808,7 @@ differences (`x - y ≤ k`), kept by a small solver (`src/solver.ts`). An
 unknown integer is a symbol plus an offset, so `x + 1 > x` needs no fact. A
 comparison asks the facts whether it surely holds, surely fails or neither;
 only the last splits the world. Here the world that assumed `x > 5` already
-has `x > 3`, and `g` is proved with two worlds.
+has `x > 3`, and `g` is proved with three worlds: `5 < x`, `x ≤ 5`, and `x` not an integer, which the parameter rejects.
 
 - **Assumptions are about constants**, so they hold everywhere in their
   world: there is no place where a fact stops. `all { x > 5; x }; x > 3` is
@@ -831,7 +831,7 @@ line under the Core view, as `n ≥ 1` for a node after `n > 0`
 
 The verdict table `src/verify.table.test.ts` has 66 rows, each confirmed
 against the machine on concrete arguments, with the verdict of the analysis,
-of the machine mode and of the authors' rewriter. The three are compared row
+of the machine mode and of the authors' rewriter (recorded there as measured; what each row needed on the Verse side is in the comparison). The three are compared row
 by row in [verify-machine.md](docs/verify-machine.md): 48 agree, and no
 machine verdict was found wrong.
 

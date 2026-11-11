@@ -136,20 +136,21 @@ export const verifier: Part = {
             fail.
           </p>
           <Run id="verifyRigid">
-            <code>x = 3</code> can't bind <code>x</code>: it stands for every integer, and most of
-            them aren't 3. The call <code>f[3]</code> is fine, the claim isn't. Observe that the
-            finding says on which arguments (<code>x ≠ 3</code>) and gives one.
+            <code>x = 3</code> can't bind <code>x</code>, because <code>x</code> stands for every
+            integer, and most of them aren't 3. The call <code>f[3]</code> is fine, the claim isn't.
+            Observe that the finding says on which arguments (<code>x ≠ 3</code>) and gives one.
           </Run>
           <Run id="verifyDomain">
             Now put the same test in the domain and the claim holds. Domain matches run{" "}
-            <em>outside</em> the check: an argument that fails them simply wasn't a call of{" "}
+            <em>outside</em> the check, so an argument that fails them simply wasn't a call of{" "}
             <code>f</code>. And what they establish (<code>x = 3</code>) is known in the body.
           </Run>
           <p>
             In funl, a skolem is a value of the machine like the others, an unknown constant. It is{" "}
-            <T k="ground" />: it binds a logic variable like any value does, it crosses the boundary
-            of a search with no proxy, and nothing can bind it. So what verify proves is a statement
-            about ground arguments (we'll come back to this at the end of the section).
+            <T k="ground" />, which means it binds a logic variable like any value does, it crosses
+            the boundary of a search with no proxy, and nothing can bind it. So what verify proves
+            is a statement about ground arguments (we'll come back to this at the end of the
+            section).
           </p>
           <p>
             So far so good. But what should the machine do when the body asks something about the
@@ -161,8 +162,8 @@ export const verifier: Part = {
           </Run>
           <p>
             The machine can't pick one answer, and it can't wait either. So it takes both. What is
-            known about the skolem is not kept in the value, it's kept in a <T k="world" />: one
-            copy of the whole verification (the store, the pending work, the nested searches)
+            known about the skolem is not kept in the value, it's kept in a <T k="world" />. A world
+            is one copy of the whole verification (the store, the pending work, the nested searches)
             together with the assumptions made so far. Here is what happens at a test on the skolem:
           </p>
           <ol>
@@ -190,8 +191,8 @@ export const verifier: Part = {
             caption={
               <>
                 Here is the verifier running live. For each function that declares an effect, we see
-                the worlds its run split into: what each one assumes (read it from the root down)
-                and how it ended. You can edit the source.
+                the worlds its run split into, with what each one assumes (read it from the root
+                down) and how it ended. You can edit the source.
               </>
             }
           >
@@ -199,22 +200,22 @@ export const verifier: Part = {
           </Fig>
           <p>
             When no world can run any more, we read the verdict off the worlds. A world that failed
-            in the parameter's match is fine: it was not a call. A world whose check passed is fine
-            too. A world where the body gave a count that the effect doesn't allow (or where a check
-            inside the body broke) is a violation, and its assumptions describe the arguments that
-            do it. Finally, a world that can't finish is reported as "may get stuck" (more about
-            this one later). If every world is fine, the function is <em>proved</em>.
+            in the parameter's match is fine, since it was not a call. A world whose check passed is
+            fine too. A world where the body gave a count that the effect doesn't allow (or where a
+            check inside the body broke) is a violation, and its assumptions describe the arguments
+            that do it. Finally, a world that can't finish is reported as "may get stuck" (more
+            about this one later). If every world is fine, the function is <em>proved</em>.
           </p>
           <Run id="verifyCover">
             Each alternative may fail, but one of the 2 always succeeds. A split on{" "}
-            <code>x &gt; 5</code> is all it takes: each world has exactly one result. (This example
-            has a story, we'll see in the section on the analysis why funl used to flag it.)
+            <code>x &gt; 5</code> is all it takes, and then each world has exactly one result. (This
+            example has a story, we'll see in the section on the analysis why funl used to flag it.)
           </Run>
           <p>
-            What about the diagnostic? Saying "this function may fail" about a body of 50 lines is
-            not very helpful. A finding of verify comes with 3 things: the code to blame, which is
-            the step that failed in the world that broke the claim, the assumptions of that world,
-            and (when one is found) a call that shows it.
+            Now, what should the diagnostic look like? Saying "this function may fail" about a body
+            of 50 lines is not very helpful. So a finding of verify comes with 3 things. They are
+            the code to blame, which is the step that failed in the world that broke the claim, the
+            assumptions of that world, and (when one is found) a call that shows it.
           </p>
           <Run id="effects">
             Here we have the same comparison in 2 functions. Wrap the body of <code>safe</code> as{" "}
@@ -228,9 +229,9 @@ export const verifier: Part = {
             expression may only appear in a <T k="failureContext" />. We didn't implement that rule
             though, we got it back as a by-product. A failure that an <code>if</code>, a{" "}
             <code>one</code> or an <code>all</code> consumes never reaches the check of the
-            function, so no world breaks because of it. One caveat: a context can itself fail, like{" "}
-            <code>one</code> does when its body gives nothing, and then the context is what the
-            finding blames.
+            function, so no world breaks because of it. There's one caveat, a context can itself
+            fail, like <code>one</code> does when its body gives nothing, and then the context is
+            what the finding blames.
           </p>
           <p>
             Now back to "ground". A call that passes an unknown (a logic variable, this time) is
@@ -238,8 +239,8 @@ export const verifier: Part = {
             call is checked again where it's made.
           </p>
           <Run id="verifyGround">
-            <code>f</code> is proved as declared: the worlds are <code>i = 0</code>,{" "}
-            <code>i = 1</code> and the rest, with at most one result each. The call{" "}
+            <code>f</code> is proved as declared, because its worlds are <code>i = 0</code>,{" "}
+            <code>i = 1</code> and the rest, and each one has at most one result. The call{" "}
             <code>f[i]</code> passes an unknown, forks over both positions, and is reported at the
             call. (This report comes from the analysis, which still looks at the calls outside any
             verified function. To be honest, the last words of its message name the wrong reason
@@ -249,7 +250,7 @@ export const verifier: Part = {
             A verification starts where the machine makes the closure, with whatever it captures,
             and it runs beside the program without changing what the program does. Every closure
             that the program's own run makes of a declared function is verified. A function made{" "}
-            <em>inside</em> a verification is not verified there (same as the authors): its calls
+            <em>inside</em> a verification is not verified there (same as the authors), its calls
             are simply run. And a declared function that the run never makes has no verdict from
             running.
           </Aside>
@@ -298,7 +299,7 @@ export const verifier: Part = {
             ]}
           />
           <p>
-            There is one design choice here that removes a whole class of problems:{" "}
+            There is one design choice here that removes a whole class of problems, and it is that{" "}
             <strong>the assumptions are about constants</strong>. A skolem never changes, so what a
             world assumes about it holds everywhere in that world, in every branch and inside every
             search. There's no question of where a fact starts or stops being valid.
@@ -308,7 +309,7 @@ export const verifier: Part = {
             also succeeds when its body fails. But the test splits the whole world. Where{" "}
             <code>5 &lt; x</code>, the later <code>x &gt; 3</code> holds. Where <code>x ≤ 5</code>,
             it has to split again, and the copy with <code>x ≤ 3</code> has no result. So{" "}
-            <code>k</code> is rightly flagged, with an example.
+            <code>k</code> is flagged, and it should be. The finding comes with an example.
           </Run>
           <p>
             Now let's look at the facts more closely. Every unknown integer is a symbol plus a
@@ -332,15 +333,16 @@ export const verifier: Part = {
           </Fig>
           <p>
             The solver has 3 possible answers, and they map directly onto what the machine does at a
-            comparison. Entailed: the comparison succeeds and the machine goes on, with no split.
-            Refuted: it fails. Neither: the world splits, and each copy adds one answer to its
-            facts. If the facts of a copy turn out to be unsatisfiable (a <T k="negativeCycle" /> in
-            the graph), the copy is discharged.
+            comparison. If the comparison is entailed, it succeeds and the machine goes on, with no
+            split. If it's refuted, it fails. Otherwise the world splits, and each copy adds one
+            answer to its facts. If the facts of a copy turn out to be unsatisfiable (a{" "}
+            <T k="negativeCycle" /> in the graph), the copy is discharged.
           </p>
           <p>
-            The other operations ask their own questions. Here are the main ones (anything that
-            isn't in this table is <em>not modelled</em>: the world is abandoned and the verdict of
-            the function is "unknown", we'll see what happens then):
+            The other operations ask their own questions, and the table below has the main ones. An
+            operation that has no question to ask, like indexing an unknown or touching a reference,
+            is <em>not modelled</em>. In that case the world is abandoned and running has no verdict
+            for the function (we'll see what happens then).
           </p>
           <Table
             head={["An operation on an unknown", "What it asks the world"]}
@@ -389,9 +391,10 @@ export const verifier: Part = {
             say, so <code>x * 2</code> is a new unknown. But it's not a blank one.
           </p>
           <Run id="verifyMult">
-            This one is proved: <code>x ≥ 0</code> times 2 is at least 0, and the new unknown starts
-            with that bound. Change the test to <code>x * 2 &gt; x</code> and it is flagged, rightly
-            (try <code>f[0]</code>). Delete <code>: nat</code> and it's flagged too.
+            This one is proved, because <code>x ≥ 0</code> times 2 is at least 0, and the new
+            unknown starts with that bound. Change the test to <code>x * 2 &gt; x</code> and it is
+            flagged, rightly (try <code>f[0]</code>). Delete <code>: nat</code> and it's flagged
+            too.
           </Run>
           <p>
             In fact a computed integer only keeps <em>bounds</em>, and this has a price. The facts
@@ -421,19 +424,19 @@ export const verifier: Part = {
           <p>
             <strong>The callee declares an effect and a range.</strong> Then we have a contract, and
             we can use it without looking inside. The call is{" "}
-            <T k="takenByDeclaration">taken by its declaration</T>: the parameter's match and the
-            domain run for real (so a call outside the domain is still found), but the body doesn't
-            run. Instead the call gives what the effect says: one result for{" "}
+            <T k="takenByDeclaration">taken by its declaration</T>. This means the parameter's match
+            and the domain run for real (so a call outside the domain is still found), but the body
+            doesn't run. Instead the call gives what the effect says, namely one result for{" "}
             <code>&lt;succeeds&gt;</code>, a failure for <code>&lt;fails&gt;</code>, and for{" "}
             <code>&lt;decides&gt;</code> the world splits on whether the call returns. And the
             result? It's a fresh unknown, on which we run the range. A world where the range rejects
             the unknown is discharged, since no call that returns comes back with such a result.
           </p>
           <Run id="verifyDeclared">
-            <code>f</code> is proved without looking at the body of <code>g</code>:{" "}
+            <code>f</code> is proved without looking at the body of <code>g</code>.{" "}
             <code>g[x] &gt; x</code> holds because the range of <code>g</code> says so (and it
             mentions its parameter). <code>g</code> is verified on its own. Now weaken the range to{" "}
-            <code>r &gt;= n</code>: <code>g</code> is still fine, and <code>f</code> isn't.
+            <code>r &gt;= n</code>. <code>g</code> is still fine, and <code>f</code> isn't.
           </Run>
           <p>
             Observe that we <em>run</em> the range on the unknown, we don't just assume its checks.
@@ -443,8 +446,9 @@ export const verifier: Part = {
           </p>
           <p>
             <strong>The callee declares no range.</strong> Then there's no contract to use, and the
-            call is inlined: the body of the callee runs on the unknowns, like the rest. (A range
-            with no effect next to it is inlined too: nothing would bound the number of results.)
+            call is inlined, i.e. the body of the callee runs on the unknowns, like the rest. (A
+            range with no effect next to it is inlined too, because nothing would bound the number
+            of results.)
           </p>
           <Run id="verifyInline">
             <code>g</code> declares nothing. Its body runs inside the world of <code>f</code>, so{" "}
@@ -454,11 +458,11 @@ export const verifier: Part = {
           </Run>
           <p>
             <strong>The callee is already running.</strong> In other words, the call is recursive.
-            Works great so far, but here inlining would never end: the argument is unknown, so
-            nothing tells the unfolding when to stop. This is exactly what happens to the authors'
-            rewriter on a recursive function with no declared range: it times out. So funl doesn't
-            unfold. A recursive call is taken by the function's <em>own</em> declaration, before
-            anything is proved.
+            Here inlining would never end, because the argument is unknown, so nothing tells the
+            unfolding when to stop. This is exactly what happens to the authors' rewriter on a
+            recursive function with no declared range, it times out. So funl doesn't unfold. A
+            recursive call is taken by the function's <em>own</em> declaration, before anything is
+            proved.
           </p>
           <Run id="verifyRecursion">
             In the world of <code>1 ≤ n</code> the body calls <code>f</code> again. The call gives
@@ -466,10 +470,11 @@ export const verifier: Part = {
           </Run>
           <p>
             If this looks like an <T k="inductionHypothesis" />, it's because it is one. We assume
-            the claim for the recursive calls while we check it for the body. It's sound for the
-            property we're claiming, which is <T k="partialCorrectness" />: a run that ends made
+            the claim for the recursive calls while we check it for the body. The argument works for
+            the property we're claiming, which is <T k="partialCorrectness" />. A run that ends made
             finitely many steps, each recursive call in it is a strictly shorter run, and the claim
-            is only ever used on those.
+            is only ever used on those. (It's an argument, written down in the design note. It is
+            not a mechanized proof.)
           </p>
           <p>
             But wait, <code>n + f[n - 1]</code> needs the result to be an integer, and{" "}
@@ -477,14 +482,14 @@ export const verifier: Part = {
             funl adds to the authors' design. The older analysis (we'll meet it in a moment) has
             already inferred a <T k="summary" /> of <code>f</code>, here "returns an integer", and
             the unknown result is given that kind. The analysis computes it on its own, without the
-            verifier, so nothing assumes what it is proving. Put another way: the analysis supplies
+            verifier, so nothing assumes what it is proving. Put another way, the analysis supplies
             what a missing range would have said, and the machine checks with it.
           </p>
           <Run id="verifyInduction">
             The domain of a recursive call runs for real too. In the else, <code>n ≥ 1</code>, so{" "}
             <code>n - 1</code> passes <code>nat</code>. Now change the test to <code>n &lt; 0</code>
-            : <code>n - 1</code> may be −1, which is outside the domain, and both verify and the
-            machine object.
+            . Then <code>n - 1</code> may be −1, which is outside the domain, and both verify and
+            the machine object.
           </Run>
           <Aside label="termination">
             <code>f := (n: int)&lt;succeeds&gt; =&gt; f(n)</code> is proved. No run of it ends, so
@@ -496,16 +501,16 @@ export const verifier: Part = {
             tuple, function, reference). It says nothing about how big an integer is.
           </p>
           <Run id="verifyNoRange">
-            Every run of this <code>f</code> keeps its effect, and it's flagged anyway: nothing says
-            that <code>f[n - 1]</code> is at least 0. It's conservative, not wrong, and the message
-            admits that no example was found. Declare the range (
+            Every run of this <code>f</code> keeps its effect, and it's flagged anyway, because
+            nothing says that <code>f[n - 1]</code> is at least 0. It's conservative, not wrong, and
+            the message admits that no example was found. Declare the range (
             <code>&lt;succeeds&gt;: nat =&gt;</code>) and it's proved.
           </Run>
           <Run id="verifyRanges">
             Here are both kinds of range at work. <code>y &gt;= 0</code> holds by the range of{" "}
             <code>down</code>, and <code>g(y) &gt; y</code> by the range of <code>g</code>. Delete{" "}
-            <code>: nat</code> from <code>down</code> and <code>y &gt;= 0</code> is no longer known:
-            an effect alone says nothing about the result.
+            <code>: nat</code> from <code>down</code> and <code>y &gt;= 0</code> is no longer known,
+            since an effect alone says nothing about the result.
           </Run>
           <Fig
             caption={
@@ -518,15 +523,15 @@ export const verifier: Part = {
             <Worlds ids={["declared", "recursion", "noRange", "discharged"]} />
           </Fig>
           <p>
-            There is a catch in "taken by its declaration": we rely on a claim that may be false.
-            Look at the last tab of the figure, or at the same program here
+            There is a catch in "taken by its declaration", which is that we rely on a claim that
+            may be false. Look at the last tab of the figure, or at the same program here
           </p>
           <Run id="verifyDischarged">
-            <code>f</code> is proved, and <code>f[0]</code> fails. Is that a bug? No: <code>f</code>{" "}
-            is proved <em>relative to</em> <code>g</code>, whose range rules out the world of{" "}
-            <code>x ≤ 0</code>. And <code>g</code> doesn't keep its declaration, which is what
-            verify reports. In the debugger, the row of <code>f</code> reads "relative to g, which
-            may fail".
+            <code>f</code> is proved, and <code>f[0]</code> fails. Is that a bug? No, because{" "}
+            <code>f</code> is proved <em>relative to</em> <code>g</code>, whose range rules out the
+            world of <code>x ≤ 0</code>. And <code>g</code> doesn't keep its declaration, which is
+            what verify reports. In the debugger, the row of <code>f</code> reads "relative to g,
+            which may fail".
           </Run>
           <p>Let's recap how a call is handled inside a verification:</p>
           <Table
@@ -556,10 +561,11 @@ export const verifier: Part = {
             ]}
           />
           <Aside label="the small print">
-            A declaration is only used where something stands behind it. If the argument of the call
-            (or what the callee captures) still holds a logic variable, the body might bind it, so
-            the call is inlined instead. A closure made inside the verification is inlined too:
-            nobody verified it.
+            There are cases where we can't use a declaration. If the argument of the call (or what
+            the callee captures) still holds a logic variable, the body might bind it, so the call
+            is inlined instead. A recursive call can't be inlined, so in that case the verdict is
+            unknown. A closure made inside the verification is inlined too, because nobody verified
+            it.
           </Aside>
         </>
       ),
@@ -574,8 +580,8 @@ export const verifier: Part = {
             <code>apply</code>, the parameter <code>f</code> is part of the skolem: it's a function
             nobody can look inside. All we know about it is its declared type, which at run time is
             a <T k="contract" />. So verify just trusts the contract. A call to the unknown function
-            is taken by the declaration that its type gives: the type's effect, and a fresh unknown
-            that the type's range accepts.
+            is taken by the declaration that its type gives, i.e. the type's effect, and a fresh
+            unknown that the type's range accepts.
           </p>
           <p>
             Of course this trust has to be justified somewhere, and this happens at the point where
@@ -585,31 +591,31 @@ export const verifier: Part = {
           </p>
           <Run id="verifyHigherOrder">
             <code>apply</code> is proved under its assumption. The finding is on the type, with{" "}
-            <code>gg</code> inside: it promises to succeed on every int, and the <code>nat</code>{" "}
-            check of <code>gg</code> fails below 0. It says "no example found" because a function
-            type isn't something we can call on its own to show you. (The second line is the
-            analysis, which reports the same thing at the call.) Change <code>gg</code> to take an{" "}
-            <code>int</code> and both go away.
+            <code>gg</code> inside. The type promises to succeed on every int, and the{" "}
+            <code>nat</code> check of <code>gg</code> fails below 0. It says "no example found"
+            because a function type isn't something we can call on its own to show you. (The second
+            line is the analysis, which reports the same thing at the call.) Change <code>gg</code>{" "}
+            to take an <code>int</code> and both go away.
           </Run>
           <p>
             What we just saw is <T k="contravariant">contravariance</T>, and nobody wrote a
             subtyping rule for it. The domain of the wrapper is <code>:int</code>, so its
             verification runs <code>gg</code> on an arbitrary integer. The domain of <code>gg</code>{" "}
-            itself is narrower, so the call may fail, and the claim breaks. The direction just falls
-            out of who supplies the argument.
+            itself is narrower, so the call may fail, and the claim breaks. The direction simply
+            comes from who supplies the argument.
           </p>
           <p>
-            And without a type? Then a call <code>f[x]</code> on the unknown could be a function of
-            any effect, a tuple, or neither. Verify doesn't guess: the function has no verdict from
-            running, and what we see are the findings of the analysis ("may fail" and "may give
-            several results", which is all one can say).
+            What happens if the parameter has no type? Then a call <code>f[x]</code> on the unknown
+            could be a function of any effect, a tuple, or neither. Verify doesn't guess. The
+            function has no verdict from running, and what we see are the findings of the analysis
+            ("may fail" and "may give several results", which is all one can say).
           </p>
           <Aside label="what the trust covers">
             The type is assumed only for the verified function's own typed parameter. The result of
             the unknown function is taken for a known value only where the type's range leaves it an
             integer. And a recursive function with a function-typed parameter has no verdict from
-            running: verify gives up at the recursive call. These 3 are choices of mine, on the
-            cautious side.
+            running, because verify gives up at the recursive call. These 3 are choices of mine, on
+            the cautious side.
           </Aside>
         </>
       ),
@@ -622,7 +628,7 @@ export const verifier: Part = {
           <p>
             Before verify ran on the machine, funl had another verifier: an{" "}
             <T k="abstractInterpretation">abstract interpreter</T>, in <code>infer.ts</code>. It is
-            still there, and I'm not keeping it out of nostalgia. Here is what it does today:
+            still there, and it still has a job. Here is what it does today:
           </p>
           <ol>
             <li>
@@ -763,14 +769,17 @@ export const verifier: Part = {
             <ForkJoin />
           </Fig>
           <p>
-            Calls are analyzed <T k="polyvariant" />: we analyze the body again for each distinct
-            argument shape and capture state, and we cache the result under that key. A recursive
-            call returns the current approximation of the call it's inside (starting from "no result
-            yet"), and the outer call repeats until we reach a <T k="fixpoint" />. A count that
-            keeps growing is <T k="widening">widened</T> to ∞ after 3 rounds, and a tuple that keeps
-            nesting is cut off at depth 4 (the exact numbers are arbitrary: bigger ones would give a
-            bit more precision, what matters is that the iteration ends). This fixpoint is where the
-            summary of a recursive function comes from.
+            Now let's look at calls. Open the tab "Recursion iterates to a fixpoint" in the figure
+            below and click <code>nat[0]</code>. How do we get <code>1..∞</code> for it? We analyze
+            the body of <code>nat</code> for this argument, and when we meet the recursive call we
+            answer with the current approximation of the call we're inside (we start from "no result
+            yet"). Then we repeat with what we got, until nothing moves. That's a <T k="fixpoint" />
+            . A count that keeps growing is <T k="widening">widened</T> to ∞ after 3 rounds, and a
+            tuple that keeps nesting is cut off at depth 4 (the exact numbers are arbitrary, bigger
+            ones would give a bit more precision, what matters is that the iteration ends). More
+            generally, calls are analyzed <T k="polyvariant" />, i.e. we analyze the body again for
+            each distinct argument shape and capture state, and we cache the result under that key.
+            This fixpoint is where the summary of a recursive function comes from.
           </p>
           <Fig
             caption={
@@ -794,7 +803,7 @@ export const verifier: Part = {
             caption={
               <>
                 What a join gives up. These are the findings of the analysis, not the verdicts of
-                verify: compare the last tab with the same function in the figure of worlds above.
+                verify. Compare the last tab with the same function in the figure of worlds above.
               </>
             }
           >
@@ -805,7 +814,7 @@ export const verifier: Part = {
             knows is <code>1 ≤ x ≤ 2</code>. It can't say "<code>x</code> is 1, or <code>x</code> is
             2", so each test on <code>x</code> only decides, and the program comes out as{" "}
             <code>0..2</code> where the machine gives exactly 2 answers. The same thing happens with
-            the 2 alternatives of <code>h</code>: each one may fail, the join adds the counts, and{" "}
+            the 2 alternatives of <code>h</code>. Each one may fail, the join adds the counts, and{" "}
             <code>one</code> of <code>0..2</code> is <code>decides</code>. Proving{" "}
             <code>&lt;succeeds&gt;</code> takes a case split on <code>x &gt; 5</code>, which is
             precisely what a join throws away. The authors' verifier splits, and now funl's does
@@ -820,34 +829,34 @@ export const verifier: Part = {
           <Run id="verifyFallback">
             <code>c</code> is a var, so the verification of <code>f</code> stops at the read. The
             finding is marked "by analysis". And the analysis doesn't know what <code>c</code> holds
-            when <code>f</code> is called (reading a var gives a value about which nothing is
-            known), so it says "may fail". Change <code>&lt;succeeds&gt;</code> to{" "}
-            <code>&lt;decides&gt;</code>: the finding goes away, and a muted line says "by analysis:
-            no finding".
+            when <code>f</code> is called (reading a var gives a value known only by its shape), so
+            it says "may fail". Change <code>&lt;succeeds&gt;</code> to <code>&lt;decides&gt;</code>{" "}
+            and the finding goes away, and a muted line says "by analysis: no finding".
           </Run>
           <p>
-            Does "no finding" mean proved? No, and funl is careful not to say so.{" "}
-            <strong>"Proved" is the word of the machine alone.</strong> It claims that no call
-            breaks the effect <em>or gets stuck</em>, and the analysis never looks for a stuck run
-            (it's also silent on some calls that error). So when running has no verdict and the
-            analysis finds nothing, the function is shown as <T k="unrefuted">"no finding"</T>, with
-            the reason why running gave up. Nothing was found, and nothing was proved.
+            Does "no finding" mean proved? No, and funl is careful not to say so. Only the machine
+            is allowed to say "proved". That word claims that no call breaks the effect{" "}
+            <em>or gets stuck</em>, and the analysis never looks for a stuck run (it's also silent
+            on some calls that error). So when running has no verdict and the analysis finds
+            nothing, the function is shown as <T k="unrefuted">"no finding"</T>, with the reason why
+            running gave up.
           </p>
-          <p>
-            For the heap effects themselves, the claim to check is about state <em>outside</em> the
-            call: a function that makes a var, uses it and drops it is <code>&lt;computes&gt;</code>
-            , exactly as a pure function with a local accumulator should be. The analysis records
-            every read, write and allocation of its hypothetical call. When it ends, it classifies
-            each location. A site that the call allocated is its own, unless a reference from it can
-            get out: through the result, through a closure in the result, into a location that is
-            outside, or into an unknown function. The operations on the call's own locations are
-            ignored. The rest are the heap effects of the function.
-          </p>
+          <p>Now the heap effects themselves. Let's start from an example</p>
           <Run id="heapEffects">
             <code>count</code>'s var never leaves, so the analysis has nothing against it (that's
-            the muted line: no finding, which is not "proved"). <code>add</code> touches{" "}
+            what the muted line says, no finding, which is not "proved"). <code>add</code> touches{" "}
             <code>total</code>, which it captured.
           </Run>
+          <p>
+            So the claim to check is about state <em>outside</em> the call. A function that makes a
+            var, uses it and drops it is <code>&lt;computes&gt;</code>, exactly as a pure function
+            with a local accumulator should be. The analysis records every read, write and
+            allocation of its hypothetical call. When it ends, it classifies each location. A site
+            that the call allocated is its own, unless a reference from it can get out, be it
+            through the result, through a closure in the result, into a location that is outside, or
+            into an unknown function. The operations on the call's own locations are ignored. The
+            rest are the heap effects of the function.
+          </p>
           <Run id="verifyLeak">
             The var itself is local, but the returned closure captures it, so it outlives the call.
             That is an allocation the caller can observe.
@@ -860,7 +869,7 @@ export const verifier: Part = {
           </Aside>
           <Aside label="a known blind spot">
             The analysis follows evaluation order, not suspension. Stuck work is never called stuck
-            by it: an operand of the wrong shape counts as failing, and one that is still unknown as
+            by it. An operand of the wrong shape counts as failing, and one that is still unknown as
             "may fail". Running doesn't have this problem, since it <em>is</em> the machine.
           </Aside>
         </>
@@ -872,9 +881,34 @@ export const verifier: Part = {
       body: (
         <>
           <p>
-            It's time to say precisely what "proved" claims. Here is the statement funl aims for, in
-            full:
+            It's time to say precisely what "proved" claims. Let's build it piece by piece, starting
+            from 2 examples.
           </p>
+          <Run id="verifyStuck">
+            <code>x</code> has no annotation. Where it is an integer, <code>f</code> returns. Where
+            it isn't, <code>x + 1</code> waits for an integer that never comes, as a run of{" "}
+            <code>f[()]</code> does. Write <code>(x: int)</code> and it's proved.
+          </Run>
+          <p>
+            So "doesn't get stuck" is part of the claim, and this is new. A run that is{" "}
+            <T k="stuck" /> gives neither a result nor a failure, so it has a verdict of its own.
+          </p>
+          <p>
+            The authors reject a function on a stuck copy, like on any other violation. funl names
+            the reason. There's one exception, which is mine: a world that is stuck while the
+            parameter's match still waits (think of <code>x: nat</code> with an untyped{" "}
+            <code>nat := (n =&gt; {"{ n >= 0; n }"})</code>, called on a tuple) is not counted
+            against the function. It's the type's doing, and it shows as a note.
+          </p>
+          <p>The second example is about a capture that is bound late</p>
+          <Run id="verifyLate">
+            Every world of <code>g</code> gives one known result, and the worlds of <code>f</code>{" "}
+            would add up to "proved" too. But <code>f[0]</code> runs while <code>c</code> is still
+            unknown, the call binds it once in each alternative, and we get 2 answers. So neither
+            function is proved. <code>g</code> reads "no finding", and <code>f</code> has the
+            findings of the analysis.
+          </Run>
+          <p>Now here is the statement funl aims for, in full:</p>
           <blockquote>
             If a function is reported proved, then for every ground argument on which its
             parameter's matches succeed, the checked body gives a number of results that the effect
@@ -884,35 +918,29 @@ export const verifier: Part = {
             (3) every callee it relied on keeps its declaration, and (4) the run is not cut by
             divergence or by the nesting limit.
           </blockquote>
-          <p>We've met most of the 4 provisos already. Let's go through them:</p>
+          <p>We've met the 4 provisos already. Let's go through them:</p>
           <ol>
             <li>
               The first one is the trust in a <T k="contract" />. It is checked where a known
               function meets the type
             </li>
             <li>
-              The second one is about a function that captures a variable which is bound later. The
-              verification sees the final binding. But a call made <em>before</em> the binding
-              doesn't: it sees an unknown, and it may even bind it itself. So a function that the
-              run calls while something it captures (directly or through a captured function) is
-              still unknown is never proved. Its verdict from running is unknown
+              The second one is what we just saw, a function that captures a variable which is bound
+              later. The verification sees the final binding. But a call made <em>before</em> the
+              binding doesn't. It sees an unknown, and it may even bind it itself. So a function
+              that the run calls while something it captures (directly or through a captured
+              function) is still unknown is never proved. Its verdict from running is unknown
             </li>
             <li>
-              The third one is "relative to": a callee that breaks its declaration is reported
+              The third one is "relative to". A callee that breaks its declaration is reported
               itself, and the caller stays proved relative to it. So "proved" has to be read with
               the list of what it relies on, which the debugger shows on the row
             </li>
             <li>
-              The last one is <T k="partialCorrectness" />: the claim is about the runs that end
+              The last one is <T k="partialCorrectness" />, i.e. the claim is about the runs that
+              end
             </li>
           </ol>
-          <Run id="verifyLate">
-            Here is the second proviso at work. Every world of <code>g</code> gives one known
-            result, and the worlds of <code>f</code> would add up to "proved" too. But{" "}
-            <code>f[0]</code> runs while <code>c</code> is still unknown, the call binds it once in
-            each alternative, and we get 2 answers. So neither function is proved: <code>g</code>{" "}
-            reads "no finding", and <code>f</code> has the findings of the analysis.
-          </Run>
           <Aside label="once per alternative">
             If the parameter's match itself makes a choice, as with a type{" "}
             <code>t := (n =&gt; (n | n))</code>, each alternative is a world and the effect is
@@ -920,35 +948,20 @@ export const verifier: Part = {
             alternative. It's the same for the authors.
           </Aside>
           <p>
-            "Doesn't get stuck" is part of the claim, and this is new. A run that is <T k="stuck" />{" "}
-            gives neither a result nor a failure, so it gets a verdict of its own.
-          </p>
-          <Run id="verifyStuck">
-            <code>x</code> has no annotation. Where it is an integer, <code>f</code> returns. Where
-            it isn't, <code>x + 1</code> waits for an integer that never comes, as a run of{" "}
-            <code>f[()]</code> does. Write <code>(x: int)</code> and it's proved.
-          </Run>
-          <p>
-            The authors reject a function on a stuck copy, like on any other violation. funl names
-            the reason. There's one exception, which is mine: a world that is stuck while the
-            parameter's match still waits (think of <code>x: nat</code> with an untyped{" "}
-            <code>nat := (n =&gt; {"{ n >= 0; n }"})</code>, called on a tuple) is not counted
-            against the function. It's the type's doing, and it shows as a note.
+            What does "unknown" mean then? It's what running says when it ran out of budget (a
+            verification has a budget of steps, of worlds, and of assumptions on one path), when the
+            body does something that worlds don't model, like the references above, or when the
+            second proviso doesn't hold. When it says unknown, it didn't guess. What is shown then
+            comes from the analysis. If it has findings, the function is violated, "via analysis".
+            If it looked and found nothing, we get the "no finding" of the previous section. And if
+            it didn't look either, the debugger tags the function "not checked", and the examples of
+            this guide print "has no verdict". So in all a function reads proved, violated, stuck,
+            no finding or not checked, and only the machine says the first and the third.
           </p>
           <p>
-            What about "unknown"? It's what running says when it ran out of budget (a verification
-            has a budget of steps, of worlds, and of assumptions on one path), when the body does
-            something that worlds don't model, like the references above, or when the second proviso
-            doesn't hold. Unknown is never a guess in either direction. What is shown then comes
-            from the analysis: its findings if it has some (the function is violated, "via
-            analysis"), "no finding" if it looked and found nothing, and "not checked" if it didn't
-            look either. So in all a function reads proved, violated, stuck, no finding or not
-            checked, and only the machine says the first and the third.
-          </p>
-          <p>
-            And the findings? Every finding is a "may", and funl tries to back it with a real call.
-            The assumptions of the world usually give a candidate argument. But a candidate is not
-            shown on the word of the assumptions alone: the function is first run on it, on the
+            What about the findings? Every finding is a "may", and funl tries to back it with a real
+            call. The assumptions of the world usually give a candidate argument. But a candidate is
+            not shown on the word of the assumptions alone. The function is first run on it, on the
             ordinary machine, and it becomes the example (the <code>e.g. f[0]</code> we saw) only if
             that run does what the finding says. Otherwise the function is run on a grid of ordinary
             arguments, to look for a run that shows the finding. And when nothing shows it, or when
@@ -958,16 +971,21 @@ export const verifier: Part = {
           <Run id="verifyNoExample">
             No integer has a negative square, but the facts only keep bounds, so the world of{" "}
             <code>x * x &lt; 0</code> exists, and it is stuck on <code>() + 1</code>. The finding
-            reads "may get stuck (no example found)". The verdict isn't softened: a function with
+            reads "may get stuck (no example found)". The verdict isn't softened, a function with
             such a finding is never proved.
           </Run>
           <p>
-            Let's be honest about the status of all this. The verifier is <T k="sound" /> by intent:
-            a split loses nothing, and every approximation (a bound instead of a product, a fact
+            Now, what is the status of all this? The verifier is <T k="sound" /> by intent. A split
+            loses nothing, and an approximation of the facts (a bound instead of a product, a fact
             dropped past the cap of 32 symbols) can only keep a world that no argument takes, i.e.
-            add a "may". But none of it is proved. In particular "doesn't get stuck" rests on an
-            argument that the step taken for a call waits wherever the call's own work could wait,
-            and that argument is made case by case and tested on a grid, not proved. So we test
+            add a "may". But there is one place where a world could be <em>missing</em>, and it's
+            the recursive call with no range. Its result takes its kinds from the summary of the
+            analysis, and a <code>&lt;succeeds&gt;</code> call whose summary has no result at all is
+            discharged. So if the analysis missed a kind of result, some run would take a world that
+            the verification never had. And the analysis is not proved either, it's only fuzzed
+            against the machine. None of the rest is proved too. In particular "doesn't get stuck"
+            rests on an argument that the step taken for a call waits wherever the call's own work
+            could wait, and that argument is made case by case and tested on a grid. So we test
             against the one thing that is authoritative, the machine:
           </p>
           <Table
@@ -983,7 +1001,7 @@ export const verifier: Part = {
               ],
               [
                 "The verdict table",
-                "66 small functions, many translated from the authors' tests, each with the verdict of the analysis, of verify, and the authors' own",
+                "66 small functions, many translated from the authors' tests, each with the verdict of the analysis, of verify, and the authors' own (as measured with their tester, see the three-way comparison in docs/verify-machine.md)",
               ],
               [
                 "With and without",
@@ -1002,8 +1020,8 @@ export const verifier: Part = {
           <p>
             On the table, replay ran 187 worlds on 695 arguments with no mismatch, and the grid held
             56 proved functions to 2434 runs (the 16 worlds that replay can't run are the ones that
-            took a call by its declaration: no argument determines the callee's result, which is why
-            the grid exists).
+            took a call by its declaration. No argument determines the callee's result there, which
+            is why the grid exists).
           </p>
         </>
       ),
@@ -1053,18 +1071,18 @@ export const verifier: Part = {
           <p>
             Where verify passes a row that the authors reject, we ran the function on the ordinary
             machine on concrete arguments, and each time it gives exactly one result. So these are
-            limits of their solver and not mistakes of ours: it draws nothing from a <code>+</code>,
+            limits of their solver and not mistakes of ours. It draws nothing from a <code>+</code>,
             it doesn't sharpen a bound with a disequality, and it has no bound on a sum or a
             product. We found no row where verify is wrong on the merits.
           </p>
           <p>
-            Now the other side of the story, because the table flatters the agreement a bit. On the
-            7 rows where a recursive function declares no range, the authors' column was measured
-            with an <code>:int</code> range <em>added</em> on the Verse side. As written in funl,
-            all 7 time out there (and so does the mutual recursion row). Their design asks for the
-            range, ours fills it in from the analysis. It's a decision of funl, not a disagreement
-            on the facts. Also, on 3 rows the authors say "rejected" where funl says "stuck": both
-            refuse the function, we just name the reason.
+            Now the other side of the story, because the table makes the agreement look a bit better
+            than it is. On the 7 rows where a recursive function declares no range, the authors'
+            column was measured with an <code>:int</code> range <em>added</em> on the Verse side. As
+            written in funl, all 7 time out there (and so does the mutual recursion row). Their
+            design asks for the range, ours fills it in from the analysis. It's a decision of funl,
+            not a disagreement on the facts. Also, on 3 rows the authors say "rejected" where funl
+            says "stuck". Both refuse the function, we just name the reason.
           </p>
           <p>Finally, here are the two designs side by side:</p>
           <Table

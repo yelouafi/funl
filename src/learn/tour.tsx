@@ -375,9 +375,10 @@ export const tour: Part = {
             A function can declare how many results its calls give: <code>&lt;succeeds&gt;</code>{" "}
             for exactly one, <code>&lt;decides&gt;</code> for at most one,{" "}
             <code>&lt;fails&gt;</code> for none. The declaration doesn't change anything in a run.
-            It is a claim, and <em>verify</em> checks the claim for every call, not only the ones
-            the program makes (it runs the function on an unknown argument, we'll see how in Part
-            III). Its findings show up under the code, and the code it blames is underlined.
+            It is a claim, and <em>verify</em> checks the claim for every call on a known argument,
+            not only the ones the program makes (it runs the function on an unknown argument, we'll
+            see how in Part III). Its findings show up under the code, and the code it blames is
+            underlined.
           </p>
           <Run id="effects">
             <code>n &gt; 0</code> may fail. <code>&lt;decides&gt;</code> allows that,{" "}
