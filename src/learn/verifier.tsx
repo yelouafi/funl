@@ -113,11 +113,11 @@ export const verifier: Part = {
             the node can give.
           </p>
           <p>
-            Shapes form a lattice in the usual way, with one twist that comes from the language. A
-            choice <T k="join">joins</T> shapes, like branches do in any analysis. But an equation{" "}
-            <T k="meet">meets</T> them: after <code>a = b</code> succeeds, both sides are in the
-            intersection, and an empty intersection means the equation can't hold. Narrowing by
-            equations is the logic programming half of the lattice.
+            Shapes form a <T k="lattice" /> in the usual way, with one twist that comes from the
+            language. A choice <T k="join">joins</T> shapes, like branches do in any analysis. But
+            an equation <T k="meet">meets</T> them: after <code>a = b</code> succeeds, both sides
+            are in the intersection, and an empty intersection means the equation can't hold.
+            Narrowing by equations is the logic programming half of the lattice.
           </p>
           <p>
             Counts have their own arithmetic. There's nothing fancy here, it's just the semantics of

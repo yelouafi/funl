@@ -170,6 +170,12 @@ export const glossary = {
     means:
       "Running a program on descriptions of values (int, a range, a set of facts) so that one run stands for all concrete runs. Where runs meet, descriptions are joined; loops iterate to a fixpoint.",
   },
+  lattice: {
+    term: "lattice",
+    means:
+      "A set of descriptions ordered by precision (one description is below another when it allows fewer values), where any two have a join and a meet. An analysis works in a lattice so that it always has a way to combine what it knows from two paths, and to narrow what it knows by a test.",
+    also: "Here the descriptions are shapes: `int` is below `any`, `(int, int)` is below `[]int`, and the empty set is at the bottom.",
+  },
   join: {
     term: "join",
     means:
