@@ -13,7 +13,7 @@ export const xray = {
     source: `x := (1 | (2, 3));\nx + 1`,
     focus: "x + 1",
     watch:
-      "The choice gives 2 results of shape `int | (int, int)`. But `x + 1` needs an integer, so after it `x` is `int`, and the sum only decides: on the pair the machine is stuck, which the analysis counts as no result. Now click `(1 | (2, 3))`, then the outer `exists`.",
+      "The choice gives 2 results of shape `int | (int, int)`. But `x + 1` needs an integer, so after it `x` is `int`, and the sum only decides: on the pair the machine is stuck, which the analysis counts as no result. Note that the analysis doesn't follow each alternative on its own: it sees 2 results, each of which may or may not pass the sum, so the whole program gives `0..2`. Now click `(1 | (2, 3))`, then the outer `exists`.",
   },
   product: {
     title: "Choice adds, sequence multiplies",

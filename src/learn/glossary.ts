@@ -174,7 +174,7 @@ export const glossary = {
     term: "lattice",
     means:
       "A set of descriptions ordered by precision (one description is below another when it allows fewer values), where any two have a join and a meet. An analysis works in a lattice so that it always has a way to combine what it knows from two paths, and to narrow what it knows by a test.",
-    also: "Here the descriptions are shapes: `int` is below `any`, `(int, int)` is below `[]int`, and the empty set is at the bottom.",
+    also: "Here the descriptions are shapes: `int` is below `any`, `(int, int)` is below `[]int`, and the empty set is at the bottom. If you know subtyping, it's the same picture: `any` is the top type, the empty set is the bottom type, a join is the least common supertype and a meet is an intersection type. With 2 differences though: nobody declares the order (a shape is below another just because it holds fewer values), and the meet does most of the work here, since every equation is one.",
   },
   join: {
     term: "join",

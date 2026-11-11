@@ -37,8 +37,8 @@ function nodeText(core: CoreView, node: PrintedNode): string {
   return squeeze(core.text.slice(node.core.start, node.core.end));
 }
 
-/** The ruler's marks: counts past 3 are drawn at the last one, as "many". */
-const RULER = ["0", "1", "2", "3", "∞"];
+/** The ruler's marks: every count past 3, finite or not, is drawn at the last one. */
+const RULER = ["0", "1", "2", "3", "4+"];
 
 /**
  * A count drawn on a number line of results, 0 to many. Verse's three named
