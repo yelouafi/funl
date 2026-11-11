@@ -19,8 +19,17 @@ export interface RunOutcome {
    * `fallback` is the analysis's, where the machine mode had no verdict.
    */
   readonly diagnostics: readonly VerdictDiagnostic[];
-  /** Declared functions neither verifier has a verdict for, with the reasons. */
-  readonly unchecked: readonly { readonly name: string; readonly reasons: readonly string[] }[];
+  /**
+   * Declared functions with no verdict of the machine mode and no finding,
+   * with the reasons the mode gave. `analysed`: the analysis looked and
+   * found nothing, which is not a proof (it does not look for a stuck run);
+   * otherwise neither verifier looked. Not diagnostics: nothing was found.
+   */
+  readonly unchecked: readonly {
+    readonly name: string;
+    readonly reasons: readonly string[];
+    readonly analysed: boolean;
+  }[];
   /** False when verify stopped on a budget: no finding then means "not checked". */
   readonly verified: boolean;
   /** Why the source was rejected, and where. */
@@ -46,7 +55,15 @@ export function runProgram(source: string, budget = RUN_BUDGET): RunOutcome {
       ),
       diagnostics: found.diagnostics,
       unchecked: found.functions.flatMap((verdict) =>
-        verdict.verdict === "unknown" ? [{ name: verdict.name, reasons: verdict.unknown }] : [],
+        verdict.verdict === "unknown" || verdict.verdict === "unrefuted"
+          ? [
+              {
+                name: verdict.name,
+                reasons: verdict.unknown,
+                analysed: verdict.verdict === "unrefuted",
+              },
+            ]
+          : [],
       ),
       verified: found.complete,
       rejection: null,

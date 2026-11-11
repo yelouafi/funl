@@ -6,10 +6,16 @@
  *
  * A world's path condition can be one no argument satisfies: the facts keep
  * only bounds of a product, so `y := x * x; y < 0` is a world. A finding from
- * such a world is a sound "may", but nothing shows it. So where the solver
- * draws no witness from the world, the function is run on the ordinary
- * machine over a bounded grid of arguments, and the first run that actually
- * shows the finding is its example. With none, the finding is unconfirmed.
+ * such a world is a sound "may", but nothing shows it. And a witness the
+ * solver does draw is the path condition's word only: where a step of the
+ * world is not the run's (a call taken by a declaration the callee breaks),
+ * the argument runs another way. So an example is always a run. A world's
+ * witness is run on the ordinary machine, in the function's checked form,
+ * and shown only if that run shows the finding; otherwise the function is
+ * run over a bounded grid of arguments, and the first run that shows the
+ * finding is its example. With none, the finding is unconfirmed. A function
+ * that cannot be run this way (one not defined at top level, a function
+ * type) has no example.
  *
  * This module does not depend on verify: verify uses it.
  */
@@ -232,8 +238,24 @@ function definedAtTopLevel(program: Expression, lambda: Lambda): boolean {
 export const EXAMPLE_STEPS = 5_000;
 const FAR_EXAMPLE_STEPS = 500;
 
-/** Finds, for a function term, an argument whose run shows what is asked; null when none does. */
-export type ExampleSearch = (lambda: Lambda, shows: (shown: Shown) => boolean) => string | null;
+/**
+ * Examples of findings, each a concrete run: nothing is an example of a
+ * finding unless the ordinary machine, run on it, shows the finding.
+ */
+export interface ExampleSearch {
+  /** The first argument of the grid whose run shows what is asked; null when none does. */
+  find(lambda: Lambda, shows: (shown: Shown) => boolean): string | null;
+  /**
+   * Whether the function's run on this argument shows what is asked. A
+   * world's own witness is held to this before it is shown: a path
+   * condition says which arguments take the world's path only as far as
+   * every step of the world is the run's.
+   */
+  confirms(lambda: Lambda, argument: string, shows: (shown: Shown) => boolean): boolean;
+}
+
+/** No run is made, so nothing is an example. */
+export const noExamples: ExampleSearch = { find: () => null, confirms: () => false };
 
 /**
  * A search for examples over the grid, the program's boundaries first among
@@ -242,22 +264,33 @@ export type ExampleSearch = (lambda: Lambda, shows: (shown: Shown) => boolean) =
  * runs are kept for the next finding of the same function.
  */
 export function exampleSearch(program: Expression, steps: number = EXAMPLE_STEPS): ExampleSearch {
-  const runs = new Map<Lambda, { readonly argument: string; readonly shown: Shown }[]>();
-  const runsOf = (lambda: Lambda): readonly { argument: string; shown: Shown }[] => {
-    const known = runs.get(lambda);
-    if (known !== undefined) return known;
-    const found: { argument: string; shown: Shown }[] = [];
-    for (const argument of candidates(program, lambda)) {
-      const call = checkedCallOf(program, lambda, argument);
-      if (call === null) break;
-      const budget = farInteger.test(argument) ? Math.min(steps, FAR_EXAMPLE_STEPS) : steps;
-      const shown = shownBy(new Machine(call.program).run(budget), call.obligation);
-      if (shown !== null) found.push({ argument, shown });
-    }
-    runs.set(lambda, found);
-    return found;
+  const runs = new Map<Lambda, Map<string, Shown | null>>();
+  /** What the function's run on one argument shows; undefined where it cannot be run at all. */
+  const runOn = (lambda: Lambda, argument: string): Shown | null | undefined => {
+    const known = runs.get(lambda) ?? new Map<string, Shown | null>();
+    runs.set(lambda, known);
+    if (known.has(argument)) return known.get(argument) ?? null;
+    const call = checkedCallOf(program, lambda, argument);
+    if (call === null) return undefined;
+    const budget = farInteger.test(argument) ? Math.min(steps, FAR_EXAMPLE_STEPS) : steps;
+    const shown = shownBy(new Machine(call.program).run(budget), call.obligation);
+    known.set(argument, shown);
+    return shown;
   };
-  return (lambda, shows) => runsOf(lambda).find((run) => shows(run.shown))?.argument ?? null;
+  return {
+    find: (lambda, shows) => {
+      for (const argument of candidates(program, lambda)) {
+        const shown = runOn(lambda, argument);
+        if (shown === undefined) return null;
+        if (shown !== null && shows(shown)) return argument;
+      }
+      return null;
+    },
+    confirms: (lambda, argument, shows) => {
+      const shown = runOn(lambda, argument);
+      return shown !== null && shown !== undefined && shows(shown);
+    },
+  };
 }
 
 function candidates(program: Expression, lambda: Lambda): string[] {

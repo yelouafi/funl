@@ -7,7 +7,7 @@ import { run } from "./runner.ts";
 import { RUN_BUDGET } from "./runProgram.ts";
 import { Runtime } from "./Runtime.tsx";
 import type { RunOutcome } from "./runProgram.ts";
-import { whenText } from "../verdicts.ts";
+import { UNREFUTED_TEXT, whenText } from "../verdicts.ts";
 import { snippets } from "./snippets.ts";
 import type { Snippet, SnippetId } from "./snippets.ts";
 import styles from "./Guide.module.css";
@@ -216,7 +216,13 @@ export function Outcome({
                   data-status="unchecked"
                   title={unchecked.reasons.join(" ")}
                 >
-                  <code>{unchecked.name}</code> has no verdict
+                  <code>{unchecked.name}</code>{" "}
+                  {/* Nothing found is not an error, and not a proof either. */}
+                  {unchecked.analysed ? (
+                    <span className={styles.quiet}>{UNREFUTED_TEXT}</span>
+                  ) : (
+                    "has no verdict"
+                  )}
                   {unchecked.reasons[0] !== undefined && `: ${unchecked.reasons[0]}`}
                 </li>
               ))}

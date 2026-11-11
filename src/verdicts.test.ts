@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 import { infer } from "./infer.ts";
+import { Machine } from "./machine.ts";
 import { parse } from "./parser.ts";
 import { conditionText, isBudgetReason, verdicts, whenText } from "./verdicts.ts";
-import { verify } from "./verify.ts";
+import { EARLY_CALL_REASON, verify } from "./verify.ts";
 import type { Verdicts } from "./verdicts.ts";
 
 function found(source: string, options: Parameters<typeof verdicts>[1] = {}): Verdicts {
@@ -79,7 +80,8 @@ bad := (n: int)<succeeds> => { set total = total + n; n > 0; n };
 count(2)`;
     const result = found(source);
     expect(rows(result)).toEqual([
-      "count: proved via analysis",
+      // Not "proved": the analysis found nothing, which claims less.
+      "count: unrefuted via analysis",
       "add: violated via analysis",
       "bad: violated via analysis",
     ]);
@@ -172,10 +174,13 @@ apply[gg, 2]`;
     expect(result.functions[0]?.relative).toBe(
       "relative to the type (:int)<succeeds> => :int, a function of which may fail",
     );
+    // A function type cannot be run on an argument, so its finding shows no
+    // example (an example is always a run); the relative clause leaves that out.
     expect(messages(result)).toEqual([
-      "declared <succeeds>, but a function of this type may fail",
+      "declared <succeeds>, but a function of this type may fail (no example found)",
       "declared <succeeds>, but this call may fail with this argument",
     ]);
+    expect(result.diagnostics[0]).toMatchObject({ witness: null, unconfirmed: true });
   });
 
   it("is plain data, in source order", () => {
@@ -284,7 +289,156 @@ apply[gg, 2]`;
     // A run cut by its budget says so instead: the function may only not have been reached.
     const cut = found("f := (x: int)<succeeds> => x; f[1]", { steps: 3 });
     expect(cut.functions[0]).toMatchObject({ unmade: false, budget: true });
-    expect(cut.complete).toBe(true);
+    // The analysis found nothing, and the budget left the rest unchecked.
+    expect(cut.complete).toBe(false);
+  });
+
+  it("keeps proved for the machine mode: a fallback with no finding is unrefuted (F2)", () => {
+    // Each has no verdict of the machine mode and no finding of the
+    // analysis, and each has a call that does not keep the effect: the
+    // first errors on f[(y => (y | y)), 1], the others wait for good.
+    const sources = [
+      `g := (h: type{(:int)<succeeds> => :int}, n: int)<succeeds>: int => h[n];
+f := (h, x: int)<succeeds> => g(h, x);
+0`,
+      "f := (x: tuple)<decides> => { x = x; 1 }; 0",
+      "f := (x)<decides> => { var c := 0; x > 0; 1 }; 0",
+      "f := (h)<decides> => { one{ h[1] } }; 0",
+    ];
+    for (const source of sources) {
+      const result = found(source);
+      const f = result.functions.find((verdict) => verdict.name === "f");
+      expect(f).toMatchObject({ verdict: "unrefuted", via: "analysis", findings: [] });
+      // The machine mode's reason is kept: it says why there is no proof.
+      expect(f?.unknown.length).toBeGreaterThan(0);
+      // Nothing was found, so nothing is listed, and no budget was involved.
+      expect(result.diagnostics.filter((item) => item.subject === "f")).toEqual([]);
+      expect(result.complete).toBe(true);
+    }
+    expect(
+      new Machine(parse(`${sources[0]?.replace(/0$/, "")}f[(y => (y | y)), 1]`)).run().status,
+    ).toBe("error");
+    expect(new Machine(parse("f := (h)<decides> => { one{ h[1] } }; f[5]")).run().status).toBe(
+      "stuck",
+    );
+    // No row of any verdict but the machine's says proved.
+    for (const source of sources) {
+      for (const verdict of found(source).functions) {
+        if (verdict.verdict === "proved") expect(verdict.via).toBe("machine");
+      }
+    }
+  });
+
+  it("counts a heap effect the analysis finds broken against a function the mode proved (F4)", () => {
+    // The count is proved by running; the write is the analysis's to find.
+    const source =
+      "f := (h: type{(:int)<succeeds><writes> => :int}, x: int)<succeeds><computes> => h[x]; 0";
+    expect(verify(parse(source)).functions[0]?.verdict).toBe("proved");
+    const result = found(source);
+    expect(rows(result)).toEqual(["f: violated via machine"]);
+    expect(result.diagnostics).toMatchObject([
+      {
+        message: "declared <computes>, but this function may write state outside it",
+        kind: "violation",
+        via: "analysis",
+        fallback: false,
+      },
+    ]);
+  });
+
+  it("drops a check's note only inside a function the machine mode decided (F4)", () => {
+    // f reads a reference, so the mode has no verdict of it, and says
+    // nothing of its checks: the analysis's note on positive(x) stays.
+    const source = `positive := n => { n > 0; n };
+f := (x: int)<decides> => { var c := 0; positive(x) };
+g := (x: int)<decides> => positive(x);
+0`;
+    const result = found(source);
+    expect(rows(result)).toEqual(["f: unrefuted via analysis", "g: violated via machine"]);
+    const notes = result.diagnostics.filter((item) => item.kind === "note");
+    expect(notes.map((note) => note.message)).toEqual(["may error: its body gives 0 to 1 results"]);
+    // It is f's check: g's is named by g's own finding.
+    const text = (range: { start: number; end: number } | null) =>
+      range === null ? null : source.slice(range.start, range.end);
+    expect(text(notes[0]?.range ?? null)).toBe("positive(x)");
+    expect(notes[0]?.range?.start).toBeLessThan(source.indexOf("g :="));
+  });
+
+  it("says when a proof rests on a callee that may get stuck (F4)", () => {
+    const source = `g := (n)<succeeds>: int => n + 1;
+f := (x: int)<succeeds> => g[x];
+0`;
+    const result = found(source);
+    expect(rows(result)).toEqual(["g: stuck via machine", "f: proved via machine"]);
+    expect(result.functions[1]?.relative).toBe("relative to g, which may get stuck");
+    expect(result.functions[1]?.reliedOn).toEqual([{ name: "g", verdict: "stuck", self: false }]);
+  });
+
+  it("is complete unless a budget left a function with no finding and no proof (F4)", () => {
+    const source = "h := (x: int)<succeeds> => one { (x > 5; 1) | (x <= 5; 2) }; h[1]";
+    // Something the mode does not model is not a budget: nothing more would be checked.
+    const unmodelled = found("f := (x)<decides> => { var c := 0; x > 0; 1 }; 0");
+    expect(unmodelled.functions[0]).toMatchObject({ verdict: "unrefuted", budget: false });
+    expect(unmodelled.complete).toBe(true);
+    // A budget, and the analysis has a finding: the function is reported.
+    const violated = found(source, { limits: { steps: 4_000, worlds: 2, assumptions: 24 } });
+    expect(violated.functions[0]).toMatchObject({ verdict: "violated", budget: true });
+    expect(violated.complete).toBe(true);
+    // A budget, and the analysis found nothing: "no finding" means not checked.
+    const quiet =
+      "f := (x: int)<decides> => if (x > 5) then { 1 } else { if (x > 3) then { 2 } else { 3 } }; 0";
+    expect(found(quiet)).toMatchObject({ complete: true, functions: [{ verdict: "proved" }] });
+    const cut = found(quiet, { limits: { steps: 4_000, worlds: 2, assumptions: 24 } });
+    expect(cut.functions[0]).toMatchObject({ verdict: "unrefuted", via: "analysis", budget: true });
+    expect(cut.complete).toBe(false);
+  });
+
+  it("proves nothing of a function the run calls before what it captures is known (F3)", () => {
+    // Every world sees c as the program ends up binding it, and has one
+    // result. The call f[0] runs while c is unknown and binds it itself,
+    // once per alternative: two answers.
+    const source = `exists c {
+  g := (u: int)<succeeds> => (1, c);
+  f := (x: int)<succeeds> => { r := g[x]; (r = (1, 2) | r = (1, 3)); 1 };
+  f[0]
+}`;
+    expect(new Machine(parse(source)).run().answers.map((answer) => answer.text)).toEqual([
+      "1",
+      "1",
+    ]);
+    const result = found(source);
+    for (const verdict of result.functions) {
+      expect(verdict.verdict).not.toBe("proved");
+      expect(verdict.via).toBe("analysis");
+      expect(verdict.unknown).toEqual([EARLY_CALL_REASON]);
+    }
+    expect(rows(result)).toEqual(["g: unrefuted via analysis", "f: violated via analysis"]);
+    // Bound before the call, the captures are what every world saw: proved, and one answer.
+    const bound = source.replace("  f[0]", "  c = 2;\n  f[0]");
+    expect(new Machine(parse(bound)).run().answers.map((answer) => answer.text)).toEqual(["1"]);
+    expect(rows(found(bound))).toEqual(["g: proved via machine", "f: proved via machine"]);
+    // Never called: the claim is of calls once the program has bound c, as before.
+    const uncalled = source.replace("  f[0]", "  c = 2;\n  0");
+    expect(rows(found(uncalled))).toEqual(["g: proved via machine", "f: proved via machine"]);
+    // A function captures itself, and its partner in a mutual recursion,
+    // before either is bound; neither is called before both are.
+    const recursive =
+      "f := (n: int)<succeeds> => if (n < 1) then { 0 } else { n + f[n - 1] }; f[2]";
+    expect(rows(found(recursive))).toEqual(["f: proved via machine"]);
+    const mutual = `nat := (n: int) => { n >= 0; n };
+even := (n: nat)<succeeds> => if (n = 0) then { 1 } else { odd(n - 1) };
+odd := (n: nat)<succeeds> => if (n = 0) then { 0 } else { even(n - 1) };
+even(2)`;
+    expect(rows(found(mutual))).toEqual(["even: proved via machine", "odd: proved via machine"]);
+    // Called early through a caller that reaches it: the caller is called early too.
+    const through = `exists c {
+  g := (u: int)<succeeds> => { c = u; 1 };
+  k := (u: int)<succeeds> => g[u];
+  (k[2] | k[3])
+}`;
+    for (const verdict of found(through).functions) {
+      expect(verdict.unknown).toEqual([EARLY_CALL_REASON]);
+    }
   });
 
   it("marks a finding no argument was found for, and words it as a may", () => {
