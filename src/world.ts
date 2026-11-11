@@ -133,7 +133,8 @@ export function newWorld(argumentName: string): World {
 }
 
 function unknownSkolem(name: string, kinds: ReadonlySet<Kind> = everyKind): Skolem {
-  return { name, kinds, items: null, notLengths: new Set(), returned: null };
+  // A name made from printed values (`g[x]`, `x * 2`) names its skolems plainly.
+  return { name: unmarked(name), kinds, items: null, notLengths: new Set(), returned: null };
 }
 
 function skolemAt(world: World, id: SkolemId): Skolem {
@@ -434,6 +435,23 @@ export function skolemText(world: World, id: SkolemId, offset: bigint): string {
   const { name } = skolemAt(world, id);
   if (offset === 0n) return name;
   return offset > 0n ? `${name} + ${offset}` : `${name} - ${-offset}`;
+}
+
+/**
+ * A skolem as a printed value shows it: its name between `⟨` and `⟩`, as an
+ * unknown variable is printed `?x#3`. The marks tell a constant nothing
+ * binds from source text and from a logic variable, so the debugger can draw
+ * it as such; path conditions name skolems plainly.
+ */
+export function markedSkolemText(world: World, id: SkolemId, offset: bigint): string {
+  const name = `⟨${skolemAt(world, id).name}⟩`;
+  if (offset === 0n) return name;
+  return offset > 0n ? `${name} + ${offset}` : `${name} - ${-offset}`;
+}
+
+/** A printed text with its skolems named plainly, as path conditions and diagnostics do. */
+export function unmarked(text: string): string {
+  return text.replace(/[⟨⟩]/g, "");
 }
 
 function termText(world: World, term: Term): string {

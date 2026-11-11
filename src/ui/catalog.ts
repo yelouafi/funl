@@ -17,7 +17,8 @@ export type ExampleGroup =
   | "References"
   | "Type annotations"
   | "Vars"
-  | "Effects";
+  | "Effects"
+  | "Verify by running";
 
 export const exampleGroups: readonly ExampleGroup[] = [
   "Values and constraints",
@@ -36,6 +37,7 @@ export const exampleGroups: readonly ExampleGroup[] = [
   "Type annotations",
   "Vars",
   "Effects",
+  "Verify by running",
 ];
 export const initialExampleId: ExampleId = "value";
 
@@ -50,6 +52,11 @@ export interface ExampleInfo {
   /** limited: the program never finishes, so a run stops at its step budget. */
   readonly expectedStatus: "complete" | "stuck" | "error" | "limited";
   readonly expectedAnswers: readonly string[];
+  /**
+   * The declared function, by position in the source, whose verification
+   * the debugger steps when the example opens; absent for a plain run.
+   */
+  readonly verifies?: number;
 }
 
 export const catalog: readonly ExampleInfo[] = [
@@ -1139,6 +1146,92 @@ a + b`,
       "Heap effects say what state outside a call a function may touch: <reads>, <writes>, <allocates>, <transacts> for all three, <computes> for none. They come from shipped Verse; the authors' rewriter has no side effects. count's var t is made in each call and never leaves it, so count touches nothing outside and is <computes>. add writes total, which <writes> allows, but also reads it, which it does not: the diagnostic points at the reads. A function without a heap effect may touch any state, as in Verse. Like counts, heap effects do not change a run.",
     expectedStatus: "complete",
     expectedAnswers: ["5"],
+  },
+  {
+    id: "verifySplit",
+    group: "Verify by running",
+    title: "A split on an assumption",
+    concept: "Worlds",
+    description: "Verify runs the body on an unknown x, and splits where x decides.",
+    source: `sign := (x: int)<succeeds> => if (x > 0) then { 1 } else { 0 - 1 };
+sign[3]`,
+    insight:
+      "The verify search under Root runs sign on an unknown constant x. Nothing settles int[x], then x > 0, so each time the whole world splits in two, one per answer; a world's path condition is read down its edges. Inside each world the if sees a definite answer. Both integer worlds return once, so sign is proved; the world where x is not an integer fails in the parameter's match, which is not a call. The program's own run goes on beside it and gives 1.",
+    expectedStatus: "complete",
+    expectedAnswers: ["1"],
+    verifies: 0,
+  },
+  {
+    id: "verifyCover",
+    group: "Verify by running",
+    title: "Two cases that cover",
+    concept: "Counting across alternatives",
+    description: "One of two guarded alternatives always succeeds.",
+    source: `h := (x: int)<succeeds> => one { (x > 5; 1) | (x <= 5; 2) };
+h[1]`,
+    insight:
+      "Each alternative may fail, and an analysis that joins them concludes that h may fail. Running splits the world on x > 5 instead: where it holds, one takes the first alternative; where it does not, the second. Every world has exactly one result, so h is proved.",
+    expectedStatus: "complete",
+    expectedAnswers: ["2"],
+    verifies: 0,
+  },
+  {
+    id: "verifyDischarged",
+    group: "Verify by running",
+    title: "A discharged world",
+    concept: "Proved relative to a callee",
+    description: "A callee's range rules out a world; the callee itself is broken.",
+    source: `g := (n: int)<succeeds>: (r => { n > 0; r }) => n;
+f := (x: int)<succeeds> => g[x];
+f[1]`,
+    insight:
+      "Verifying f, the call g[x] is not run: g declares an effect and a range, so its result is a new unknown and the range is run on it. Where x <= 0 the range rejects every result, so no finished call of g comes back and that world is discharged: it stands for no argument, if g keeps its declaration. So f is proved relative to g. But g is violated: its own range fails for n <= 0. The row says so, because f[0] does fail in a run.",
+    expectedStatus: "complete",
+    expectedAnswers: ["1"],
+    verifies: 1,
+  },
+  {
+    id: "verifyDeclared",
+    group: "Verify by running",
+    title: "A call taken by its declaration",
+    concept: "Declared ranges",
+    description: "What a caller knows of a result is the callee's range.",
+    source: `g := (n: int)<succeeds>: (r => { r > n; r }) => n + 1;
+f := (x: int)<succeeds> => { g[x] > x; 0 };
+f[4]`,
+    insight:
+      "g[x] is taken by g's declaration: one result, which the range r > n accepts. The result is an unknown named g[x], and the assume search runs the range on it; the worlds where it is not an integer above x are discharged. In the world left, g[x] > x holds by assumption, so f is proved without looking at g's body. g is verified on its own, and proved.",
+    expectedStatus: "complete",
+    expectedAnswers: ["0"],
+    verifies: 1,
+  },
+  {
+    id: "verifyRecursion",
+    group: "Verify by running",
+    title: "Recursion by induction",
+    concept: "A recursive call is not unfolded",
+    description: "The recursive call is taken by the function's own declaration.",
+    source: `f := (n: int)<succeeds> => if (n < 1) then { 0 } else { n + f[n - 1] };
+f[2]`,
+    insight:
+      "In the world n >= 1 the body calls f again. Verify does not unfold it: by induction the call has the declared count, and its result is an unknown. n + f[n - 1] needs that result to be an integer, which f declares no range for; the analysis inferred that f returns integers, and the unknown is given that kind. Both worlds return once: proved, relying on f itself.",
+    expectedStatus: "complete",
+    expectedAnswers: ["3"],
+    verifies: 0,
+  },
+  {
+    id: "verifyStuck",
+    group: "Verify by running",
+    title: "May get stuck",
+    concept: "A verdict of its own",
+    description: "An untyped parameter may be something + cannot add.",
+    source: `f := (x)<succeeds> => x + 1;
+f[2]`,
+    insight:
+      "x has no type, so the first split is on whether it is an integer. Where it is, f returns. Where it is not, x + 1 waits for an integer that never comes: the world is stuck, as a run of f[()] is. That is neither a result nor a failure, so it is reported as its own verdict, with the witness f[()].",
+    expectedStatus: "complete",
+    expectedAnswers: ["3"],
+    verifies: 0,
   },
 ];
 

@@ -63,7 +63,11 @@ function reducer(state: ViewState, action: Action): ViewState {
   }
 }
 
-export function useMachine(exampleId: ExampleId) {
+/**
+ * `verifying` names a declared function (`FunctionVerdict.id`) whose
+ * verification the machine also runs; changing it starts a fresh machine.
+ */
+export function useMachine(exampleId: ExampleId, verifying: number | null = null) {
   const [view, dispatch] = useReducer(reducer, initialState);
   const [resetVersion, setResetVersion] = useState(0);
   const workerRef = useRef<Worker | null>(null);
@@ -101,6 +105,7 @@ export function useMachine(exampleId: ExampleId) {
     worker.postMessage({
       kind: "reset",
       exampleId,
+      verifying,
       requestId: ++requestId.current,
     } satisfies WorkerRequest);
     return () => {
@@ -108,7 +113,7 @@ export function useMachine(exampleId: ExampleId) {
       worker.terminate();
       workerRef.current = null;
     };
-  }, [exampleId, resetVersion]);
+  }, [exampleId, verifying, resetVersion]);
 
   function post(request: Command | { readonly kind: "inspect"; readonly step: number }): void {
     const worker = workerRef.current;
@@ -140,7 +145,9 @@ export function useMachine(exampleId: ExampleId) {
     setResetVersion((version) => version + 1);
   }
 
-  const current = view.current?.exampleId === exampleId ? view.current : null;
-  const history = view.history?.exampleId === exampleId ? view.history : null;
+  const matches = (state: HistoryState | null): boolean =>
+    state?.exampleId === exampleId && state.verifying === verifying;
+  const current = matches(view.current) ? view.current : null;
+  const history = matches(view.history) ? view.history : null;
   return { ...view, current, history, busy: view.busy || current === null, send, inspect, reset };
 }

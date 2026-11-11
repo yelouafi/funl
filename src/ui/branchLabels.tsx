@@ -1,5 +1,6 @@
 import type { BranchSnapshot } from "../machine.ts";
 import { RuntimeText } from "./RuntimeText.tsx";
+import { worldBadge } from "./worlds.ts";
 import styles from "./App.module.css";
 
 const superscripts = "⁰¹²³⁴⁵⁶⁷⁸⁹";
@@ -47,13 +48,27 @@ export function BranchBadge({
   status,
   waitingForOuter = false,
   condition = false,
+  world = false,
+  dropped,
 }: {
   readonly status: BranchSnapshot["status"];
   readonly waitingForOuter?: boolean;
   /** A branch of an if's condition search. */
   readonly condition?: boolean;
+  /** A branch of a verify search: a world, read against the function's effect. */
+  readonly world?: boolean;
+  /** Why a pruned world was dropped. */
+  readonly dropped?: BranchSnapshot["dropped"];
 }) {
   const waiting = status === "stuck" && waitingForOuter;
+  if (world && !waiting) {
+    const badge = worldBadge(dropped === undefined ? { status } : { status, dropped });
+    return (
+      <span className={styles.badge} data-world={badge.standing} title={badge.title}>
+        {badge.label}
+      </span>
+    );
+  }
   return (
     <span
       className={styles.badge}

@@ -1,7 +1,7 @@
 import { patternText, unreachable } from "./ast.ts";
 import type { Pattern } from "./ast.ts";
 import type { Environment, RefId, Value, Variable, VariableId } from "./runtime.ts";
-import { resolveSkolem, skolemText } from "./world.ts";
+import { markedSkolemText, resolveSkolem } from "./world.ts";
 import type { WorldHolder } from "./world.ts";
 
 interface Cell {
@@ -464,7 +464,7 @@ export function formatValue(
     case "skolem":
       return store.world === null
         ? `skolem${resolved.id}`
-        : skolemText(store.world.current, resolved.id, resolved.offset);
+        : markedSkolemText(store.world.current, resolved.id, resolved.offset);
     default:
       return unreachable(resolved);
   }

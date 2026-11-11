@@ -7,6 +7,7 @@ import { run } from "./runner.ts";
 import { RUN_BUDGET } from "./runProgram.ts";
 import { Runtime } from "./Runtime.tsx";
 import type { RunOutcome } from "./runProgram.ts";
+import { whenText } from "../verdicts.ts";
 import { snippets } from "./snippets.ts";
 import type { Snippet, SnippetId } from "./snippets.ts";
 import styles from "./Guide.module.css";
@@ -203,6 +204,25 @@ export function Outcome({
             <span className={styles.warn}>stopped early: some functions are unchecked</span>
           </div>
         )}
+        {outcome.unchecked.length > 0 && (
+          <div className={styles.outcomeRow}>
+            <span className={styles.outcomeLabel} data-kind="verify">
+              verify
+            </span>
+            <ul className={styles.reasons}>
+              {outcome.unchecked.map((unchecked) => (
+                <li
+                  key={unchecked.name}
+                  data-status="unchecked"
+                  title={unchecked.reasons.join(" ")}
+                >
+                  <code>{unchecked.name}</code> has no verdict
+                  {unchecked.reasons[0] !== undefined && `: ${unchecked.reasons[0]}`}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {outcome.diagnostics.length > 0 && (
           <div className={styles.outcomeRow}>
             <span className={styles.outcomeLabel} data-kind="verify">
@@ -222,6 +242,24 @@ export function Outcome({
                         <code key={position}>{source.slice(culprit.start, culprit.end)}</code>
                       ))}
                     </>
+                  )}
+                  {/* A finding of the machine mode says on which arguments. */}
+                  {diagnostic.when.length > 0 && (
+                    <span className={styles.quiet}> {whenText(diagnostic.when)}</span>
+                  )}
+                  {diagnostic.witness !== null && (
+                    <span className={styles.quiet}>
+                      , e.g. <code>{diagnostic.witness}</code>
+                    </span>
+                  )}
+                  {diagnostic.fallback && (
+                    <span
+                      className={styles.quiet}
+                      title="Verify by running had no verdict for this function; this is the analysis's."
+                    >
+                      {" "}
+                      (by analysis)
+                    </span>
                   )}
                 </li>
               ))}

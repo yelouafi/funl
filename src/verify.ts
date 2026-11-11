@@ -11,13 +11,13 @@
 import { effectsText, subexpressions, unreachable } from "./ast.ts";
 import type { Expression } from "./ast.ts";
 import { infer } from "./infer.ts";
-import type { Summary } from "./infer.ts";
+import type { Inference, Summary } from "./infer.ts";
 import { DEFAULT_VERIFY_LIMITS, Machine } from "./machine.ts";
 import type { VerifyLimits } from "./machine.ts";
 import type { Verification, WorldOutcome } from "./verify.worlds.ts";
 import type { Lambda } from "./runtime.ts";
 import type { SourceRange } from "./source.ts";
-import { everyKind } from "./world.ts";
+import { everyKind, unmarked } from "./world.ts";
 import type { Kind } from "./world.ts";
 
 /**
@@ -85,6 +85,8 @@ export interface VerifyOptions {
   /** Machine steps for the whole run, the program's own included. */
   readonly steps?: number;
   readonly limits?: VerifyLimits;
+  /** The analysis of the same program, when the caller already ran it. */
+  readonly inference?: Inference;
 }
 
 /** Steps for a whole verifying run by default: several verifications' worth. */
@@ -92,11 +94,8 @@ export const VERIFY_RUN_STEPS = 100_000;
 
 export function verify(program: Expression, options: VerifyOptions = {}): VerifyReport {
   // The analysis supplies what a recursive call returns: verify does not unfold recursion.
-  const inference = infer(program);
-  const machine = new Machine(program, {
-    verify: options.limits ?? DEFAULT_VERIFY_LIMITS,
-    summaries: (lambda) => resultKinds(inference.summary(lambda)),
-  });
+  const inference = options.inference ?? infer(program);
+  const machine = verifyingMachine(program, inference, options.limits);
   machine.run(options.steps ?? VERIFY_RUN_STEPS);
   const verifications = machine.verifications();
   const made = declaredFunctions(program).flatMap((lambda) => {
@@ -112,6 +111,22 @@ export function verify(program: Expression, options: VerifyOptions = {}): Verify
     functions,
     of: (lambda) => functions.find((found) => found.lambda === lambda),
   };
+}
+
+/**
+ * A machine in verify mode as `verify` runs it, with the analysis's
+ * summaries of recursive functions: also what the debugger steps, so a
+ * verification seen there is the one a verdict was read from.
+ */
+export function verifyingMachine(
+  program: Expression,
+  inference: Inference,
+  limits: VerifyLimits = DEFAULT_VERIFY_LIMITS,
+): Machine {
+  return new Machine(program, {
+    verify: limits,
+    summaries: (lambda) => resultKinds(inference.summary(lambda)),
+  });
 }
 
 /** What a report needs of the reports of the functions its worlds relied on. */
@@ -165,6 +180,9 @@ function relative(
     if (stable) return reports;
   }
 }
+
+/** The unknown reason of a world still running when the whole run's steps ended. */
+export const RUN_BUDGET_REASON = "The run's step budget ended before the verification did.";
 
 const unverified = "It takes a call by a declaration that no verification establishes.";
 const openResults =
@@ -237,10 +255,12 @@ function report(
     switch (world.status) {
       case "pruned":
         // A discharged world stands for no argument; an abandoned one for unknown ones.
-        if (world.dropped !== "discharged") unknown.add(world.diagnostic ?? "A world was dropped.");
+        if (world.dropped !== "discharged") {
+          unknown.add(unmarked(world.diagnostic ?? "A world was dropped."));
+        }
         break;
       case "running":
-        unknown.add("The run's step budget ended before the verification did.");
+        unknown.add(RUN_BUDGET_REASON);
         break;
       case "stuck":
         switch (stuckBy(world)) {
@@ -349,8 +369,9 @@ function report(
       several.flatMap((world) => world.check?.successes ?? []),
     );
   }
-  for (const message of new Set(broken.map((world) => world.broken?.message ?? ""))) {
-    const shown = broken.filter((world) => (world.broken?.message ?? "") === message);
+  const breaks = (world: WorldOutcome): string => unmarked(world.broken?.message ?? "");
+  for (const message of new Set(broken.map(breaks))) {
+    const shown = broken.filter((world) => breaks(world) === message);
     add(
       "violation",
       `${declared} may error: ${message}`,
@@ -390,7 +411,8 @@ function report(
 
 /** Why a stuck world waits, in the machine's words. */
 function waits(world: WorldOutcome): string {
-  return world.waiting.map((work) => work.message).join(" ") || (world.diagnostic ?? "");
+  // A diagnostic names skolems plainly, as the path condition beside it does.
+  return unmarked(world.waiting.map((work) => work.message).join(" ") || (world.diagnostic ?? ""));
 }
 
 function distinct(ranges: readonly (SourceRange | null)[]): SourceRange[] {
@@ -402,7 +424,7 @@ function distinct(ranges: readonly (SourceRange | null)[]): SourceRange[] {
 }
 
 /** Every function term with a declared count effect, in source order. */
-function declaredFunctions(program: Expression): Lambda[] {
+export function declaredFunctions(program: Expression): Lambda[] {
   const found: Lambda[] = [];
   const visit = (node: Expression): void => {
     if (node.kind === "lambda" && node.declared?.effect !== undefined) found.push(node);

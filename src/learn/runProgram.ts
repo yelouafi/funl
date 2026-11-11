@@ -1,8 +1,9 @@
-import { infer } from "../infer.ts";
 import { Machine } from "../machine.ts";
 import { parse } from "../parser.ts";
 import { ParseError } from "../source.ts";
 import type { SourceRange } from "../source.ts";
+import { verdicts } from "../verdicts.ts";
+import type { VerdictDiagnostic } from "../verdicts.ts";
 
 /** What a guide example shows after a run: printable data only, so it can cross a worker. */
 export interface RunOutcome {
@@ -12,13 +13,15 @@ export interface RunOutcome {
   readonly steps: number;
   /** Top-level branches that did not succeed, with the machine's reason. */
   readonly branches: readonly { readonly status: string; readonly reason: string }[];
-  /** What verify found; the program ran regardless. */
-  readonly diagnostics: readonly {
-    readonly message: string;
-    readonly range: SourceRange | null;
-    readonly culprits: readonly SourceRange[];
-  }[];
-  /** False when verify stopped on its budget: no finding then means "not checked". */
+  /**
+   * What verify found; the program ran regardless. A finding of the machine
+   * mode also says on which arguments (`when`, `witness`); one marked
+   * `fallback` is the analysis's, where the machine mode had no verdict.
+   */
+  readonly diagnostics: readonly VerdictDiagnostic[];
+  /** Declared functions neither verifier has a verdict for, with the reasons. */
+  readonly unchecked: readonly { readonly name: string; readonly reasons: readonly string[] }[];
+  /** False when verify stopped on a budget: no finding then means "not checked". */
   readonly verified: boolean;
   /** Why the source was rejected, and where. */
   readonly rejection: { readonly message: string; readonly range: SourceRange | null } | null;
@@ -31,7 +34,7 @@ export function runProgram(source: string, budget = RUN_BUDGET): RunOutcome {
   try {
     const program = parse(source);
     const result = new Machine(program).run(budget);
-    const inference = infer(program);
+    const found = verdicts(program, { source });
     return {
       status: result.status,
       answers: result.answers.map((answer) => answer.text),
@@ -41,21 +44,11 @@ export function runProgram(source: string, budget = RUN_BUDGET): RunOutcome {
           ? []
           : [{ status: branch.status, reason: branch.diagnostic }],
       ),
-      diagnostics: inference.diagnostics.map((diagnostic) => ({
-        message: diagnostic.message,
-        range: diagnostic.node.source ?? null,
-        // One node may be blamed twice, as a var read on both sides of a set.
-        culprits: [
-          ...new Map(
-            diagnostic.culprits.flatMap((node) =>
-              node.source === undefined
-                ? []
-                : [[`${node.source.start}:${node.source.end}`, node.source] as const],
-            ),
-          ).values(),
-        ],
-      })),
-      verified: inference.complete,
+      diagnostics: found.diagnostics,
+      unchecked: found.functions.flatMap((verdict) =>
+        verdict.verdict === "unknown" ? [{ name: verdict.name, reasons: verdict.unknown }] : [],
+      ),
+      verified: found.complete,
       rejection: null,
     };
   } catch (error) {
@@ -65,6 +58,7 @@ export function runProgram(source: string, budget = RUN_BUDGET): RunOutcome {
       steps: 0,
       branches: [],
       diagnostics: [],
+      unchecked: [],
       verified: true,
       rejection: {
         message: error instanceof Error ? error.message : "The program could not run.",

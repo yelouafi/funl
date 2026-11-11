@@ -2,13 +2,15 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent } from "react";
 import { corePrinted, coreRange, printCore } from "../coreView.ts";
 import { infer } from "../infer.ts";
-import type { Diagnostic, Inference } from "../infer.ts";
+import type { Inference } from "../infer.ts";
 import { countText } from "../shape.ts";
 import type { SourceRange } from "../source.ts";
 import { keywords } from "../lexer.ts";
 import { parse } from "../parser.ts";
 import type { Expression } from "../ast.ts";
+import type { Verdicts } from "../verdicts.ts";
 import type { ExampleInfo } from "./catalog.ts";
+import { VerdictList } from "./VerdictList.tsx";
 import { highlightedLines } from "./sourceHighlight.ts";
 import type { SourceHighlight } from "./sourceHighlight.ts";
 import styles from "./App.module.css";
@@ -80,79 +82,21 @@ function InferenceLine({
   );
 }
 
-/**
- * What verify finds: functions whose body may break their declared effect,
- * and checks such as f(x) that may error. Each row and culprit highlights
- * its code; the program still runs.
- */
-function Diagnostics({
-  diagnostics,
-  complete,
-  source,
-  onPoint,
-}: {
-  readonly diagnostics: readonly Diagnostic[];
-  /** False when inference stopped on its budget, so some functions may be unchecked. */
-  readonly complete: boolean;
-  readonly source: string;
-  readonly onPoint: (range: SourceRange) => void;
-}) {
-  const lineOf = (offset: number) => source.slice(0, offset).split("\n").length;
-  return (
-    <ul
-      className={styles.diagnostics}
-      aria-label="Effect diagnostics"
-      title="Found by verify, not enforced: the program runs as written."
-    >
-      {diagnostics.map((diagnostic, index) => {
-        const range = diagnostic.node.source;
-        const culprits = [
-          ...new Map(
-            diagnostic.culprits.flatMap((node) =>
-              node.source === undefined
-                ? []
-                : [[`${node.source.start}:${node.source.end}`, node.source] as const],
-            ),
-          ).values(),
-        ];
-        return (
-          <li key={index}>
-            {range === undefined ? (
-              <span>{diagnostic.message}</span>
-            ) : (
-              <button type="button" onClick={() => onPoint(range)}>
-                line {lineOf(range.start)}: {diagnostic.message}
-              </button>
-            )}
-            {culprits.length > 0 && <span className={styles.inferenceMuted}>at</span>}
-            {culprits.map((culprit) => (
-              <button
-                type="button"
-                key={`${culprit.start}:${culprit.end}`}
-                onClick={() => onPoint(culprit)}
-              >
-                <code>{source.slice(culprit.start, culprit.end)}</code>
-              </button>
-            ))}
-          </li>
-        );
-      })}
-      {!complete && (
-        <li className={styles.inferenceMuted}>
-          Inference stopped early: some functions may be unchecked.
-        </li>
-      )}
-    </ul>
-  );
-}
-
 export function ProgramPanel({
   example,
   highlight,
   showCore,
   onShowCoreChange,
+  verdicts,
+  verifying,
+  onVerify,
 }: {
   readonly example: ExampleInfo;
+  /** What verify finds, from the worker; null until it has loaded the program. */
+  readonly verdicts: Verdicts | null;
+  /** The function whose verification the debugger is stepping; null for a plain run. */
+  readonly verifying: number | null;
+  readonly onVerify: (id: number | null) => void;
   readonly highlight: SourceHighlight | null;
   /** Whether the Core view is on; kept across examples by the app. */
   readonly showCore: boolean;
@@ -162,8 +106,9 @@ export function ProgramPanel({
   // Catalog sources always parse; the worker reports any error for the run itself.
   const program = useMemo(() => parse(example.source), [example.source]);
   const core = useMemo(() => printCore(program), [program]);
-  // Always inferred: diagnostics show in both views.
-  const inference = useMemo(() => infer(program), [program]);
+  // The analysis's own view, shapes and counts per core node. Verdicts come
+  // from the worker, which runs the verifications.
+  const inference = useMemo(() => (showCore ? infer(program) : null), [program, showCore]);
   // A core node clicked to inspect, or a diagnostic's source, until the step
   // or the program changes.
   const [inspected, setInspected] = useState<SourceRange | null>(null);
@@ -269,18 +214,19 @@ export function ProgramPanel({
           ))}
         </code>
       </pre>
-      {(inference.diagnostics.length > 0 || !inference.complete) && (
-        <Diagnostics
-          diagnostics={inference.diagnostics}
-          complete={inference.complete}
+      {verdicts !== null && (
+        <VerdictList
+          verdicts={verdicts}
           source={example.source}
+          verifying={verifying}
+          onVerify={onVerify}
           onPoint={(range) => {
             setInspected(null);
             setPointed(range);
           }}
         />
       )}
-      {showCore && <InferenceLine inference={inference} node={shown} />}
+      {inference !== null && <InferenceLine inference={inference} node={shown} />}
       <details className={styles.exampleNotes}>
         <summary>Example notes</summary>
         <div>

@@ -8,6 +8,7 @@ import { RuntimeText } from "./RuntimeText.tsx";
 import { innermostEvent, isKeyEvent } from "./eventSignificance.ts";
 import { BranchBadge, CallFrame } from "./branchLabels.tsx";
 import { AmbiguousNamesContext } from "./variableNames.ts";
+import { conditionText } from "../verdicts.ts";
 import styles from "./App.module.css";
 
 type Binding = BranchSnapshot["bindings"][number];
@@ -104,6 +105,7 @@ export function Inspector({
   hiddenTaskCount,
   outerValue,
   waitingForOuter,
+  assumptions,
   showInternal,
   onShowInternalChange,
   onHoverSource,
@@ -122,11 +124,18 @@ export function Inspector({
   readonly outerValue: OuterValue;
   /** A stuck branch whose search the enclosing branch will retry with new input. */
   readonly waitingForOuter: boolean;
+  /**
+   * Inside a verification: what the branch's world assumes of the unknown
+   * argument, in the order assumed. Null outside one.
+   */
+  readonly assumptions: readonly string[] | null;
   /** Whether bindings include internal $ variables; kept across examples by the app. */
   readonly showInternal: boolean;
   readonly onShowInternalChange: (show: boolean) => void;
 }) {
   const searchKind = searchPath.at(-1)?.kind;
+  // A branch of a verify search is a world: how it ends is read against the effect.
+  const isWorld = searchKind === "verify";
   // An if or for condition's branches hold or fail; their values are not results.
   const inCondition = searchKind !== undefined && searchesCondition(searchKind);
   const bindingsId = useId();
@@ -161,9 +170,24 @@ export function Inspector({
             status={branch.status}
             waitingForOuter={waitingForOuter}
             condition={inCondition}
+            world={isWorld}
+            dropped={branch.dropped}
           />
         )}
       </div>
+      {assumptions !== null && (
+        <p
+          className={styles.assumptions}
+          title="What this world assumes of the unknown argument. It holds in every search inside the world."
+        >
+          <span>{isWorld ? "World assumes" : "Its world assumes"}</span>
+          {assumptions.length === 0
+            ? "nothing yet"
+            : assumptions.map((assumption, index) => (
+                <code key={index}>{conditionText(assumption)}</code>
+              ))}
+        </p>
+      )}
       <div className={styles.inspectorColumns}>
         <section className={styles.inspectorPane} aria-labelledby={bindingsId}>
           <div className={styles.panelHeading}>
@@ -281,7 +305,11 @@ export function Inspector({
             )}
             {branch?.status === "pruned" && (
               <p className={styles.halted} data-status="pruned">
-                Branch pruned. Remaining tasks will not run.
+                {branch.dropped === "discharged"
+                  ? "World discharged: no argument takes it. Remaining tasks will not run."
+                  : branch.dropped === "abandoned"
+                    ? "World abandoned: verify has no verdict here. Remaining tasks will not run."
+                    : "Branch pruned. Remaining tasks will not run."}
               </p>
             )}
             <ol className={styles.taskList}>
@@ -389,7 +417,9 @@ export function Inspector({
       )}
       {branch?.status === "succeeded" && (
         <div className={styles.branchResult}>
-          <span>{inCondition ? "Condition value" : "Branch result"}</span>
+          <span>
+            {inCondition ? "Condition value" : isWorld ? "World result" : "Branch result"}
+          </span>
           <code>
             <RuntimeText text={branch.output} />
           </code>

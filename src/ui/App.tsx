@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { catalog, findExample, initialExampleId } from "./catalog.ts";
 import { ExamplePicker } from "./ExamplePicker.tsx";
 import type { ExampleId, ExampleInfo } from "./catalog.ts";
@@ -14,8 +14,10 @@ import { innermostEvent, isKeyEvent } from "./eventSignificance.ts";
 import { nextStop, previousStop, stepBatch } from "./timeTravel.ts";
 import { AmbiguousNamesContext, ambiguousNames } from "./variableNames.ts";
 import type { BranchSnapshot, StepEvent } from "../machine.ts";
+import type { Verdicts } from "../verdicts.ts";
 import {
   enclosingBranch,
+  enclosingWorld,
   eventAt,
   eventLocation,
   findBranch,
@@ -114,7 +116,10 @@ function Workbench({
   readonly onViewChange: (change: Partial<ViewOptions>) => void;
 }) {
   const { showInternalSteps } = view;
-  const machine = useMachine(example.id);
+  // The declared function whose verification the machine also runs, chosen
+  // in its verdict row; an example about verification opens on one.
+  const [verifying, setVerifying] = useState<number | null>(example.verifies ?? null);
+  const machine = useMachine(example.id, verifying);
   const [selection, setSelection] = useState<BranchLocation | null>(null);
   const [budget, setBudget] = useState(1000);
   const [hoveredSource, setHoveredSource] = useState<SourceTarget | null>(null);
@@ -123,6 +128,11 @@ function Workbench({
   // the batch of transitions to highlight. Trace clicks show a single transition.
   const [granularity, setGranularity] = useState<"key" | "single">("key");
   const current = machine.current;
+  // Verdicts belong to the program, not to a run: keep showing them while a
+  // new machine starts.
+  const verdicts = useRef<Verdicts | null>(null);
+  if (current !== null) verdicts.current = current.verdicts;
+  const verified = verdicts.current?.functions.find((found) => found.id === verifying) ?? null;
   // Everything below the controls shows either the live state or a replayed past one.
   const shown = machine.history ?? current;
   const viewingHistory = machine.history !== null;
@@ -229,6 +239,13 @@ function Workbench({
     inspect(target ?? liveSteps, by);
   }
 
+  /** Run a function's verification beside the program, or the program alone again. */
+  function verify(id: number | null): void {
+    clearPreview();
+    setSelection(null);
+    setVerifying(id);
+  }
+
   function selectBranch(picked: BranchLocation): void {
     clearPreview();
     setSelection(picked);
@@ -321,6 +338,14 @@ function Workbench({
           <span className={styles.statusDot} />
           {status}
         </span>
+        {verifying !== null && (
+          <span
+            className={styles.verifyingNote}
+            title="The machine also runs this function on an unknown argument: the verify search in the tree. Its worlds are the cases of that argument."
+          >
+            verifying <code>{verified?.name ?? "…"}</code>
+          </span>
+        )}
         <span className={styles.stepCounter} title="Machine transitions, including internal steps">
           <strong>{String(steps).padStart(2, "0")}</strong>
           {viewingHistory ? ` / ${liveSteps}` : ""} transitions
@@ -372,6 +397,9 @@ function Workbench({
             highlight={highlight}
             showCore={view.showCore}
             onShowCoreChange={(showCore) => onViewChange({ showCore })}
+            verdicts={verdicts.current}
+            verifying={verifying}
+            onVerify={verify}
           />
           <section className={styles.results} aria-labelledby="results-title">
             <div className={styles.panelHeading}>
@@ -403,6 +431,7 @@ function Workbench({
             branches={topLevel.map(visible)}
             selected={location}
             next={next ? eventLocation(next) : undefined}
+            verifying={verified?.name ?? null}
             onSelect={selectBranch}
             {...sourceInteractions}
           />
@@ -415,6 +444,7 @@ function Workbench({
             hiddenTaskCount={(selectedRaw?.work.length ?? 0) - (selected?.work.length ?? 0)}
             outerValue={(outerId) => outerValue(snapshot, searchPath, outerId)}
             waitingForOuter={enclosingBranch(snapshot, searchPath)?.status === "running"}
+            assumptions={(location && enclosingWorld(snapshot, location)?.assumptions) ?? null}
             showInternal={view.showInternalVariables}
             onShowInternalChange={(showInternalVariables) =>
               onViewChange({ showInternalVariables })

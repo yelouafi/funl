@@ -5,7 +5,7 @@ import { Machine } from "../../machine.ts";
 import type { StepEvent } from "../../machine.ts";
 import { parse } from "../../parser.ts";
 import { catalog, findExample } from "../catalog.ts";
-import { isKeyEvent } from "../eventSignificance.ts";
+import { innermostEvent, isKeyEvent } from "../eventSignificance.ts";
 
 describe("debugger session", () => {
   it("hides bookkeeping by default and preserves it for detailed inspection", () => {
@@ -208,6 +208,65 @@ describe("debugger session", () => {
     expect(states(before)).toEqual(["failed", "succeeded", "running"]);
     expect(states(after)).toEqual(["failed", "succeeded", "pruned"]);
     expect(session.inspect(result.snapshot.steps).snapshot).toEqual(result.snapshot);
+  });
+
+  it("reports the program's verdicts with every state", () => {
+    const session = new DebuggerSession();
+    const initial = session.execute({ kind: "reset", exampleId: "effectDeclared" });
+    expect(initial.verifying).toBeNull();
+    expect(initial.verdicts.functions.map((found) => [found.name, found.verdict])).toEqual([
+      ["positive", "proved"],
+      ["double", "proved"],
+      ["safe", "violated"],
+    ]);
+    const stepped = session.execute({ kind: "step" });
+    expect(stepped.verdicts).toEqual(initial.verdicts);
+    expect(structuredClone(stepped)).toEqual(stepped);
+  });
+
+  it("steps one function's verification beside the program, and replays it", () => {
+    const session = new DebuggerSession();
+    const plain = new Machine(parse(findExample("verifyDischarged").source)).run();
+    const initial = session.execute({ kind: "reset", exampleId: "verifyDischarged", verifying: 1 });
+    expect(initial.verifying).toBe(1);
+    const states = [initial];
+    for (let count = 0; count < 200 && states.at(-1)?.status !== "complete"; count++) {
+      states.push(session.execute({ kind: "step", granularity: "key" }));
+    }
+    const last = states.at(-1);
+    // The program's own answers are those of a plain run.
+    expect(last?.status).toBe("complete");
+    expect(last?.answers.map((answer) => answer.text)).toEqual(
+      plain.answers.map((answer) => answer.text),
+    );
+    // Only the chosen function is verified: one verify search, whose branches are worlds.
+    const searches = last?.snapshot.branches[0]?.searches ?? [];
+    const verifications = searches.filter((search) => search.kind === "verify");
+    expect(verifications).toHaveLength(1);
+    expect(
+      verifications[0]?.snapshot.branches.map((world) => [
+        world.status,
+        world.dropped,
+        world.assumptions,
+      ]),
+    ).toEqual([
+      ["succeeded", undefined, ["x is an integer", "0 < x"]],
+      ["pruned", "discharged", ["x is an integer", "x <= 0"]],
+      ["failed", undefined, ["x is not an integer"]],
+    ]);
+    // A split is a stop: the step before it shows the question pending.
+    const pending = states.flatMap((state) => (state.next ? [innermostEvent(state.next)] : []));
+    expect(pending.some((event) => event.kind === "assume")).toBe(true);
+    // Time travel replays the same verifying machine.
+    for (const state of states) {
+      const past = session.inspect(state.snapshot.steps);
+      expect(past.snapshot).toEqual(state.snapshot);
+      expect(past.verifying).toBe(1);
+    }
+    expect(structuredClone(last)).toEqual(last);
+    expect(() =>
+      session.execute({ kind: "reset", exampleId: "verifyDischarged", verifying: 7 }),
+    ).toThrow("No such declared function");
   });
 
   it("rejects execution without initialization and invalid budgets", () => {

@@ -372,40 +372,170 @@
 .inferenceFacts {
   color: var(--muted);
 }
-.diagnostics {
+.verdicts {
   flex: none;
   margin: 0;
-  padding: 4px 12px;
+  padding: 3px 12px;
   list-style: none;
   border-top: 1px solid var(--line);
   font-size: var(--type-small);
-  max-height: 96px;
+  max-height: 132px;
   overflow-y: auto;
 }
-.diagnostics li {
+.verdicts ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.verdicts code {
+  font: var(--type-small) var(--mono);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.verdictRow[data-stepping="true"] {
+  margin: 0 -12px;
+  padding: 0 12px;
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 var(--accent);
+}
+.verdictHead,
+.verdictNote,
+.verdictPanel li {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 2px 8px;
   padding: 1px 0;
 }
-.diagnostics button {
+.verdictTrigger {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.verdictCaret {
+  flex: none;
+  width: 8px;
+  color: var(--muted);
+  font-size: var(--type-micro);
+}
+.verdictCaret::before {
+  content: "▸";
+}
+.verdictTrigger[data-panel-open] .verdictCaret::before {
+  content: "▾";
+}
+.verdictCaret[data-empty="true"]::before {
+  content: "";
+}
+.verdictName {
+  font-weight: 600;
+}
+/*
+ * A verdict is a small tag in its colour, as a branch's status is in the
+ * guide: only a broken effect is filled.
+ */
+.verdictTag {
+  font-size: var(--type-micro);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.verdictTag[data-verdict="proved"] {
+  color: var(--green);
+}
+.verdictTag[data-verdict="violated"] {
+  padding: 1px 4px;
+  border-radius: 2px;
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.verdictTag[data-verdict="stuck"] {
+  color: var(--amber);
+}
+.verdictVia {
+  color: var(--muted);
+  font-size: var(--type-micro);
+  cursor: help;
+}
+/* A proof that rests on a broken declaration is not a claim about runs. */
+.verdictRelative {
+  padding: 0 5px;
+  border-radius: 2px;
+  background: var(--amber-soft);
+  color: var(--amber-deep);
+}
+.verdictActions {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-left: auto;
+}
+.verdictLink {
   padding: 0;
   border: 0;
   background: none;
   color: var(--amber);
   font: inherit;
   text-align: left;
-  cursor: pointer;
 }
-.diagnostics button:hover,
-.diagnostics button:focus-visible {
+.verdictActions .verdictLink {
+  color: var(--muted);
+}
+.verdictLink:hover,
+.verdictLink:focus-visible {
   text-decoration: underline;
 }
-.diagnostics code {
+.verdictStep {
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--accent);
+  font-size: var(--type-micro);
+  line-height: 1.6;
+}
+.verdictStep:hover {
+  background: var(--accent-wash);
+}
+.verdictStep[aria-pressed="true"] {
+  border-color: var(--accent-line);
+  background: var(--accent);
+  color: var(--surface);
+}
+.verdictPanel {
+  margin-left: 14px;
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
+}
+.verdictFinding[data-kind="violation"] > span:first-child {
+  color: var(--danger);
+}
+.verdictFinding[data-kind="stuck"] > span:first-child {
+  color: var(--amber);
+}
+.verdictWhen {
+  color: var(--skolem);
+}
+.verdictRelied {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+}
+.verifyingNote {
+  flex: none;
+  padding: 0 6px;
+  border-radius: var(--radius);
+  background: var(--skolem-soft);
+  color: var(--skolem);
+  white-space: nowrap;
+}
+.verifyingNote code {
   font: var(--type-small) var(--mono);
-  color: var(--ink);
-  overflow-wrap: anywhere;
 }
 .lineNumber {
   color: var(--dim);
@@ -645,6 +775,20 @@ button.treeRow:hover,
   flex: none;
   color: var(--unknown-dim);
   font-size: 0.8em;
+}
+/* A skolem is a constant: a solid chip, where an unknown variable's is dashed. */
+.skolemChip {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0 4px;
+  border: 1px solid var(--skolem-line);
+  border-radius: var(--radius);
+  background: var(--skolem-soft);
+  color: var(--skolem);
+  font-family: var(--mono);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  vertical-align: baseline;
 }
 .knownValue {
   color: var(--syntax-number);
@@ -1046,4 +1190,71 @@ button.treeRow:hover,
 .diagnostic[data-status="pruned"] {
   background: var(--surface);
   color: var(--muted);
+}
+
+/*
+ * A verification's worlds. An edge is an assumption about the unknown
+ * argument, in the skolem's colour; a world's badge reads its end against
+ * the function's effect, so a call that fails is not drawn as a failure.
+ */
+.treeEdge[data-assumption="true"] {
+  padding: 0 4px;
+  border-radius: var(--radius);
+  background: var(--skolem-soft);
+  color: var(--skolem);
+  font-family: var(--mono);
+}
+.treeRow[data-status] .treeEdge[data-assumption="true"] {
+  text-decoration: none;
+}
+.treeFork[data-split="true"] {
+  color: var(--skolem);
+}
+.badge[data-world="returns"] {
+  color: var(--green);
+}
+.badge[data-world="violates"] {
+  padding: 0 4px;
+  border-radius: 2px;
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.badge[data-world="stuck"],
+.badge[data-world="abandoned"] {
+  color: var(--amber);
+}
+/* Discharged: no argument takes the world. Struck through, as nothing was cut short. */
+.treeRow[data-dropped="discharged"] .treeEdge[data-assumption="true"] {
+  background: transparent;
+  color: var(--muted);
+  text-decoration: line-through;
+}
+/* Abandoned: the world may be a real run verify could not follow. */
+.treeRow[data-dropped="abandoned"] {
+  color: var(--amber-deep);
+}
+.treeRow[data-dropped="abandoned"] .treeEdge[data-assumption="true"] {
+  background: var(--amber-soft);
+  color: var(--amber-deep);
+}
+.eventKind[data-kind="assume"] {
+  color: var(--skolem);
+}
+.assumptions {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 6px;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: var(--type-small);
+  color: var(--muted);
+}
+.assumptions code {
+  padding: 0 4px;
+  border-radius: var(--radius);
+  background: var(--skolem-soft);
+  color: var(--skolem);
+  font: var(--type-small) var(--mono);
 }

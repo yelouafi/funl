@@ -578,9 +578,19 @@ class Parser {
           ? rest
           : ({
               kind: "sequence",
-              first: { kind: "equal", left: output, right: rest, source: rest.source },
+              // This occurrence of the result's name stands where the body is.
+              first: {
+                kind: "equal",
+                left: { ...output, source: rest.source },
+                right: rest,
+                source: rest.source,
+              },
               second: this.rangeMatch(output, range),
-              source: rest.source,
+              // The range is written before the arrow: the sequence spans both.
+              source: {
+                start: Math.min(range.source.start, rest.source.start),
+                end: rest.source.end,
+              },
             } satisfies LocatedExpression);
       // The same match on its own, for the analysis, made in this block too.
       const input = range === null ? null : this.freshMatchName(range.source);

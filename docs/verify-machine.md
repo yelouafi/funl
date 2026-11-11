@@ -1,9 +1,10 @@
 # Verify as a mode of the Machine
 
 Status: stages 1 (skolems and worlds) and 2 (calls) built, the second
-through two review rounds ("Stage 2, second review round"); stages 3 and 4
-are a plan. `infer` is still the verifier the UI shows; the mode is reached
-through `src/verify.ts` and tests only. This note builds design C of
+through two review rounds ("Stage 2, second review round"); stage 3's UI is
+built ("As built (stage 3, UI)"), stage 4 is a plan. The verdict the product
+shows is the mode's, with `infer` as the fallback where the mode says
+unknown (`src/verdicts.ts`). This note builds design C of
 [domains.md](domains.md) ("verify as a Machine mode"), which that plan kept
 as a reference. "As built" below says where the code is and where it left
 the design; to continue, read "As built (stage 2)", "The hypotheses of a
@@ -455,6 +456,32 @@ Scoped out of stage 2, with the reason:
 - Structure in a summary (a result that is a pair of integers): only kinds
   cross. An index into a recursive result is unknown.
 - References (stage 4).
+
+## As built (stage 3, UI)
+
+Decided: the verdict shown is the machine mode's; where it says unknown the
+analysis's is shown, marked "via analysis". `infer` keeps inferred
+signatures, the shape and count view, heap effects, and the checks and calls
+outside any verified function.
+
+| File                                         | What                                                                                                                                                                                                                          |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/verdicts.ts`                            | `verdicts(program)`: per declared function the verdict, its verifier, findings in the diagnostics' shape with path condition and witness, relied-on callees, "relative to g, which may fail", the unknown reasons; plain data |
+| `src/verify.ts`                              | `verifyingMachine` (the machine `verify` runs, also the one the debugger steps), `declaredFunctions`, `RUN_BUDGET_REASON`                                                                                                     |
+| `src/machine.ts`                             | `VerifyLimits.only`: verify one function term, for stepping it; `BranchSnapshot.dropped`                                                                                                                                      |
+| `src/world.ts`, `src/store.ts`               | a printed skolem value is marked `⟨x⟩` (`markedSkolemText`), so the debugger can draw it; names, path conditions and findings stay plain (`unmarked`)                                                                         |
+| `src/ui/worker/*`, `src/ui/useMachine.ts`    | every state carries the program's verdicts; `reset` takes `verifying`, a declared function's index, and history replays the same verifying machine                                                                            |
+| `src/ui/VerdictList.tsx`, `src/ui/worlds.ts` | the rows under the program; how a world is worded (Returns, Fails, Violates, Stuck, Discharged, Abandoned)                                                                                                                    |
+| `src/ui/SearchTree.tsx`, `panels.tsx`        | a verify search's branches as worlds: edges are assumptions, a split is not a fork, the inspector shows what the world assumes                                                                                                |
+| `src/learn/runProgram.ts`                    | the guide's examples list the same diagnostics                                                                                                                                                                                |
+
+Choices made here, to review: a check's "may error" note of the analysis is
+dropped inside a function the mode decided (proved says no check breaks; a
+finding names the one that does); a heap effect the analysis finds broken
+makes the row violated even where the mode proved the count; the UI's
+budgets are smaller than `verify`'s defaults (`VERDICT_LIMITS`,
+`VERDICT_RUN_STEPS`), and a row whose mode verdict a budget made unknown
+says "budget".
 
 ## The audit of skolem steps
 

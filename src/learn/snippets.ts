@@ -221,11 +221,7 @@ k[9]`,
     ["9"],
     { diagnostics: 1 },
   ),
-  verifyCover: snippet(
-    `h := (x: int)<succeeds> => one { (x > 5; 1) | (x <= 5; 2) };\nh[1]`,
-    ["2"],
-    { diagnostics: 1 },
-  ),
+  verifyCover: snippet(`h := (x: int)<succeeds> => one { (x > 5; 1) | (x <= 5; 2) };\nh[1]`, ["2"]),
   verifyRigid: snippet(`f := (x: int)<succeeds> => { x = 3 };\nf[3]`, ["3"], { diagnostics: 1 }),
   verifyDomain: snippet(
     `three := n => { n = 3; n };\nf := (x: three)<succeeds> => { x = 3 };\nf[3]`,
@@ -267,7 +263,6 @@ apply[gg, 2]`,
   verifyMult: snippet(
     `nat := (n: int) => { n >= 0; n };\nf := (x: nat)<succeeds> => { x * 2 >= 0; x };\nf[1]`,
     ["1"],
-    { diagnostics: 1 },
   ),
 } satisfies Record<string, Snippet>;
 

@@ -143,6 +143,12 @@ export interface VerifyLimits {
   readonly worlds: number;
   /** Assumptions on one world's path. */
   readonly assumptions: number;
+  /**
+   * Verify this function term only, for stepping one verification in the
+   * debugger: the others are made as in an ordinary run. A world's steps do
+   * not depend on which other functions are verified, only its report does.
+   */
+  readonly only?: Lambda;
 }
 
 export const DEFAULT_VERIFY_LIMITS: VerifyLimits = { steps: 20_000, worlds: 64, assumptions: 32 };
@@ -199,6 +205,8 @@ export interface BranchSnapshot {
   readonly diagnostic: string | null;
   /** For a world of a verification: its path condition, in the order assumed. */
   readonly assumptions?: readonly string[];
+  /** For a pruned world: discharged (no argument takes it) or abandoned (no verdict). */
+  readonly dropped?: "discharged" | "abandoned";
   /** Retained independently of the UI's bounded trace. Children inherit the fork event. */
   readonly lastStep: StepEvent | null;
   readonly lastVisibleStep: StepEvent | null;
@@ -776,7 +784,7 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
       choiceAllowed,
       effectAllowed: effectAllowed && ownTurn,
       effectWait: effectAllowed ? EARLIER_ALTERNATIVE_WAIT : EARLIER_WORK_WAIT,
-      verify: state.limits !== null,
+      verify: state.limits === null ? false : (state.limits.only ?? true),
       ...(branch.store.world === null
         ? {}
         : {
@@ -1398,6 +1406,7 @@ function snapshotSearch(state: SearchState): MachineSnapshot {
       ...(state.kind === "verify" && branch.store.world !== null
         ? { assumptions: branch.store.world.current.assumed }
         : {}),
+      ...(branch.dropped === null ? {} : { dropped: branch.dropped }),
       lastStep: branch.lastStep,
       lastVisibleStep: branch.lastVisibleStep,
       ...(branch.searches.size === 0

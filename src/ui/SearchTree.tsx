@@ -10,6 +10,7 @@ import { RuntimeText } from "./RuntimeText.tsx";
 import type { SourceInteractions, SourceTarget } from "./sourceHighlight.ts";
 import { isInside, locationKey } from "./branchLocation.ts";
 import type { BranchLocation, SearchSegment } from "./branchLocation.ts";
+import { droppedReason, pathCondition, splitLabel, worldsNote } from "./worlds.ts";
 import styles from "./App.module.css";
 
 function leafSummary(
@@ -23,6 +24,8 @@ function leafSummary(
       // A condition's value (4 for `x > 1`) is not a result; its badge says it holds.
       return { text: level.condition ? "" : branch.output, runtime: true };
     case "pruned":
+      // A dropped world says why: its range rejected it, or a budget ran out.
+      if (branch.dropped !== undefined) return { text: droppedReason(branch), runtime: true };
       // Fork children inherit the fork event, so a branch that ran has its own last step.
       return {
         text: branch.lastStep?.branchId === branch.id ? "cut short" : "never ran",
@@ -77,6 +80,8 @@ function partialResult(branch: BranchSnapshot, level: Level): string | null {
 }
 
 interface TreeProps extends SourceInteractions {
+  /** The function whose verification the machine runs, to name its verify searches. */
+  readonly verifying?: string | null;
   readonly selected: BranchLocation | undefined;
   readonly next: BranchLocation | undefined;
   readonly onSelect: (location: BranchLocation) => void;
@@ -99,6 +104,8 @@ interface Level {
   readonly enclosingRunning: boolean;
   /** The search is an if's condition: its branches hold or fail. */
   readonly condition: boolean;
+  /** The search is a verification: its branches are worlds. */
+  readonly worlds: boolean;
 }
 
 /**
@@ -134,7 +141,19 @@ export function levelDetails(
       rootNote: kind === "if" ? decision : chosen ? `picks ${chosen.output}` : null,
     };
   }
+  if (kind === "verify") {
+    // Worlds are not results: each is the function on some of its arguments.
+    return { resultTags: new Map(), behindEarlier: new Set(), rootNote: worldsNote(branches) };
+  }
   const successes = branches.filter((branch) => branch.status === "succeeded");
+  if (kind === "assume") {
+    // A declared range run on an unknown result: it accepts it, or the world is discharged.
+    return {
+      resultTags: new Map(),
+      behindEarlier: new Set(),
+      rootNote: decided ? (successes.length > 0 ? "accepts" : "rejects") : null,
+    };
+  }
   if (kind === "for") {
     // Holds badges suffice: numbering them would read like the program's results.
     return {
@@ -186,6 +205,18 @@ function EdgeLabel({
           </span>
         )}
       </>
+    );
+  }
+  if (choice.assumption === true) {
+    // A world's split: the edge is what this copy assumes, not code it runs.
+    return (
+      <span
+        className={styles.treeEdge}
+        data-assumption="true"
+        title={`This world assumes ${splitLabel(choice)}`}
+      >
+        {splitLabel(choice)}
+      </span>
     );
   }
   return (
@@ -280,16 +311,24 @@ function BranchSearches({
               { branchId: ownerId, taskId: search.taskId, kind: search.kind },
             ],
             ...levelDetails(search.snapshot.branches, search.kind, search.decidedAt !== null),
-            rootLabel: search.kind,
+            rootLabel: searchLabel(search.kind, props.verifying ?? null),
             rootFrame: search.frame,
             enclosingRunning: branch.status === "running",
             condition: searchesCondition(search.kind),
+            worlds: search.kind === "verify",
           }}
           props={props}
         />
       ))}
     </ul>
   );
+}
+
+/** How a nested search's root is named: its kind, and for a verification its function. */
+function searchLabel(kind: SearchKind, verifying: string | null): string {
+  if (kind === "verify") return verifying === null ? "verify" : `verify ${verifying}`;
+  // The search that runs a declared range on the unknown result of a call.
+  return kind === "assume" ? "range" : kind;
 }
 
 function TreeItem({
@@ -308,7 +347,11 @@ function TreeItem({
   readonly drawn: ReadonlySet<number>;
 }) {
   const alternative =
-    choice === null ? "" : `Alternative ${choice.alternative + 1} of ${choice.count}`;
+    choice === null
+      ? ""
+      : choice.assumption === true
+        ? "World"
+        : `Alternative ${choice.alternative + 1} of ${choice.count}`;
   if (node.kind === "leaf") {
     const branch = node.branch;
     const location = { searchPath: level.searchPath, branchId: branch.id };
@@ -321,10 +364,12 @@ function TreeItem({
           type="button"
           className={styles.treeRow}
           data-status={branch.status}
+          data-dropped={branch.dropped}
+          title={level.worlds ? pathCondition(branch) || undefined : undefined}
           aria-pressed={
             props.selected !== undefined && locationKey(props.selected) === locationKey(location)
           }
-          aria-label={`Inspect branch ${branchName(branch.id)}`}
+          aria-label={`Inspect ${level.worlds ? "world" : "branch"} ${branchName(branch.id)}`}
           onClick={() => props.onSelect(location)}
           {...sourceHandlers(
             choice?.source
@@ -344,6 +389,8 @@ function TreeItem({
             status={branch.status}
             waitingForOuter={level.enclosingRunning}
             condition={level.condition}
+            world={level.worlds}
+            dropped={branch.dropped}
           />
           <span className={styles.treeSummary} title={summary.text}>
             {summary.runtime ? <RuntimeText text={summary.text} /> : summary.text}
@@ -406,6 +453,8 @@ function ForkRow({
   readonly level: Level;
   readonly props: TreeProps;
 }) {
+  // A world splits on a question its assumptions leave open; nothing was chosen.
+  const split = node.children[0]?.choice.assumption === true;
   return (
     <div
       className={styles.treeRow}
@@ -415,16 +464,20 @@ function ForkRow({
         {
           kind: "range",
           source: node.forkSource,
-          label: `Fork · step ${node.step}`,
-          description: `Fork into ${node.count} ordered alternatives.`,
+          label: `${split ? "Split" : "Fork"} · step ${node.step}`,
+          description: split
+            ? "No assumption settles this step: the world splits in two, one per answer."
+            : `Fork into ${node.count} ordered alternatives.`,
         },
         props,
       )}
     >
       <BranchNumber id={node.id} />
       <EdgeLabel choice={choice} level={level} />
-      <span className={styles.treeFork}>
-        fork @{node.step} · {node.count} alternatives
+      <span className={styles.treeFork} data-split={split || undefined}>
+        {split
+          ? `split @${node.step} · ${node.count} worlds`
+          : `fork @${node.step} · ${node.count} alternatives`}
       </span>
     </div>
   );
@@ -507,6 +560,7 @@ export function SearchTree({
                 rootFrame: null,
                 enclosingRunning: false,
                 condition: false,
+                worlds: false,
               }}
               props={props}
             />

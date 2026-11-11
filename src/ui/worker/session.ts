@@ -1,25 +1,51 @@
 import type { Expression } from "../../ast.ts";
+import { infer } from "../../infer.ts";
+import type { Inference } from "../../infer.ts";
 import { Machine } from "../../machine.ts";
 import type { RunResult, StepEvent } from "../../machine.ts";
 import { parse } from "../../parser.ts";
-import { findExample, initialExampleId } from "../catalog.ts";
+import { VERDICT_LIMITS, verdicts } from "../../verdicts.ts";
+import type { Verdicts } from "../../verdicts.ts";
+import { declaredFunctions, verifyingMachine } from "../../verify.ts";
+import { findExample } from "../catalog.ts";
 import type { ExampleId } from "../catalog.ts";
 import { isKeyEvent } from "../eventSignificance.ts";
 import type { Command, DebuggerState, HistoryState } from "./protocol.ts";
 
+/** What a session keeps of the program it loaded. */
+interface Loaded {
+  readonly exampleId: ExampleId;
+  readonly program: Expression;
+  readonly inference: Inference;
+  readonly verdicts: Verdicts;
+  /** The declared function whose verification the machine also runs; null for a plain run. */
+  readonly verifying: number | null;
+}
+
 /** The worker owns the machine. React receives printable snapshots and event deltas only. */
 export class DebuggerSession {
   private machine: Machine | null = null;
-  private program: Expression | null = null;
-  private exampleId: ExampleId = initialExampleId;
+  private loaded: Loaded | null = null;
 
   execute(command: Command): DebuggerState {
     if (command.kind === "reset") {
-      this.program = parse(findExample(command.exampleId).source);
-      this.machine = new Machine(this.program);
-      this.exampleId = command.exampleId;
+      const { source } = findExample(command.exampleId);
+      const program = parse(source);
+      const inference = infer(program);
+      const verifying = command.verifying ?? null;
+      if (verifying !== null && declaredFunctions(program)[verifying] === undefined) {
+        throw new Error("No such declared function to verify.");
+      }
+      this.loaded = {
+        exampleId: command.exampleId,
+        program,
+        inference,
+        verdicts: verdicts(program, { source, inference }),
+        verifying,
+      };
+      this.machine = newMachine(this.loaded);
       return {
-        exampleId: this.exampleId,
+        ...shared(this.loaded),
         status: "ready",
         snapshot: this.machine.snapshot(),
         next: this.machine.peek(),
@@ -27,7 +53,9 @@ export class DebuggerSession {
         answers: [],
       };
     }
-    if (this.machine === null) throw new Error("Select an example before execution.");
+    if (this.machine === null || this.loaded === null) {
+      throw new Error("Select an example before execution.");
+    }
     if (
       command.kind === "run" &&
       (!Number.isSafeInteger(command.budget) || command.budget < 1 || command.budget > 10_000)
@@ -60,7 +88,7 @@ export class DebuggerSession {
       result = { ...this.machine.run(0), events };
     }
     return {
-      exampleId: this.exampleId,
+      ...shared(this.loaded),
       status:
         result.status === "limited" && command.kind === "step" && !skipLimitReached
           ? "paused"
@@ -78,21 +106,38 @@ export class DebuggerSession {
    * live machine untouched and avoids retaining a snapshot for every step.
    */
   inspect(step: number): HistoryState {
-    if (this.machine === null || this.program === null) {
+    if (this.machine === null || this.loaded === null) {
       throw new Error("Select an example before inspecting history.");
     }
     const live = this.machine.snapshot().steps;
     if (!Number.isSafeInteger(step) || step < 0 || step > live) {
       throw new Error(`History step must be between 0 and ${live}.`);
     }
-    const machine = new Machine(this.program);
+    // The same kind of machine as the live one: a verification replays as it ran.
+    const machine = newMachine(this.loaded);
     const replay = machine.run(step);
     return {
+      ...shared(this.loaded),
       next: machine.peek(),
-      exampleId: this.exampleId,
       status: replay.status === "limited" ? (step === 0 ? "ready" : "paused") : replay.status,
       snapshot: replay.snapshot,
       answers: replay.answers.map(({ branchId, text }) => ({ branchId, text })),
     };
   }
+}
+
+function shared({ exampleId, verifying, verdicts: found }: Loaded) {
+  return { exampleId, verifying, verdicts: found };
+}
+
+/**
+ * A plain machine, or one that also verifies the chosen function: the mode
+ * `verify` runs, with the budgets the verdicts were found under, restricted
+ * to that function so its worlds are the only verification in the tree.
+ */
+function newMachine({ program, inference, verifying }: Loaded): Machine {
+  if (verifying === null) return new Machine(program);
+  const only = declaredFunctions(program)[verifying];
+  if (only === undefined) throw new Error("No such declared function to verify.");
+  return verifyingMachine(program, inference, { ...VERDICT_LIMITS, only });
 }

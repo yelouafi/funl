@@ -31,7 +31,11 @@ export function isInside(inner: BranchLocation, outer: BranchLocation): boolean 
 
 /** `Root › all › 1.0`: a search's own root branch is the search itself. */
 export function locationName({ searchPath, branchId }: BranchLocation): string {
-  const parts = searchPath.flatMap((segment) => [branchName(segment.branchId), segment.kind]);
+  // The search that runs a declared range is named for what it runs, as in the tree.
+  const parts = searchPath.flatMap((segment) => [
+    branchName(segment.branchId),
+    segment.kind === "assume" ? "range" : segment.kind,
+  ]);
   if (branchId !== "root" || parts.length === 0) parts.push(branchName(branchId));
   return parts.join(" › ");
 }
@@ -136,6 +140,29 @@ export function outerValue(
   if (binding === undefined) return null;
   if (binding.binding !== null) return binding.binding;
   return binding.outerId === undefined ? null : outerValue(snapshot, parentPath, binding.outerId);
+}
+
+/**
+ * The world a branch runs in: the branch of the innermost verify search on
+ * its path, or the branch itself when it is one. Undefined outside a
+ * verification. What a world assumes holds in every search under it.
+ */
+export function enclosingWorld(
+  snapshot: MachineSnapshot | undefined,
+  location: BranchLocation,
+): BranchSnapshot | undefined {
+  const { searchPath } = location;
+  for (let depth = searchPath.length; depth > 0; depth--) {
+    if (searchPath[depth - 1]?.kind !== "verify") continue;
+    // The world is named by the next segment down, or is the branch itself.
+    const branchId = searchPath[depth]?.branchId ?? location.branchId;
+    const worlds = branchesAt(snapshot, searchPath.slice(0, depth));
+    // A search decided before its world split is named by the world that
+    // split, which is no longer there: it ran under fewer assumptions than
+    // any of the copies, so none of them is shown for it.
+    return worlds.find((world) => world.id === branchId);
+  }
+  return undefined;
 }
 
 /** The branch running the innermost search of `searchPath`, if any. */

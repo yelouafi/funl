@@ -845,6 +845,90 @@ export const effectHeap: Expression = ast.declareVar(
   ),
 );
 
+// Verification examples run as any program: the declared effects and ranges
+// are only read by verify, so these manual terms leave the declarations out.
+const intArgument = (name: string, body: Expression): Atom =>
+  ast.lambda(ast.typedName(name), ast.exists(name, ast.sequence(ast.typed(name, intType), body)));
+const g = ast.variable("g");
+export const verifySplit: Expression = ast.letIn(
+  "sign",
+  intArgument(
+    "x",
+    ast.conditional(ast.compare(">", x, int(0n)), int(1n), ast.arithmetic("-", int(0n), int(1n))),
+  ),
+  ast.apply(ast.variable("sign"), int(3n)),
+);
+export const verifyCover: Expression = ast.letIn(
+  "h",
+  intArgument(
+    "x",
+    ast.one(
+      ast.choice(
+        ast.sequence(ast.compare(">", x, int(5n)), int(1n)),
+        ast.sequence(ast.compare("<=", x, int(5n)), int(2n)),
+      ),
+    ),
+  ),
+  ast.apply(h, int(1n)),
+);
+/** A function with a range: its result, named `'u1`, is matched against the range. */
+const ranged = (result: Expression, range: Atom): Atom =>
+  ast.lambda(
+    ast.typedName("n"),
+    ast.exists(
+      ["n", "'u1"],
+      ast.sequence(
+        ast.typed("n", intType),
+        ast.equal(ast.variable("'u1"), result),
+        ast.typeCheck(range, ast.variable("'u1")),
+      ),
+    ),
+  );
+export const verifyDischarged: Expression = ast.letIn(
+  "g",
+  ranged(n, ast.lambda("r", ast.sequence(ast.compare(">", n, int(0n)), r))),
+  ast.letIn("f", intArgument("x", ast.apply(g, x)), ast.apply(f, int(1n))),
+);
+export const verifyDeclared: Expression = ast.letIn(
+  "g",
+  ranged(ast.arithmetic("+", n, int(1n)), ast.lambda("r", ast.sequence(ast.compare(">", r, n), r))),
+  ast.letIn(
+    "f",
+    intArgument(
+      "x",
+      ast.sequence(
+        ast.letIn("$2", ast.apply(g, x), ast.compare(">", ast.variable("$2"), x)),
+        int(0n),
+      ),
+    ),
+    ast.apply(f, int(4n)),
+  ),
+);
+export const verifyRecursion: Expression = ast.letIn(
+  "f",
+  intArgument(
+    "n",
+    ast.conditional(
+      ast.compare("<", n, int(1n)),
+      int(0n),
+      ast.exists(
+        ["$1", "$2"],
+        ast.sequence(
+          ast.equal(ast.variable("$1"), ast.arithmetic("-", n, int(1n))),
+          ast.equal(ast.variable("$2"), ast.apply(f, ast.variable("$1"))),
+          ast.arithmetic("+", n, ast.variable("$2")),
+        ),
+      ),
+    ),
+  ),
+  ast.apply(f, int(2n)),
+);
+export const verifyStuck: Expression = ast.letIn(
+  "f",
+  ast.lambda("x", ast.arithmetic("+", x, int(1n))),
+  ast.apply(f, int(2n)),
+);
+
 export const examples = {
   value,
   binding,
@@ -921,4 +1005,10 @@ export const examples = {
   effectDeclared,
   effectFunctionType,
   effectHeap,
+  verifySplit,
+  verifyCover,
+  verifyDischarged,
+  verifyDeclared,
+  verifyRecursion,
+  verifyStuck,
 } satisfies Record<string, Expression>;

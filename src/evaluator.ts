@@ -219,9 +219,12 @@ function withVerifications(
   expression: Expression,
   environment: Environment,
   transition: Transition,
+  only: Lambda | null,
 ): Transition {
   if (store.world !== null || transition.kind !== "progress") return transition;
-  const made = immediateAtoms(expression).flatMap(declaredLambdas);
+  const made = immediateAtoms(expression)
+    .flatMap(declaredLambdas)
+    .filter((lambda) => only === null || lambda === only);
   if (made.length === 0) return transition;
   return {
     ...transition,
@@ -959,8 +962,11 @@ export interface OrderBarriers {
   readonly effectAllowed: boolean;
   /** Why references must wait, completing "write …"; the default is earlier work. */
   readonly effectWait?: string;
-  /** Verify mode: making a function with a declared count effect also verifies it. */
-  readonly verify?: boolean;
+  /**
+   * Verify mode: making a function with a declared count effect also
+   * verifies it; given a function term, only that one is verified.
+   */
+  readonly verify?: boolean | Lambda;
   /** For a step inside a verification. */
   readonly inside?: VerifyContext;
 }
@@ -998,9 +1004,15 @@ export function executeOperation(
         operation.destination,
         store.world === null ? undefined : madeAt(inside),
       );
-      return verify
-        ? withVerifications(store, operation.expression, operation.environment, transition)
-        : transition;
+      return verify === false
+        ? transition
+        : withVerifications(
+            store,
+            operation.expression,
+            operation.environment,
+            transition,
+            verify === true ? null : verify,
+          );
     }
     case "unify":
       return unify(store, operation.left, operation.right);

@@ -9,7 +9,8 @@ export function RuntimeText({ text }: { readonly text: string }) {
   const ambiguous = useContext(AmbiguousNamesContext);
   const parts: ReactNode[] = [];
   let offset = 0;
-  const tokens = /\?([A-Za-z_$][A-Za-z0-9_$]*)#(\d+)|(?<![\w#])(-?\d+)\b|(→)/g;
+  // A skolem is printed between ⟨ and ⟩ (markedSkolemText); its name may be any text.
+  const tokens = /\?([A-Za-z_$][A-Za-z0-9_$]*)#(\d+)|(?<![\w#])(-?\d+)\b|(→)|⟨([^⟨⟩]*)⟩/g;
   for (const match of text.matchAll(tokens)) {
     parts.push(text.slice(offset, match.index));
     const name = match[1];
@@ -28,6 +29,20 @@ export function RuntimeText({ text }: { readonly text: string }) {
         >
           <span aria-hidden="true">{name}</span>
           {ambiguous.has(name) && <small aria-hidden="true">#{id}</small>}
+        </span>,
+      );
+    } else if (match[5] !== undefined) {
+      const label = `${match[5]}: an unknown constant of this verification; nothing binds it`;
+      parts.push(
+        <span
+          key={match.index}
+          className={styles.skolemChip}
+          role="img"
+          aria-label={label}
+          title={label}
+          data-skolem={match[5]}
+        >
+          <span aria-hidden="true">{match[5]}</span>
         </span>,
       );
     } else if (match[3] !== undefined) {

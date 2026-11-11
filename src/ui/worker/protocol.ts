@@ -1,8 +1,17 @@
 import type { MachineSnapshot, StepEvent } from "../../machine.ts";
+import type { Verdicts } from "../../verdicts.ts";
 import type { ExampleId } from "../catalog.ts";
 
 export type Command =
-  | { readonly kind: "reset"; readonly exampleId: ExampleId }
+  | {
+      readonly kind: "reset";
+      readonly exampleId: ExampleId;
+      /**
+       * Step the verification of this declared function (`FunctionVerdict.id`)
+       * along with the program; absent or null runs the program alone.
+       */
+      readonly verifying?: number | null;
+    }
   | {
       readonly kind: "step";
       /** `key` stops at the next key event; `single` at the next shown transition. */
@@ -21,6 +30,10 @@ export type WorkerRequest = (Command | InspectRequest) & { readonly requestId: n
 
 export interface DebuggerState {
   readonly exampleId: ExampleId;
+  /** The declared function whose verification this machine also runs; null for a plain run. */
+  readonly verifying: number | null;
+  /** What verify finds of the program, computed once when it is loaded. */
+  readonly verdicts: Verdicts;
   readonly status: "ready" | "paused" | "complete" | "stuck" | "error" | "limited";
   readonly snapshot: MachineSnapshot;
   /** What the next transition will do, from a lookahead on a copy; null when done. */

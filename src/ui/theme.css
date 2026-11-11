@@ -56,6 +56,14 @@
   --unknown-line: #b49b65;
   --unknown-soft: #fffdf6;
 
+  /*
+   * A skolem: the unknown constant a verification runs a function on. It is a
+   * value nothing binds, so its chip is solid where a variable's is dashed.
+   */
+  --skolem: #1c6570;
+  --skolem-line: #86b9c0;
+  --skolem-soft: #edf7f8;
+
   /* Syntax colours, for the tokens that sourceHighlight and the guide's Code emit. */
   --syntax-keyword: var(--violet);
   --syntax-number: #245da0;
