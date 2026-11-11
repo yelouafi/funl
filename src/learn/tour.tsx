@@ -473,16 +473,31 @@ export const tour: Part = {
             branches behind each answer.
           </p>
           <Listing
+            grammar
             label="the whole surface, in one place"
-            code={`e ::= 42 | x | (e, …) | p => e          values
-    | x := e | x: t | exists x { e }      declare, annotate
-    | e = e | e; e | e | e | fail         equate, sequence, choose
-    | e + e | e < e | …                   wait for integers
-    | f[e] | f(e)                         may fail | exactly one
-    | all {e} | one {e}                   searches
-    | if (e) then {e} else {e} | for (e) {e}
-    | var x := e | set x = e              state
-    | (p)<fx>: t => e | type{t} | check<fx>{e}`}
+            code={`e ::= 42                          // values
+    | x
+    | (e, …)
+    | p => e
+    | x := e                      // declare, annotate
+    | x: t
+    | exists x { e }
+    | e = e                       // equate
+    | e; e                        // sequence
+    | e | e                       // choose
+    | fail
+    | e + e                       // wait for integers (e < e, …)
+    | f[e]                        // a call that may fail
+    | f(e)                        // a call with exactly one result
+    | all { e }                   // searches
+    | one { e }
+    | if (e) then { e } else { e }
+    | for (e) { e }
+    | var x := e                  // state
+    | set x = e
+    | (p)<fx>: t => e             // effects and range
+    | type{t}
+    | check<fx> { e }`}
           />
         </>
       ),

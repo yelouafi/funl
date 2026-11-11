@@ -29,18 +29,28 @@ export const runner: Part = {
             is the <T k="core" />, which is close to the calculus of the paper
           </p>
           <Listing
-            code={`atom ::= integer | variable | (atom, …) | pattern => expression
+            grammar
+            code={`atom ::= integer
+       | variable
+       | (atom, …)
+       | pattern => expression
 
 expression ::= atom
              | exists variable { expression }
              | atom = expression
              | expression ; expression
-             | expression | expression  |  fail
-             | all {e} | one {e} | check<fx> {e}
-             | if (e) then {e} else {e} | for (e) {e}
-             | atom + atom | atom < atom | …
+             | expression | expression
+             | fail
+             | all { expression }
+             | one { expression }
+             | check<fx> { expression }
+             | if (expression) then { expression } else { expression }
+             | for (expression) { expression }
+             | atom + atom
+             | atom < atom          // and the other operators
              | atom[atom]
-             | var x := e { e } | set x = e`}
+             | var x := expression { expression }
+             | set x = expression`}
           />
           <p>
             Operands are atoms, which means compound ones have to be named first (this is known as{" "}

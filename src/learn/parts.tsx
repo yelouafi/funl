@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Code } from "./Code.tsx";
+import type { Mark } from "./Code.tsx";
 import styles from "./Guide.module.css";
 
 export interface Section {
@@ -49,16 +50,46 @@ export function Fig({
   );
 }
 
-/** Code that is read, not run: core forms, rules, the authors' notation. */
-export function Listing({ code, label }: { readonly code: string; readonly label?: string }) {
+/**
+ * The grammar's own punctuation: `::=`, and a `|` that opens a line. A `|`
+ * anywhere else in a rule is the language's choice operator.
+ */
+function metaMarks(code: string): readonly Mark[] {
+  return [...code.matchAll(/::=|^[ \t]*(\|)/gm)].map((match) => {
+    const end = match.index + match[0].length;
+    const start = match[1] === undefined ? match.index : end - 1;
+    return { start, end, kind: "meta" };
+  });
+}
+
+/**
+ * Code that is read, not run: core forms, rules, the authors' notation. A
+ * grammar writes one form per line, so that its bars can be set apart from
+ * the choice operator.
+ */
+export function Listing({
+  code,
+  label,
+  grammar = false,
+}: {
+  readonly code: string;
+  readonly label?: string;
+  readonly grammar?: boolean;
+}) {
   return (
     <div className={styles.listing}>
       {label !== undefined && <span className={styles.paneLabel}>{label}</span>}
       <pre>
         <code>
-          <Code text={code} />
+          <Code text={code} marks={grammar ? metaMarks(code) : []} />
         </code>
       </pre>
+      {grammar && (
+        <p className={styles.grammarKey}>
+          <span data-mark="meta">|</span> separates two forms, <span data-token="choice">|</span> is
+          the choice operator
+        </p>
+      )}
     </div>
   );
 }

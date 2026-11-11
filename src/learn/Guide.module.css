@@ -561,6 +561,16 @@
 .listing pre code {
   font-size: inherit;
 }
+/* A grammar's own punctuation is dimmed, so a coloured bar is always the choice operator. */
+.guide [data-mark~="meta"],
+.guide [data-mark~="meta"] [data-token] {
+  color: var(--faint);
+}
+.grammarKey {
+  margin: 5px 0 0 !important;
+  font: var(--type-small) var(--mono) !important;
+  color: var(--dim);
+}
 .pair {
   display: grid;
   grid-template-columns: 1fr 1fr;
