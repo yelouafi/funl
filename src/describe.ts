@@ -143,6 +143,8 @@ export function describeOperation(store: Store, operation: Operation): string {
       return `Fork: ${operation.alternatives
         .map((alternative) => describeAlternative(store, alternative).label)
         .join(" | ")}`;
+    case "verify":
+      return `Verify (${patternText(operation.lambda.parameter)} => …)`;
     case "for-next":
       return `Next success of ${codeSnippet(splitCondition(operation.expression.condition).checks)} → ${to(operation.destination)}`;
   }

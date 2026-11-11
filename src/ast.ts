@@ -97,6 +97,63 @@ export interface DeclaredRange {
   readonly domain: number;
 }
 
+/**
+ * A function's body as verify runs it, the authors'
+ * `verify(u){ u ⇝ at; check<fx>{ body ⇝ bt } }`: the parameter's matches
+ * stay outside, so an argument they reject is not a call, and the rest, in
+ * `check`, must give the count the effect allows. A name the matches do not
+ * mention is declared inside the check, as the authors' `q` is: the checked
+ * part binds it, and a search cannot bind a variable from outside it. Null
+ * without a count effect, which leaves nothing to check. One result per
+ * function term, so its nodes keep their identity across verifications.
+ */
+export function checkedBody(
+  lambda: Extract<Atom, { readonly kind: "lambda" }>,
+): CheckedBody | null {
+  const effect = lambda.declared?.effect;
+  if (lambda.declared === undefined || effect === undefined) return null;
+  const known = checkedBodies.get(lambda);
+  if (known !== undefined) return known;
+  const names: string[] = [];
+  const matches: Expression[] = [];
+  let rest = lambda.body;
+  for (;;) {
+    if (rest.kind === "exists") {
+      names.push(rest.name);
+      rest = rest.body;
+    } else if (matches.length < lambda.declared.domain && rest.kind === "sequence") {
+      matches.push(rest.first);
+      rest = rest.second;
+    } else break;
+  }
+  const matched = new Set(matches.flatMap((match) => [...freeVariables(match)]));
+  const inside = names.filter((name) => !matched.has(name));
+  const check: Expression = {
+    kind: "check",
+    effect,
+    body: exists(inside, rest),
+    ...(rest.source === undefined ? {} : { source: rest.source }),
+  };
+  const body = exists(
+    names.filter((name) => matched.has(name)),
+    matches.reduceRight<Expression>(
+      (second, first) => ({ kind: "sequence", first, second }),
+      check,
+    ),
+  );
+  const checked = { body, check };
+  checkedBodies.set(lambda, checked);
+  return checked;
+}
+
+export interface CheckedBody {
+  readonly body: Expression;
+  /** The `check<fx>` node around the checked part: verify's obligation. */
+  readonly check: Expression;
+}
+
+const checkedBodies = new WeakMap<Expression, CheckedBody>();
+
 /** Effects as written: `<decides><reads>`, `<computes>` for no heap effect, `<transacts>` for all. */
 export function effectsText(effects: Effects): string {
   const parts: string[] = [];

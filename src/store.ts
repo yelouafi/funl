@@ -1,5 +1,7 @@
 import { patternText, unreachable } from "./ast.ts";
 import type { Environment, RefId, Value, Variable, VariableId } from "./runtime.ts";
+import { resolveSkolem, skolemText } from "./world.ts";
+import type { WorldHolder } from "./world.ts";
 
 interface Cell {
   readonly name: string;
@@ -30,9 +32,18 @@ export interface Store {
    * commit, and which entries to keep when its heap is rebased.
    */
   readonly written: Set<RefId>;
+  /**
+   * Inside a verification, what is assumed about its skolems; null in an
+   * ordinary run. Assumptions are about constants, so every store of one
+   * world, in any nested search, shares the holder.
+   */
+  readonly world: WorldHolder | null;
 }
 
-export function createStore(refs: { next: RefId } = { next: 1 }): Store {
+export function createStore(
+  refs: { next: RefId } = { next: 1 },
+  world: WorldHolder | null = null,
+): Store {
   return {
     cells: new Map(),
     outerVariables: new Map(),
@@ -40,16 +51,19 @@ export function createStore(refs: { next: RefId } = { next: 1 }): Store {
     heap: new Map(),
     refs,
     written: new Set(),
+    world,
   };
 }
 
-export function cloneStore(store: Store): Store {
+/** A copy for another branch; `world` moves it to another world's holder. */
+export function cloneStore(store: Store, world: WorldHolder | null = null): Store {
   return {
     ...store,
     cells: new Map(store.cells),
     outerVariables: new Map(store.outerVariables),
     heap: new Map(store.heap),
     written: new Set(store.written),
+    world: world ?? store.world,
   };
 }
 
@@ -58,6 +72,7 @@ function mapVariables(value: Value, variable: (id: VariableId) => Variable): Val
     case "integer":
     case "builtin":
     case "ref":
+    case "skolem":
       return value;
     case "variable":
       return variable(value.id);
@@ -376,6 +391,10 @@ export function dereference(store: Store, value: Value): Value {
     if (binding === null) return current;
     current = binding;
   }
+  // A skolem reads as what its world assumes it to be: a tuple, or a fixed integer.
+  if (current.kind === "skolem" && store.world !== null) {
+    return resolveSkolem(store.world.current, current);
+  }
   return current;
 }
 
@@ -399,6 +418,7 @@ export function occursIn(store: Store, id: VariableId, value: Value): boolean {
     case "closure":
     case "builtin":
     case "ref":
+    case "skolem":
       return false;
     default:
       return unreachable(resolved);
@@ -440,6 +460,10 @@ export function formatValue(
       return resolved.name;
     case "ref":
       return refName(resolved.id);
+    case "skolem":
+      return store.world === null
+        ? `skolem${resolved.id}`
+        : skolemText(store.world.current, resolved.id, resolved.offset);
     default:
       return unreachable(resolved);
   }

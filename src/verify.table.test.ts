@@ -2,6 +2,8 @@ import { describe, expect, it } from "vite-plus/test";
 import { infer } from "./infer.ts";
 import { Machine } from "./machine.ts";
 import { parse } from "./parser.ts";
+import { replay } from "./verify.replay.ts";
+import { verify } from "./verify.ts";
 
 /*
  * The verdict table for step 6 (docs/domains.md): small functions with the
@@ -16,6 +18,11 @@ import { parse } from "./parser.ts";
  *   "fail" row breaks it on at least one, and a "stuck" row gets stuck on one;
  * - against verify today, so a change in verdict shows up here. A row that
  *   should fail must fail today: a miss is a soundness bug.
+ *
+ * And a third time against verify's machine mode, which is not the default
+ * verifier yet: its verdict is recorded beside today's, each of its finished
+ * worlds is replayed on the Machine, and the rows where the two verifiers
+ * differ are listed at the end.
  */
 
 type Effect = "succeeds" | "decides" | "fails";
@@ -48,6 +55,13 @@ interface Row {
   readonly effect: Effect;
   readonly expected: Verdict;
   readonly today: "pass" | "fail";
+  /**
+   * Verify's machine mode on the row (docs/verify-machine.md, src/verify.ts):
+   * the worst verdict over the program's functions. stuck is its own
+   * verdict there. unknown is not one: the mode gave up, on recursion, a
+   * reference or a function argument, which stage 1 leaves to the analysis.
+   */
+  readonly machine: "pass" | "fail" | "stuck" | "unknown";
   readonly needs: Needs;
   /**
    * The authors' verifier on the original test, or on this row written in
@@ -76,6 +90,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
+    machine: "pass",
     needs: "none",
     authors: "pass",
   },
@@ -86,6 +101,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "stuck",
     today: "fail",
+    machine: "stuck",
     because: "this function fails",
     needs: "none",
     authors: "fail",
@@ -96,6 +112,7 @@ const rows: readonly Row[] = [
     effect: "decides",
     expected: "pass",
     today: "pass",
+    machine: "pass",
     needs: "none",
     authors: "pass",
     args: pairs,
@@ -106,6 +123,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
+    machine: "pass",
     needs: "none",
     authors: "pass",
     args: pairs,
@@ -116,6 +134,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
+    machine: "pass",
     needs: "none",
     authors: "pass",
   },
@@ -126,6 +145,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
+    machine: "pass",
     needs: "none",
     authors: "pass",
   },
@@ -136,6 +156,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "stuck",
     today: "pass",
+    machine: "stuck",
     needs: "stuck",
     authors: "fail",
   },
@@ -145,6 +166,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "fail",
     today: "fail",
+    machine: "fail",
     because: "this function may fail",
     needs: "none",
     authors: "fail",
@@ -156,6 +178,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
+    machine: "pass",
     needs: "none",
     authors: "pass",
     args: ["3"],
@@ -166,6 +189,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
+    machine: "unknown",
     needs: "none",
     authors: "pass",
   },
@@ -175,6 +199,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "stuck",
     today: "pass",
+    machine: "stuck",
     needs: "stuck",
     authors: "fail",
     args: ["0", "2", "(1, 2)"],
@@ -185,6 +210,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
+    machine: "unknown",
     needs: "none",
     authors: "pass",
   },
@@ -194,6 +220,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
+    machine: "pass",
     needs: "none",
     authors: "pass",
   },
@@ -204,6 +231,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "fail",
     today: "fail",
+    machine: "fail",
     because: "this function fails",
     needs: "none",
     authors: "fail",
@@ -215,6 +243,7 @@ const rows: readonly Row[] = [
     effect: "decides",
     expected: "pass",
     today: "pass",
+    machine: "pass",
     needs: "none",
     authors: "pass",
     args: ["0"],
@@ -228,6 +257,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
+    machine: "pass",
     needs: "none",
     authors: "pass",
     args: ["666"],
@@ -238,6 +268,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
+    machine: "pass",
     needs: "none",
     authors: "pass",
     args: ["3"],
@@ -248,6 +279,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
+    machine: "unknown",
     needs: "none",
     authors: "pass",
     args: ["(n => n)", "(n => n + 1)"],
@@ -258,6 +290,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "fail",
     today: "fail",
+    machine: "fail",
     because: "this function fails",
     needs: "none",
     authors: "fail",
@@ -274,6 +307,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "fail",
     today: "fail",
+    machine: "fail",
     because: "a function of this type may fail",
     needs: "none",
     authors: "fail",
@@ -287,6 +321,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
+    machine: "unknown",
     needs: "none",
     authors: "pass",
     args: ["(gg, 3)", "(gg, -1)"],
@@ -300,6 +335,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "fail",
     today: "fail",
+    machine: "fail",
     because: "a function of this type",
     needs: "none",
     authors: "fail",
@@ -313,6 +349,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
+    machine: "pass",
     needs: "none",
     authors: "pass",
   },
@@ -322,6 +359,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "fail",
     today: "fail",
+    machine: "fail",
     because: "this function may fail",
     needs: "none",
     authors: "fail",
@@ -332,6 +370,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
+    machine: "pass",
     needs: "none",
     authors: "pass",
   },
@@ -344,6 +383,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
+    machine: "pass",
     needs: "none",
     authors: "fail",
   },
@@ -353,6 +393,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
+    machine: "pass",
     needs: "none",
     authors: "pass",
   },
@@ -362,6 +403,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
+    machine: "pass",
     needs: "none",
     authors: "pass",
   },
@@ -372,6 +414,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
+    machine: "pass",
     needs: "none",
     authors: "fail",
     args: ["0", "1", "5"],
@@ -382,6 +425,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "fail",
     today: "fail",
+    machine: "fail",
     because: "this function may fail",
     needs: "none",
     authors: "fail",
@@ -394,6 +438,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
+    machine: "pass",
     needs: "none",
     authors: "pass",
   },
@@ -403,6 +448,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "fail",
     today: "fail",
+    machine: "fail",
     because: "may error",
     needs: "none",
     authors: "fail",
@@ -413,6 +459,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
+    machine: "unknown",
     needs: "none",
     authors: "pass",
     args: ["0", "1", "4"],
@@ -426,6 +473,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
+    machine: "unknown",
     needs: "none",
     authors: "fail",
     args: ["0", "1", "4"],
@@ -436,6 +484,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "fail",
     today: "fail",
+    machine: "fail",
     because: "this function fails",
     needs: "none",
     authors: "fail",
@@ -448,6 +497,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
+    machine: "pass",
     needs: "none",
     authors: "pass",
     args: ["0", "1", "5"],
@@ -458,6 +508,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
+    machine: "pass",
     needs: "none",
     authors: "pass",
   },
@@ -467,6 +518,7 @@ const rows: readonly Row[] = [
     effect: "decides",
     expected: "pass",
     today: "pass",
+    machine: "pass",
     needs: "none",
     authors: "pass",
   },
@@ -476,6 +528,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
+    machine: "pass",
     needs: "none",
     authors: "pass",
     args: ["(1, 2)", "(2, 1)", "(0, 0)"],
@@ -487,6 +540,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
+    machine: "pass",
     needs: "none",
     authors: "pass",
   },
@@ -497,6 +551,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
+    machine: "pass",
     needs: "none",
     authors: "pass",
   },
@@ -507,6 +562,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
+    machine: "pass",
     needs: "none",
     authors: "pass",
   },
@@ -516,6 +572,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
+    machine: "unknown",
     needs: "none",
     authors: "pass",
     args: ["0", "1", "4"],
@@ -527,6 +584,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
+    machine: "pass",
     needs: "none",
     authors: "pass",
   },
@@ -539,6 +597,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "fail",
     today: "fail",
+    machine: "fail",
     because: "this function may fail",
     needs: "none",
     authors: "fail",
@@ -551,6 +610,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "fail",
     today: "fail",
+    machine: "fail",
     because: "this function may fail",
     needs: "none",
     authors: "fail",
@@ -563,6 +623,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "fail",
     today: "fail",
+    machine: "unknown",
     because: "this function may fail",
     needs: "none",
     authors: "n/a",
@@ -575,6 +636,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "fail",
     today: "fail",
+    machine: "fail",
     because: "this function may fail",
     needs: "none",
     authors: "fail",
@@ -586,6 +648,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "fail",
     today: "fail",
+    machine: "fail",
     because: "this function may fail",
     needs: "none",
     authors: "fail",
@@ -597,6 +660,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "fail",
     today: "fail",
+    machine: "fail",
     because: "this function may fail",
     needs: "none",
     authors: "fail",
@@ -608,6 +672,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "fail",
     today: "fail",
+    machine: "fail",
     because: "this function may fail",
     needs: "none",
     authors: "fail",
@@ -619,6 +684,7 @@ const rows: readonly Row[] = [
     effect: "decides",
     expected: "fail",
     today: "fail",
+    machine: "fail",
     because: "may give several results",
     needs: "none",
     authors: "fail",
@@ -632,6 +698,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "fail",
+    machine: "pass",
     because: "this function may fail",
     needs: "beyond",
     authors: "pass",
@@ -642,6 +709,7 @@ const rows: readonly Row[] = [
     effect: "decides",
     expected: "pass",
     today: "fail",
+    machine: "pass",
     because: "may give several results",
     needs: "beyond",
     authors: "pass",
@@ -654,6 +722,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "fail",
+    machine: "pass",
     because: "this function may fail",
     needs: "beyond",
     authors: "pass",
@@ -665,6 +734,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "fail",
+    machine: "unknown",
     because: "this function may fail",
     needs: "beyond",
     authors: "n/a",
@@ -675,6 +745,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "fail",
+    machine: "pass",
     because: "this function may fail",
     needs: "range",
     authors: "fail",
@@ -689,6 +760,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
+    machine: "unknown",
     needs: "none",
     authors: "fail",
     args: ["0", "1", "5"],
@@ -700,6 +772,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
+    machine: "pass",
     needs: "none",
     authors: "fail",
   },
@@ -709,6 +782,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "fail",
     today: "fail",
+    machine: "fail",
     because: "this function may fail",
     needs: "none",
     authors: "fail",
@@ -721,6 +795,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "fail",
     today: "fail",
+    machine: "fail",
     because: "this function may fail",
     needs: "none",
     authors: "n/a",
@@ -733,6 +808,7 @@ const rows: readonly Row[] = [
     effect: "fails",
     expected: "fail",
     today: "fail",
+    machine: "fail",
     because: "this function may succeed",
     needs: "none",
     authors: "n/a",
@@ -746,6 +822,7 @@ const rows: readonly Row[] = [
     effect: "fails",
     expected: "fail",
     today: "fail",
+    machine: "fail",
     because: "this function may succeed",
     needs: "none",
     authors: "n/a",
@@ -758,6 +835,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "fail",
+    machine: "unknown",
     because: "this function may fail",
     needs: "beyond",
     authors: "fail",
@@ -769,6 +847,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "fail",
+    machine: "fail",
     because: "this function may fail",
     needs: "beyond",
     authors: "pass",
@@ -804,6 +883,16 @@ function verdict(row: Row): { verdict: "pass" | "fail" | "partial"; messages: st
   return { verdict: messages.length === 0 ? "pass" : "fail", messages };
 }
 
+/** The machine mode's verdict on a row: the worst over the functions of its program. */
+function machineVerdict(row: Row): Row["machine"] {
+  const verdicts = verify(parse(`${prelude}${row.source}; ${row.use ?? "0"}`)).functions.map(
+    (report) => report.verdict,
+  );
+  if (verdicts.includes("violated")) return "fail";
+  if (verdicts.includes("stuck")) return "stuck";
+  return verdicts.includes("unknown") ? "unknown" : "pass";
+}
+
 describe("verdict table", () => {
   it.each(rows.map((row) => [row.id, row] as const))(
     "%s: the Machine agrees with the expected verdict",
@@ -832,6 +921,58 @@ describe("verdict table", () => {
       }
     },
   );
+
+  it.each(rows.map((row) => [row.id, row] as const))(
+    "%s: the machine mode's verdict is the recorded one, and its worlds replay",
+    (_, row) => {
+      expect(machineVerdict(row)).toBe(row.machine);
+      // A function that breaks its effect is never accepted; unknown accepts nothing.
+      if (row.expected === "fail") expect(["fail", "unknown"]).toContain(row.machine);
+      // A function that keeps its effect is never called stuck, and is only
+      // rejected where the analysis rejects it too (mult: a product is as
+      // unknown to the solver as it is to the analysis).
+      if (row.expected === "pass") expect(row.machine).not.toBe("stuck");
+      if (row.expected === "pass" && row.machine === "fail") expect(row.today).toBe("fail");
+      expect(replay(`${prelude}${row.source}`, "f").mismatches).toEqual([]);
+    },
+  );
+
+  it("the machine mode differs from the analysis only on the rows listed", () => {
+    const differing = rows
+      .filter((row) => row.machine !== "unknown" && row.machine !== row.today)
+      .map((row) => `${row.id}: ${row.today} today, ${row.machine} in machine mode`);
+    expect(differing).toEqual([
+      // A stuck run is a verdict of its own in machine mode. Today T4 is
+      // reported as a failure, and the other two are not reported.
+      "T4: fail today, stuck in machine mode",
+      "T44: pass today, stuck in machine mode",
+      "Rec2: pass today, stuck in machine mode",
+      // A case split where the analysis joins, a comparison woken by a
+      // binding, and a call followed into its body: false diagnostics today.
+      "one-cover: fail today, pass in machine mode",
+      "exclusive: fail today, pass in machine mode",
+      "unbound: fail today, pass in machine mode",
+      "call-result: fail today, pass in machine mode",
+    ]);
+    // Where stage 1 gives up, and the analysis's verdict stands.
+    const unknown = rows.filter((row) => row.machine === "unknown").map((row) => row.id);
+    expect(unknown).toEqual([
+      // Recursion, which stage 2 summarizes.
+      "Rec1",
+      "Rec3",
+      // A call to a function argument (stage 2).
+      "HO1",
+      "HO14-arg",
+      "down",
+      "down-equal",
+      "down-gt",
+      // References (stage 4, if wanted).
+      "ref-write",
+      "ref-read",
+      "range-down",
+      "range-sum",
+    ]);
+  });
 
   it.each(rows.map((row) => [row.id, row] as const))(
     "%s: names what closes its gap, if any",

@@ -1,4 +1,11 @@
-import { isTypeName, patternText, splitCondition, unreachable } from "./ast.ts";
+import {
+  checkedBody,
+  isTypeName,
+  patternNames,
+  patternText,
+  splitCondition,
+  unreachable,
+} from "./ast.ts";
 import type {
   ArithmeticOperator,
   Atom,
@@ -10,6 +17,7 @@ import type {
 } from "./ast.ts";
 import type {
   Environment,
+  Lambda,
   Operation,
   RefId,
   Transition,
@@ -17,6 +25,9 @@ import type {
   Variable,
   VariableId,
 } from "./runtime.ts";
+import { ask, computedInteger, integerTerm } from "./world.ts";
+import type { Question } from "./world.ts";
+import type { Comparison } from "./solver.ts";
 import { codeSnippet, isMultiTuple, showDestination } from "./describe.ts";
 import { dereference, formatValue, freshVariable, refName } from "./store.ts";
 import type { Store } from "./store.ts";
@@ -152,12 +163,55 @@ function evaluate(
   const names = immediateReads(expression);
   if (names.length === 0)
     return evaluateWith(store, expression, environment, destination, new Map());
+  if (store.world !== null) return unmodelledReferences;
   const read = readVars(store, names, environment);
   if (read.kind !== "read") return read;
   const transition = evaluateWith(store, expression, environment, destination, read.values);
   return transition.kind === "progress"
     ? { ...transition, message: read.note + transition.message }
     : transition;
+}
+
+/** Stage 1 of docs/verify-machine.md: a verification gives up at a reference. */
+const unmodelledReferences: Transition = {
+  kind: "unmodelled",
+  message: "Verify does not model references yet.",
+};
+
+/** The function terms with a count effect that an atom makes closures of. */
+function declaredLambdas(atom: Atom): readonly Lambda[] {
+  switch (atom.kind) {
+    case "lambda":
+      return atom.declared?.effect === undefined ? [] : [atom];
+    case "tuple":
+      return atom.items.flatMap(declaredLambdas);
+    default:
+      return [];
+  }
+}
+
+/**
+ * In verify mode, a step that makes a closure of a function with a declared
+ * count effect also starts its verification, as the authors' MFUN sequences
+ * `verify{}` before the lambda. Not inside a verification: there, as in
+ * their rewriter, a function made is not verified.
+ */
+function withVerifications(
+  store: Store,
+  expression: Expression,
+  environment: Environment,
+  transition: Transition,
+): Transition {
+  if (store.world !== null || transition.kind !== "progress") return transition;
+  const made = immediateAtoms(expression).flatMap(declaredLambdas);
+  if (made.length === 0) return transition;
+  return {
+    ...transition,
+    operations: [
+      ...transition.operations,
+      ...made.map((lambda): Operation => ({ kind: "verify", lambda, environment })),
+    ],
+  };
 }
 
 function evaluateWith(
@@ -361,6 +415,9 @@ function executePrimitive(
       },
     };
   }
+  if (left.kind === "skolem" || right.kind === "skolem") {
+    return executeOnSkolems(store, operation, left, right);
+  }
   if (left.kind !== "integer" || right.kind !== "integer") {
     return {
       kind: "blocked",
@@ -395,6 +452,142 @@ function executePrimitive(
       right: left,
     },
   );
+}
+
+type KnownInteger = Extract<Value, { kind: "skolem" | "integer" }>;
+
+/** `a > b` as the solver's comparison, which has only `<` and `<=`. */
+function comparisonOf(
+  operator: ComparisonOperator,
+  left: KnownInteger,
+  right: KnownInteger,
+): Comparison {
+  const [a, b] = [integerTerm(left), integerTerm(right)];
+  switch (operator) {
+    case "<":
+      return { left: a, relation: "<", right: b };
+    case "<=":
+      return { left: a, relation: "<=", right: b };
+    case ">":
+      return { left: b, relation: "<", right: a };
+    case ">=":
+      return { left: b, relation: "<=", right: a };
+    default:
+      return unreachable(operator);
+  }
+}
+
+/**
+ * Arithmetic or a comparison with a skolem operand, inside a verification:
+ * the authors' reduceVerifyOpGV. Each operand must be an integer, as for
+ * known values: where the world does not say, it splits on that first, and
+ * the copy where it is not one waits forever, as `1 + ()` does. A comparison
+ * then holds or fails as the assumptions say, or the world splits on it.
+ * `x + 1` stays a term the facts understand; any other result is a new
+ * skolem known only to be an integer.
+ */
+function executeOnSkolems(
+  store: Store,
+  operation: Extract<Operation, { kind: "arithmetic" | "compare" }>,
+  left: Value,
+  right: Value,
+): Transition {
+  if (store.world === null) throw new Error("A skolem exists only inside a verification.");
+  const holder = store.world;
+  const notIntegers: Transition = {
+    kind: "blocked",
+    blocker: {
+      reason: "unsupported",
+      message: `${operation.operator} only accepts integers.`,
+      variables: [],
+    },
+  };
+  for (const operand of [left, right]) {
+    if (operand.kind === "integer") continue;
+    if (operand.kind !== "skolem") return notIntegers;
+    const question: Question = { kind: "is", skolem: operand.id, is: "int" };
+    const answer = ask(holder.current, question);
+    if (answer === "unknown") return { kind: "assume", question };
+    if (answer === "false") return notIntegers;
+  }
+  if (
+    (left.kind !== "skolem" && left.kind !== "integer") ||
+    (right.kind !== "skolem" && right.kind !== "integer")
+  ) {
+    return notIntegers;
+  }
+  const show = (value: Value): string => formatValue(store, value);
+  const text = `${show(left)} ${operation.operator} ${show(right)}`;
+  if (operation.kind === "compare") {
+    const question: Question = {
+      kind: "compare",
+      comparison: comparisonOf(operation.operator, left, right),
+    };
+    const answer = ask(holder.current, question);
+    if (answer === "unknown") return { kind: "assume", question };
+    if (answer === "false") {
+      return {
+        kind: "failure",
+        message: `Comparison ${text} failed: the assumptions rule it out.`,
+      };
+    }
+    return progress(`${text} holds under the assumptions; its result is ${show(left)}.`, {
+      kind: "unify",
+      left: operation.destination,
+      right: left,
+    });
+  }
+  const exact = exactArithmetic(operation.operator, left, right);
+  let result: Value;
+  if (exact !== null) {
+    result = exact;
+  } else {
+    const [world, id] = computedInteger(holder.current, `(${text})`);
+    holder.current = world;
+    result = { kind: "skolem", id, offset: 0n };
+  }
+  return progress(`Calculate ${text} = ${show(result)}.`, {
+    kind: "unify",
+    left: operation.destination,
+    right: result,
+  });
+}
+
+/** Arithmetic whose result is a constant or a skolem plus a constant; null otherwise. */
+function exactArithmetic(
+  operator: ArithmeticOperator,
+  left: KnownInteger,
+  right: KnownInteger,
+): KnownInteger | null {
+  if (left.kind === "integer" && right.kind === "integer") {
+    return { kind: "integer", value: calculate(operator, left.value, right.value) };
+  }
+  switch (operator) {
+    case "+":
+      if (left.kind === "skolem" && right.kind === "integer") {
+        return { ...left, offset: left.offset + right.value };
+      }
+      if (left.kind === "integer" && right.kind === "skolem") {
+        return { ...right, offset: right.offset + left.value };
+      }
+      return null;
+    case "-":
+      if (left.kind === "skolem" && right.kind === "integer") {
+        return { ...left, offset: left.offset - right.value };
+      }
+      if (left.kind === "skolem" && right.kind === "skolem" && left.id === right.id) {
+        return { kind: "integer", value: left.offset - right.offset };
+      }
+      return null;
+    case "*": {
+      const [known, other] = left.kind === "integer" ? [left, right] : [right, left];
+      if (known.kind !== "integer") return null;
+      if (known.value === 0n) return known;
+      return known.value === 1n ? other : null;
+    }
+    default:
+      return unreachable(operator);
+  }
 }
 
 function apply(
@@ -458,8 +651,14 @@ function apply(
         },
       );
     }
+    case "skolem":
+      return {
+        kind: "unmodelled",
+        message: "Verify does not model a call to an unknown function yet.",
+      };
     case "tuple": {
       const index = dereference(store, operation.argument);
+      if (index.kind === "skolem") return selectBySkolem(store, operation, callee.items, index);
       if (index.kind === "integer") {
         // Check bounds as bigint before conversion; arbitrarily large indices must not round.
         if (index.value < 0n || index.value >= BigInt(callee.items.length)) {
@@ -490,6 +689,46 @@ function apply(
   }
 }
 
+/**
+ * `t[i]` with a skolem index, inside a verification. An integer index
+ * selects its item or fails out of bounds, so the world is asked, position
+ * by position, whether the index is that one, splitting where it does not
+ * say. An index that is not an integer selects nothing, as a known one does.
+ */
+function selectBySkolem(
+  store: Store,
+  operation: Extract<Operation, { kind: "apply" }>,
+  items: readonly Value[],
+  index: Extract<Value, { kind: "skolem" }>,
+): Transition {
+  if (store.world === null) throw new Error("A skolem exists only inside a verification.");
+  const world = store.world.current;
+  const integer: Question = { kind: "is", skolem: index.id, is: "int" };
+  const known = ask(world, integer);
+  if (known === "unknown") return { kind: "assume", question: integer };
+  if (known === "false") return { kind: "failure", message: "The index is not an integer." };
+  for (const [position, item] of items.entries()) {
+    const question: Question = {
+      kind: "compare",
+      comparison: {
+        left: integerTerm(index),
+        relation: "=",
+        right: { variable: null, offset: BigInt(position) },
+      },
+    };
+    const answer = ask(world, question);
+    if (answer === "unknown") return { kind: "assume", question };
+    if (answer === "true") {
+      return progress(`Select item ${position} of ${formatValue(store, operation.callee)}.`, {
+        kind: "unify",
+        left: operation.destination,
+        right: item,
+      });
+    }
+  }
+  return { kind: "failure", message: "Tuple index is out of bounds." };
+}
+
 /** What a value is, for type checks: `3 is not a tuple`. */
 function kindOf(value: Exclude<Value, Variable>): string {
   switch (value.kind) {
@@ -502,6 +741,8 @@ function kindOf(value: Exclude<Value, Variable>): string {
       return "a function";
     case "ref":
       return "a reference";
+    case "skolem":
+      return "an unknown value";
     default:
       return unreachable(value);
   }
@@ -545,7 +786,19 @@ function checkType(
     };
   }
   const wanted = type === "int" ? "integer" : "tuple";
-  if (argument.kind !== wanted) {
+  if (argument.kind === "skolem") {
+    // Inside a verification the world says what the skolem is, or splits on it.
+    if (store.world === null) throw new Error("A skolem exists only inside a verification.");
+    const question: Question = { kind: "is", skolem: argument.id, is: type };
+    const answer = ask(store.world.current, question);
+    if (answer === "unknown") return { kind: "assume", question };
+    if (answer === "false") {
+      return {
+        kind: "failure",
+        message: `${type} fails: ${shown} is not ${wanted === "integer" ? "an integer" : "a tuple"}.`,
+      };
+    }
+  } else if (argument.kind !== wanted) {
     return { kind: "failure", message: `${type} fails: ${shown} is ${kindOf(argument)}.` };
   }
   // A check that waited has already returned its argument. Unifying a tuple
@@ -582,6 +835,7 @@ function useReference(
   operation: Extract<Operation, { kind: "apply" }>,
   effectWait: string | null,
 ): Transition {
+  if (store.world !== null) return unmodelledReferences;
   if (effectWait !== null) {
     return {
       kind: "blocked",
@@ -695,17 +949,20 @@ export interface OrderBarriers {
   readonly effectAllowed: boolean;
   /** Why references must wait, completing "write …"; the default is earlier work. */
   readonly effectWait?: string;
+  /** Verify mode: making a function with a declared count effect also verifies it. */
+  readonly verify?: boolean;
 }
 
 export function executeOperation(
   store: Store,
   operation: Operation,
-  { choiceAllowed, effectAllowed, effectWait: reason }: OrderBarriers,
+  { choiceAllowed, effectAllowed, effectWait: reason, verify = false }: OrderBarriers,
 ): Transition {
   const effectWait = effectAllowed ? null : (reason ?? EARLIER_WORK_WAIT);
   switch (operation.kind) {
     case "evaluate": {
       const reads = immediateReads(operation.expression);
+      if (reads.length > 0 && store.world !== null) return unmodelledReferences;
       if (reads.length > 0 && effectWait !== null) {
         return {
           kind: "blocked",
@@ -716,7 +973,15 @@ export function executeOperation(
           },
         };
       }
-      return evaluate(store, operation.expression, operation.environment, operation.destination);
+      const transition = evaluate(
+        store,
+        operation.expression,
+        operation.environment,
+        operation.destination,
+      );
+      return verify
+        ? withVerifications(store, operation.expression, operation.environment, transition)
+        : transition;
     }
     case "unify":
       return unify(store, operation.left, operation.right);
@@ -742,6 +1007,22 @@ export function executeOperation(
       return { kind: "fork", alternatives: operation.alternatives };
     case "for-next":
       return iterate(operation.expression, operation.environment, operation.destination);
+    case "verify": {
+      const checked = checkedBody(operation.lambda);
+      if (checked === null) return progress("No count effect is declared: nothing to verify.");
+      return {
+        kind: "collect",
+        search: {
+          kind: "verify",
+          lambda: operation.lambda,
+          body: checked.body,
+          declared: patternNames(operation.lambda.parameter),
+        },
+        environment: operation.environment,
+        // A verification gives the program no value.
+        destination: { kind: "tuple", items: [] },
+      };
+    }
     default:
       return unreachable(operation);
   }
@@ -772,6 +1053,8 @@ export function mayChoose(store: Store, operation: Operation): boolean {
     case "unify":
     case "arithmetic":
     case "compare":
+    // A verification is hypothetical: it never forks or touches the program's heap.
+    case "verify":
       return false;
     default:
       return unreachable(operation);
@@ -803,6 +1086,7 @@ export function mayUseReferences(store: Store, operation: Operation): boolean {
     case "unify":
     case "arithmetic":
     case "compare":
+    case "verify":
       return false;
     default:
       return unreachable(operation);
@@ -823,6 +1107,7 @@ export function runsBeforeFork(store: Store, operation: Operation): boolean {
       return true;
     case "choose":
     case "for-next":
+    case "verify":
       return false;
     case "apply": {
       // A type check is as simple as a comparison.

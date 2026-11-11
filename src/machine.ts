@@ -1,6 +1,6 @@
-import { freeVariables, unreachable, validateScope } from "./ast.ts";
+import { checkedBody, freeVariables, unreachable, validateScope } from "./ast.ts";
 import { searchesCondition } from "./runtime.ts";
-import type { CheckEffect, Expression } from "./ast.ts";
+import type { CheckEffect, Expression, Pattern } from "./ast.ts";
 import {
   EARLIER_WORK_WAIT,
   executeOperation,
@@ -11,6 +11,7 @@ import {
 import type {
   Blocker,
   Environment,
+  Lambda,
   Operation,
   SearchKind,
   SearchRequest,
@@ -39,6 +40,8 @@ import type { Store } from "./store.ts";
 import type { SourceRange } from "./source.ts";
 import { codeSnippet, describeAlternative, describeOperation } from "./describe.ts";
 import { isBookkeeping } from "./bookkeeping.ts";
+import { ARGUMENT, ask, assume, newWorld, questionText, witness } from "./world.ts";
+import type { Question, WorldHolder } from "./world.ts";
 
 /** An error, such as a broken check, stops a branch without being a failure. */
 type BranchStatus = "running" | "succeeded" | "failed" | "stuck" | "error" | "pruned";
@@ -97,7 +100,34 @@ interface Branch {
   heapAt: number;
   /** The success count this branch's success made, if it succeeded in its turn. */
   successAt: number | null;
+  /**
+   * Why a world of a verification was dropped, on a pruned branch of a verify
+   * search: its assumptions cannot hold together (the authors' VUnsat), or
+   * verify gave up on it (a budget, or something it does not model).
+   */
+  dropped: "discharged" | "abandoned" | null;
 }
+
+/**
+ * What a step inside a verification asks of its world: to split on a
+ * question no assumption settles, or to be abandoned. The step itself changes
+ * nothing; the request travels up to the world's branch, which acts on it.
+ */
+export type WorldRequest =
+  | { readonly kind: "assume"; readonly question: Question }
+  | { readonly kind: "abandon"; readonly reason: string };
+
+/** Verify mode's budgets, per verification; running out abandons the worlds still open. */
+export interface VerifyLimits {
+  /** Machine steps inside one verification. */
+  readonly steps: number;
+  /** Worlds one verification may hold, finished ones included. */
+  readonly worlds: number;
+  /** Assumptions on one world's path. */
+  readonly assumptions: number;
+}
+
+export const DEFAULT_VERIFY_LIMITS: VerifyLimits = { steps: 20_000, worlds: 64, assumptions: 32 };
 
 export interface StepEvent {
   readonly step: number;
@@ -111,7 +141,11 @@ export interface StepEvent {
     | "failed"
     | "stuck"
     | "error"
-    | "search";
+    | "search"
+    /** A step that needs its world to split or be abandoned; see `world`. */
+    | "assume";
+  /** The request this step, or the innermost step it wraps, makes of its world. */
+  readonly world?: WorldRequest;
   /** A child transition belongs to its local branch, not the enclosing branch. */
   readonly searchEvent?: StepEvent;
   readonly searchKind?: SearchKind;
@@ -145,6 +179,8 @@ export interface BranchSnapshot {
   readonly status: BranchStatus;
   readonly output: string;
   readonly diagnostic: string | null;
+  /** For a world of a verification: its path condition, in the order assumed. */
+  readonly assumptions?: readonly string[];
   /** Retained independently of the UI's bounded trace. Children inherit the fork event. */
   readonly lastStep: StepEvent | null;
   readonly lastVisibleStep: StepEvent | null;
@@ -197,6 +233,8 @@ export interface RunResult {
 }
 
 interface SearchEntry {
+  /** What the search runs, to tell a verification's own check from others. */
+  readonly request: SearchRequest;
   readonly source: SourceRange | null;
   /** The call whose work started the search, so nested searches can say which call they serve. */
   readonly frame: string | null;
@@ -225,6 +263,8 @@ interface SearchState {
   taken: number;
   /** How many searches enclose this one; the program's own search is 0. */
   readonly depth: number;
+  /** Verify mode's budgets; null in an ordinary run, where nothing is verified. */
+  readonly limits: VerifyLimits | null;
 }
 
 /**
@@ -243,9 +283,26 @@ function needsAttempt(task: Task, revision: number): boolean {
 export class Machine {
   private readonly state: SearchState;
 
-  constructor(expression: Expression) {
+  /**
+   * With `verify`, the run also verifies each function with a declared count
+   * effect where it makes one (docs/verify-machine.md); the program's own
+   * steps and answers are those of an ordinary run.
+   */
+  constructor(expression: Expression, options: { readonly verify?: VerifyLimits } = {}) {
     validateScope(expression);
-    this.state = createSearch({ kind: "all", body: expression });
+    this.state = createSearch(
+      { kind: "all", body: expression },
+      undefined,
+      new Map(),
+      null,
+      0,
+      options.verify ?? null,
+    );
+  }
+
+  /** Every verification the run has started, in the order the tree holds them. */
+  verifications(): readonly Verification[] {
+    return verificationsIn(this.state);
   }
 
   /** Perform one observable transition, including at most one inner transition. */
@@ -305,10 +362,19 @@ function createSearch(
   outerEnvironment: Environment = new Map(),
   frame: string | null = null,
   depth = 0,
+  limits: VerifyLimits | null = null,
 ): SearchState {
   const expression = request.body;
-  const declaredNames = request.kind === "if" || request.kind === "for" ? request.declared : [];
-  const store = createStore(outerStore?.refs);
+  const declaredNames =
+    request.kind === "if" || request.kind === "for" || request.kind === "verify"
+      ? request.declared
+      : [];
+  // A verification starts a world of its own; any other search is in its branch's world.
+  const world: WorldHolder | null =
+    request.kind === "verify"
+      ? { current: newWorld(argumentName(request.lambda.parameter)) }
+      : (outerStore?.world ?? null);
+  const store = createStore(outerStore?.refs, world);
   if (outerStore) captureHeap(outerStore, store);
   const output = freshVariable(store, "$result", frame);
   const names = freeVariables(expression);
@@ -331,18 +397,36 @@ function createSearch(
     successes: 0,
     taken: 0,
     depth,
+    limits,
   };
+  const root = { source: null, frame, origin: null };
   state.branches.push({
     id: "root",
     choices: [],
     store,
     output,
     work: [
+      // The authors' `u ⇝ at`: the parameter is matched against the skolem
+      // argument, which stands for every argument at once.
+      ...(request.kind === "verify"
+        ? [
+            createTask(
+              state,
+              0,
+              {
+                kind: "unify",
+                left: patternValue(request.lambda.parameter, declared),
+                right: { kind: "skolem", id: ARGUMENT, offset: 0n },
+              },
+              root,
+            ),
+          ]
+        : []),
       createTask(
         state,
         0,
         { kind: "evaluate", expression, environment, destination: output },
-        { source: null, frame, origin: null },
+        root,
       ),
     ],
     revision: 0,
@@ -354,8 +438,24 @@ function createSearch(
     settled: true,
     heapAt: 0,
     successAt: null,
+    dropped: null,
   });
   return state;
+}
+
+/** A parameter pattern as a value over the variables a verify search declared for its names. */
+function patternValue(pattern: Pattern, declared: ReadonlyMap<string, VariableId>): Value {
+  if (pattern.kind === "tuple") {
+    return { kind: "tuple", items: pattern.items.map((item) => patternValue(item, declared)) };
+  }
+  const id = declared.get(pattern.name);
+  if (id === undefined) throw new Error(`A verify declares its parameter ${pattern.name}.`);
+  return { kind: "variable", id };
+}
+
+/** How a verification names its argument: the parameter `x'` of `(x: int)` is x. */
+function argumentName(pattern: Pattern): string {
+  return pattern.kind === "name" ? pattern.name.replace(/'$/, "") : "argument";
 }
 
 /** Refresh information only from the immediate parent. A stuck branch becomes
@@ -383,14 +483,19 @@ function isFinished(branch: Branch): boolean {
   return branch.status === "failed" || branch.status === "error" || branch.status === "pruned";
 }
 
-function cloneSearches(branch: Branch): Branch["searches"] {
+/**
+ * `world` moves the copies to another world's holder, for a branch copied
+ * into a new world; without it they stay in the world they are in.
+ */
+function cloneSearches(branch: Branch, world: WorldHolder | null = null): Branch["searches"] {
   return new Map(
     [...branch.searches].map(([id, search]) => [
       id,
       {
+        request: search.request,
         source: search.source,
         frame: search.frame,
-        state: cloneSearch(search.state),
+        state: cloneSearch(search.state, world),
         decidedAt: search.decidedAt,
         items: [...search.items],
         ready: search.ready,
@@ -399,7 +504,7 @@ function cloneSearches(branch: Branch): Branch["searches"] {
   );
 }
 
-function cloneSearch(state: SearchState): SearchState {
+function cloneSearch(state: SearchState, world: WorldHolder | null = null): SearchState {
   return {
     kind: state.kind,
     declared: state.declared,
@@ -408,13 +513,27 @@ function cloneSearch(state: SearchState): SearchState {
     successes: state.successes,
     taken: state.taken,
     depth: state.depth,
-    branches: state.branches.map((branch) => ({
-      ...branch,
-      store: cloneStore(branch.store),
-      work: branch.work.map((task) => ({ ...task })),
-      searches: cloneSearches(branch),
-    })),
+    limits: state.limits,
+    branches: state.branches.map((branch) => {
+      const holder = ownWorld(state, branch) ?? world;
+      return {
+        ...branch,
+        store: cloneStore(branch.store, holder),
+        work: branch.work.map((task) => ({ ...task })),
+        searches: cloneSearches(branch, holder),
+      };
+    }),
   };
+}
+
+/**
+ * A new holder for a copy of a verify search's branch: each such branch is
+ * a world, so a copy must not share what the original goes on to assume.
+ * Null for a branch of any other search, which stays in its world.
+ */
+function ownWorld(state: SearchState, branch: Branch): WorldHolder | null {
+  if (state.kind !== "verify" || branch.store.world === null) return null;
+  return { current: branch.store.world.current };
 }
 
 function outerBindingInfo(store: Store, id: number): { readonly outerId?: number } {
@@ -554,7 +673,9 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
   const branchIndex = state.branches.indexOf(branch);
   // Two orders hold reference operations back: earlier alternatives of this
   // search (ownTurn), and earlier work in this branch (effectAllowed below).
-  const ownTurn = outerTurn && earlierResolved(state, branch);
+  // Worlds are separate hypothetical calls, not alternatives in turn: none
+  // waits for another, and none hands its heap on.
+  const ownTurn = outerTurn && (state.kind === "verify" || earlierResolved(state, branch));
   if (ownTurn && !branch.settled) takeTurn(state, branch);
 
   if (branch.work.length === 0) {
@@ -596,6 +717,7 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
       choiceAllowed,
       effectAllowed: effectAllowed && ownTurn,
       effectWait: effectAllowed ? EARLIER_ALTERNATIVE_WAIT : EARLIER_WORK_WAIT,
+      verify: state.limits !== null,
     });
     if (
       transition.kind === "collect" &&
@@ -615,15 +737,16 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
       };
     }
     if (transition.kind === "collect" && !entry && state.depth >= MAX_SEARCH_DEPTH) {
-      // Not a failure of the program: the machine cannot go deeper.
-      transition = {
-        kind: "error",
-        message: `Searches nest more than ${MAX_SEARCH_DEPTH} deep, the machine's limit: each f(x), all, one, if and for inside another adds one. Use f[x] for deep recursion.`,
-      };
+      // Not a failure of the program: the machine cannot go deeper. Inside a
+      // verification it is not a broken check either, so it proves nothing.
+      const message = `Searches nest more than ${MAX_SEARCH_DEPTH} deep, the machine's limit: each f(x), all, one, if and for inside another adds one. Use f[x] for deep recursion.`;
+      transition =
+        branch.store.world === null ? { kind: "error", message } : { kind: "unmodelled", message };
     }
     if (transition.kind === "collect") {
       if (!entry) {
         branch.searches.set(current.id, {
+          request: transition.search,
           source: current.source,
           frame: current.frame,
           decidedAt: null,
@@ -633,6 +756,7 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
             transition.environment,
             current.frame,
             state.depth + 1,
+            state.limits,
           ),
           items: [],
           ready: true,
@@ -657,12 +781,13 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
       // Advance only one child transition. A divergent search must remain
       // interruptible, including when nested under several all boundaries.
       refreshSearch(search, branch.store);
+      if (search.kind === "verify") enforceLimits(search);
       // A broken search can give no result, so the rest of it is not run.
       const event = brokenBranch(search) === undefined ? stepSearch(search, ownTurn) : null;
       if (event) {
         current.waiting = null;
         branch.revision++;
-        return recordEvent(state, branch, {
+        return requestOfWorld(state, branch, event.world, {
           kind: "search",
           operation: current.operation.kind,
           resumed: previousWait !== null || event.resumed,
@@ -727,6 +852,9 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
           case "check":
             transition = checkInto(search, branch.store, request, destination);
             break;
+          case "verify":
+            transition = verifiedInto(search);
+            break;
           default:
             unreachable(request);
         }
@@ -739,10 +867,30 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
         decidedSearch = entry;
       }
       committed =
-        request.kind !== "all" && request.kind !== "check" && transition.kind === "progress";
+        request.kind !== "all" &&
+        request.kind !== "check" &&
+        request.kind !== "verify" &&
+        transition.kind === "progress";
       selectsBody = committed && searchesCondition(request.kind);
     }
     assignFrame(branch.store, firstNewCell, current.frame);
+    if (transition.kind === "assume" || transition.kind === "unmodelled") {
+      // The task is left as it was: it runs again once its world has split.
+      const request: WorldRequest =
+        transition.kind === "assume"
+          ? { kind: "assume", question: transition.question }
+          : { kind: "abandon", reason: transition.message };
+      return requestOfWorld(state, branch, request, {
+        kind: "assume",
+        operation: current.operation.kind,
+        resumed: previousWait !== null,
+        message: requestMessage(branch, request),
+        source: current.source,
+        taskId: current.id,
+        bodyStart: current.opensBody,
+        frame: current.frame,
+      });
+    }
     if (transition.kind === "blocked") {
       current.waiting = { revision: branch.revision, blocker: transition.blocker };
       if (previousWait === null) {
@@ -819,41 +967,46 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
         bodyStart: current.opensBody,
         frame: current.frame,
       });
-      const children = transition.alternatives.map((alternative, position): Branch => ({
-        id: `${branch.id}.${position}`,
-        choices: [
-          ...branch.choices,
-          {
-            step: event.step,
-            forkSource: current.source,
-            alternative: position,
-            count: transition.alternatives.length,
-            within: current.origin,
-            ...describeAlternative(branch.store, alternative),
-          },
-        ],
-        store: cloneStore(branch.store),
-        searches: cloneSearches(branch),
-        output: branch.output,
-        work: [
-          ...branch.work.slice(0, index).map((pending) => ({ ...pending })),
-          // The fork event is already recorded, so it carries the current step number.
-          ...alternative.map((operation) =>
-            createTask(state, event.step, operation, { ...current, origin: event.step }),
-          ),
-          ...branch.work.slice(index + 1).map((pending) => ({ ...pending })),
-        ],
-        // Every child must reconsider inherited suspension, including choice barriers.
-        revision: branch.revision + 1,
-        status: "running",
-        diagnostic: null,
-        lastStep: event,
-        lastVisibleStep: event,
-        // Only the first alternative may already have the heap's turn.
-        settled: position === 0 && branch.settled,
-        heapAt: branch.heapAt,
-        successAt: null,
-      }));
+      const children = transition.alternatives.map((alternative, position): Branch => {
+        // A choice in a parameter's match makes each alternative a world of its own.
+        const world = ownWorld(state, branch);
+        return {
+          id: `${branch.id}.${position}`,
+          choices: [
+            ...branch.choices,
+            {
+              step: event.step,
+              forkSource: current.source,
+              alternative: position,
+              count: transition.alternatives.length,
+              within: current.origin,
+              ...describeAlternative(branch.store, alternative),
+            },
+          ],
+          store: cloneStore(branch.store, world),
+          searches: cloneSearches(branch, world),
+          output: branch.output,
+          work: [
+            ...branch.work.slice(0, index).map((pending) => ({ ...pending })),
+            // The fork event is already recorded, so it carries the current step number.
+            ...alternative.map((operation) =>
+              createTask(state, event.step, operation, { ...current, origin: event.step }),
+            ),
+            ...branch.work.slice(index + 1).map((pending) => ({ ...pending })),
+          ],
+          // Every child must reconsider inherited suspension, including choice barriers.
+          revision: branch.revision + 1,
+          status: "running",
+          diagnostic: null,
+          lastStep: event,
+          lastVisibleStep: event,
+          // Only the first alternative may already have the heap's turn.
+          settled: state.kind === "verify" || (position === 0 && branch.settled),
+          heapAt: branch.heapAt,
+          successAt: null,
+          dropped: null,
+        };
+      });
       state.branches.splice(branchIndex, 1, ...children);
       return event;
     }
@@ -902,6 +1055,294 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
 }
 
 /**
+ * Record a step that may ask something of its world. The request rides on
+ * the event through the searches around the step; the branch of a verify
+ * search is the world, and acts on it.
+ */
+function requestOfWorld(
+  state: SearchState,
+  branch: Branch,
+  request: WorldRequest | undefined,
+  details: EventDetails,
+): StepEvent {
+  const event = recordEvent(state, branch, request ? { ...details, world: request } : details);
+  if (request !== undefined && state.kind === "verify") actOnRequest(state, branch, event, request);
+  return event;
+}
+
+function requestMessage(branch: Branch, request: WorldRequest): string {
+  if (request.kind === "abandon") return request.reason;
+  const world = branch.store.world;
+  if (world === null) throw new Error("Only a step inside a verification asks its world.");
+  return `No assumption settles whether ${questionText(world.current, request.question, true)}: the verification splits on it.`;
+}
+
+/**
+ * The authors' verify rules for a primitive on a skolem (reduceVerifyOpGV,
+ * reduceVarEq), which float out to the enclosing `verify`: the world is
+ * replaced by two copies of itself, one assuming the question and one its
+ * negation, each with all of the world's state: its store, its work and the
+ * searches it runs. Splitting inside the search that asked would be wrong:
+ * `if (x > 0)` would then see an alternative succeed, and always take then.
+ * The step that asked runs again in each copy, where the answer is known.
+ */
+function actOnRequest(
+  state: SearchState,
+  branch: Branch,
+  event: StepEvent,
+  request: WorldRequest,
+): void {
+  const holder = branch.store.world;
+  const limits = state.limits;
+  if (holder === null || limits === null) throw new Error("A world belongs to a verification.");
+  if (request.kind === "abandon") {
+    abandon(branch, request.reason);
+    return;
+  }
+  const world = holder.current;
+  if (world.assumed.length >= limits.assumptions) {
+    abandon(branch, `Budget: more than ${limits.assumptions} assumptions on one path.`);
+    return;
+  }
+  if (state.branches.length >= limits.worlds) {
+    abandon(branch, `Budget: more than ${limits.worlds} worlds in one verification.`);
+    return;
+  }
+  const { question } = request;
+  const children = [true, false].map((answer, position): Branch => {
+    const label = questionText(world, question, answer);
+    const assumed = assume(world, question, answer);
+    const next: WorldHolder = { current: assumed === "unsat" ? world : assumed };
+    const child: Branch = {
+      id: `${branch.id}.${position}`,
+      choices: [
+        ...branch.choices,
+        {
+          step: event.step,
+          forkSource: event.source,
+          alternative: position,
+          count: 2,
+          label,
+          source: event.source,
+          within: null,
+        },
+      ],
+      store: cloneStore(branch.store, next),
+      searches: cloneSearches(branch, next),
+      output: branch.output,
+      work: branch.work.map((pending) => ({ ...pending })),
+      revision: branch.revision + 1,
+      status: "running",
+      diagnostic: null,
+      lastStep: event,
+      lastVisibleStep: event,
+      settled: true,
+      heapAt: branch.heapAt,
+      successAt: null,
+      dropped: null,
+    };
+    if (assumed === "unsat") {
+      // The authors' VUnsat: no argument takes this copy.
+      pruneBranch(child, `Discharged: ${label} contradicts the assumptions.`);
+      child.dropped = "discharged";
+    } else if (ask(assumed, question) === "unknown") {
+      // The solver kept nothing of the assumption (it holds a bounded number
+      // of skolems), so the copy would ask again without end.
+      abandon(child, `The solver cannot hold the assumption ${label}.`);
+    }
+    return child;
+  });
+  state.branches.splice(state.branches.indexOf(branch), 1, ...children);
+}
+
+/** Give up on a world: its verification's verdict is unknown, whatever the others find. */
+function abandon(branch: Branch, reason: string): void {
+  pruneBranch(branch, reason);
+  branch.dropped = "abandoned";
+}
+
+/** Past its step budget a verification abandons the worlds it has not finished. */
+function enforceLimits(search: SearchState): void {
+  if (search.limits === null || search.steps < search.limits.steps) return;
+  for (const world of search.branches) {
+    if (world.status !== "running" && world.status !== "stuck") continue;
+    abandon(world, `Budget: more than ${search.limits.steps} steps in one verification.`);
+  }
+}
+
+/**
+ * A verification ends when no world can run. It gives the program nothing:
+ * what its worlds found is read from them (Machine.verifications). A stuck
+ * world may only be waiting for a definition later in the program, so the
+ * verification waits with it.
+ */
+function verifiedInto(state: SearchState): Extract<Transition, { kind: "progress" | "blocked" }> {
+  if (state.branches.some((branch) => branch.status === "stuck")) {
+    return {
+      kind: "blocked",
+      blocker: {
+        reason: "search",
+        variables: [],
+        message: "verify waits: one of its worlds is blocked.",
+      },
+    };
+  }
+  const worlds = state.branches.filter((branch) => branch.dropped !== "discharged").length;
+  return {
+    kind: "progress",
+    message: `Verification ends: ${worlds} ${worlds === 1 ? "world" : "worlds"}.`,
+    operations: [],
+  };
+}
+
+/** One world of a verification, as it stands. */
+export interface WorldOutcome {
+  readonly id: string;
+  readonly status: BranchStatus;
+  readonly dropped: Branch["dropped"];
+  readonly diagnostic: string | null;
+  /** The path condition, in the order assumed. */
+  readonly assumptions: readonly string[];
+  /** An argument the path condition allows, as source; null when none was found. */
+  readonly witness: string | null;
+  /**
+   * The function's `check<fx>`, once the world reached it: how many results
+   * its body gave, and whether it could finish counting them. Null for a
+   * world that stopped in the parameter's matches, which is not a call.
+   */
+  readonly check: {
+    readonly finished: boolean;
+    readonly results: number;
+    /** Where each alternative without a result failed. */
+    readonly failures: readonly (SourceRange | null)[];
+    /** The alternative each result came from. */
+    readonly successes: readonly (SourceRange | null)[];
+  } | null;
+  /** The check inside the world that broke, with its message; null when none did. */
+  readonly broken: { readonly message: string; readonly source: SourceRange | null } | null;
+  /**
+   * Whether the parameter's matches are done, so only the check is left. A
+   * world stuck with a match still waiting, as `x: nat` waits on a tuple, is
+   * an argument the parameter neither takes nor rejects: not the body's doing.
+   */
+  readonly matched: boolean;
+  /** For a stuck world: the work that waits, and why. */
+  readonly waiting: readonly { readonly message: string; readonly source: SourceRange | null }[];
+}
+
+/** One verification a run started: the function term, and its worlds so far. */
+export interface Verification {
+  readonly lambda: Lambda;
+  /** Whether it ended: every world finished, was discharged or was abandoned. */
+  readonly ended: boolean;
+  readonly worlds: readonly WorldOutcome[];
+}
+
+/**
+ * A fork copies its branch's searches, verifications included. A copy that
+ * found the same as one already reported is the same verification, known by
+ * the request they share, and is reported once; copies that differ, as when
+ * the branches bind a capture differently, are each reported.
+ */
+function verificationsIn(
+  state: SearchState,
+  seen: Map<SearchRequest, string[]> = new Map(),
+): Verification[] {
+  const found: Verification[] = [];
+  for (const branch of state.branches) {
+    for (const entry of branch.searches.values()) {
+      if (entry.request.kind !== "verify") {
+        found.push(...verificationsIn(entry.state, seen));
+        continue;
+      }
+      const { lambda } = entry.request;
+      const worlds = entry.state.branches.map((world) => worldOutcome(lambda, world));
+      const summary = JSON.stringify(
+        worlds.map((world) => [world.id, world.status, world.assumptions, world.check?.results]),
+      );
+      const reported = seen.get(entry.request) ?? [];
+      if (reported.includes(summary)) continue;
+      seen.set(entry.request, [...reported, summary]);
+      found.push({ lambda, ended: entry.decidedAt !== null, worlds });
+    }
+  }
+  return found;
+}
+
+function worldOutcome(lambda: Lambda, world: Branch): WorldOutcome {
+  const obligation = checkedBody(lambda)?.check;
+  const [checkTask, check] = [...world.searches].find(
+    ([, entry]) =>
+      entry.request.kind === "check" &&
+      obligation?.kind === "check" &&
+      entry.request.body === obligation.body,
+  ) ?? [undefined, undefined];
+  const inner = check?.state.branches ?? [];
+  const broken = firstBroken(world);
+  return {
+    id: world.id,
+    status: world.status,
+    dropped: world.dropped,
+    diagnostic: world.diagnostic,
+    assumptions: world.store.world?.current.assumed ?? [],
+    witness: world.store.world === null ? null : witness(world.store.world.current),
+    check:
+      check === undefined
+        ? null
+        : {
+            finished: inner.every(
+              (branch) => branch.status === "succeeded" || branch.status === "failed",
+            ),
+            results: inner.filter((branch) => branch.status === "succeeded").length,
+            failures: inner
+              .filter((branch) => branch.status === "failed")
+              .map((branch) => branch.lastStep?.source ?? null),
+            successes: inner
+              .filter((branch) => branch.status === "succeeded")
+              .map((branch) => branch.choices.at(-1)?.source ?? null),
+          },
+    broken:
+      broken === null
+        ? null
+        : {
+            message: broken.diagnostic ?? "A check broke.",
+            source: broken.lastStep?.source ?? null,
+          },
+    matched: world.work.every((task) => task.id === checkTask),
+    waiting: world.status === "stuck" ? waitingWork(world) : [],
+  };
+}
+
+/** The innermost branch with an error under a branch: where a check broke. */
+function firstBroken(branch: Branch): Branch | null {
+  for (const entry of branch.searches.values()) {
+    for (const inner of entry.state.branches) {
+      const found = firstBroken(inner);
+      if (found !== null) return found;
+    }
+  }
+  return branch.status === "error" ? branch : null;
+}
+
+/** The work a stuck branch waits on, down through the searches that wait with it. */
+function waitingWork(branch: Branch): WorldOutcome["waiting"] {
+  const found: { message: string; source: SourceRange | null }[] = [];
+  for (const task of branch.work) {
+    if (task.waiting === null) continue;
+    const entry = branch.searches.get(task.id);
+    const inner =
+      task.waiting.blocker.reason === "search" && entry !== undefined
+        ? entry.state.branches
+            .filter((child) => child.status === "stuck")
+            .flatMap((child) => waitingWork(child))
+        : [];
+    if (inner.length > 0) found.push(...inner);
+    else found.push({ message: task.waiting.blocker.message, source: task.source });
+  }
+  return found;
+}
+
+/**
  * Before a fork, try the later work that cannot fork, call a function or start
  * a search on a scratch copy of the store. The fork would copy that work into
  * every alternative, and alternatives only add bindings, so if it fails here
@@ -914,7 +1355,11 @@ function failureAhead(
   branch: Branch,
   forkIndex: number,
 ): { readonly message: string; readonly source: SourceRange | null } | null {
-  const store = cloneStore(branch.store);
+  // On a world of its own too: arithmetic on skolems may name a new one.
+  const store = cloneStore(
+    branch.store,
+    branch.store.world === null ? null : { current: branch.store.world.current },
+  );
   type Item = { readonly operation: Operation; readonly source: SourceRange | null };
   // A call whose callee is still unknown is kept: later work here may reveal a type.
   const unknownCallee = (operation: Operation): boolean =>
@@ -945,7 +1390,14 @@ function failureAhead(
       });
       if (transition.kind === "failure")
         return { message: transition.message, source: item.source };
-      if (transition.kind === "blocked") continue;
+      // A question for the world is no conclusion: the work stays, like blocked work.
+      if (
+        transition.kind === "blocked" ||
+        transition.kind === "assume" ||
+        transition.kind === "unmodelled"
+      ) {
+        continue;
+      }
       const next =
         transition.kind === "progress"
           ? transition.operations.flatMap((operation) => ahead(operation, item.source))
@@ -985,6 +1437,9 @@ function snapshotSearch(state: SearchState): MachineSnapshot {
       status: branch.status,
       output: formatValue(branch.store, branch.output),
       diagnostic: branch.diagnostic,
+      ...(state.kind === "verify" && branch.store.world !== null
+        ? { assumptions: branch.store.world.current.assumed }
+        : {}),
       lastStep: branch.lastStep,
       lastVisibleStep: branch.lastVisibleStep,
       ...(branch.searches.size === 0
@@ -1028,7 +1483,7 @@ function snapshotSearch(state: SearchState): MachineSnapshot {
 /** one cannot pass an unresolved earlier alternative. In particular, waiting
  * must yield to the enclosing computation, not run a possibly divergent fallback. */
 function nextBranch(state: SearchState): Branch | undefined {
-  if (state.kind === "all" || state.kind === "check") {
+  if (state.kind === "all" || state.kind === "check" || state.kind === "verify") {
     return state.branches.find((branch) => branch.status === "running");
   }
   // A for looks for one success at a time, like one, and its body runs before
@@ -1043,6 +1498,8 @@ function nextBranch(state: SearchState): Branch | undefined {
  * only reach an error when every alternative before it has failed.
  */
 function brokenBranch(state: SearchState): Branch | undefined {
+  // A world with an error is a finding of the verification; the others still run.
+  if (state.kind === "verify") return undefined;
   if (state.kind === "all" || state.kind === "check") {
     return state.branches.find((branch) => branch.status === "error");
   }
@@ -1078,6 +1535,8 @@ function startMessage(request: SearchRequest): string {
       return `Start search ${codeSnippet(request)}.`;
     case "check":
       return `${codeSnippet(request)}: collect the results of ${codeSnippet(request.body)}, which must ${checkNeeds(request.effect)}.`;
+    case "verify":
+      return `Verify ${codeSnippet(request.lambda)} on an unknown argument.`;
     case "if":
     case "for": {
       const declared =
@@ -1457,6 +1916,7 @@ interface EventDetails {
   readonly frame?: string | null;
   /** Unbound cells before the step; any of them now bound is reported. */
   readonly unboundBefore?: ReadonlySet<number>;
+  readonly world?: WorldRequest;
 }
 
 function recordEvent(state: SearchState, branch: Branch, details: EventDetails): StepEvent {
@@ -1480,6 +1940,7 @@ function recordEvent(state: SearchState, branch: Branch, details: EventDetails):
     frame: details.frame ?? null,
     ...(details.searchEvent ? { searchEvent: details.searchEvent } : {}),
     ...(details.searchKind ? { searchKind: details.searchKind } : {}),
+    ...(details.world ? { world: details.world } : {}),
   };
   branch.lastStep = event;
   if (!internal) branch.lastVisibleStep = event;

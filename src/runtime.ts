@@ -1,13 +1,19 @@
 import type {
   ArithmeticOperator,
+  Atom,
   CheckEffect,
   ComparisonOperator,
   Expression,
   Pattern,
   BuiltinName,
 } from "./ast.ts";
+import type { Question } from "./world.ts";
 
-export type SearchKind = "all" | "one" | "if" | "for" | "check";
+/** verify exists only in verify mode (docs/verify-machine.md): each of its branches is a world. */
+export type SearchKind = "all" | "one" | "if" | "for" | "check" | "verify";
+
+/** A function term, as verify names the function it checks. */
+export type Lambda = Extract<Atom, { readonly kind: "lambda" }>;
 
 /** if and for search a condition: its branches hold or fail rather than produce results. */
 export function searchesCondition(kind: SearchKind): boolean {
@@ -40,6 +46,17 @@ export type SearchRequest =
       readonly body: Expression;
       readonly declared: readonly string[];
       readonly each: Expression;
+    }
+  | {
+      /**
+       * The authors' `verify(u){ u ⇝ at; check<fx>{ body } }` for one closure:
+       * body is the function's body with its checked part inside check<fx>,
+       * and declared are the parameter's names, matched against a skolem.
+       */
+      readonly kind: "verify";
+      readonly lambda: Lambda;
+      readonly body: Expression;
+      readonly declared: readonly string[];
     };
 
 export type VariableId = number;
@@ -59,9 +76,16 @@ export type Value =
   /** A built-in function, such as the type `int` or the reference operation `write`. */
   | { readonly kind: "builtin"; readonly name: BuiltinName }
   /** An updatable reference; its current value lives in the branch's heap. */
-  | { readonly kind: "ref"; readonly id: RefId };
+  | { readonly kind: "ref"; readonly id: RefId }
+  /**
+   * An unknown constant of a verification, plus a literal when it is an
+   * integer: `x + 1`. Unlike a variable it is ground and nothing binds it;
+   * what is assumed about it is in the store's world (src/world.ts).
+   */
+  | { readonly kind: "skolem"; readonly id: SkolemId; readonly offset: bigint };
 
 export type RefId = number;
+export type SkolemId = number;
 
 export type Operation =
   | {
@@ -106,6 +130,15 @@ export type Operation =
   | { readonly kind: "choose"; readonly alternatives: readonly (readonly Operation[])[] }
   | {
       /**
+       * Verify mode only: check the closure just made of this function term,
+       * as MFUN sequences a `verify{}` before the lambda it produces.
+       */
+      readonly kind: "verify";
+      readonly lambda: Lambda;
+      readonly environment: Environment;
+    }
+  | {
+      /**
        * The rest of a for, after a success's body: the condition's remaining
        * alternatives, as VC's split passes them on in a lambda. Its task keeps
        * the for's task id, under which the branch keeps the condition's search.
@@ -137,6 +170,18 @@ export type Transition =
   | { readonly kind: "fork"; readonly alternatives: readonly (readonly Operation[])[] }
   | { readonly kind: "blocked"; readonly blocker: Blocker }
   | { readonly kind: "failure"; readonly message: string }
+  /**
+   * Inside a verification: the operation's outcome depends on a skolem and the
+   * world's assumptions do not settle it. Nothing has changed; the world
+   * splits on the question, and the operation runs again in each copy.
+   */
+  | { readonly kind: "assume"; readonly question: Question }
+  /**
+   * Inside a verification: the operation is outside what verify models (a
+   * reference, an unknown function). The world is abandoned and the verdict
+   * is unknown, never a guess.
+   */
+  | { readonly kind: "unmodelled"; readonly message: string }
   /**
    * A broken check, such as `f(x)` giving no result or two. Unlike failure it
    * is not an answer of the logic program: the branch stops with the error,
