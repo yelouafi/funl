@@ -25,7 +25,7 @@ const presets: readonly Preset[] = [
     facts: "x > 5\nx <= 3",
     question: "",
     watch:
-      "This is the path condition of the copy that the authors' verify throws away. The cycle `0 → x → 0` weighs −6 + 3 = −3, in other words the facts claim `0 ≤ −3`.",
+      "This is the path condition of a copy that verify throws away: a world that assumes both. The cycle `0 → x → 0` weighs −6 + 3 = −3, in other words the facts claim `0 ≤ −3`.",
   },
   {
     title: "a chain",
@@ -46,7 +46,7 @@ const presets: readonly Preset[] = [
     facts: "x >= 1\ny >= x",
     question: "y = 1",
     watch:
-      "Here the facts neither entail nor refute the question. So the comparison may do either, and verify has to assume it can fail. Try adding `y <= 1`.",
+      "Here the facts neither entail nor refute the question. So the comparison may do either, and verify splits the world in 2, one copy per answer. Try adding `y <= 1`.",
   },
 ];
 
@@ -314,7 +314,7 @@ function Matrix({ lab, facts }: { readonly lab: Lab; readonly facts: Facts }) {
 const verdicts = {
   true: { text: "entailed", count: "the comparison succeeds", tone: "good" },
   false: { text: "refuted", count: "the comparison fails", tone: "bad" },
-  unknown: { text: "neither", count: "it may do either: decides", tone: "warn" },
+  unknown: { text: "neither", count: "it may do either: the world splits", tone: "warn" },
 } as const;
 
 /**

@@ -646,7 +646,7 @@
 .film,
 .xray,
 .zone,
-.duel,
+.worlds,
 .anatomy {
   background: var(--surface);
   border: 1px solid var(--rule-strong);
@@ -674,6 +674,7 @@
   color: var(--ink-3);
 }
 .xray > .filmWatch,
+.worlds > .filmWatch,
 .zone > .filmWatch {
   padding: 9px 14px 11px;
   border-top: 1px solid var(--rule);
@@ -1100,57 +1101,72 @@
   font-weight: 600;
 }
 
-/* Two verifiers, in step. */
-.duelSource {
-  margin: 0;
-  padding: 12px 14px;
+/* A verification, as its worlds. */
+.worldsSource {
+  padding: 10px 0 4px;
   border-bottom: 1px solid var(--rule);
-  font: var(--type-large)/1.7 var(--mono);
+}
+.worldsSource > .paneLabel {
+  padding: 0 14px;
+}
+.worldsSource .editorText,
+.worldsSource .editorInput {
+  padding: 4px 14px 8px;
+  font-size: var(--type-large);
+}
+.worldsFound > p {
+  margin: 0;
+  padding: 10px 14px;
+  font: var(--type-base)/1.5 var(--sans) !important;
+}
+.worldsFunction {
+  min-width: 0;
+  padding: 10px 14px 12px;
   overflow-x: auto;
 }
-.duelSource code {
-  font-size: inherit;
+.worldsFunction + .worldsFunction {
+  border-top: 1px solid var(--rule);
 }
-.duelSides {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-}
-.duelSides section {
-  min-width: 0;
-  padding: 12px 14px 10px;
+.worldsFunction h4 {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin: 0 0 6px;
+  font: 600 var(--type-base) var(--sans);
 }
-.duelSides section + section {
-  border-left: 1px solid var(--rule);
-}
-.duelSides h4 {
-  margin: 0 0 10px;
-  font: 600 var(--type-large) var(--sans);
-}
-.duelSides h4 span {
-  font-weight: 400;
+.worldsFunction h4 span {
+  font: var(--type-micro) var(--mono);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
   color: var(--muted);
 }
-.duelSides section > p {
+.worldsFunction h4 span[data-verdict="proved"] {
+  color: var(--green);
+}
+.worldsFunction h4 span[data-verdict="violated"] {
+  color: var(--danger);
+}
+.worldsFunction h4 span[data-verdict="stuck"] {
+  color: var(--amber);
+}
+.worldsFunction h4 em {
+  font: var(--type-small) var(--sans);
+  font-style: normal;
+  color: var(--muted);
+}
+.worldsFindings {
   margin: 10px 0 0;
-  font: var(--type-large)/1.5 var(--sans) !important;
-  color: var(--ink-2);
-}
-.duelSides .duelTally {
-  margin-top: auto;
-  padding-top: 10px;
-  font: var(--type-small) var(--mono) !important;
-  color: var(--muted);
+  padding: 0;
+  list-style: none;
+  font: var(--type-base)/1.5 var(--mono);
+  color: var(--amber-deep);
 }
 .copies,
 .copies ul {
   margin: 0;
   padding: 0;
   list-style: none;
-}
-.copies {
-  min-height: 132px;
 }
 .copies ul {
   margin-left: 9px;
@@ -1203,49 +1219,6 @@
 .copies li[data-tone="dead"] > .copy code {
   text-decoration: line-through;
 }
-.copies li[data-new="true"] > .copy,
-.lane code[data-new="true"],
-.laneJoin[data-new="true"] code {
-  box-shadow: 0 0 0 2px var(--mark);
-}
-.lanes {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-  min-height: 98px;
-  align-content: start;
-}
-.lane,
-.laneJoin {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-}
-.lane span,
-.laneJoin span {
-  font: var(--type-micro) var(--mono);
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: var(--faint);
-}
-.lane code,
-.laneJoin code {
-  padding: 2px 6px;
-  border: 1px solid var(--rule-strong);
-  font-size: var(--type-base);
-}
-.laneJoin {
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--rule);
-}
-.duelTitle {
-  min-width: 0;
-  margin-right: auto;
-  font-size: var(--type-base);
-}
-
 /* Static figures. */
 .forkJoin {
   display: block;
@@ -1413,13 +1386,8 @@
   .partHead h1 {
     font-size: 36px;
   }
-  .duelSides,
   .pair {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .duelSides section + section {
-    border-left: 0;
-    border-top: 1px solid var(--rule);
   }
   .top {
     gap: 16px;
@@ -1436,19 +1404,5 @@
   }
   .partNav a span {
     display: none;
-  }
-}
-@media (prefers-reduced-motion: no-preference) {
-  .copies li[data-new="true"] > .copy,
-  .lane code[data-new="true"],
-  .laneJoin[data-new="true"] code,
-  .copy em[data-new="true"] {
-    animation: arrive 0.5s ease-out;
-  }
-}
-@keyframes arrive {
-  from {
-    opacity: 0;
-    transform: translateY(-4px);
   }
 }

@@ -37,6 +37,7 @@ export const glossary = {
     term: "stuck",
     means:
       "A branch with pending work and nothing runnable: something waits on an unknown that no equation will ever bind, or an operation was given a value it has no rule for, as `(1, 2) + 1`. It is not a failure (there's no contradiction) and it's not an answer either.",
+    also: 'Verify has a verdict for it: a function with a world that can\'t finish "may get stuck".',
   },
   failure: {
     term: "failure",
@@ -115,7 +116,7 @@ export const glossary = {
     term: "refinement type",
     means:
       "A base type narrowed by a predicate, `{ x: int | x ≥ 0 }`. Checking one means proving the predicate, usually by handing implications to a solver.",
-    also: "funl has no syntax for them: a function like `nat` is the predicate, and verify proves that its checks can't fail.",
+    also: "funl has no syntax for them: a function like `nat` is the predicate, and verify shows that its checks can't fail where nothing would catch the failure.",
   },
   contract: {
     term: "contract",
@@ -131,7 +132,7 @@ export const glossary = {
   count: {
     term: "count",
     means:
-      "How many results an expression can give, as a range `min..max`. `0..0` is fails, `0..1` decides, `1..1` succeeds. That's the judgement verify cares about.",
+      "How many results an expression can give, as a range `min..max`. `0..0` is fails, `0..1` decides, `1..1` succeeds. That's the property verify cares about.",
   },
   effect: {
     term: "effect",
@@ -147,28 +148,49 @@ export const glossary = {
   ground: {
     term: "ground",
     means: "A value with no unbound logic variable anywhere inside it.",
-    also: "What verify proves holds for ground arguments. A call that passes an unknown is checked again where it is made.",
+    also: "What verify proves holds for ground arguments. A call that passes an unbound logic variable is checked again where it is made. A skolem is ground: it's unknown to us, but it holds no logic variable.",
   },
   skolem: {
     term: "skolem",
     means:
       "An unknown constant: some fixed value you know nothing about, and that you can't choose. To prove `∀x. P(x)`, prove `P(c)` for a fresh `c`. It's the opposite of a logic variable, which stands for `∃x` and may be bound.",
-    also: "Verify runs a function's body once on a skolem argument. An equation `u = 3` on it can't bind it, so it may fail.",
+    also: "Verify runs a function on a skolem argument. It's a value of the machine: nothing can bind it, so an equation `u = 3` on it is a test, and what is known about it is kept in the world, not in the value. The debugger draws it as `⟨x⟩`.",
   },
   symbolicExecution: {
     term: "symbolic execution",
     means:
       "Running a program on symbols instead of values. A branch on a symbol forks the run, and each fork records the assumption it took.",
+    also: "This is what verify does, on the real machine: the symbols are skolems and the forks are worlds.",
   },
   pathCondition: {
     term: "path condition",
     means:
       "The conjunction of the assumptions one symbolic run has made so far. A run whose path condition is unsatisfiable describes no real input and is discarded.",
+    also: "In funl it's what a world assumes: facts about the unknown integers, what each unknown may still be (integer, tuple, function, reference), the items of an unknown tuple, and whether a `<decides>` call returned. A finding shows it as `when x ≤ 0`.",
+  },
+  world: {
+    term: "world",
+    means:
+      "One copy of a verification: the whole state of the machine running the function on its unknown argument, together with what this copy assumes about the unknown.",
+    also: "A test that the assumptions don't settle replaces the world with 2 copies, one per answer. The function is proved when every world left keeps the effect.",
+  },
+  discharged: {
+    term: "discharged",
+    means:
+      "Said of a world that is thrown away because what it assumes can't hold together: no argument takes it, so it has nothing to say about the function.",
+    also: "A world is also discharged when a callee's declared range rejects the unknown result of a call. That one is relative: it stands for no run only as long as the callee keeps its declaration.",
+  },
+  takenByDeclaration: {
+    term: "taken by declaration",
+    means:
+      "Using what a function declares in place of running its body: the call gives the count its effect says, and its result is a fresh unknown that its range accepts.",
+    also: "Verify does it for a callee with a declared effect and range, for the unknown function behind a function type, and for a recursive call (by induction). The caller is then proved relative to that declaration.",
   },
   abstractInterpretation: {
     term: "abstract interpretation",
     means:
       "Running a program on descriptions of values (int, a range, a set of facts) so that one run stands for all concrete runs. Where runs meet, descriptions are joined; loops iterate to a fixpoint.",
+    also: "funl's analysis (`infer.ts`) is one. It is no longer what decides a declared effect, verify is. It gives shapes, counts and signatures, the heap effects, and a verdict where verify has none.",
   },
   lattice: {
     term: "lattice",
@@ -219,7 +241,7 @@ export const glossary = {
   sound: {
     term: "sound",
     means:
-      "Never wrong in the direction that matters: if verify is silent, no finished run breaks the effect. The price to pay is conservatism, i.e. flagging some programs that are in fact fine.",
+      "Never wrong in the direction that matters: if a function is reported proved, no run that ends breaks its effect. The price to pay is conservatism, i.e. flagging some programs that are in fact fine.",
   },
   partialCorrectness: {
     term: "partial correctness",
@@ -229,12 +251,12 @@ export const glossary = {
   inductionHypothesis: {
     term: "induction hypothesis",
     means:
-      "Assuming the claim for the recursive calls while proving it for the body. Valid for partial correctness: a finished run made finitely many calls, so there is a first one that could have broken the claim, and it didn't.",
+      "Assuming the claim for the recursive calls while proving it for the body. Valid for partial correctness: a run that ends made finitely many steps, each recursive call in it is a shorter run, and the claim is only used on those.",
   },
   summary: {
     term: "summary",
-    means:
-      "What a caller may assume about a function without looking inside: here its declared effect and range. funl still follows the body and uses the summary to tighten the result. It's also what recursion assumes.",
+    means: "What a caller may assume about a function without looking inside.",
+    also: "In funl the analysis computes one for each function that declares an effect: the shape of its results and their count. Verify uses it at a recursive call with no declared range, and only for the kind of the result (integer, tuple, function, reference).",
   },
   polyvariant: {
     term: "per argument shape",

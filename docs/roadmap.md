@@ -113,8 +113,9 @@ function, so `int[x]` returns `x` or fails. That gives two halves.
 
 - **Dynamic half: types as run-time checks.** funl has this: `int`, `tuple`,
   user types such as `nat`, and `x: t` as sugar for a check.
-- **Static half: a verifier that rejects programs before they run.** funl has
-  none. It comes in layers of increasing difficulty:
+- **Static half: a verifier that rejects programs before they run.** funl
+  has one that reports and never rejects (steps 3 to 7 below). It comes in
+  layers of increasing difficulty:
 
 | Layer           | Question it answers                                                                                                                           | Difficulty                                                                                                                                          |
 | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -184,8 +185,9 @@ semantics is unchanged, so the verifier only rejects programs. Two exceptions:
    with a fixpoint for recursion, and a line under the Core view shows the
    highlighted or clicked node.
 4. ✅ **Opt-in checking:** `<succeeds>`, `<decides>` and `<fails>` on
-   functions, checked by a verify pass built on step 3's inference, as
-   diagnostics that do not stop a run. As in the authors' rewriter the effect
+   functions, checked by a verify pass built on step 3's inference (since
+   step 7 the fallback, not the verdict shown), as diagnostics that do not
+   stop a run. As in the authors' rewriter the effect
    does not change a run. Verify runs where a function is made and analyzes
    its body for a ground skolem argument, outside the parameter's matches,
    pointing at the culprits outside failure contexts; calls with arguments
@@ -203,10 +205,21 @@ semantics is unchanged, so the verifier only rejects programs. Two exceptions:
    function; with one, it is checked like a count. `<suspends>` and
    `<varies>` are left out: funl has no concurrency, and its effects are all
    transactional, so Verse's `<no_rollback>` restriction has nothing to forbid.
-6. **Domains** (layer d), if we want to go into verification proper, with
-   the authors' skolem-based `verify` as the reference design. The plan and
-   its decisions (facts inside the existing analysis, the soundness
-   statement, the stop line) are in [domains.md](domains.md).
+6. ✅ **Domains** (layer d): facts about integers on each path of the
+   analysis, domain facts, and declared ranges (6a to 6c). The plan and its
+   decisions (facts inside the existing analysis, the soundness statement,
+   the stop line) are in [domains.md](domains.md).
+7. ✅ **Verify as a mode of the Machine**, the authors' design, which step 6
+   kept as a reference: each function with a declared count effect is run on
+   a skolem argument, an undecided test splits the world, a call to a
+   function with a declared range and effect is taken by its declaration,
+   and a recursive call with no range takes the result kinds the analysis
+   inferred. Its verdict (proved, violated, stuck, unknown) is the one
+   shown; the analysis of steps 3 to 6 is the fallback where it is unknown,
+   and keeps signatures, shapes and counts, and heap effects. Design,
+   decisions, the three-way comparison with the authors' rewriter and the
+   open questions are in [verify-machine.md](verify-machine.md). Not built:
+   references inside a verification (its stage 4).
 
 Move 1's remaining sugar (`for (x : xs)`, definitions) can be added at any point as
 small, independent steps.

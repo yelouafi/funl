@@ -55,7 +55,7 @@ export const xray = {
     source: `g := (x: int)<succeeds> => if (x > 5) then { x > 3; x } else { 0 };\ng[7]`,
     focus: "x > 3",
     watch:
-      "`x > 5` alone decides. But `x > 3` sits where `x ≥ 6` is known, so it succeeds. Now click the `0` in the else: the negated condition, `x ≤ 5`, holds there.",
+      "The analysis keeps facts along a path too. `x > 5` alone decides. But `x > 3` sits where `x ≥ 6` is known, so it succeeds. Now click the `0` in the else: the negated condition, `x ≤ 5`, holds there.",
   },
   join: {
     title: "Where paths meet, common facts survive",
@@ -68,6 +68,20 @@ h[3]`,
     focus: "y >= 1",
     watch:
       "On the then path `y` is `x` and `x ≥ 1`. On the else path `y` is `1`. The bounds each path has on `x` don't survive the join. But what both imply does: `y ≥ 1`, so the comparison succeeds.",
+  },
+  forgets: {
+    title: "A join forgets which one",
+    source: `x := (1 | 2);\none { (x = 1; 10) | (x = 2; 20) }`,
+    focus: "x = (1 | 2)",
+    watch:
+      "The machine gives exactly 2 answers here, `10` and `20`. But the analysis doesn't keep one `x` per alternative. After the choice it has a single `x`: an integer, with the facts `x ≥ 1` and `x ≤ 2`. So `x = 1` only decides, `x = 2` too, the `one` may fail, and the whole program comes out as `0..2`. Click the `one`, then the outer `exists`.",
+  },
+  cover: {
+    title: "Two cases that cover",
+    source: `h := (x: int)<succeeds> =>\n  one { (x > 5; 1) | (x <= 5; 2) };\nh[1]`,
+    focus: "one { ( { x > 5; 1 } | { x <= 5; 2 } ) }",
+    watch:
+      "Each alternative decides, so the choice is `0..2` and the `one` around it is `decides`. The facts `x ≥ 6` and `x ≤ 5` are each known inside its own alternative, but nothing records that one of the 2 always holds. So the analysis reports that `h` may fail. Verify, which splits on `x > 5`, proves it.",
   },
   heap: {
     title: "A reference holds every write",

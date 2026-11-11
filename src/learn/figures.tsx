@@ -105,22 +105,22 @@ export function ForkJoin() {
 const anatomy = [
   {
     code: "verify(u) {",
-    note: "u is a skolem: some ground value from outside, never bound.",
+    note: "u is a skolem: an unknown constant. It's ground, and nothing can bind it.",
     tone: "plain",
   },
   {
     code: "  u ⇝ (n: nat);",
-    note: "The domain match. It's outside the check: where it fails, this simply wasn't a call of f. What it learns (n ≥ 0) is a fact in the body.",
+    note: "The domain match. It's outside the check: where it fails, this simply wasn't a call of f. What it learns (n ≥ 0) is assumed in the body.",
     tone: "domain",
   },
   {
     code: "  check<succeeds> {",
-    note: "The declared effect. Everything inside must give exactly one result on every path.",
+    note: "The declared effect. Everything inside must give exactly one result, in every world.",
     tone: "check",
   },
   {
     code: "    body ⇝ :nat",
-    note: "The body, then the range match. Checked here, and assumed by every caller.",
+    note: "The body, then the range match. Checked here, and assumed by a caller that takes the call by its declaration.",
     tone: "body",
   },
   { code: "  }", note: "", tone: "check" },

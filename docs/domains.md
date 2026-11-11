@@ -1,7 +1,12 @@
 # Step 6 plan: facts on paths (layer d)
 
-Status: plan, not started. This note records the decisions taken before any
-code, so each later step can be checked against them.
+Status: built (6a to 6c), then superseded as the verifier. Design A below,
+facts inside the analysis, is what `src/infer.ts` does. Design C, verify as
+a Machine mode, was built after it ([verify-machine.md](verify-machine.md))
+and now gives the verdicts the product shows; the analysis is its fallback
+and keeps signatures, shapes and counts, summaries and heap effects. The
+rest of this note is kept as the history: the decisions taken before any
+code for step 6, and the route as it was walked.
 
 ## The gap
 
@@ -45,11 +50,11 @@ program is a loss of precision. Results are proved, may violate, or unknown
 
 **Architecture: facts inside today's analysis.** Three designs were weighed:
 
-| Design                                     | Idea                                                                  | Verdict                                                                                  |
-| ------------------------------------------ | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| A. Facts in `infer.ts`                     | Each path carries facts; a comparison asks the solver what they imply | Chosen                                                                                   |
-| B. A separate symbolic executor            | A new checker for first-order int programs                            | Rejected: it avoids logic variables, choice and references, so integration stays unknown |
-| C. Verify as a Machine mode (the authors') | Run the interpreter on skolems, forking on each comparison            | Kept as the reference design that the explainer walks through, not built                 |
+| Design                                     | Idea                                                                  | Verdict                                                                                    |
+| ------------------------------------------ | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| A. Facts in `infer.ts`                     | Each path carries facts; a comparison asks the solver what they imply | Chosen                                                                                     |
+| B. A separate symbolic executor            | A new checker for first-order int programs                            | Rejected: it avoids logic variables, choice and references, so integration stays unknown   |
+| C. Verify as a Machine mode (the authors') | Run the interpreter on skolems, forking on each comparison            | Kept then as the reference design; built since, see [verify-machine.md](verify-machine.md) |
 
 With A, a comparison on known numbers asks the solver whether the facts
 entail it (it succeeds), refute it (it fails) or neither (it decides, as
@@ -78,8 +83,9 @@ answer. No SMT, no invariant inference.
 **What joining gives up.** Joining facts where paths meet, rather than
 forking as the authors do, cannot count across alternatives:
 `one{ (x > 5; 1) | (x <= 5; 2) }` always succeeds, but proving it takes a
-case split. Such rows stay conservative (`one-cover`, `exclusive` in the
-table).
+case split. Such rows stay conservative under the analysis (`one-cover`,
+`exclusive` in the table). This is the gap design C was built to close:
+the machine mode splits, and proves both.
 
 **For 6a to settle.** A value the facts fix to a constant should be used as
 that constant (`708 - z` with `z = 666`, row Dec8a). Call results cached
@@ -198,6 +204,11 @@ to a join.
    the checked part of a body, as the var's content is only known by shape.
 
 Each of 4–7 gets a design discussion and its own verdict rows.
+
+8. ✅ Design C: verify as a mode of the Machine, with skolems, worlds and
+   calls taken by declaration, and this analysis supplying the kinds of a
+   recursive result where no range is declared. The table has 66 rows and
+   three measured columns. See [verify-machine.md](verify-machine.md).
 
 **Open for 6b** (from the 6a review). A callee sees no number from outside
 and no facts cross a call, yet `x: nat` is a call to `nat`, so domain facts

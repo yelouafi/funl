@@ -10,9 +10,9 @@ https://github.com/augustss/verse-semantics
 three parts. **The language** is a tutorial whose examples can be edited and run
 again on the machine, with verify's findings under each. **The machine** and
 **The verifier** explain the implementation with figures that are the real
-thing: the machine recorded step by step, inference for each core node of a
-program you can change, the fact solver on facts you type, and the authors'
-fork-and-discharge verify next to funl's facts on one function. Terms from
+thing: the machine recorded step by step, the worlds a verification splits
+into for a program you can change, the fact solver on facts you type, and
+inference for each core node. Terms from
 logic programming and program analysis are defined on hover. The guide's
 programs are in `src/learn/snippets.ts`, and a test checks that each gives what
 the text says.
@@ -662,8 +662,9 @@ annotations and `x: t = e` forms are not supported.
 The Core view infers, for each node, the **shape** of its values and how many
 **results** it can give. Nothing is enforced: a program runs the same whether
 inference likes it or not. This is roadmap step 3, so the static semantics can
-be read beside the dynamic one. It is our own design; the authors' verifier
-(symbolic execution with skolems) is a later step.
+be read beside the dynamic one. It is our own design. The authors' verifier
+(symbolic execution with skolems) came later, as a mode of the machine
+([below](#declared-effects-checked-by-verify)); this analysis stays beside it.
 
 ```text
 fact := n => if (n = 0) then { 1 } else { n * fact(n - 1) };
@@ -729,44 +730,64 @@ A function may declare its effect after its parameter, as Essential Verse's
 in the authors' rewriter, which ignores `<fx>` outside verify. This program
 gives `3`.
 
-Verify checks it, and its findings are diagnostics listed under the code; the
-program runs regardless. As in the authors' `verify(u){ u ⇝ at; check<fx>{…} }`,
-it runs where the function is made, and analyzes the body once for an unknown
-argument `u`, a skolem: some value from outside, unknown here but ground,
-holding no logic variable. The parameter's matches are outside the check, so
-`(n: int)` failing on a non-integer is not a violation. The rest of the body
-must suit the effect, by the inference above, and verify is conservative like
-Verse's: it reports what _may_ break the effect. Here `n > 0` may fail, which
-`<decides>` allows and `<succeeds>` does not, so `safe` gets
-`declared <succeeds>, but this function may fail`.
+Verify checks it, and its findings are diagnostics; the program runs
+regardless. Verify is a mode of the machine, the authors' design
+([verify-machine.md](docs/verify-machine.md)): as their
+`verify(u){ u ⇝ at; check<fx>{…} }`, where the machine makes a function with
+a declared count effect it also runs it on an unknown argument `u`, a
+skolem: an unknown constant, ground, which nothing binds. The parameter's
+matches are outside the check, so `(n: int)` failing on a non-integer is not
+a violation. Here `safe` gets
+`declared <succeeds>, but this function may fail` at `n > 0`, when `n ≤ 0`,
+e.g. `safe[0]`.
 
-- **Failure contexts.** A diagnostic points at the culprits: the innermost
-  parts of the body that may fail or give several results, outside failure
-  contexts. An `if` or `for` condition, `one`, `all`, `check` and a nested
-  function are contexts of their own, so `if (n > 0) then { n } else { 0 }`
-  succeeds while `n > 0` alone may fail.
-- **Ground arguments, and calls with others.** What verify proves holds for
-  ground arguments, as the skolem is, and for the function's captures once
-  their block has bound them. A call outside that (its argument may hold an
-  unknown, as a logic variable or a reference or function that may reach one,
-  or something the function captures is still unknown) is checked itself: `f := (i: int)<decides> => (3, 7)[i]; exists i { f[i] }`
-  gives two results, and the call is listed with
-  `this call may give several results with this argument`.
+- **Worlds.** A test the unknown would decide (`n > 0`) splits the
+  verification in two, one copy per answer; a copy is a world, and what it
+  assumes is its path condition. The machine asks before it splits, so a
+  test the assumptions imply runs on. A world whose assumptions cannot hold
+  together is discharged. It is the world that splits, not the search the
+  test sits in, so `if`, `one`, `all` and `for` see a definite answer.
+- **Verdicts.** Proved: every world keeps the effect. Violated: some world
+  gives a count the effect does not allow, or breaks a check. Stuck: some
+  world cannot finish, as a run on those arguments cannot
+  (`f := (x)<succeeds> => x + 1` on `()`); a world stuck in the parameter's
+  matches is only a note. Unknown: a budget ran out or the body does
+  something the mode does not model (references, a call to an unknown value
+  with no function type); the analysis's verdict is then shown, marked "via
+  analysis", and "not checked" where it has none.
+- **Findings.** A finding names the step that failed, the arguments it
+  happens on and a call that shows it, drawn from the path condition or
+  found by running the function over a grid of arguments. With neither it
+  reads `may fail (no example found)`: the facts keep only bounds of a
+  product, so a path may be one no argument takes.
+- **Failure contexts.** A failure an `if` or `for` condition, `one`, `all` or
+  `check` consumes never reaches the function's check, so
+  `if (n > 0) then { n } else { 0 }` succeeds while `n > 0` alone may fail.
+- **Ground arguments, and calls with others.** What is proved holds for
+  ground arguments, as the skolem is. A call outside any verified function
+  whose argument may hold an unknown is checked by the analysis where it is
+  made: `f := (i: int)<decides> => (3, 7)[i]; exists i { f[i] }` gives two
+  results, and the call is listed with `this call may give several results`.
 - **Effects on function types.** `f: type{(:int)<decides> => :int}` wraps f in
-  a contract as before. Verifying a function that takes f, f is a value from
-  outside, and verify assumes it keeps its type, as the authors' verify does
-  for a skolem function: a ground call to it has the declared effect, and its
-  result is another ground value from outside, which the range's checks
-  narrow and equations only decide. So `f[f[x]]` verifies. The type is checked
-  instead where a known function meets it, and its diagnostic points into
-  that function. Only values from outside are trusted: the analysis tracks
-  this in shapes, and a value it lost track of is plain `any`.
-- **`f(x)` is checked too**: it is `check<succeeds>{f[x]}`, an effect written at
-  the call, so a call whose function may fail or choose is listed.
+  a contract as before. Verifying a function that takes f, f is unknown, and
+  verify assumes it keeps its type, as the authors' verify does for a skolem
+  function: a call to it has the type's effect, and its result is an unknown
+  the type's range accepts. So `f[f[x]]` is proved. The type is checked
+  instead where a known function meets it, and the finding reads
+  `a function of this type may fail`.
+- **`f(x)` is checked too**: it is `check<succeeds>{f[x]}`. Inside a verified
+  function a world where it breaks is a violation; outside one the analysis
+  lists it.
 - **Opt-in, a departure from Verse:** a function without an effect is not
   checked, where Verse assumes `<succeeds>`, and any expression may still fail
   anywhere. Verse also rejects such programs before running them; funl only
   lists the diagnostics.
+
+In the debugger each declared function has a row under the program with its
+verdict, its findings, the callees it relies on and a **step** button, which
+runs that verification in the machine beside the program: the `verify`
+search's branches are the worlds, and an edge is an assumption. The examples
+under "Verify by running" start there.
 
 ### Facts about integers
 
@@ -775,64 +796,39 @@ g := (x: int)<succeeds> => if (x > 5) then { x > 3; x } else { 0 };
 g[7]
 ```
 
-The analysis keeps facts about integers along each path, so a comparison that
-earlier ones imply is not a may-fail: inside the `then`, `x > 5` holds, which
-gives `x > 3`, and `g` verifies. A ground integer has a number, a constant or
-a symbol plus an offset (`x`, `x + 1`, `3`), and the facts relate numbers by
-equalities and bounds on differences (`x - y ≤ k`), kept by a small solver
-(`src/solver.ts`). A comparison or equation on numbered values asks the facts
-whether it surely holds, surely fails or may do either, and adds itself to
-them once it succeeds. Facts are shown on the line under the Core view, as
-`n ≥ 1` for a node after `n > 0`. This is the first part of step 6
-([domains.md](docs/domains.md)); the authors' verify gets the same verdicts by
-forking on each comparison, which [verify-explained.md](docs/verify-explained.md)
-walks through.
+A world's facts relate unknown integers by equalities and bounds on
+differences (`x - y ≤ k`), kept by a small solver (`src/solver.ts`). An
+unknown integer is a symbol plus an offset, so `x + 1 > x` needs no fact. A
+comparison asks the facts whether it surely holds, surely fails or neither;
+only the last splits the world. Here the world that assumed `x > 5` already
+has `x > 3`, and `g` is proved with two worlds.
 
-- **Where facts come from:** a comparison or equation that succeeded; the
-  negation of an `if` condition in its `else`, when the condition is a single
-  comparison or equation; a known index (`t[0]`); and a value joined from two
-  paths, which is each path's own value there (`y := if (x > 0) then { x } else { 1 }`
-  gives `y ≥ 1`). A disequality sharpens a bound it sits on, so `n ≥ 0` and
-  `n ≠ 0` give `n ≥ 1`, which the authors' solver does not do.
-- **Where they stop:** facts are about values, not variables, so a `set`
-  never invalidates one: a read gives a new value with no facts. Facts inside
-  `all` do not hold after it, a compound condition's `else` learns nothing,
-  and a comparison on a variable not yet bound records nothing. A call's body
-  starts with no facts and no numbers of its own, since its analysis stands
-  for every argument of its call key; the caller's facts hold after it.
-- **Types and declared functions (6b):** a type check `x: t` runs t's body
-  where it is made, on this path's facts, so `n: nat` gives `n ≥ 0` in the
-  body, and a check the facts already imply surely holds. A call to a
-  function that declares its effect is taken as the authors' verify takes
-  it: its argument is checked against its domain under the caller's facts,
-  and the rest has the declared effect, once verify has proved it, or by
-  induction inside its own verify. So
-  `half := (n: nat)<succeeds> => n` may be called as `half(x)` where
-  `x >= 0` is known, and `f := (n: nat)<succeeds> => if (n < 1) then { 0 } else { f(n - 1) }`
-  verifies: in the else, `n ≥ 1`, so `n - 1` is a `nat`. As in the authors'
-  verify this is partial correctness: a call that never returns is not a
-  violation. Other functions' calls still carry no facts across.
-- **What they do not do:** they are equalities and differences with constant
-  offsets. `x * 2 >= x`, a case split across alternatives
-  (`one{ (x > 5; 1) | (x <= 5; 2) }` always succeeds) and facts about a
-  call's result (step 6c) are beyond them, and stay conservative.
+- **Assumptions are about constants**, so they hold everywhere in their
+  world: there is no place where a fact stops. `all { x > 5; x }; x > 3` is
+  flagged because the world of `x ≤ 3` has no result, not because a fact
+  escaped.
+- **What a world assumes besides:** what each unknown may still be (integer,
+  tuple, function, reference), the items of one assumed to be a tuple, and
+  whether a `<decides>` call taken by its declaration returned.
+- **Sharpening and arithmetic.** A disequality sharpens a bound it sits on,
+  so `n ≥ 0` and `n ≠ 0` give `n ≥ 1`. A sum, difference or product of
+  unknowns is a new unknown with the bounds its operands' bounds give, so
+  `x * 2 >= x` is proved for a natural `x`. The authors' solver does neither.
+- **Case splits.** `one{ (x > 5; 1) | (x <= 5; 2) }` is proved: each world
+  has one result. The analysis, which joins the two alternatives, flags it;
+  this is why verify moved to the machine.
 
-The verdict table `src/verify.table.test.ts` lists what verify proves and
-rejects, each row confirmed against the machine on concrete arguments and
-compared with the authors' rewriter.
+The analysis keeps facts too, joined where paths meet, and shows them on the
+line under the Core view, as `n ≥ 1` for a node after `n > 0`
+([domains.md](docs/domains.md)).
 
-Verify follows the analysis's limits, conservatively. A function made inside
-another function is verified where a run makes it, not inside that other
-function's verify, as in the authors' verify; one that captures a name its
-block defines later is verified when that block ends. Verify assumes a
-function from outside keeps its contract: what it proves holds for ground
-arguments and such functions, and a call that passes a function is checked
-where it is made, against the function passed. What such a function may write
-is in the analysis's heap already, since the heap holds every write of the
-program's functions. A verify that stops on its budget reports nothing, and
-the list says inference stopped early.
+The verdict table `src/verify.table.test.ts` has 66 rows, each confirmed
+against the machine on concrete arguments, with the verdict of the analysis,
+of the machine mode and of the authors' rewriter. The three are compared row
+by row in [verify-machine.md](docs/verify-machine.md): 48 agree, and no
+machine verdict was found wrong.
 
-### Declared ranges
+### Calls and declared ranges
 
 ```text
 down := (n: nat)<succeeds>: nat => if (n = 0) then { 0 } else { down(n - 1) };
@@ -845,24 +841,34 @@ A function may declare its range after its effects, as Verse writes
 contract's range is: `(n)<fx>: t => e` runs `q := e; t[q]`, so a result
 outside the range fails the call (`f[3]` with `: nat => n - 5` gives no
 result), and the call gives what `t` returns. The range is in the
-parameters' scope, so it may mention them, as `g`'s does.
+parameters' scope, so it may mention them, as `g`'s does. The range's own
+check is part of the body, so `(n: int)<succeeds>: nat => n - 5` may fail.
 
-Since every call that returns has passed its range, a caller may assume it,
-proved or not: where a call to such a function is made, the analysis follows
-the body as before, then runs the parameter's matches and the range's check
-again in the caller's frame, on fresh numbers for the result. What the checks
-learn is a fact there. So `f` verifies: `y >= 0` holds by `down`'s range, and
-`g(y) > y` by `g`'s, which no fact about `g`'s body could say across the call.
-Inside `down`'s own verify, the recursive call's result is `nat` the same
-way, which is the invariant recursion needs. The checks are about the
-range's input, so only a range that gives back what it checked, as `nat` and
-`r => { r > n; r }` do, says something at the call; one that changes its
-value still runs as written, but tells the caller nothing.
+Inside a verification a call is handled in one of three ways:
 
-The range's own check is part of the body, so verify reports a body that may
-miss it, pointing at the range: `(n: int)<succeeds>: nat => n - 5` may fail.
-Facts stay differences with constants, so a range on `n + f(n - 1)` is not
-proved.
+- **Taken by its declaration**, when the callee declares a count effect and
+  a range, as the authors' verify does. The parameter's matches run, the
+  body does not: the call has the declared count, and its result is a new
+  unknown on which the range is run. A world where the range rejects it is
+  discharged. So `f` is proved: `y >= 0` holds by `down`'s range, and
+  `g(y) > y` by `g`'s. The caller is proved relative to the callee, which
+  is verified on its own; where the callee is itself violated the caller's
+  row says `relative to g, which may fail`.
+- **Inlined**, when the callee declares no range (or no count effect): its
+  body runs on the unknowns.
+- **By induction**, when the call re-enters a function being run. The
+  recursive call has the count the function declares, and its result is an
+  unknown its range accepts or, with no range, one of the kinds the
+  analysis inferred for the function (integer, tuple, function, reference).
+  So `f := (n: nat)<succeeds> => if (n < 1) then { 0 } else { f(n - 1) }`
+  is proved with no range, where the authors' rewriter does not end. Only
+  kinds cross: `f(n - 1) >= 0` needs a declared range. This is partial
+  correctness: a call that never returns is not a violation.
+
+A declaration is used only for a closure the program's own run made, called
+on an argument that holds no unknown logic variable; otherwise the call is
+inlined, or the verdict is unknown. A function made inside another is
+verified where a run makes it, not inside the other's verification.
 
 ### Heap effects
 
@@ -881,7 +887,9 @@ shipped Verse's heap effects: `<reads>`, `<writes>`, `<allocates>`, or
 own brackets, next to a count: `(r)<decides><reads> => …`. They come from
 shipped Verse, not from the notes or the authors' rewriter, which has no side
 effects, so this goes beyond the reference. Like counts, they do not change a
-run (this program gives `5`), and verify checks them in the same pass.
+run (this program gives `5`). They are checked by the analysis, not by the
+machine mode, which does not model references: a function that uses one has
+the analysis's verdict for its count too, marked "via analysis".
 
 - **Only outside state counts.** `count`'s var `t` is made in each call and
   never leaves it, so `count` is `<computes>`; `add` writes `total`, which
@@ -913,16 +921,15 @@ run (this program gives `5`), and verify checks them in the same pass.
   its count. Without one, a function may touch any state, as Verse's default
   allows, so a `<computes>` function that calls an unannotated parameter is
   listed three times, once per effect.
-- **As counts do,** a heap effect is checked only when written, and a function
-  made inside another is verified where a run makes it. Verify's argument may
-  be any ground value, references included. A call whose argument may hold
+- **As counts do,** a heap effect is checked only when written. The
+  analysis's argument may be any ground value, references included. A call whose argument may hold
   an unknown can bind it to a reference the call makes, so such a call is
   checked itself: `f := (x)<computes> => { r := alloc[7]; x = r; 0 }` is
   listed at `exists u { f[u] }` with
   `this call may allocate state that outlives the call with this argument`.
 - **Which runs:** the effects hold for runs that finish, and for runs that go
-  on forever up to any point. A run that gets stuck is not covered, as for
-  counts: in `{ x > 5; x < 3; set g = 1 }` the analysis takes `x` to be an
+  on forever up to any point. A run that gets stuck is not covered by the
+  analysis: in `{ x > 5; x < 3; set g = 1 }` the analysis takes `x` to be an
   integer after `x > 5`, so it sees that `x < 3` fails, while on a tuple both
   comparisons wait and the `set` still runs.
 

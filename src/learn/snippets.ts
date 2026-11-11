@@ -221,7 +221,63 @@ k[9]`,
     ["9"],
     { diagnostics: 1 },
   ),
-  verifyCover: snippet(`h := (x: int)<succeeds> => one { (x > 5; 1) | (x <= 5; 2) };\nh[1]`, ["2"]),
+  verifyCover: snippet(
+    `h := (x: int)<succeeds> => one { (x > 5; 1) | (x <= 5; 2) };\nh[1]`,
+    ["2"],
+    { debug: "verifyCover" },
+  ),
+  verifySplit: snippet(
+    `sign := (x: int)<succeeds> =>\n  if (x > 0) then { 1 } else { 0 - 1 };\nsign[3]`,
+    ["1"],
+    { debug: "verifySplit" },
+  ),
+  verifyStuck: snippet(`f := (x)<succeeds> => x + 1;\nf[2]`, ["3"], {
+    diagnostics: 1,
+    debug: "verifyStuck",
+  }),
+  verifyDeclared: snippet(
+    `g := (n: int)<succeeds>: (r => { r > n; r }) => n + 1;
+f := (x: int)<succeeds> => { g[x] > x; 0 };
+f[4]`,
+    ["0"],
+    { debug: "verifyDeclared" },
+  ),
+  verifyDischarged: snippet(
+    `g := (n: int)<succeeds>: (r => { n > 0; r }) => n;
+f := (x: int)<succeeds> => g[x];
+f[1]`,
+    ["1"],
+    { diagnostics: 1, debug: "verifyDischarged" },
+  ),
+  verifyInline: snippet(
+    `g := (n: int) => n + 1;\nf := (x: int)<succeeds> => { g(x) > x; x };\nf[1]`,
+    ["1"],
+  ),
+  verifyRecursion: snippet(
+    `f := (n: int)<succeeds> =>\n  if (n < 1) then { 0 } else { n + f[n - 1] };\nf[2]`,
+    ["3"],
+    { debug: "verifyRecursion" },
+  ),
+  verifyNoRange: snippet(
+    `nat := (n: int) => { n >= 0; n };
+f := (n: int)<succeeds> =>
+  if (n < 1) then { 0 } else { f[n - 1] >= 0; 1 };
+f[2]`,
+    ["1"],
+    { diagnostics: 1 },
+  ),
+  verifyNoExample: snippet(
+    `f := (x: int)<succeeds> => {
+  y := x * x;
+  if (y < 0) then { () + 1 } else { 1 }
+};
+f[2]`,
+    ["1"],
+    { diagnostics: 1 },
+  ),
+  verifyFallback: snippet(`var c := 5;\nf := (x: int)<succeeds> => { c > 3; x };\nf[1]`, ["1"], {
+    diagnostics: 1,
+  }),
   verifyRigid: snippet(`f := (x: int)<succeeds> => { x = 3 };\nf[3]`, ["3"], { diagnostics: 1 }),
   verifyDomain: snippet(
     `three := n => { n = 3; n };\nf := (x: three)<succeeds> => { x = 3 };\nf[3]`,

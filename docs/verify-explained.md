@@ -4,7 +4,10 @@ This page walks small programs through the verifier in the authors' rewriter
 ([augustss/verse-semantics][repo] @ `d0eabab`), to prepare step 6 (see
 [domains.md](domains.md)). Each example is one of their tests from
 `tests/verify.versetest`, with its expected verdict, the same program in funl,
-and what funl's verify (step 4) says today. Examples 1–6 are traced by hand
+and what funl says of it. The page was written when funl's verify was the
+analysis of step 4; the "funl today" notes were measured again once verify
+ran on the Machine as the authors' does
+([verify-machine.md](verify-machine.md)), and say what changed. Examples 1–6 are traced by hand
 from the rules in `reduction/Red.hs`; examples 7 and 8 give the expected
 verdict and the test's own comment, because their mechanism could not be
 traced. The funl verdicts were measured, and so were the authors': their
@@ -89,9 +92,9 @@ f(x:int,y:int)<closed> := if (x > 0) then { 1 } else { 2 }      # T16
 
 T39, `if (0 <= x) then { 1 } else { 2 }`, goes the same way.
 
-**funl today:** no diagnostic for either, and rightly so: the `if` absorbs
-its condition's failure, and both branches succeed. Step 4 gets this without
-facts.
+**funl today:** proved, both. The machine mode splits on the comparison as
+traced above, and each world returns once. (The analysis of step 4 passed
+them too, without facts: the `if` absorbs its condition's failure.)
 
 ## 2. A comparison implied by earlier ones (ours: should pass)
 
@@ -127,10 +130,11 @@ up its edges' bounds, and the values cancel out: the cycle
 `0 ≤ -3`. A cycle of negative weight means no `x` satisfies them, and
 Bellman–Ford finds such cycles. The copy is discharged, and `g` passes.
 
-**funl today:** a false diagnostic, "declared <succeeds>, but this function
-may fail", because a comparison carries no facts. This is what step 6a
-fixes, without splitting: inside `then`, the analysis keeps `x > 5`, and
-asks the solver whether it entails `x > 3`.
+**funl today:** proved. The machine mode asks before it splits: in the
+world that assumed `x > 5` the facts entail `x > 3`, so there is no second
+split and no copy to discharge. (When this page was written the analysis
+gave a false "may fail" here; step 6a fixed it there by keeping `x > 5` as a
+fact inside `then`.)
 
 ## 3. A comparison on a value of unknown type (Rec2, T47: fail)
 
@@ -150,12 +154,14 @@ which the range `:int` may reject. The test file groups it under "Unfold-If
 is UNSOUND; instead use Fork-If". That the third, stuck copy is what rejects
 it is our reading.
 
-**funl today:** no diagnostic for T47's funl version,
-`f := (n)<succeeds> => if (0 < n) then { n } else { n }`. A call
-`f[(1, 2)]` does not fail in funl either: the comparison waits for an int
-forever, and the run is stuck. funl's soundness statement covers runs that
-finish, so it is silent about this run, where the authors reject the
-function. This is a difference in what "verified" means (see the end).
+**funl today:** T47's funl version,
+`f := (n)<succeeds> => if (0 < n) then { n } else { n }`, is reported:
+"declared <succeeds>, but this function may get stuck: < only accepts
+integers", when `n` is not an integer, e.g. `f[()]`. A call `f[(1, 2)]`
+does not fail in funl: the comparison waits for an int forever, and the run
+is stuck. The machine mode has a world for it, and "stuck" is a verdict of
+its own, where the authors reject the function like any other. (The
+analysis is silent here: its statement covers runs that finish.)
 
 ## 4. A question about an unknown that is not the argument (T43 pass, T44 fail)
 
@@ -174,8 +180,9 @@ This is why splitting is only done on _ground_ values: values fully known
 except for skolems. A comparison on a variable waits for it to be bound, at
 run time and in verify alike.
 
-**funl today:** T43 passes. T44 gives no diagnostic and its run is stuck,
-as in example 3.
+**funl today:** T43 is proved. T44 is reported, "may get stuck: > needs two
+known integer operands", at `y > 1`, and its run is stuck. (The analysis
+gives no diagnostic for T44.)
 
 ## 5. Equalities (T49 fail, T50 pass)
 
@@ -204,9 +211,10 @@ three := (n => { n = 3; n });
 f := (x: three)<succeeds> => { x = 3 }
 ```
 
-Today this gets a false "may fail": the domain gives `x` the shape int and
-forgets that it equals 3. Keeping the facts a domain establishes is
-step 6b.
+This is proved: the parameter's match runs outside the check, the world
+where it succeeds assumes `x = 3`, and the body's equation holds there.
+(Before step 6b the analysis gave a false "may fail": the domain gave `x`
+the shape int and forgot that it equals 3.)
 
 ## 6. Recursion through a declared range (Rec1, Rec0a: pass)
 
@@ -245,11 +253,13 @@ This loops forever, and verify accepts it: the call is assumed to return an
 int. The authors check _partial correctness_: if a call returns, it returns
 what was promised. Termination is not checked.
 
-**funl today:** Rec1 passes too, by a different route. funl has no range
-on definitions, but step 3's analysis computes `sum`'s count by a fixpoint
-over its own calls, and counts do not need facts. Ranges become necessary
-when facts must cross a call, such as a recursive call's result being
-non-negative: step 6c.
+**funl today:** Rec1 is proved, with or without a range. With one, the
+recursive call is taken by the declaration as traced above. Without one,
+where the authors' rewriter inlines the call and never ends, the machine
+mode still takes the declared count by induction, and takes the kind of
+the result (an integer) from the analysis, whose fixpoint over `sum`'s own
+calls computes it. A numeric fact about the result, such as being
+non-negative, still needs a declared range.
 
 ## 7. Opaque or transparent (Guard10, Guard11 fail; Guard11b pass)
 
@@ -276,9 +286,13 @@ Our reading of these tests: a range is a choice. It gives modular
 verification (callers rely only on the promise, as in example 6), at the
 price of what the body could have shown. This is the trade 6c faces.
 
-**funl today:** funl has no ranges on definitions. Guard11b's program,
-`f := (x: int)<succeeds> => 3; y := f[y]; y`, runs to `3` with no
-diagnostic.
+**funl today:** funl has ranges now (`(x: int)<succeeds>: int => …`), and
+reads them as the public rewriter does, not as the test file intends: a
+range hides a body only inside a verification. Guard11's and Guard11b's
+programs (`f := (x: int)<succeeds>: int => 3; y := f[y]; y`, and the same
+without `: int`) run to `3` with no diagnostic. Guard10's is stuck when
+run, also with no diagnostic: `f` itself is proved, and nothing verifies a
+call at top level that passes an unknown.
 
 ## 8. A function argument (HO13: fail)
 
@@ -298,46 +312,45 @@ test's expectation.
 
 **funl today:** the core of this is caught. Matching `gg` against
 `type{(:int)<succeeds> => :int}` gives "declared <succeeds>, but a function
-of this type may fail", because `gg`'s `nat` check may fail on an int.
+of this type may fail", when the argument is below 0, e.g. `-1`, because
+`gg`'s `nat` check fails there.
 
 ## Summary
 
-| Test                 | Authors                 | funl today        | Needed for funl           |
-| -------------------- | ----------------------- | ----------------- | ------------------------- |
-| T16, T39             | pass                    | pass              | nothing                   |
-| ours (example 2)     | pass                    | false diagnostic  | facts at comparisons (6a) |
-| Rec2, T47            | fail                    | silent, run stuck | a decision on stuck runs  |
-| T43                  | pass                    | pass              | nothing                   |
-| T44                  | fail                    | silent, run stuck | a decision on stuck runs  |
-| T49                  | fail                    | fail              | nothing                   |
-| T50 (as a user type) | pass                    | false diagnostic  | domain facts (6b)         |
-| Rec1                 | pass                    | pass              | nothing for counts        |
-| Rec0a                | pass                    | pass              | nothing                   |
-| Guard10/11/11b       | f/f/p (rewriter: f/p/p) | no ranges         | ranges (6c)               |
-| HO13                 | fail (rewriter: pass)   | fail              | nothing                   |
+| Test                 | Authors                 | funl today                   | funl when this was written |
+| -------------------- | ----------------------- | ---------------------------- | -------------------------- |
+| T16, T39             | pass                    | proved                       | pass                       |
+| ours (example 2)     | pass                    | proved                       | false diagnostic           |
+| Rec2, T47            | fail                    | stuck                        | silent, run stuck          |
+| T43                  | pass                    | proved                       | pass                       |
+| T44                  | fail                    | stuck                        | silent, run stuck          |
+| T49                  | fail                    | violated                     | fail                       |
+| T50 (as a user type) | pass                    | proved                       | false diagnostic           |
+| Rec1                 | pass                    | proved, with or without `:t` | pass                       |
+| Rec0a                | pass                    | proved                       | pass                       |
+| Guard10/11/11b       | f/f/p (rewriter: f/p/p) | no diagnostic (see above)    | no ranges                  |
+| HO13                 | fail (rewriter: pass)   | violated, at the type        | fail                       |
 
-What the traces show for step 6:
+What the traces showed for step 6, and what became of it:
 
-- **The false diagnostics are few and precise.** They come from facts lost
-  at comparisons (example 2) and at domains (example 5). Those are 6a and 6b.
+- **The false diagnostics were few and precise.** They came from facts lost
+  at comparisons (example 2) and at domains (example 5). Steps 6a and 6b
+  closed them in the analysis; the machine mode has neither problem, since
+  an assumption holds everywhere in its world.
 - **Recursion is not the hard part for counts.** funl's fixpoint already
-  handles it. Declared domains carry facts into a call (6b); ranges are
-  needed only for facts about a call's result (6c). For the authors, a range
-  also hides the body from callers and makes verify terminate on recursion;
-  a funl range that refines the analyzed body would stay transparent, a
-  departure to record when 6c comes.
-- **A stuck run is a violation for the authors, and not for funl.** funl's
-  statement ("every run that finishes keeps its effect") is silent on T44
-  and T47. Their "stuck" is two things:
-  - **An operation given the wrong kind of value** (Rec2, T47). funl's
-    shapes can already tell when an operand may not be an int, without a
-    solver. This could be a separate "may get stuck" diagnostic.
-  - **Waiting on a variable nothing binds** (T44). This needs an analysis
-    of suspension, which funl's inference does not do, and it would flag
-    funl's backward-running examples. Deferred.
+  handled it. For the authors, a range also hides the body from callers and
+  makes verify terminate on recursion. The machine mode does the first
+  (a call to a function with a declared range and effect is taken by its
+  declaration) and does not need the second: a recursive call with no range
+  takes its result's kind from the fixpoint.
+- **A stuck run is a violation for the authors.** When this page was
+  written funl was silent on T44, Rec2 and T47. The machine mode reports
+  them as "may get stuck", a verdict apart from "may violate", for both of
+  their kinds: an operation given the wrong kind of value (Rec2, T47) and
+  a wait on a variable nothing binds (T44). A world stuck while a
+  parameter's match still waits is only a note.
 
-  Neither changes the fact machinery of 6a: a branch runs only if its
-  comparison actually succeeded or failed, so its fact holds there either
-  way.
+The full comparison, 66 rows under the analysis, the machine mode and the
+authors' tester, is in [verify-machine.md](verify-machine.md).
 
 [repo]: https://github.com/augustss/verse-semantics

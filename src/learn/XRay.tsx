@@ -242,7 +242,7 @@ export function XRay({ ids }: { readonly ids: readonly XRayId[] }) {
       {ok !== null && !ok.inference.complete && (
         <ul className={styles.xrayDiagnostics}>
           <li>
-            <span>verify</span> stopped early: some functions are unchecked
+            <span>analysis</span> stopped early: some functions are unchecked
           </li>
         </ul>
       )}
@@ -250,7 +250,7 @@ export function XRay({ ids }: { readonly ids: readonly XRayId[] }) {
         <ul className={styles.xrayDiagnostics}>
           {ok.inference.diagnostics.map((diagnostic, index) => (
             <li key={index}>
-              <span>verify</span> {diagnostic.message}
+              <span>analysis</span> {diagnostic.message}
             </li>
           ))}
         </ul>

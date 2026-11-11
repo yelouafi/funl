@@ -2,10 +2,11 @@
 
 Status: stages 1 (skolems and worlds) and 2 (calls) built, the second
 through four review rounds ("Stage 2, second review round", which also
-holds round 3, and "Fourth review round"); stage 3's UI is built ("As built
-(stage 3, UI)"), stage 4 is a plan. The verdict the product
-shows is the mode's, with `infer` as the fallback where the mode says
-unknown (`src/verdicts.ts`). This note builds design C of
+holds round 3, and "Fourth review round"); stage 3 is done: the three-way
+comparison is measured ("Three-way comparison"), the UI is built ("As built
+(stage 3, UI)") and the guide's Part III teaches the mode. Stage 4 is a
+plan. The verdict the product shows is the mode's, with `infer` as the
+fallback where the mode says unknown (`src/verdicts.ts`): see "Decision". This note builds design C of
 [domains.md](domains.md) ("verify as a Machine mode"), which that plan kept
 as a reference. "As built" below says where the code is and where it left
 the design; to continue, read "As built (stage 2)", "The hypotheses of a
@@ -13,11 +14,12 @@ declaration", "The audit of skolem steps" and "Open questions".
 
 ## The gap
 
-Today's verify (`src/infer.ts`) is an abstract interpretation: where two paths
-meet it joins them, so it cannot count across alternatives.
+The analysis (`src/infer.ts`), which was all of verify until this mode, is
+an abstract interpretation: where two paths meet it joins them, so it cannot
+count across alternatives.
 
 ```
-h := (x: int)<succeeds> => one{ (x > 5; 1) | (x <= 5; 2) }     # always one result; flagged today
+h := (x: int)<succeeds> => one{ (x > 5; 1) | (x <= 5; 2) }     # always one result; flagged by the analysis
 ```
 
 Proving it takes a case split on `x > 5`. The authors' verifier splits; ours
@@ -161,7 +163,7 @@ the sources of the failing steps of the check's branches (or of the branches
 that succeeded, for "several results").
 
 **Stuck worlds are reported, as a verdict of their own** (decided). The
-authors reject on a stuck copy; today funl is silent (rows T44, Rec2). A
+authors reject on a stuck copy; the analysis is silent (rows T44, Rec2). A
 stuck world mirrors real runs, so it is reported as "may get stuck", apart
 from "may violate". One exception, ours: a world stuck while one of the
 parameter's matches still waits is not a call, as a world that fails there is
@@ -289,8 +291,9 @@ never a verdict, and falls back to the analysis's verdict in the UI, marked
 as such.
 
 **Selection.** `src/verify.ts` runs the mode and returns one report per
-declared function. `infer()` is unchanged and remains the default until the
-three-way comparison; the table records both verdicts and the authors'.
+declared function. `infer()` is unchanged; since the three-way comparison
+the product shows the mode's verdict and falls back to `infer()`
+("Decision"). The table records both verdicts and the authors'.
 
 **Modular "proved"** (decided). A caller passes relative to its callee's
 declared range, as the authors', even when the callee's own verify fails;
@@ -875,6 +878,165 @@ smaller budget (`FAR_STEPS`).
 
 No table verdict changed in the second review round.
 
+## Three-way comparison
+
+Measured, stage 3: each of the 66 rows under the analysis (`infer()`), the
+machine mode (`verify()`) and the authors' tester at `d0eabab`. For
+classing, `stuck` counts as a rejection (the authors have no such verdict).
+
+| Row            | About                                    | Analysis | Machine | Authors   | Class          |
+| -------------- | ---------------------------------------- | -------- | ------- | --------- | -------------- |
+| T3             | x + 1                                    | pass     | pass    | pass      | agree          |
+| T4             | int + tuple gets stuck                   | fail     | stuck   | fail      | agree          |
+| T15            | decides on x > 0                         | pass     | pass    | pass      | agree          |
+| T16            | if/else both succeed                     | pass     | pass    | pass      | agree          |
+| T39            | if 0 <= x                                | pass     | pass    | pass      | agree          |
+| T43            | exists bound in both branches            | pass     | pass    | pass      | agree          |
+| T44            | comparison on unbound exists             | pass     | stuck   | fail      | with authors   |
+| T49            | x = 3 on any int                         | fail     | fail    | fail      | agree          |
+| T50            | x = 3 on domain three                    | pass     | pass    | pass ⁴    | agree          |
+| Rec1           | recursive sum, base n < 1                | pass     | pass    | pass ¹    | agree          |
+| Rec2           | recursive sum, untyped parameter         | pass     | stuck   | fail ¹    | with authors   |
+| Rec3           | recursive sum, base returns n            | pass     | pass    | pass ¹    | agree          |
+| Dec11          | decides callee always succeeds           | pass     | pass    | pass      | agree          |
+| FO20-suc       | call with tuple outside domain, succeeds | fail     | fail    | fail      | agree          |
+| FO20-dec       | same, decides                            | pass     | pass    | pass      | agree          |
+| Dec8a          | domain fixes z = 666, arithmetic         | pass     | pass    | pass      | agree          |
+| Fin2b          | if on fact from domain                   | pass     | pass    | pass ⁴    | agree          |
+| HO1            | call function-typed parameter            | pass     | pass    | pass      | agree          |
+| HO2            | call it on a tuple                       | fail     | fail    | fail      | agree          |
+| HO13-arg       | pass nat->int where int->int wanted      | fail     | fail    | fail      | agree          |
+| HO14-arg       | pass any->int                            | pass     | pass    | pass      | agree          |
+| HO15-arg       | pass int->tuple                          | fail     | fail    | fail      | agree          |
+| implied        | x > 5 implies x > 3                      | pass     | pass    | pass      | agree          |
+| not-implied    | x > 5 does not imply x > 6               | fail     | fail    | fail      | agree          |
+| else           | else of x > 5                            | pass     | pass    | pass      | agree          |
+| offset         | x + 1 > x                                | pass     | pass    | fail      | with analysis  |
+| equal          | x = 3 implies x > 2                      | pass     | pass    | pass      | agree          |
+| join           | fact kept across join                    | pass     | pass    | pass      | agree          |
+| nat            | nat x: x + 1 > 0                         | pass     | pass    | fail      | with analysis  |
+| nat-not        | nat x: x > 0                             | fail     | fail    | fail      | agree          |
+| call           | guarded call into nat domain             | pass     | pass    | pass      | agree          |
+| call-not       | unguarded call into nat domain           | fail     | fail    | fail      | agree          |
+| down           | nat countdown, base n < 1                | pass     | pass    | pass ¹    | agree          |
+| down-equal     | nat countdown, base n = 0                | pass     | pass    | fail ¹    | with analysis  |
+| down-not       | nat countdown, wrong base                | fail     | fail    | fail ¹    | agree          |
+| nat-ge         | nat x: x >= 0                            | pass     | pass    | pass      | agree          |
+| minus          | x - 1 < x                                | pass     | pass    | pass      | agree          |
+| sequence       | check<succeeds> after a guard            | pass     | pass    | pass      | agree          |
+| two-vars       | x < y implies y > x                      | pass     | pass    | pass      | agree          |
+| alias          | fact through alias                       | pass     | pass    | pass      | agree          |
+| disequal       | else of x = 3 twice                      | pass     | pass    | pass      | agree          |
+| tuple          | fact through tuple projection            | pass     | pass    | pass      | agree          |
+| down-gt        | nat countdown, test n > 0                | pass     | pass    | pass ¹    | agree          |
+| choice-in      | one{} with a covering alternative        | pass     | pass    | pass      | agree          |
+| compound-else  | else of a conjunction                    | fail     | fail    | fail      | agree          |
+| all-escape     | fact inside all{} escaping               | fail     | fail    | fail      | agree          |
+| ref-write      | fact after cell write                    | fail     | unknown | n/e ³     | not comparable |
+| unbound-bad    | comparison waiting on binding, false     | fail     | fail    | fail      | agree          |
+| else-equal     | else of x = 3 then x = 3                 | fail     | fail    | fail      | agree          |
+| join-identity  | joined value is not x                    | fail     | fail    | fail      | agree          |
+| unproved       | callee with unproved effect              | fail     | fail    | fail      | agree          |
+| not-exclusive  | overlapping alternatives, decides        | fail     | fail    | fail      | agree          |
+| one-cover      | one{} over covering alternatives         | fail     | pass    | pass      | with authors   |
+| exclusive      | disjoint alternatives, decides           | fail     | pass    | pass      | with authors   |
+| unbound        | comparison woken by binding, true        | fail     | pass    | pass      | with authors   |
+| ref-read       | fact through cell read                   | fail     | unknown | n/e ³     | not comparable |
+| call-result    | g(x) > x via body n + 1                  | fail     | pass    | fail      | alone          |
+| range-down     | declared nat range on recursion          | pass     | pass    | fail      | with analysis  |
+| call-range     | dependent range r > n                    | pass     | pass    | fail      | with analysis  |
+| range-bad      | range not met                            | fail     | fail    | fail      | agree          |
+| range-shift    | range that changes the value             | fail     | fail    | fail      | agree          |
+| range-captured | range returning captured value           | fail     | fail    | fail ²    | not comparable |
+| range-dispatch | range dispatching on shape               | fail     | fail    | fail ²    | not comparable |
+| range-sum      | nat range on n + f(n-1)                  | fail     | pass    | fail      | alone          |
+| mult           | nat x: x * 2 >= x                        | fail     | pass    | fail      | alone          |
+| mutual         | even/odd mutual recursion                | fail     | pass    | timeout ¹ | alone          |
+
+1. Measured with an `:int` range added on the Verse side. As written in
+   funl, with no range, the seven recursive rows (Rec1, Rec2, Rec3, down,
+   down-equal, down-not, down-gt) time out in the rewriter, as every
+   recursive function without a range does. mutual times out as written;
+   with `:int` ranges it fails, and with ranges and `n < 1` as the test it
+   passes.
+2. The rewriter also rejects sound controls of these rows (a range
+   `{r > 0; r}`, a body declared `<fails>`), so its rejection says nothing
+   about the trap.
+3. Not expressible: the authors' front end stops on `var`.
+4. With the domain as `where x = 3`, `type{3}` or a `<closed><decides>`
+   type. An unannotated `three(n:any) := …` fails there.
+
+Totals:
+
+| Class                                             | Rows |
+| ------------------------------------------------- | ---- |
+| all three agree                                   | 48   |
+| machine agrees with the authors, against analysis | 5    |
+| machine agrees with the analysis, against authors | 5    |
+| machine alone                                     | 4    |
+| not comparable                                    | 4    |
+
+Reasons, per row. Every row where the machine and the authors differ was
+run on the ordinary Machine on concrete arguments: each run has exactly one
+result, so the machine's `pass` is right on all of them.
+
+- **With the authors** (T44, Rec2, one-cover, exclusive, unbound). T44,
+  Rec2: a stuck run, which the analysis does not model. one-cover,
+  exclusive: a case split, which a join cannot make. unbound: a comparison
+  woken by a later binding, which the analysis reads in evaluation order.
+- **With the analysis** (offset, nat, down-equal, range-down, call-range).
+  offset, nat, call-range: the authors' solver draws nothing from `+`
+  (`x + 1 > x` is rejected, `x - 1 < x` accepted); call-range passes there
+  with `n - 1` and `r < n`. down-equal, range-down: `n >= 0` and `n <> 0`
+  do not give `n >= 1` in their solver; range-down passes there with
+  `n < 1` as the test.
+- **Machine alone** (call-result, range-sum, mult, mutual). call-result:
+  both verifiers inline the callee; the authors fail on the same `+` gap,
+  the analysis has no fact across the call. range-sum, mult: bounds on a
+  sum and a product, which neither other verifier keeps (the authors
+  reject `x + y >= 0` for two naturals, and `x * 2 >= x` in four
+  spellings). mutual: induction on the declaration; the analysis reports
+  a false "may error", the rewriter times out.
+- **Not comparable** (ref-write, ref-read, range-captured,
+  range-dispatch): notes 3 and 2. On the last two the machine agrees with
+  the analysis.
+- **Stuck** (T4, T44, Rec2): the machine says `stuck` where the authors
+  say `fail`. Both reject; funl names the reason (the Machine is stuck on
+  `f[1]`, `f[1]`, `f[(1, 2)]`).
+
+No machine verdict among the 66 was found wrong on the merits, nor on
+adversarial variants near the disputed rows (`x * 2 >= x` on an int,
+`x * 2 > x` on a nat, a `one{}` with a gap at 5, a lying range, mutual
+recursion with `even(n - 2)`: all violated with a witness). Two verdicts
+that are right but worth knowing:
+
+- `f := (n: int)<succeeds> => f(n)` is proved (by the analysis too): no run
+  ends, so the claim holds of none.
+- `f := (n: int)<succeeds> => if (n < 1) then { 0 } else { f(n - 1) >= 0; 1 }`
+  is violated though every run keeps the effect: without a declared range
+  the recursive result has a kind and no bound. Conservative, not unsound.
+
+The table's recorded `authors` column differs from what was measured on
+mult (recorded pass, measured fail), range-shift (recorded n/a, measured
+fail, with a control that passes) and mutual (recorded n/a).
+
+## Decision
+
+The machine mode's verdict is the product's (decided after the comparison:
+no row regresses against the analysis, ten improve or name a stuck run,
+and the two unknown rows are references).
+
+- `verdicts()` (`src/verdicts.ts`) shows the mode's verdict for each
+  declared function, and the analysis's where the mode says unknown (a
+  reference, something not modelled, a budget), marked "via analysis".
+  Where neither has one the function reads "not checked".
+- The analysis keeps what only it does: inferred signatures, the shape and
+  count of each node (the Core view, the guide's X-ray), the summaries of
+  recursive functions the mode calls for, heap effects, and the checks and
+  calls outside any verified function.
+- A heap effect the analysis finds broken makes a function violated even
+  where the mode proved its count.
+
 ## Departures from the authors
 
 - Ask before forking: an entailed comparison does not fork, so a discharged
@@ -952,10 +1114,11 @@ recorded operations are checked against `<reads>`, `<writes>`,
    down-gt, down-not, range-down, call-range, range-shift, range-captured,
    range-dispatch, HO1, HO2, HO13-arg, HO14-arg, HO15-arg; a new row,
    mutual. range-sum and mult pass too, by bounds on sums and products.
-3. **Comparison, then UI.** Three verdicts per row (analysis, Machine mode,
-   the authors' tester) over the whole table, each difference explained.
-   Then: stepping a verification in the debugger, with path conditions and
-   discharged copies; guide Part III; docs.
+3. **Comparison, then UI** (done). Three verdicts per row (analysis,
+   Machine mode, the authors' tester) over the whole table, each difference
+   explained ("Three-way comparison"). Then: stepping a verification in the
+   debugger, with path conditions and discharged copies; guide Part III;
+   docs.
 4. **Optional: references** as above.
 
 ## Stop lines
@@ -1029,7 +1192,8 @@ recorded operations are checked against `<reads>`, `<writes>`,
   from the type?
 - Summaries cover declared functions only, and only kinds. Worth a query
   for undeclared recursive helpers, or item shapes?
-- After the comparison: does the Machine mode replace verify's count
-  diagnostics, with the analysis kept for shapes, heap effects and summaries?
+- (Decided: "Decision".) After the comparison: does the Machine mode replace
+  verify's count diagnostics, with the analysis kept for shapes, heap effects
+  and summaries?
 
 [repo]: https://github.com/augustss/verse-semantics
