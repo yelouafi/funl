@@ -2,7 +2,7 @@ import type { Transition, Value } from "./runtime.ts";
 import { bindVariable, dereference, formatValue, occursIn } from "./store.ts";
 import type { Store } from "./store.ts";
 import { showDestination } from "./describe.ts";
-import { ask, integerTerm } from "./world.ts";
+import { ask, integerTerm, partName } from "./world.ts";
 import type { Kind, Question } from "./world.ts";
 
 export function unify(store: Store, left: Value, right: Value): Transition {
@@ -230,7 +230,7 @@ function unifySkolem(
           const resolved = dereference(store, item);
           const name =
             resolved.kind === "variable" ? store.cells.get(resolved.id)?.name : undefined;
-          return name === undefined || name.startsWith("$") ? null : name.replace(/'$/, "");
+          return name === undefined ? null : partName(name);
         }),
       };
       const answer = ask(world, question);

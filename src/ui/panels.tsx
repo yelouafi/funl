@@ -9,6 +9,7 @@ import { innermostEvent, isKeyEvent } from "./eventSignificance.ts";
 import { BranchBadge, CallFrame } from "./branchLabels.tsx";
 import { AmbiguousNamesContext } from "./variableNames.ts";
 import { conditionText } from "../verdicts.ts";
+import { NO_ASSUMPTIONS, dischargedNote } from "./worlds.ts";
 import styles from "./App.module.css";
 
 type Binding = BranchSnapshot["bindings"][number];
@@ -172,6 +173,7 @@ export function Inspector({
             condition={inCondition}
             world={isWorld}
             dropped={branch.dropped}
+            dischargedBy={branch.dischargedBy}
           />
         )}
       </div>
@@ -182,7 +184,7 @@ export function Inspector({
         >
           <span>{isWorld ? "World assumes" : "Its world assumes"}</span>
           {assumptions.length === 0
-            ? "nothing yet"
+            ? NO_ASSUMPTIONS
             : assumptions.map((assumption, index) => (
                 <code key={index}>{conditionText(assumption)}</code>
               ))}
@@ -306,7 +308,7 @@ export function Inspector({
             {branch?.status === "pruned" && (
               <p className={styles.halted} data-status="pruned">
                 {branch.dropped === "discharged"
-                  ? "World discharged: no argument takes it. Remaining tasks will not run."
+                  ? `${dischargedNote(branch)} Remaining tasks will not run.`
                   : branch.dropped === "abandoned"
                     ? "World abandoned: verify has no verdict here. Remaining tasks will not run."
                     : "Branch pruned. Remaining tasks will not run."}

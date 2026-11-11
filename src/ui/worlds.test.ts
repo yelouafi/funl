@@ -4,14 +4,22 @@ import { describe, expect, it } from "vite-plus/test";
 import { infer } from "../infer.ts";
 import type { BranchSnapshot, MachineSnapshot } from "../machine.ts";
 import { parse } from "../parser.ts";
-import { VERDICT_LIMITS } from "../verdicts.ts";
+import { VERDICT_LIMITS, verdicts } from "../verdicts.ts";
 import { declaredFunctions, verifyingMachine } from "../verify.ts";
 import { enclosingWorld } from "./branchLocation.ts";
 import { buildSearchTree } from "./buildSearchTree.ts";
 import { findExample } from "./catalog.ts";
 import { RuntimeText } from "./RuntimeText.tsx";
 import { SearchTree, levelDetails } from "./SearchTree.tsx";
-import { droppedReason, pathCondition, splitLabel, worldBadge, worldsNote } from "./worlds.ts";
+import { VerdictList } from "./VerdictList.tsx";
+import {
+  dischargedNote,
+  droppedReason,
+  pathCondition,
+  splitLabel,
+  worldBadge,
+  worldsNote,
+} from "./worlds.ts";
 
 /** The finished verification of a catalog example's chosen function, as the debugger runs it. */
 function verification(exampleId: string): {
@@ -52,8 +60,23 @@ describe("a verification's worlds in the debugger", () => {
     const discharged = worlds[1];
     expect(discharged?.status).toBe("pruned");
     expect(discharged?.dropped).toBe("discharged");
+    // Relative to g's declaration: a run comes here if g breaks it, and the row says so.
+    expect(discharged?.dischargedBy).toBe("g's declared range");
     expect(droppedReason(discharged ?? { diagnostic: null })).toBe(
-      "the range (r => n > 0; r) rejects this result.",
+      "ruled out by g's declared range: (r => n > 0; r) rejects this result.",
+    );
+    expect(worldBadge(discharged ?? { status: "pruned" }).title).toContain(
+      "as long as the callee keeps what it declares",
+    );
+    expect(dischargedNote(discharged ?? {})).toBe(
+      "World discharged: ruled out by g's declared range.",
+    );
+    // A world whose own assumptions contradict each other is no run, whatever is declared.
+    const outright = { diagnostic: "Discharged: x < z contradicts the assumptions." };
+    expect(droppedReason(outright)).toBe("x < z contradicts the assumptions.");
+    expect(dischargedNote({})).toBe("World discharged: no argument takes it.");
+    expect(worldBadge({ status: "pruned", dropped: "discharged" }).title).toContain(
+      "No argument takes this world",
     );
     expect(worldsNote(worlds)).toBe("3 worlds · 1 discharged");
     expect(levelDetails(worlds, "verify").rootNote).toBe("3 worlds · 1 discharged");
@@ -138,6 +161,74 @@ describe("a verification's worlds in the debugger", () => {
     expect(markup).toContain('data-assumption="true"');
     // The range run on the unknown result is named as what it is.
     expect(markup).toContain(">range<");
+  });
+
+  it("words an open world, and one decided before any split, as worlds", () => {
+    const tree = (branches: MachineSnapshot["branches"]): string =>
+      renderToStaticMarkup(
+        createElement(SearchTree, {
+          branches,
+          selected: undefined,
+          next: undefined,
+          verifying: "f",
+          onSelect: () => {},
+          onHoverSource: () => {},
+          onFocusSource: () => {},
+        }),
+      ).replace(/<[^>]+>/g, " ");
+    // Stop at the first split: two worlds are open, and neither is a branch taking turns.
+    const program = parse(findExample("verifySplit").source);
+    const machine = verifyingMachine(program, infer(program), VERDICT_LIMITS);
+    const worldsOf = (snapshot: MachineSnapshot) =>
+      snapshot.branches[0]?.searches?.find((item) => item.kind === "verify")?.snapshot.branches ??
+      [];
+    let snapshot = machine.snapshot();
+    for (let step = 0; step < 200 && worldsOf(snapshot).length < 2; step++) {
+      machine.step();
+      snapshot = machine.snapshot();
+    }
+    expect(worldsOf(snapshot).map((world) => world.status)).toEqual(["running", "running"]);
+    const open = tree(snapshot.branches);
+    // Nothing is marked to run next here, so both worlds say it; the program's branch is no world.
+    expect(open.match(/runs after the worlds before it/g)).toHaveLength(2);
+    expect(open.match(/Waits its turn/g)).toHaveLength(1);
+    // A function that asks nothing of its argument has one world, for every argument.
+    const plain = parse("f := (x)<succeeds> => 1; 0");
+    const whole = verifyingMachine(plain, infer(plain), VERDICT_LIMITS).run(200).snapshot;
+    expect(worldsOf(whole).map((world) => world.assumptions)).toEqual([[]]);
+    expect(tree(whole.branches)).toContain("no assumptions");
+    expect(tree(snapshot.branches)).not.toContain("no assumptions");
+  });
+
+  it("gives a verdict row's controls names, and keeps an unchecked function apart from a failure", () => {
+    const source = `g := (u: int)<succeeds> => { h := (v: int)<succeeds> => { v > 0; v }; u };
+f := (x: int)<succeeds> => { y := x * x; if (y < 0) then { () + 1 } else { 1 } };
+0`;
+    const markup = renderToStaticMarkup(
+      createElement(VerdictList, {
+        verdicts: verdicts(parse(source), { source }),
+        source,
+        verifying: 2,
+        onVerify: () => {},
+        onPoint: () => {},
+      }),
+    );
+    // The step button is named for what it steps, not by its tooltip.
+    expect(markup).toContain('aria-label="Step the verification of g"');
+    expect(markup).toContain('aria-label="Stop stepping the verification of f"');
+    // h is made only inside g: no verification to step, and no verdict to show as broken.
+    expect(markup).not.toContain("verification of h");
+    expect(markup).toContain('data-verdict="unknown"');
+    const text = markup.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    expect(text).toContain(
+      "h not checked made only inside another function; not verified on its own",
+    );
+    // A finding no argument was found for says so, and is marked.
+    expect(text).toContain(
+      "this function may get stuck (no example found): + only accepts integers.",
+    );
+    expect(markup).toContain('data-unconfirmed="true"');
+    expect(text).toContain("when (x * x) &lt; 0");
   });
 
   it("draws a skolem as its own chip, apart from an unknown variable", () => {

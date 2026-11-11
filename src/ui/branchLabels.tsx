@@ -50,6 +50,7 @@ export function BranchBadge({
   condition = false,
   world = false,
   dropped,
+  dischargedBy,
 }: {
   readonly status: BranchSnapshot["status"];
   readonly waitingForOuter?: boolean;
@@ -59,10 +60,16 @@ export function BranchBadge({
   readonly world?: boolean;
   /** Why a pruned world was dropped. */
   readonly dropped?: BranchSnapshot["dropped"];
+  /** For a world a callee's declaration discharged: what of it did. */
+  readonly dischargedBy?: BranchSnapshot["dischargedBy"];
 }) {
   const waiting = status === "stuck" && waitingForOuter;
   if (world && !waiting) {
-    const badge = worldBadge(dropped === undefined ? { status } : { status, dropped });
+    const badge = worldBadge({
+      status,
+      ...(dropped === undefined ? {} : { dropped }),
+      ...(dischargedBy === undefined ? {} : { dischargedBy }),
+    });
     return (
       <span className={styles.badge} data-world={badge.standing} title={badge.title}>
         {badge.label}

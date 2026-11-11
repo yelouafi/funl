@@ -71,6 +71,8 @@ export type SearchRequest =
        */
       readonly kind: "assume";
       readonly body: Expression;
+      /** How the source names the callee whose range this is: `g`. */
+      readonly callee: string;
     };
 
 /**
@@ -240,6 +242,8 @@ export type Operation =
       /** Verify mode only: run a declared range on a call's unknown result. */
       readonly kind: "assume";
       readonly check: Expression;
+      /** How the source names the callee whose range this is: `g`. */
+      readonly callee: string;
       readonly environment: Environment;
       readonly destination: Value;
     }
@@ -293,7 +297,18 @@ export type Transition =
    * callee's declared range rejects every result the call could have. The
    * world stands for no run and is dropped (the authors' VUnsat).
    */
-  | { readonly kind: "discharge"; readonly message: string }
+  | {
+      readonly kind: "discharge";
+      readonly message: string;
+      /**
+       * What of a callee's declaration rules the world out, with the callee
+       * as the source names it: "g's declared range". The discharge is then
+       * relative to that declaration: no run comes here if the callee keeps
+       * it. Absent where the world's own assumptions contradict each other,
+       * which holds whatever is declared.
+       */
+      readonly declaration?: string;
+    }
   /**
    * A broken check, such as `f(x)` giving no result or two. Unlike failure it
    * is not an answer of the logic program: the branch stops with the error,

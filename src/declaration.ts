@@ -564,6 +564,7 @@ export function finishByDeclaration(
       ? {
           kind: "discharge",
           message: `${name} is declared <succeeds>, yet the analysis finds no result for it: no finished run comes here.`,
+          declaration: `${operation.name}'s declared effect`,
         }
       : { kind: "failure", message: `${name} fails: its function gives no result.` };
   }
@@ -601,6 +602,7 @@ export function finishByDeclaration(
       {
         kind: "assume",
         check: declaration.range.check,
+        callee: operation.name,
         environment: new Map(operation.environment).set(declaration.range.input, input.id),
         destination: operation.destination,
       },

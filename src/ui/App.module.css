@@ -518,6 +518,10 @@
 .verdictFinding[data-kind="stuck"] > span:first-child {
   color: var(--amber);
 }
+/* A "may" no argument was found for: said, not shown. */
+.verdictFinding[data-unconfirmed="true"] > span:first-child {
+  color: var(--muted);
+}
 .verdictWhen {
   color: var(--skolem);
 }

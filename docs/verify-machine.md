@@ -1,8 +1,9 @@
 # Verify as a mode of the Machine
 
 Status: stages 1 (skolems and worlds) and 2 (calls) built, the second
-through two review rounds ("Stage 2, second review round"); stage 3's UI is
-built ("As built (stage 3, UI)"), stage 4 is a plan. The verdict the product
+through four review rounds ("Stage 2, second review round", which also
+holds round 3, and "Fourth review round"); stage 3's UI is built ("As built
+(stage 3, UI)"), stage 4 is a plan. The verdict the product
 shows is the mode's, with `infer` as the fallback where the mode says
 unknown (`src/verdicts.ts`). This note builds design C of
 [domains.md](domains.md) ("verify as a Machine mode"), which that plan kept
@@ -58,6 +59,14 @@ check and does not get stuck, provided
 3. every callee in `relies` keeps its declaration,
 4. the run is not cut by divergence or the nesting limit.
 
+"Does not get stuck" is part of what is proved, not an extra: the induction
+that carries the count through recursive calls carries it too ("Why taking
+a recursive call by its own declaration is not circular"). It rests on one
+thing the count rests on less, and which is argued, not proved: that the
+step taken for a call waits wherever the call's own work could ("The audit
+of skolem steps"). The grid oracle holds it to runs: a run stuck in the
+checked body of a proved function fails the tests.
+
 Proviso 3 is relative, not a condition the report has checked: a callee
 that is violated or stuck leaves the caller proved relative to its
 declaration, and is reported itself. So "proved" must be read with
@@ -66,9 +75,13 @@ verdict of its own report ("assumed" for a function type, which is proviso
 1). Only a callee of which nothing is reported (its verdict is unknown, or
 its results may hold unknowns) makes the caller unknown. A finding is
 relative in the same way, and a definite one ("this function fails",
-"succeeds": every call does) is only made where every callee relied on,
-other than the function itself, is proved: otherwise a world its range
-discharged may be a real run, and the finding says "may" (round 3, A).
+"succeeds": every call does) is only made where every callee relied on is
+proved: otherwise a world its range discharged may be a real run, and the
+finding says "may" (round 3, A). The function itself is such a callee where
+it calls itself, and it is not proved once it has a finding: so no finding
+of a function that relies on its own declaration is definite (round 4, A′).
+A finding for which no argument was found says so, "may fail (no example
+found)": see "An example for every finding".
 Provisos 1, 2 and the "once per alternative" count are decided below; 4 is
 partial correctness ("Why taking a recursive call by its own declaration is
 not circular"). Verdicts are proved, violated, stuck, or unknown.
@@ -82,7 +95,9 @@ nothing binds it. What is known about it is not in the value but in the world.
 **A world.** A world is one copy of a verification: a path condition and the
 whole machine state under it. The path condition is
 
-- `facts`: a zone over int skolems (`src/solver.ts`, unchanged);
+- `facts`: a zone over int skolems (`src/solver.ts`; stage 2 added
+  `difference` to it, the bounds on `left - right`, and changed nothing
+  else);
 - `kinds`: per skolem, which of int, tuple, function, reference it may still
   be;
 - `structure`: a skolem assumed to be an n-tuple is `(r1, …, rn)`, fresh
@@ -95,7 +110,9 @@ share `refs`); `dereference` resolves a skolem through it (its structure, or
 the integer the facts fix it to, as row Dec8a needs).
 
 **A verify is a search.** In verify mode (`new Machine(program, { verify:
-true })`; a normal run is unchanged), evaluating a function term with a
+limits, summaries })`, the budgets of a verification and the analysis's
+summaries of recursive functions; `verifyingMachine` in `src/verify.ts`
+builds it, and a normal run is unchanged), evaluating a function term with a
 declared count effect also starts a search of a new kind, `verify`, for the
 closure just made, as MFUN sequences `verify{}` before the lambda. Its body
 is the authors': the parameter matched against a fresh skolem, the domain
@@ -191,26 +208,79 @@ the invariant; the Machine checks with it. Only kinds cross (integer, tuple,
 function, reference): numeric invariants still need a declared range.
 
 **Why taking a recursive call by its own declaration is not circular.** The
-claim proved of a function is P: "every finished run on a ground argument of
-the domain gives a count the effect allows and breaks no check". A run is
-finished when it ends with results or with a broken check; a run that
-diverges or gets stuck is not, and P says nothing of it (partial
-correctness). The proof is an induction on the number of machine steps of
-the finished run. A finished run of `f[a]` that makes a recursive call
-`f[b]` contains that call's run, which is finished too (the machine runs a
-branch's work leftmost first, so work after the call runs only once the
-call's work is done or waits; if it waits for good the whole run is stuck)
-and strictly shorter. So P holds of it by the hypothesis: it gave at most
-the declared count and broke nothing. The verification is exactly the
-induction step: each world follows the body's own steps for real and uses P
-only at calls back to a function on the chain, that is, only for strictly
-shorter runs, and never to conclude that a run finishes. Hence
-`f := (n: int)<succeeds> => f(n)` is proved: it has no finished run. The
-kinds of the recursive result do not come from P but from the analysis,
-whose fixpoint over-approximates the results of every finished run; it is
-computed without the machine mode, so nothing assumes what it proves.
-Mutual recursion needs nothing more: verifying `even` inlines `odd` (not on
-the chain) and takes the call back to `even` by `even`'s declaration.
+claim proved of a function is P: "every run on a ground argument of the
+domain that ends gives a count the effect allows, breaks no check, and is
+not stuck in the checked body". A run ends when none of its work can run
+any more: with results, with a broken check, or stuck. One that diverges,
+or that the nesting limit cuts, does not end, and P says nothing of it
+(partial correctness, proviso 4). A run stuck while the parameter's matches
+still wait is not a call (the note on the report), so "stuck" below is
+stuck in the checked body.
+
+The proof is an induction on the number of machine steps of a run that
+ends. Until round 4 it was written for finished runs only, and said nothing
+of stuck ones, while the soundness statement claimed "does not get stuck";
+a stuck run ends after finitely many steps too, so the same induction
+covers it, as follows. Take a run ρ of `f[a]` that ends, and assume P of
+every shorter one. Take a call in ρ back into a function on the chain,
+`f[b]`, which the verification takes by declaration. Its argument and the
+callee's captures hold no unknown (hypothesis "step"), so the work it adds
+to ρ's branch is the work of a run of `f[b]` by itself, except that a fork
+in it waits behind earlier work of the caller that may still choose, as any
+fork does. That work is strictly less than ρ, and one of four things
+happens to it:
+
+- It ends as the run of `f[b]` does. That run is shorter than ρ, so P
+  holds of it: it is not stuck, it broke nothing, and it has a count the
+  effect allows, of results the range accepts (the body ends with the
+  range's match) or, without a range, of the kinds in the analysis's
+  summary. That is what the step taken for the call gives in some world: a
+  result skolem the range accepts, a failure, or for `<decides>` one copy
+  of each. A `<succeeds>` call whose summary has no result is discharged: a
+  run that ends has one result by P and none by the analysis, so none ends.
+- It waits for good inside the callee's own body. Then the run of `f[b]`
+  by itself is stuck in its body, and shorter than ρ: P excludes it. This
+  is the case the earlier text did not cover.
+- It waits for good in the parameter's matches of `f[b]`, or as a fork
+  behind earlier work of the caller. The matches are run for real in the
+  world, and the step taken for the call waits wherever a fork waits, so
+  the world is stuck with that step waiting. Such a world makes the
+  verdict unknown (`stuckBy`), not proved.
+- It is cut: other work fails its branch, or breaks a check. That work
+  fails or breaks the world too, whether the call's step was taken or
+  still waits; nothing of the call was used.
+
+So, up to its recursive calls, ρ takes the steps of one world: the worlds
+split on every question the body asks of the argument and of each result,
+and one of them has ρ's answers. If the function is proved, that world
+passed its check or failed in the parameter's matches, and is not stuck;
+so ρ has a count the effect allows, broke no check, and is not stuck in the
+checked body. That is P of ρ.
+
+P is used only of strictly shorter runs, and never to conclude that a run
+ends. Hence `f := (n: int)<succeeds> => f(n)` is proved: no run of it
+ends. The kinds of the recursive result do not come from P but from the
+analysis, whose fixpoint over-approximates the results of every run that
+ends with results; it is computed without the machine mode, so nothing
+assumes what it proves. Mutual recursion needs nothing more: verifying
+`even` inlines `odd` (not on the chain) and takes the call back to `even`
+by `even`'s declaration.
+
+What the argument takes from elsewhere, so that it is not more than it is:
+
+- "the work of a run of `f[b]` by itself, except that a fork waits": that
+  the step taken for a call and the call's own work agree on when they
+  wait. "The audit of skolem steps" argues it case by case (R2); it is not
+  proved, and the grid oracle is its test (no run of a proved function may
+  be stuck in the checked body).
+- the summary: if the analysis missed a kind of result, a run would take a
+  world the verification did not have.
+- proviso 2: a capture bound only by the function's own call is seen
+  bound by the world and unbound by that call ("Open questions").
+- the induction is of a function that is proved. One with a finding has no
+  P to assume of its shorter runs, so what its worlds conclude from its
+  own declaration, a discharge above all, is not a fact about runs: its
+  findings then say "may" (A′).
 
 **Budgets.** Per verification: machine steps, worlds, and the assumptions on
 one path. Per program: the steps of the verifying run, the program's own
@@ -228,12 +298,22 @@ the callee is the one reported.
 
 **Functions made inside a verify are not verified there** (decided), as the
 authors'. Each closure the program's own run makes of a declared function is
-verified, and a function's report joins them.
+verified, and a function's report joins them. A declared function the run
+makes no closure of (one made only inside another function's body, or on a
+path the run does not take) still has a report: its verdict is unknown, with
+the reason `NO_CLOSURE_REASON`, or the run's budget if that cut the run.
 
 **Discharged copies are a trace message in stage 1** (decided). Asking first
 means an implied comparison never forks: its step reads "holds under the
-assumptions". A copy is only discharged after a split when the solver's
-`assume` finds what its `ask` did not.
+assumptions". After a split, a copy is discharged when the solver's
+`assume` finds what its `ask` did not, or when a bound drawn again for a
+computed integer contradicts the new fact (`withBounds`). Since stage 2 a
+whole world is discharged as well, with no split: when a declared range
+rejects the unknown result of a call, or is stuck on it for good, and when
+a `<succeeds>` call has no result by the analysis's summary. The first two
+hold whatever is declared. The last three hold as far as the callee keeps
+its declaration: the machine records which declaration ruled the world out
+(`Branch.dischargedBy`, "g's declared range"), and the debugger says so.
 
 **Two oracles** (decided). Replay: every finished world yields witnesses,
 arguments its path condition allows (`witnesses` in `src/world.ts`); the
@@ -278,19 +358,19 @@ and without the mode and compares status, answers and branches.
 
 ## As built (stage 1)
 
-| File                         | What                                                                                                                                                                                       |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `src/world.ts`               | `World` (facts, each skolem's kinds, items and excluded lengths, the path condition as text), `Question`, `ask`, `assume`, `resolveSkolem`, `witness`                                      |
-| `src/runtime.ts`             | the `skolem` value, the `verify` search kind and operation, the `assume` and `unmodelled` transitions                                                                                      |
-| `src/store.ts`               | `Store.world`, a holder shared by the stores of one world; `dereference` resolves a skolem through it                                                                                      |
-| `src/ast.ts`                 | `checkedBody`: the body as `matches; check<fx>{ rest }`, with the names the matches do not mention declared inside the check                                                               |
-| `src/unification.ts`         | `unifySkolem`                                                                                                                                                                              |
-| `src/evaluator.ts`           | `executeOnSkolems`, `selectBySkolem`, the type checks, `withVerifications` (a declared function made outside a verify starts one), references as `unmodelled`                              |
-| `src/machine.ts`             | the `verify` search, `actOnRequest` (the world split), `abandon`, `enforceLimits`, `verifiedInto`, `Machine.verifications()`; `new Machine(program, { verify: limits })` turns the mode on |
-| `src/verify.ts`              | `verify(program)`: runs the mode and reads worlds as `proved`, `violated`, `stuck` or `unknown`, with findings worded as `infer`'s diagnostics, each with a path condition and a witness   |
-| `src/verify.replay.ts`       | the replay oracle                                                                                                                                                                          |
-| `src/verify.machine.test.ts` | the mode's own tests                                                                                                                                                                       |
-| `src/verify.table.test.ts`   | a `machine` column, replay of every row, and the list of rows where the two verifiers differ                                                                                               |
+| File                         | What                                                                                                                                                                                                                                                                |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/world.ts`               | `World` (facts, each skolem's kinds, items and excluded lengths, the path condition as text), `Question`, `ask`, `assume`, `resolveSkolem`, `witness`                                                                                                               |
+| `src/runtime.ts`             | the `skolem` value, the `verify` search kind and operation, the `assume` and `unmodelled` transitions                                                                                                                                                               |
+| `src/store.ts`               | `Store.world`, a holder shared by the stores of one world; `dereference` resolves a skolem through it                                                                                                                                                               |
+| `src/ast.ts`                 | `checkedBody`: the body as `matches; check<fx>{ rest }`, with the names the matches do not mention declared inside the check                                                                                                                                        |
+| `src/unification.ts`         | `unifySkolem`                                                                                                                                                                                                                                                       |
+| `src/evaluator.ts`           | `executeOnSkolems`, `selectBySkolem`, the type checks, `withVerifications` (a declared function made outside a verify starts one), references as `unmodelled`                                                                                                       |
+| `src/machine.ts`             | the `verify` search, `actOnRequest` (the world split), `abandon`, `enforceLimits`, `Machine.verifications()`; `new Machine(program, { verify: limits })` turns the mode on (the end of a verify search, `verifiedInto`, is in `src/verify.worlds.ts` since stage 2) |
+| `src/verify.ts`              | `verify(program)`: runs the mode and reads worlds as `proved`, `violated`, `stuck` or `unknown`, with findings worded as `infer`'s diagnostics, each with a path condition and a witness                                                                            |
+| `src/verify.replay.ts`       | the replay oracle                                                                                                                                                                                                                                                   |
+| `src/verify.machine.test.ts` | the mode's own tests                                                                                                                                                                                                                                                |
+| `src/verify.table.test.ts`   | a `machine` column, replay of every row, and the list of rows where the two verifiers differ                                                                                                                                                                        |
 
 How a request reaches its world: the step that cannot answer returns
 `assume` (or `unmodelled`) and is recorded as an event of kind `assume`
@@ -429,8 +509,13 @@ Decisions made while building, to review:
   verifications, where nothing is verified; reporting "no closure" for it
   made every such program unknown (HO1).
 - **Functions made inside a verification** are still not verified by the
-  mode, and have no report; calls to them are run, so the caller's verdict
-  does not depend on what they declare.
+  mode; calls to them are run, so the caller's verdict does not depend on
+  what they declare. Such a function has a report all the same, since a
+  report is per function term: where the program's own run makes no
+  closure of it either, its verdict is unknown ("The run made no closure of
+  this function"). The analysis does not verify it there either, so the
+  combined verdict is "not checked", unless the analysis's own pass makes
+  the function outside any verification (round 4, D).
 - **Bounds on arithmetic.** A computed skolem gets the bounds its operands'
   bounds imply, as facts, when it is made and again each time a comparison
   is assumed (`withBounds`: the world keeps each defining equation in
@@ -471,7 +556,8 @@ outside any verified function.
 | `src/machine.ts`                             | `VerifyLimits.only`: verify one function term, for stepping it; `BranchSnapshot.dropped`                                                                                                                                      |
 | `src/world.ts`, `src/store.ts`               | a printed skolem value is marked `⟨x⟩` (`markedSkolemText`), so the debugger can draw it; names, path conditions and findings stay plain (`unmarked`)                                                                         |
 | `src/ui/worker/*`, `src/ui/useMachine.ts`    | every state carries the program's verdicts; `reset` takes `verifying`, a declared function's index, and history replays the same verifying machine                                                                            |
-| `src/ui/VerdictList.tsx`, `src/ui/worlds.ts` | the rows under the program; how a world is worded (Returns, Fails, Violates, Stuck, Discharged, Abandoned)                                                                                                                    |
+| `src/ui/VerdictList.tsx`, `src/ui/worlds.ts` | the rows under the program; how a world is worded (Returns, Fails, Violates, Stuck, Discharged, Abandoned), a discharge relative to a declaration ("ruled out by g's declared range"), an open world, "no assumptions"        |
+| `src/verify.examples.ts`                     | runs of a function on concrete arguments in its checked form: the grid's arguments, and the search for an example of a finding (round 4, C)                                                                                   |
 | `src/ui/SearchTree.tsx`, `panels.tsx`        | a verify search's branches as worlds: edges are assumptions, a split is not a fork, the inspector shows what the world assumes                                                                                                |
 | `src/learn/runProgram.ts`                    | the guide's examples list the same diagnostics                                                                                                                                                                                |
 
@@ -645,7 +731,9 @@ verification.
   1 }; x <= 0 }` took `g[x]` by its declaration, so the world `x <= 0` was
   discharged by `g`'s range and the one left made the finding "this
   function fails"; `f[0]` gives a result. "fails" and "succeeds" (the only
-  definite wordings) now need every callee relied on to be proved. Test:
+  definite wordings) now need every callee relied on to be proved; since
+  round 4 that includes the function itself where it calls itself (A′
+  below; round 3 had exempted it). Test:
   "claims that every call fails or succeeds only where no world is relative
   to a broken callee". B, mutations killed: the lower bound of `+` and the
   upper corner of a product ("gives a product and a difference the right
@@ -660,6 +748,108 @@ verification.
   `src/verify.worlds.ts`, and calls taken by declaration to
   `src/declaration.ts`; `machine.ts` and `evaluator.ts` are each some 250
   lines shorter and hold no reporting.
+
+## Fourth review round: findings as fixed
+
+No wrong "proved" was found. What was:
+
+- **A′, the self exemption** (a false definite claim). `f := (n:
+  int)<succeeds>: (r => { n > 0; r }) => if (n < -3) then { 5 } else {
+  one{ f[n - 1] | 1 }; n <= 1 }` was "this function fails", and `f[1]`
+  gives a result. The world of `-3 <= n <= 1` is discharged at `f[n - 1]`
+  by f's own range, which f does not keep (it returns 5 below -3), and
+  round 3 had exempted a function's own recursive calls from "relative to
+  a broken callee". The induction that lets a function take its own
+  declaration is of a proved function. Now the function counts among its
+  callees, with its verdict of the round before (`relative` repeats until
+  the verdicts are stable): one with a finding is not proved, so none of
+  its findings is definite once a world relied on its own declaration.
+  Consequence: `f := (n: int)<succeeds> => if (n = 0) then { fail } else {
+  f(n - 1) }` reads "may fail", where it read "fails". Test: "claims no
+  more of a recursive function that breaks its own declaration (A′)".
+- **C, findings on paths no argument takes** (decided: search, then say
+  so). See "An example for every finding" below. Tests: "searches the
+  grid for an example where the path condition gives none, and never
+  proves without one (C)", "marks a finding no argument was found for,
+  and words it as a may".
+- **D, a declared function made only inside another function.** Its
+  report is unknown, "The run made no closure of this function", and the
+  combined verdict fell back to the analysis with that reason, which reads
+  as a failure of the run. But the analysis does not verify such a
+  function either: neither verifier has a verdict of its own for it, and
+  the function around it does not depend on what it declares, since its
+  calls are run. `verdicts` now says which case it is, in a few words:
+  "made only inside another function; not verified on its own", or "…;
+  checked by analysis" where the analysis's own pass made the function
+  outside any verification (an unknown call may have called its maker),
+  and "never made by the program's run; …" for one outside any function.
+  A run its budget cut says "budget" instead (`Made.cut`). The row reads
+  "not checked", has no step button (there is no verification to step),
+  and no "via analysis" unless the analysis has a verdict. Test: "says who
+  checked a function the run makes no closure of, and keeps it apart from
+  a failure".
+- **Mutations killed**, each checked by planting it: the upper bound of a
+  sum taken from the operand's lower bound (two rows of "bounds a sum or a
+  product no further than its operands allow"); `reachesUnknown` not
+  looking inside a tuple ("runs the body when a tuple in the argument
+  holds an unknown"); a skolem that is not a function matching a function
+  ("fails an unknown value that is not a function against a function, as
+  an integer does"); two skolems of which one is an integer matching
+  ("fails two unknown values of which only one is an integer"); a range
+  with several results taking the first ("gives up on a range with several
+  results: it does not take the first").
+- **The stuck claim.** The soundness statement said "does not get stuck"
+  and the induction was written for finished runs only. The induction now
+  covers every run that ends, stuck ones included, and says what it takes
+  from the audit of skolem steps ("Why taking a recursive call by its own
+  declaration is not circular"). The claim stands as stated.
+
+### An example for every finding
+
+A world's path condition may be one no argument satisfies: the facts keep
+only bounds of a product, so `y := x * x; y < 0` is a world, and so is
+`x * y ≠ y * x`. A finding from such a world is a sound "may" (the verifier
+never says more than "may" of it), but `f := (x: int)<succeeds> => { y := x
+
+- x; if (y < 0) then { () + 1 } else { 1 } }` read as stuck with nothing to
+  show for it.
+
+Decided: a finding carries an example, or says it has none.
+
+- The world's own witness, where the solver draws one from its path
+  condition (as before). A finding shows a world that has one, if any of
+  its worlds does.
+- Otherwise the function is run on the ordinary machine, in its checked
+  form, over the grid of arguments the second oracle uses and the
+  program's own boundaries, small integers first
+  (`src/verify.examples.ts`, on which `src/verify.grid.ts` now rests).
+  The first run that shows the finding is its example: a run stuck in the
+  checked body for "may get stuck", a broken inner check for "may error",
+  the body's count for the others. `Finding.searched` says the example
+  was found this way: it is a real run, on a path that need not be the
+  one the finding's condition describes. This also gives an example to a
+  world that took a call by its declaration, which has no witness.
+- With none, the finding stays, worded "may get stuck (no example
+  found)", "may fail (no example found)", and `Finding.unconfirmed` is
+  set. A definite wording is not used without an example. The verdict
+  does not change: such a function is stuck or violated, never proved.
+
+Limits, ours: only a function the program defines at top level is run (its
+captures are in scope at the end of the program); a function whose
+parameter has a function type is not (no argument on the grid keeps the
+type, and a run on one that does not shows nothing of the function); each
+run has a step budget (`VerifyOptions.exampleSteps`, 0 for no search).
+
+### What a finding shows
+
+`Finding.assumptions` is the whole path condition, in the order assumed.
+`Finding.condition` is what is worth showing of it (`minimalCondition` in
+`src/world.ts`; `World.asked` keeps the questions beside their text): a
+comparison the other comparisons imply is left out (`x <= 5` beside `x <=
+3`), and so is what the parameter says of every argument it takes (`x is an
+integer` for `x: int`, `argument is a tuple of 2` for `(x, y)`). A part of
+the argument the source does not name is called by its place, `argument`
+or `argument.0`, never by the parser's `'1` (`partName`).
 
 ## Table, stage 2
 
@@ -722,8 +912,10 @@ recorded operations are checked against `<reads>`, `<writes>`,
 - **A symbolic step that disagrees with the concrete Machine.** Every place
   that inspects a value's kind must handle a skolem; `Value` is a
   discriminated union, so the compiler lists them. Oracle: replay. For each
-  finished world, take an integer witness of its path condition, run the
-  ordinary Machine on it, and require the same outcome.
+  finished world, draw several witnesses of its path condition (integers at
+  the ends of its bounds and inside, and each kind of value where the
+  assumptions leave one open: `()`, a function, a tuple holding one), run
+  the ordinary Machine on each, and require the world's outcome.
 - **Assumption forks in the wrong place** (in the search, not the world).
   Rows T16, one-cover, all-escape and compound-else each fail if this is
   wrong.
@@ -731,8 +923,9 @@ recorded operations are checked against `<reads>`, `<writes>`,
   summarizing recursion keep the count small. A tuple index by a skolem costs
   one world per item.
 - **Induction or circularity.** A recursive call assumes the declared effect:
-  induction over finished runs, as today and as the authors' Rec0a (spelled
-  out under "Calls"). The kinds come from the analysis, proved separately by
+  induction over the runs that end, finished or stuck, as the authors'
+  Rec0a (spelled out under "Calls"). It holds of a proved function only: a
+  function with a finding takes nothing definite from its own declaration. The kinds come from the analysis, proved separately by
   its fixpoint, so nothing assumes what it is proving. A summary applies to
   ground arguments only.
 - **Discharging too much.** A world is discharged when a declared range
@@ -782,11 +975,13 @@ recorded operations are checked against `<reads>`, `<writes>`,
   built). The authors would reject it. Keep?
 - Should a discharged copy appear as a pruned branch in the tree, for
   teaching, although no state is copied for it? (Stage 3.)
-- A violation on a path through arithmetic the bounds do not pin down may
-  be infeasible (`y := 0 - x; y + x = 0` "may fail"): it is reported as may
-  violate, like the analysis. The witness search now says when it finds no
-  argument for such a world (the finding has no witness). Report those as
-  unknown instead?
+- (Decided in round 4, C.) A finding on a path through arithmetic the
+  bounds do not pin down may be infeasible (`y := 0 - x; y + x = 0` "may
+  fail"). It stays a finding, marked unconfirmed, unless a run on the grid
+  shows it: "An example for every finding". Still open: a finding of a
+  function whose parameter has a function type is always unconfirmed where
+  its world has no witness, since no argument on the grid keeps a function
+  type. Generate functions of the type?
 - A range without a count effect is inlined; a call holding an unknown is
   inlined or given up; a caller of a function with open results or no
   verdict is unknown. Each is a choice of ours (see "As built (stage 2)").

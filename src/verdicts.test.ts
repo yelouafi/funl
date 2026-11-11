@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { infer } from "./infer.ts";
 import { parse } from "./parser.ts";
 import { conditionText, isBudgetReason, verdicts, whenText } from "./verdicts.ts";
+import { verify } from "./verify.ts";
 import type { Verdicts } from "./verdicts.ts";
 
 function found(source: string, options: Parameters<typeof verdicts>[1] = {}): Verdicts {
@@ -39,8 +40,11 @@ describe("verdicts: the machine mode first, the analysis where it says unknown",
       kind: "violation",
       via: "machine",
       fallback: false,
-      when: ["n is an integer", "n <= 0"],
+      // Not "n is an integer": the parameter says so of every argument.
+      when: ["n <= 0"],
       witness: "safe[0]",
+      searched: false,
+      unconfirmed: false,
       subject: "safe",
     });
     // The same shape as before: the function's range, and the code to blame.
@@ -196,5 +200,120 @@ positive(-1)`;
     expect(whenText([])).toBe("");
     expect(whenText(["x is an integer", "x <= 0"])).toBe("when x is an integer and x ≤ 0");
     expect(conditionText("1 >= n")).toBe("1 ≥ n");
+    // A parameter the source does not name is "the argument"; its parts keep their place.
+    expect(whenText(["argument is a tuple of 2", "0 < argument"])).toBe(
+      "when the argument is a tuple of 2 and 0 < the argument",
+    );
+    expect(conditionText("argument.0 < g[argument]")).toBe("argument.0 < g[argument]");
+  });
+
+  it("shows a path condition without what its other assumptions or the parameter imply", () => {
+    const when = (source: string) => found(source).diagnostics.map((item) => whenText(item.when));
+    // x <= 5 was assumed first; x <= 3 says it.
+    expect(
+      when(
+        "f := (x: int)<succeeds> => if (x <= 5) then { if (x <= 3) then { fail } else { 1 } } else { 1 }; 0",
+      ),
+    ).toEqual(["when x ≤ 3"]);
+    // The pattern is a pair of integers for every call: only y's bound is news.
+    expect(when("f := (x: int, y: int)<succeeds> => { y > 0; 1 }; 0")).toEqual(["when y ≤ 0"]);
+    // Without the annotation, that x is an integer is an assumption like any other.
+    expect(when("f := (x)<succeeds> => { x > 0; 1 }; 0")).toEqual([
+      "when x is an integer and x ≤ 0",
+      "when x is not an integer",
+    ]);
+    // Every call fails: the parameter alone describes the arguments.
+    expect(when("f := (x: int)<succeeds> => fail; 0")).toEqual([""]);
+    // The report keeps the whole condition, in the order assumed.
+    const [report] = verify(
+      parse("f := (x: int)<succeeds> => if (x <= 5) then { x > 3; 1 } else { 1 }; 0"),
+    ).functions;
+    expect(report?.findings[0]?.assumptions).toEqual(["x is an integer", "x <= 5", "x <= 3"]);
+    expect(report?.findings[0]?.condition).toEqual(["x <= 3"]);
+  });
+
+  it("names a part of the argument the source leaves unnamed by its place, not by an internal name", () => {
+    // The type's parameter is `:int`, which the parser calls '1.
+    const source = `apply := (f: type{(:int)<succeeds> => :int}, x: int)<succeeds> => f[f[x]];
+nat := (n: int) => { n >= 0; n };
+gg := (x: nat) => 1;
+apply[gg, 2]`;
+    const [finding] = found(source).diagnostics;
+    expect(whenText(finding?.when ?? [])).toBe("when the argument < 0");
+    const unnamed = found("f := (:int, y)<succeeds> => { y > 0; 1 }; 0").diagnostics;
+    expect(unnamed.map((item) => whenText(item.when))).toEqual([
+      "when y is an integer and y ≤ 0",
+      "when y is not an integer",
+    ]);
+    const [whole] = verify(parse("f := (:int, y)<succeeds> => { y > 0; 1 }; 0")).functions;
+    expect(whole?.worlds.flatMap((world) => world.assumptions).join(" ")).not.toContain("'");
+    expect(whole?.worlds.at(-2)?.assumptions).toContain("argument.0 is not an integer");
+  });
+
+  it("says who checked a function the run makes no closure of, and keeps it apart from a failure", () => {
+    // h is made only when g runs, inside g's verification, where nothing is
+    // verified: neither verifier has a verdict of its own for it.
+    const nested = found(
+      "g := (u: int)<succeeds> => { h := (v: int)<succeeds> => { v > 0; v }; h[u] }; 0",
+    );
+    expect(rows(nested)).toEqual(["g: violated via machine", "h: unknown via analysis"]);
+    const h = nested.functions[1];
+    expect(h?.unknown).toEqual(["made only inside another function; not verified on its own"]);
+    expect([h?.unmade, h?.budget, h?.findings]).toEqual([true, false, []]);
+    // Its call is run in g's verification, so g's finding does not rest on h's declaration.
+    expect(nested.functions[0]?.reliedOn).toEqual([]);
+    expect(nested.diagnostics.map((item) => item.subject)).toEqual(["g"]);
+    expect(nested.complete).toBe(true);
+    // The analysis verifies it where an unknown call may have made it.
+    const reached = found(
+      "g := (u) => { h := (v: int)<succeeds> => { v > 0; v }; h }; exists q { q[g]; 0 }",
+    );
+    expect(rows(reached)).toEqual(["h: violated via analysis"]);
+    expect(reached.functions[0]?.unknown).toEqual([
+      "made only inside another function; checked by analysis",
+    ]);
+    // Once the program itself calls g, its run makes h, and the mode verifies it.
+    const made = found("g := (u) => { h := (v: int)<succeeds> => { v > 0; v }; h }; g[1]");
+    expect(rows(made)).toEqual(["h: violated via machine"]);
+    expect(made.functions[0]?.unmade).toBe(false);
+    // Not inside a function, but on a path the run does not take.
+    const untaken = found("if (1 = 2) then { k := (v: int)<succeeds> => v; 1 } else { 2 }");
+    expect(untaken.functions[0]?.unknown).toEqual([
+      "never made by the program's run; not verified on its own",
+    ]);
+    // A run cut by its budget says so instead: the function may only not have been reached.
+    const cut = found("f := (x: int)<succeeds> => x; f[1]", { steps: 3 });
+    expect(cut.functions[0]).toMatchObject({ unmade: false, budget: true });
+    expect(cut.complete).toBe(true);
+  });
+
+  it("marks a finding no argument was found for, and words it as a may", () => {
+    // x * x is never negative, which bounds do not say: the world is one no argument takes.
+    const source =
+      "f := (x: int)<succeeds> => { y := x * x; if (y < 0) then { () + 1 } else { 1 } }; f[2]";
+    const result = found(source);
+    expect(rows(result)).toEqual(["f: stuck via machine"]);
+    expect(result.diagnostics).toMatchObject([
+      {
+        message:
+          "declared <succeeds>, but this function may get stuck (no example found): + only accepts integers.",
+        kind: "stuck",
+        witness: null,
+        searched: false,
+        unconfirmed: true,
+      },
+    ]);
+    // A world relative to a declaration gives no witness; running the function does.
+    const relative = found(`g := (n: int)<succeeds>: int => n;
+f := (x: int)<succeeds> => { g[x]; fail };
+f[1]`);
+    expect(relative.diagnostics).toMatchObject([
+      {
+        message: "declared <succeeds>, but this function fails",
+        witness: "f[0]",
+        searched: true,
+        unconfirmed: false,
+      },
+    ]);
   });
 });

@@ -5,11 +5,12 @@
  * where the body asks something of it. This module starts that run and
  * reads its worlds as verdicts.
  *
- * It stands beside `infer` (src/infer.ts), which remains the verifier the
- * UI shows; the two are compared in src/verify.table.test.ts.
+ * It stands beside `infer` (src/infer.ts): the product shows this mode's
+ * verdict, and the analysis's where this one is unknown (src/verdicts.ts).
+ * The two are compared in src/verify.table.test.ts.
  */
-import { effectsText, subexpressions, unreachable } from "./ast.ts";
-import type { Expression } from "./ast.ts";
+import { bodySpine, effectsText, subexpressions, unreachable } from "./ast.ts";
+import type { Expression, Pattern } from "./ast.ts";
 import { infer } from "./infer.ts";
 import type { Inference, Summary } from "./infer.ts";
 import { DEFAULT_VERIFY_LIMITS, Machine } from "./machine.ts";
@@ -17,8 +18,10 @@ import type { VerifyLimits } from "./machine.ts";
 import type { Verification, WorldOutcome } from "./verify.worlds.ts";
 import type { Lambda } from "./runtime.ts";
 import type { SourceRange } from "./source.ts";
-import { everyKind, unmarked } from "./world.ts";
-import type { Kind } from "./world.ts";
+import { EXAMPLE_STEPS, exampleSearch } from "./verify.examples.ts";
+import type { ExampleSearch, Shown } from "./verify.examples.ts";
+import { everyKind, minimalCondition, partName, unmarked } from "./world.ts";
+import type { Kind, ParameterFacts } from "./world.ts";
 
 /**
  * proved: every world keeps the effect, given the declared effects and
@@ -35,8 +38,30 @@ export interface Finding {
   readonly culprits: readonly SourceRange[];
   /** The path condition of one world that shows it: a description of the arguments. */
   readonly assumptions: readonly string[];
-  /** One such argument, as source, when one was found. */
+  /**
+   * The same condition as it is worth showing: without the assumptions the
+   * others imply, or the parameter says of every argument (minimalCondition).
+   */
+  readonly condition: readonly string[];
+  /**
+   * An argument that shows it, as source, when one was found: drawn from
+   * that world's path condition, or, where the solver draws none, found by
+   * running the function over a grid of arguments (`searched`).
+   */
   readonly witness: string | null;
+  /**
+   * The witness comes from the search over the grid, not from the path
+   * condition: its run shows the finding, on a path that need not be the
+   * one `assumptions` describes.
+   */
+  readonly searched: boolean;
+  /**
+   * No argument was found that shows it. The world may stand for no
+   * argument at all (the facts know only bounds of a product, so `x * x < 0`
+   * is a path), so the finding is a "may" nothing confirms: sound, never
+   * dropped, and worded "may … (no example found)".
+   */
+  readonly unconfirmed: boolean;
 }
 
 export interface FunctionReport {
@@ -87,6 +112,11 @@ export interface VerifyOptions {
   readonly limits?: VerifyLimits;
   /** The analysis of the same program, when the caller already ran it. */
   readonly inference?: Inference;
+  /**
+   * Machine steps for each run of the search for an example of a finding
+   * whose world gave no witness (src/verify.examples.ts); 0 for no search.
+   */
+  readonly exampleSteps?: number;
 }
 
 /** Steps for a whole verifying run by default: several verifications' worth. */
@@ -96,7 +126,8 @@ export function verify(program: Expression, options: VerifyOptions = {}): Verify
   // The analysis supplies what a recursive call returns: verify does not unfold recursion.
   const inference = options.inference ?? infer(program);
   const machine = verifyingMachine(program, inference, options.limits);
-  machine.run(options.steps ?? VERIFY_RUN_STEPS);
+  // A run cut by its budget may not have reached a function it would make.
+  const cut = machine.run(options.steps ?? VERIFY_RUN_STEPS).status === "limited";
   const verifications = machine.verifications();
   const made = declaredFunctions(program).flatMap((lambda) => {
     const found = verifications.filter((verification) => verification.lambda === lambda);
@@ -104,9 +135,12 @@ export function verify(program: Expression, options: VerifyOptions = {}): Verify
     // no function against the type, there is nothing to hold to it.
     return found.length === 0 && lambda.declared?.contract === true
       ? []
-      : [{ lambda, verifications: found }];
+      : [{ lambda, verifications: found, cut }];
   });
-  const functions = relative(made);
+  const exampleSteps = options.exampleSteps ?? EXAMPLE_STEPS;
+  const examples: ExampleSearch =
+    exampleSteps > 0 ? exampleSearch(program, exampleSteps) : () => null;
+  const functions = relative(made, examples);
   return {
     functions,
     of: (lambda) => functions.find((found) => found.lambda === lambda),
@@ -127,6 +161,14 @@ export function verifyingMachine(
     verify: limits,
     summaries: (lambda) => resultKinds(inference.summary(lambda)),
   });
+}
+
+/** A declared function term with the verifications the run started of it. */
+interface Made {
+  readonly lambda: Lambda;
+  readonly verifications: readonly Verification[];
+  /** The run's step budget ended it: a function with no verification may only not have been reached. */
+  readonly cut: boolean;
 }
 
 /** What a report needs of the reports of the functions its worlds relied on. */
@@ -153,10 +195,8 @@ const optimistic: Standing = { baseless: () => null, verdictOf: () => "proved" }
  * Repeated until stable, since that makes more verdicts unknown. Worlds are
  * only ever taken away, so findings shrink and it ends.
  */
-function relative(
-  made: readonly { readonly lambda: Lambda; readonly verifications: readonly Verification[] }[],
-): FunctionReport[] {
-  let reports = made.map(({ lambda, verifications }) => report(lambda, verifications, optimistic));
+function relative(made: readonly Made[], examples: ExampleSearch): FunctionReport[] {
+  let reports = made.map((function_) => report(function_, optimistic, examples));
   for (;;) {
     const known = reports;
     const standing: Standing = {
@@ -174,12 +214,19 @@ function relative(
         return callee.declared?.contract === true ? "assumed" : "unknown";
       },
     };
-    const next = made.map(({ lambda, verifications }) => report(lambda, verifications, standing));
+    const next = made.map((function_) => report(function_, standing, examples));
     const stable = next.every((found, index) => found.verdict === known[index]?.verdict);
     reports = next;
     if (stable) return reports;
   }
 }
+
+/**
+ * The unknown reason of a function the program's run made no closure of: one
+ * made only inside another function's body, where nothing is verified (as
+ * the authors'), or one the run never reached.
+ */
+export const NO_CLOSURE_REASON = "The run made no closure of this function.";
 
 /** The unknown reason of a world still running when the whole run's steps ended. */
 export const RUN_BUDGET_REASON = "The run's step budget ended before the verification did.";
@@ -221,9 +268,9 @@ export function stuckBy(world: WorldOutcome): "matches" | "declaration" | "run" 
 }
 
 function report(
-  lambda: Lambda,
-  verifications: readonly Verification[],
+  { lambda, verifications, cut }: Made,
   standing: Standing,
+  examples: ExampleSearch,
 ): FunctionReport {
   const effect = lambda.declared?.effect;
   if (effect === undefined) throw new Error("Only a function with a count effect is verified.");
@@ -231,7 +278,7 @@ function report(
   const declared = `declared ${effectsText({ effect })}, but ${subject}`;
   const worlds = verifications.flatMap((verification) => verification.worlds);
   const unknown = new Set<string>();
-  if (verifications.length === 0) unknown.add("The run made no closure of this function.");
+  if (verifications.length === 0) unknown.add(cut ? RUN_BUDGET_REASON : NO_CLOSURE_REASON);
 
   // Worlds that are calls with a counted body, and those among them with a wrong count.
   const calls: WorldOutcome[] = [];
@@ -299,34 +346,55 @@ function report(
       "The parameter's matches make a choice: the effect is checked for each alternative, so a call gives the body's results once per alternative.",
     );
   }
+  const relies = [...new Set(worlds.flatMap((world) => world.relies))];
+  const reliedOn = relies.map((callee) => ({ callee, verdict: standing.verdictOf(callee) }));
+  // An argument of a function type is assumed to keep it, which integers
+  // and tuples do not: a run on one of those shows nothing of the function.
+  const searchable = !relies.some((callee) => callee.declared?.contract === true);
+  const parameter = parameterFacts(lambda);
   const findings: Finding[] = [];
+  /**
+   * One finding, from the worlds that show it. `problem.definite` is the
+   * wording for "every call does", where that may be claimed; `shows` says
+   * which concrete run is an example of it.
+   */
   const add = (
     kind: Finding["kind"],
-    message: string,
+    problem: { readonly may: string; readonly definite?: string; readonly detail?: string },
     shown: readonly WorldOutcome[],
     culprits: readonly (SourceRange | null)[],
+    shows: (run: Shown) => boolean,
   ): void => {
-    const [first] = shown;
+    // The world to show: one with a witness, where there is one.
+    const first = shown.find((world) => world.witness !== null) ?? shown[0];
     if (first === undefined) return;
+    const searched = first.witness === null && searchable ? examples(lambda, shows) : null;
+    const witness = first.witness ?? searched;
+    const says =
+      witness === null ? `${problem.may} (no example found)` : (problem.definite ?? problem.may);
     findings.push({
       kind,
-      message,
+      message: `${declared} ${says}${problem.detail === undefined ? "" : `: ${problem.detail}`}`,
       culprits: distinct(culprits),
       assumptions: first.assumptions,
-      witness: first.witness,
+      condition:
+        first.world === null ? first.assumptions : minimalCondition(first.world, parameter),
+      witness,
+      searched: searched !== null,
+      unconfirmed: witness === null,
     });
   };
   // A world relative to a callee that does not keep its declaration speaks
   // only of the runs where the callee behaves as declared, and a world its
   // range discharged may be a real run (`g := (n: int)<succeeds>: (r => { n
   // > 0; r }) => n` returns on no n <= 0, as declared; it does in a run).
-  // Its own recursive calls a function takes by induction, and a function
-  // type is the argument's to keep.
-  const relies = [...new Set(worlds.flatMap((world) => world.relies))];
-  const reliedOn = relies.map((callee) => ({ callee, verdict: standing.verdictOf(callee) }));
-  const conditional = reliedOn.some(
-    ({ callee, verdict }) => callee !== lambda && verdict !== "proved" && verdict !== "assumed",
-  );
+  // The function itself is such a callee where it calls itself: a recursive
+  // call is taken by induction, which holds only of a function that keeps
+  // its declaration. One with a finding does not, so its own range may have
+  // discharged a real run, and no finding of it is definite (round 4, A′).
+  // The verdict asked is the one of the round before, as for any callee. A
+  // function type is the argument's to keep.
+  const conditional = reliedOn.some(({ verdict }) => verdict !== "proved" && verdict !== "assumed");
   // "fails" and "succeeds" claim every call does; they need every world's
   // count, and every world discharged to be no run at all.
   const every = (wrong: readonly WorldOutcome[]): boolean =>
@@ -339,13 +407,16 @@ function report(
   const none = miscounted.filter((world) => results(world) === 0);
   const several = miscounted.filter((world) => results(world) > 1);
   const some = miscounted.filter((world) => results(world) > 0);
+  const counts = (allowed: (results: number) => boolean) => (run: Shown) =>
+    run.kind === "count" && allowed(run.results);
   switch (effect) {
     case "succeeds":
       add(
         "violation",
-        `${declared} ${every(none) ? "fails" : "may fail"}`,
+        every(none) ? { may: "may fail", definite: "fails" } : { may: "may fail" },
         none,
         none.flatMap((world) => world.check?.failures ?? []),
+        counts((found) => found === 0),
       );
       break;
     case "decides":
@@ -353,9 +424,10 @@ function report(
     case "fails":
       add(
         "violation",
-        `${declared} ${every(some) ? "succeeds" : "may succeed"}`,
+        every(some) ? { may: "may succeed", definite: "succeeds" } : { may: "may succeed" },
         some,
         some.flatMap((world) => world.check?.successes ?? []),
+        counts((found) => found > 0),
       );
       break;
     default:
@@ -364,9 +436,10 @@ function report(
   if (effect !== "fails") {
     add(
       "violation",
-      `${declared} may give several results`,
+      { may: "may give several results" },
       several,
       several.flatMap((world) => world.check?.successes ?? []),
+      counts((found) => found > 1),
     );
   }
   const breaks = (world: WorldOutcome): string => unmarked(world.broken?.message ?? "");
@@ -374,18 +447,20 @@ function report(
     const shown = broken.filter((world) => breaks(world) === message);
     add(
       "violation",
-      `${declared} may error: ${message}`,
+      { may: "may error", detail: message },
       shown,
       shown.map((world) => world.broken?.source ?? null),
+      (run) => run.kind === "broken",
     );
   }
   for (const message of new Set(stuck.map(waits))) {
     const shown = stuck.filter((world) => waits(world) === message);
     add(
       "stuck",
-      `${declared} may get stuck: ${message}`,
+      { may: "may get stuck", detail: message },
       shown,
       shown.flatMap((world) => world.waiting.map((work) => work.source)),
+      (run) => run.kind === "stuck",
     );
   }
 
@@ -407,6 +482,41 @@ function report(
     reliedOn,
     knownResults: !worlds.some((world) => world.check?.open === true),
   };
+}
+
+/**
+ * What the parameter says of every argument the function takes: the parts
+ * its matches check with `int` (`x = int[x']`, from `x: int`), and the
+ * length of its tuple pattern.
+ */
+function parameterFacts(lambda: Lambda): ParameterFacts {
+  // Each part of the pattern as a world names it: by the source's name, or by its place.
+  const shown = new Map<string, string>();
+  const visit = (pattern: Pattern, place: string): void => {
+    if (pattern.kind === "tuple") {
+      pattern.items.forEach((item, index) => visit(item, `${place}.${index}`));
+    } else {
+      shown.set(pattern.name, partName(pattern.name) ?? place);
+    }
+  };
+  visit(lambda.parameter, "argument");
+  const integers = new Set<string>();
+  const { matches } = bodySpine(lambda.body, lambda.declared?.domain ?? 0);
+  for (const match of matches) {
+    const check = match.kind === "equal" ? match.right : match;
+    if (
+      check.kind === "apply" &&
+      check.typeCheck === true &&
+      check.callee.kind === "builtin" &&
+      check.callee.name === "int" &&
+      check.argument.kind === "variable"
+    ) {
+      const name = shown.get(check.argument.name);
+      if (name !== undefined) integers.add(name);
+    }
+  }
+  const { parameter } = lambda;
+  return { integers, length: parameter.kind === "tuple" ? parameter.items.length : null };
 }
 
 /** Why a stuck world waits, in the machine's words. */

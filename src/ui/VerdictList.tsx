@@ -46,7 +46,16 @@ function Finding({
   readonly onPoint: (range: SourceRange) => void;
 }) {
   return (
-    <li className={styles.verdictFinding} data-kind={finding.kind}>
+    <li
+      className={styles.verdictFinding}
+      data-kind={finding.kind}
+      data-unconfirmed={finding.unconfirmed || undefined}
+      title={
+        finding.unconfirmed
+          ? "No argument was found that does this: the path may be one no argument takes. It is not ruled out either."
+          : undefined
+      }
+    >
       <span>{problemText(finding.message)}</span>
       {finding.when.length > 0 && (
         <span className={styles.verdictWhen} title="The arguments on which it happens">
@@ -54,8 +63,16 @@ function Finding({
         </span>
       )}
       {finding.witness !== null && (
-        <span className={styles.inferenceMuted}>
+        <span
+          className={styles.inferenceMuted}
+          title={
+            finding.searched
+              ? "Found by running the function on a grid of arguments: this call does it, on a path that need not be the one described."
+              : undefined
+          }
+        >
           e.g. <code>{finding.witness}</code>
+          {finding.searched ? " (by running)" : ""}
         </span>
       )}
       <Culprits culprits={finding.culprits} source={source} onPoint={onPoint} />
@@ -99,7 +116,8 @@ function FunctionRow({
       <span className={styles.verdictCaret} aria-hidden="true" data-empty={!details || undefined} />
       <code className={styles.verdictName}>{verdict.name}</code>
       <span className={styles.verdictTag} data-verdict={verdict.verdict}>
-        {verdict.verdict}
+        {/* Neither verifier has a verdict: nothing was found, and nothing was proved. */}
+        {verdict.verdict === "unknown" ? "not checked" : verdict.verdict}
       </span>
     </>
   );
@@ -117,12 +135,17 @@ function FunctionRow({
         ) : (
           <span className={styles.verdictTrigger}>{heading}</span>
         )}
-        {verdict.via === "analysis" && (
+        {verdict.via === "analysis" && verdict.verdict !== "unknown" && (
           <span
             className={styles.verdictVia}
             title={`Verify by running has no verdict here${verdict.budget ? " (a budget ran out)" : ""}: this is the analysis's. ${verdict.unknown.join(" ")}`}
           >
             via analysis{verdict.budget ? " · budget" : ""}
+          </span>
+        )}
+        {verdict.verdict === "unknown" && verdict.unknown[0] !== undefined && (
+          <span className={styles.verdictVia} title={verdict.unknown.join(" ")}>
+            {verdict.budget ? "budget" : verdict.unknown[0]}
           </span>
         )}
         {verdict.relative !== null && (
@@ -139,19 +162,23 @@ function FunctionRow({
               line {source.slice(0, range.start).split("\n").length}
             </button>
           )}
-          <button
-            type="button"
-            className={styles.verdictStep}
-            aria-pressed={stepping}
-            title={
-              stepping
-                ? "Back to running the program alone"
-                : "Step this function's verification: the machine runs it on an unknown argument, beside the program"
-            }
-            onClick={() => onStep(stepping ? null : verdict.id)}
-          >
-            {stepping ? "stop" : "step"}
-          </button>
+          {/* A function the run makes no closure of has no verification to step. */}
+          {!verdict.unmade && (
+            <button
+              type="button"
+              className={styles.verdictStep}
+              aria-pressed={stepping}
+              aria-label={`${stepping ? "Stop stepping" : "Step"} the verification of ${verdict.name}`}
+              title={
+                stepping
+                  ? "Back to running the program alone"
+                  : "Step this function's verification: the machine runs it on an unknown argument, beside the program"
+              }
+              onClick={() => onStep(stepping ? null : verdict.id)}
+            >
+              {stepping ? "stop" : "step"}
+            </button>
+          )}
         </span>
       </div>
       {details && (
@@ -162,7 +189,7 @@ function FunctionRow({
             ))}
             {verdict.unknown.map((reason) => (
               <li key={reason} className={styles.inferenceMuted}>
-                {verdict.via === "analysis" ? "running has no verdict: " : ""}
+                {verdict.via === "analysis" && !verdict.unmade ? "running has no verdict: " : ""}
                 {reason}
               </li>
             ))}

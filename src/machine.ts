@@ -41,7 +41,7 @@ import type { Store } from "./store.ts";
 import type { SourceRange } from "./source.ts";
 import { codeSnippet, describeAlternative, describeOperation } from "./describe.ts";
 import { isBookkeeping } from "./bookkeeping.ts";
-import { ARGUMENT, ask, assume, newWorld, questionText } from "./world.ts";
+import { ARGUMENT, ask, assume, newWorld, partName, questionText } from "./world.ts";
 import type { Kind, Question, WorldHolder } from "./world.ts";
 import { assumedInto, verificationsIn, verifiedInto } from "./verify.worlds.ts";
 import type { Verification } from "./verify.worlds.ts";
@@ -115,6 +115,11 @@ export interface Branch {
    * verify gave up on it (a budget, or something it does not model).
    */
   dropped: "discharged" | "abandoned" | null;
+  /**
+   * For a discharged world: what of a callee's declaration ruled it out
+   * ("g's declared range"); null when its own assumptions contradict each other.
+   */
+  dischargedBy: string | null;
 }
 
 /**
@@ -125,8 +130,11 @@ export interface Branch {
 export type WorldRequest =
   | { readonly kind: "assume"; readonly question: Question }
   | { readonly kind: "abandon"; readonly reason: string }
-  /** The world cannot be: what it assumes rules out every run. */
-  | { readonly kind: "discharge"; readonly reason: string };
+  /**
+   * The world cannot be: what it assumes rules out every run. With
+   * `declaration`, only as far as that callee keeps what it declares.
+   */
+  | { readonly kind: "discharge"; readonly reason: string; readonly declaration?: string };
 
 /**
  * What the analysis proved of a function term's results, for a recursive
@@ -207,6 +215,8 @@ export interface BranchSnapshot {
   readonly assumptions?: readonly string[];
   /** For a pruned world: discharged (no argument takes it) or abandoned (no verdict). */
   readonly dropped?: "discharged" | "abandoned";
+  /** For a world a callee's declaration discharged: what of it did, "g's declared range". */
+  readonly dischargedBy?: string;
   /** Retained independently of the UI's bounded trace. Children inherit the fork event. */
   readonly lastStep: StepEvent | null;
   readonly lastVisibleStep: StepEvent | null;
@@ -503,6 +513,7 @@ function createSearch(
     heapAt: 0,
     successAt: null,
     dropped: null,
+    dischargedBy: null,
   });
   return state;
 }
@@ -517,9 +528,9 @@ function patternValue(pattern: Pattern, declared: ReadonlyMap<string, VariableId
   return { kind: "variable", id };
 }
 
-/** How a verification names its argument: the parameter `x'` of `(x: int)` is x. */
+/** How a verification names its argument: the parameter `x'` of `(x: int)` is x; unnamed, `argument`. */
 function argumentName(pattern: Pattern): string {
-  return pattern.kind === "name" ? pattern.name.replace(/'$/, "") : "argument";
+  return (pattern.kind === "name" ? partName(pattern.name) : null) ?? "argument";
 }
 
 /** Refresh information only from the immediate parent. A stuck branch becomes
@@ -984,7 +995,13 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
           ? { kind: "assume", question: transition.question }
           : transition.kind === "unmodelled"
             ? { kind: "abandon", reason: transition.message }
-            : { kind: "discharge", reason: transition.message };
+            : {
+                kind: "discharge",
+                reason: transition.message,
+                ...(transition.declaration === undefined
+                  ? {}
+                  : { declaration: transition.declaration }),
+              };
       return requestOfWorld(state, branch, request, {
         kind: "assume",
         operation: current.operation.kind,
@@ -1110,6 +1127,7 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
           heapAt: branch.heapAt,
           successAt: null,
           dropped: null,
+          dischargedBy: null,
         };
       });
       state.branches.splice(branchIndex, 1, ...children);
@@ -1230,6 +1248,7 @@ function actOnRequest(
   if (request.kind === "discharge") {
     pruneBranch(branch, `Discharged: ${request.reason}`);
     branch.dropped = "discharged";
+    branch.dischargedBy = request.declaration ?? null;
     return;
   }
   const world = holder.current;
@@ -1274,6 +1293,7 @@ function actOnRequest(
       heapAt: branch.heapAt,
       successAt: null,
       dropped: null,
+      dischargedBy: null,
     };
     if (assumed === "unsat") {
       // The authors' VUnsat: no argument takes this copy. Asking first leaves
@@ -1407,6 +1427,7 @@ function snapshotSearch(state: SearchState): MachineSnapshot {
         ? { assumptions: branch.store.world.current.assumed }
         : {}),
       ...(branch.dropped === null ? {} : { dropped: branch.dropped }),
+      ...(branch.dischargedBy === null ? {} : { dischargedBy: branch.dischargedBy }),
       lastStep: branch.lastStep,
       lastVisibleStep: branch.lastVisibleStep,
       ...(branch.searches.size === 0

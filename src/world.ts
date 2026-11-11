@@ -86,6 +86,8 @@ export interface World {
   readonly next: SkolemId;
   /** The path condition as text, in the order it was assumed. */
   readonly assumed: readonly string[];
+  /** The same path condition as the questions answered, one per text of `assumed`. */
+  readonly asked: readonly { readonly question: Question; readonly answer: boolean }[];
   /**
    * The skolems that stand for arithmetic the facts cannot express, as a
    * product, each with its operation: its defining equation. The facts hold
@@ -126,6 +128,7 @@ export function newWorld(argumentName: string): World {
     skolems: new Map([[ARGUMENT, unknownSkolem(argumentName)]]),
     next: ARGUMENT + 1,
     assumed: [],
+    asked: [],
     computed: new Map(),
     results: new Map(),
     relies: new Set(),
@@ -387,6 +390,7 @@ export function ask(world: World, question: Question): "true" | "false" | "unkno
 /** The world with one more assumption: the question's answer. "unsat" when none satisfies it. */
 export function assume(world: World, question: Question, answer: boolean): World | "unsat" {
   const assumed = [...world.assumed, questionText(world, question, answer)];
+  const asked = [...world.asked, { question, answer }];
   switch (question.kind) {
     case "compare": {
       const comparison = answer ? question.comparison : negate(question.comparison);
@@ -394,21 +398,21 @@ export function assume(world: World, question: Question, answer: boolean): World
       if (assumedFacts === "unsat") return "unsat";
       // What is now known of an operand is known of what was computed from it.
       const facts = withBounds(assumedFacts, world.computed);
-      return facts === null ? "unsat" : { ...world, facts, assumed };
+      return facts === null ? "unsat" : { ...world, facts, assumed, asked };
     }
     case "is": {
       const skolem = skolemAt(world, question.skolem);
       const kinds = new Set([...skolem.kinds].filter((kind) => (kind === question.is) === answer));
       if (kinds.size === 0) return "unsat";
       const skolems = new Map(world.skolems).set(question.skolem, { ...skolem, kinds });
-      return { ...world, skolems, assumed };
+      return { ...world, skolems, assumed, asked };
     }
     case "tuple": {
       const skolem = skolemAt(world, question.skolem);
       if (!answer) {
         const notLengths = new Set(skolem.notLengths).add(question.length);
         const skolems = new Map(world.skolems).set(question.skolem, { ...skolem, notLengths });
-        return { ...world, skolems, assumed };
+        return { ...world, skolems, assumed, asked };
       }
       if (!skolem.kinds.has("tuple") || skolem.notLengths.has(question.length)) return "unsat";
       const skolems = new Map(world.skolems);
@@ -419,15 +423,27 @@ export function assume(world: World, question: Question, answer: boolean): World
         skolems.set(id, unknownSkolem(question.names[index] ?? `${skolem.name}.${index}`));
       }
       skolems.set(question.skolem, { ...skolem, kinds: new Set<Kind>(["tuple"]), items });
-      return { ...world, skolems, next: world.next + question.length, assumed };
+      return { ...world, skolems, next: world.next + question.length, assumed, asked };
     }
     case "returns": {
       const skolem = skolemAt(world, question.skolem);
       if (skolem.returned !== null && skolem.returned !== answer) return "unsat";
       const skolems = new Map(world.skolems).set(question.skolem, { ...skolem, returned: answer });
-      return { ...world, skolems, assumed };
+      return { ...world, skolems, assumed, asked };
     }
   }
+}
+
+/**
+ * The source's name for a part of the argument, from the variable a pattern
+ * matches it with: `x` for the `x'` of `(x: int)`. Null where the source
+ * gives it none (the parser's `'1` for `:int`, or a machine's own cell), so
+ * a path condition never shows a name the reader did not write: the part is
+ * then called by its place, `argument` or `argument.0`.
+ */
+export function partName(variable: string): string | null {
+  if (variable.startsWith("'") || variable.startsWith("$")) return null;
+  return variable.replace(/'$/, "");
 }
 
 /** `x + 1`, `x - 2`, or `x`: a skolem as traces and path conditions show it. */
@@ -482,6 +498,60 @@ export function questionText(world: World, question: Question, answer: boolean):
     case "returns":
       return `${skolemAt(world, question.skolem).name} ${answer ? "returns" : "fails"}`;
   }
+}
+
+/** What a function's parameter says of every argument it takes, before any assumption. */
+export interface ParameterFacts {
+  /** The parts annotated `: int`, by name: `x` of `(x: int)`. */
+  readonly integers: ReadonlySet<string>;
+  /** The length of the parameter's tuple pattern; null when it is not one. */
+  readonly length: number | null;
+}
+
+/**
+ * The path condition with only what is worth showing: an assumption the
+ * later ones imply is left out (`x <= 5` beside `x <= 3`), and so is one
+ * the parameter already says of every argument it takes (`x is an integer`
+ * for `x: int`, `argument is a tuple of 2` for `(x, y)`). It describes the
+ * same arguments of the function as the whole condition does. Comparisons
+ * are compared with each other only, not with the bounds of what was
+ * computed: leaving one in is harmless.
+ */
+export function minimalCondition(world: World, parameter: ParameterFacts): string[] {
+  const steps = world.asked.map((step, index) => ({ ...step, text: world.assumed[index] ?? "" }));
+  const comparison = (step: (typeof steps)[number]): Comparison | null => {
+    if (step.question.kind !== "compare") return null;
+    return step.answer ? step.question.comparison : negate(step.question.comparison);
+  };
+  let kept = steps;
+  // Earliest first: a bound is dropped for the tighter one assumed after it.
+  for (const step of steps) {
+    const own = comparison(step);
+    if (own === null) continue;
+    let others: Facts | "unsat" = noFacts;
+    for (const other of kept) {
+      const fact = other === step ? null : comparison(other);
+      if (fact !== null && others !== "unsat") others = assumeFacts(others, fact);
+    }
+    if (others !== "unsat" && askFacts(others, own) === "true") {
+      kept = kept.filter((other) => other !== step);
+    }
+  }
+  return kept
+    .filter(({ question, answer }) => {
+      if (!answer) return true;
+      if (question.kind === "is" && question.is === "int") {
+        return !(
+          isArgumentPart(world, question.skolem) &&
+          parameter.integers.has(skolemAt(world, question.skolem).name)
+        );
+      }
+      if (question.kind === "tuple") {
+        return !(question.skolem === ARGUMENT && question.length === parameter.length);
+      }
+      return true;
+    })
+    .map((step) => step.text);
 }
 
 /** Witnesses drawn from one world: near zero, at each end of its bounds, and inside. */

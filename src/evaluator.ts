@@ -1026,7 +1026,7 @@ export function executeOperation(
     case "assume":
       return {
         kind: "collect",
-        search: { kind: "assume", body: operation.check },
+        search: { kind: "assume", body: operation.check, callee: operation.callee },
         environment: operation.environment,
         destination: operation.destination,
       };

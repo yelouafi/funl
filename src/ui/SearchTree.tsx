@@ -10,7 +10,14 @@ import { RuntimeText } from "./RuntimeText.tsx";
 import type { SourceInteractions, SourceTarget } from "./sourceHighlight.ts";
 import { isInside, locationKey } from "./branchLocation.ts";
 import type { BranchLocation, SearchSegment } from "./branchLocation.ts";
-import { droppedReason, pathCondition, splitLabel, worldsNote } from "./worlds.ts";
+import {
+  NO_ASSUMPTIONS,
+  OPEN_WORLD_WAITS,
+  droppedReason,
+  pathCondition,
+  splitLabel,
+  worldsNote,
+} from "./worlds.ts";
 import styles from "./App.module.css";
 
 function leafSummary(
@@ -46,7 +53,8 @@ function leafSummary(
       if (level.behindEarlier.has(branch.id)) {
         return { text: "behind an earlier alternative", runtime: false };
       }
-      return { text: "Waits its turn", runtime: false };
+      // Worlds are not alternatives taking turns: each is run to its end, in order.
+      return { text: level.worlds ? OPEN_WORLD_WAITS : "Waits its turn", runtime: false };
   }
 }
 
@@ -365,7 +373,7 @@ function TreeItem({
           className={styles.treeRow}
           data-status={branch.status}
           data-dropped={branch.dropped}
-          title={level.worlds ? pathCondition(branch) || undefined : undefined}
+          title={level.worlds ? pathCondition(branch) || NO_ASSUMPTIONS : undefined}
           aria-pressed={
             props.selected !== undefined && locationKey(props.selected) === locationKey(location)
           }
@@ -385,12 +393,17 @@ function TreeItem({
         >
           <BranchNumber id={branch.id} />
           <EdgeLabel choice={choice} level={level} />
+          {/* A world decided before any split stands for every argument: say so. */}
+          {level.worlds && (branch.assumptions ?? []).length === 0 && (
+            <span className={styles.treeNote}>{NO_ASSUMPTIONS}</span>
+          )}
           <BranchBadge
             status={branch.status}
             waitingForOuter={level.enclosingRunning}
             condition={level.condition}
             world={level.worlds}
             dropped={branch.dropped}
+            dischargedBy={branch.dischargedBy}
           />
           <span className={styles.treeSummary} title={summary.text}>
             {summary.runtime ? <RuntimeText text={summary.text} /> : summary.text}

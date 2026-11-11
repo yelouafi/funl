@@ -17,7 +17,7 @@ import type { Diagnostic, Inference } from "./infer.ts";
 import type { VerifyLimits } from "./machine.ts";
 import type { Lambda } from "./runtime.ts";
 import type { SourceRange } from "./source.ts";
-import { RUN_BUDGET_REASON, declaredFunctions, verify } from "./verify.ts";
+import { NO_CLOSURE_REASON, RUN_BUDGET_REASON, declaredFunctions, verify } from "./verify.ts";
 import type { FunctionReport, Verdict } from "./verify.ts";
 
 export type { Verdict } from "./verify.ts";
@@ -37,10 +37,25 @@ export interface VerdictDiagnostic {
   readonly via: "machine" | "analysis";
   /** Found by the analysis because the machine mode had no verdict for the function. */
   readonly fallback: boolean;
-  /** The path condition of a world that shows it: `x ≤ 0`. Empty for the analysis. */
+  /**
+   * The path condition of a world that shows it, without what its other
+   * assumptions or the parameter's annotations imply: `x ≤ 0`. Empty for
+   * the analysis, and where the parameter alone describes the arguments.
+   */
   readonly when: readonly string[];
   /** A call that shows it, as source: `f[0]`. Null when none was found. */
   readonly witness: string | null;
+  /**
+   * The witness was found by running the function over a grid of
+   * arguments, the path condition giving none: its run shows the finding,
+   * on a path that need not be the one `when` describes.
+   */
+  readonly searched: boolean;
+  /**
+   * A finding of the machine mode for which no argument was found: its path
+   * may be one no argument takes. The message says "(no example found)".
+   */
+  readonly unconfirmed: boolean;
   /** The declared function it is about, as its row names it; null for a note. */
   readonly subject: string | null;
 }
@@ -72,6 +87,12 @@ export interface FunctionVerdict {
   readonly relative: string | null;
   /** Why the machine mode had no verdict; empty when it had one. */
   readonly unknown: readonly string[];
+  /**
+   * The program's run makes no closure of the function (it is made only
+   * inside another function's body, or never), so no verification of it
+   * exists to report or to step.
+   */
+  readonly unmade: boolean;
   /** Whether one of those reasons is a budget, not something the mode cannot model. */
   readonly budget: boolean;
   /** What does not count against the effect but is worth saying. */
@@ -120,6 +141,8 @@ export function verdicts(program: Expression, options: VerdictOptions = {}): Ver
       (diagnostic) => diagnostic.node === lambda && isCountDiagnostic(lambda, diagnostic) === count,
     );
 
+  const owners = enclosingLambdas(program);
+
   const functions = report.functions.map((found): FunctionVerdict => {
     const { lambda } = found;
     const name = nameOf(lambda);
@@ -146,8 +169,10 @@ export function verdicts(program: Expression, options: VerdictOptions = {}): Ver
           kind: finding.kind,
           via: "machine",
           fallback: false,
-          when: finding.assumptions,
+          when: finding.condition,
           witness: finding.witness === null ? null : callText(name, finding.witness),
+          searched: finding.searched,
+          unconfirmed: finding.unconfirmed,
           subject: name,
         })),
         ...heap,
@@ -160,6 +185,7 @@ export function verdicts(program: Expression, options: VerdictOptions = {}): Ver
         findings,
         relative: relativeTo(found, report.functions, nameOf),
         unknown: [],
+        unmade: false,
         budget: false,
       };
     }
@@ -167,18 +193,19 @@ export function verdicts(program: Expression, options: VerdictOptions = {}): Ver
       fromAnalysis(diagnostic, "violation", true, name),
     );
     const findings = [...count, ...heap];
+    // The analysis verified the function: it has a finding or a summary of it.
+    const analysed = findings.length > 0 || inference.summary(lambda) !== undefined;
+    const unmade = found.unknown.includes(NO_CLOSURE_REASON);
     return {
       ...base,
-      verdict:
-        findings.length > 0
-          ? "violated"
-          : inference.summary(lambda) !== undefined
-            ? "proved"
-            : "unknown",
+      verdict: findings.length > 0 ? "violated" : analysed ? "proved" : "unknown",
       via: "analysis",
       findings,
       relative: null,
-      unknown: found.unknown,
+      unknown: found.unknown.map((reason) =>
+        reason === NO_CLOSURE_REASON ? unmadeReason(owners.has(lambda), analysed) : reason,
+      ),
+      unmade,
       budget: found.unknown.some(isBudgetReason),
     };
   });
@@ -190,7 +217,6 @@ export function verdicts(program: Expression, options: VerdictOptions = {}): Ver
   const decided = new Set(
     report.functions.filter((found) => found.verdict !== "unknown").map((found) => found.lambda),
   );
-  const owners = enclosingLambdas(program);
   const reported = new Set(report.functions.map((found) => found.lambda));
   const others = inference.diagnostics.flatMap((diagnostic): VerdictDiagnostic[] => {
     const { node } = diagnostic;
@@ -216,6 +242,19 @@ export function verdicts(program: Expression, options: VerdictOptions = {}): Ver
   };
 }
 
+/**
+ * Why a function of which the run made no closure has no verdict of the
+ * machine mode, and who checked it instead. Neither verifier verifies a
+ * function where it is made inside another one's verification (as the
+ * authors'): there its calls are run, so the function around it does not
+ * depend on what it declares. The analysis has a verdict only where its own
+ * pass makes the function outside any verification.
+ */
+function unmadeReason(nested: boolean, analysed: boolean): string {
+  const why = nested ? "made only inside another function" : "never made by the program's run";
+  return `${why}; ${analysed ? "checked by analysis" : "not verified on its own"}`;
+}
+
 /** Whether an unknown reason is a budget running out: the machine's, or the whole run's. */
 export function isBudgetReason(reason: string): boolean {
   return reason.startsWith("Budget:") || reason === RUN_BUDGET_REASON;
@@ -226,9 +265,15 @@ export function whenText(when: readonly string[]): string {
   return when.length === 0 ? "" : `when ${when.map(conditionText).join(" and ")}`;
 }
 
-/** One assumption as the UI shows it: `x ≤ 0` for the machine's `x <= 0`. */
+/**
+ * One assumption as the UI shows it: `x ≤ 0` for the machine's `x <= 0`, and
+ * "the argument" for a parameter the source does not name (`argument < 0`).
+ */
 export function conditionText(assumption: string): string {
-  return assumption.replace(/<=/g, "≤").replace(/>=/g, "≥");
+  return assumption
+    .replace(/<=/g, "≤")
+    .replace(/>=/g, "≥")
+    .replace(/(^|\s)argument(?=\s|$)/g, "$1the argument");
 }
 
 /** A witness argument as a call of the function, where the function has a name: `f[0]`. */
@@ -261,6 +306,8 @@ function fromAnalysis(
     fallback,
     when: [],
     witness: null,
+    searched: false,
+    unconfirmed: false,
     subject,
   };
 }

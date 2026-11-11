@@ -395,6 +395,28 @@ describe("verify, machine mode: a symbolic step is the concrete step it stands f
     expect(checked("f := (x: int)<succeeds> => { x = x; 1 }").verdict).toBe("proved");
   });
 
+  it("fails an unknown value that is not a function against a function, as an integer does", () => {
+    // x is an integer here: it does not match a function, so the body has no result.
+    const source = "f := (x: int)<fails> => { x = (q => q) }";
+    expect(checked(source).verdict).toBe("proved");
+    expect(ending(`${source}; all{f[3]}`)).toBe("complete");
+    // An unknown of any kind may be a function, and functions are not compared.
+    const any = checked("f := (x)<fails> => { x = (q => q) }");
+    expect(any.verdict).toBe("stuck");
+    expect(any.findings[0]?.assumptions).toEqual(["x is a function"]);
+  });
+
+  it("fails two unknown values of which only one is an integer", () => {
+    // y is a tuple, x an integer: as `3 = (1, 2)`, the equation fails.
+    const source = "f := (x: int, y)<fails> => { tuple[y]; x = y }";
+    expect(checked(source).verdict).toBe("proved");
+    // Both integers, it holds where they are equal: the function may succeed.
+    const both = checked("f := (x: int, y: int)<fails> => { x = y }");
+    expect(both.findings.map((finding) => [finding.message, finding.witness])).toEqual([
+      ["declared <fails>, but this function may succeed", "(0, 0)"],
+    ]);
+  });
+
   it("indexes by a value that is not an integer as the machine does: a choice, not a failure", () => {
     // The choice over positions waits behind `r[0]`, which waits for good:
     // the call is stuck, where failing at once would have made it fail.
@@ -525,6 +547,74 @@ describe("verify, machine mode: arithmetic keeps the bounds its operands give", 
     );
     expect(report.verdict).toBe("violated");
     expect(report.findings[0]?.witness).toBeNull();
+    // No argument on the grid shows it either: the finding stays, as a "may" nothing confirms.
+    expect(report.findings.map((finding) => [finding.message, finding.unconfirmed])).toEqual([
+      ["declared <succeeds>, but this function may fail (no example found)", true],
+    ]);
+  });
+
+  it("searches the grid for an example where the path condition gives none, and never proves without one (C)", () => {
+    // x * x < 0 and x * y ≠ y * x are paths the bounds leave open; no argument takes them.
+    for (const source of [
+      "f := (x: int)<succeeds> => { y := x * x; if (y < 0) then { () + 1 } else { 1 } }",
+      "f := (x: int, y: int)<succeeds> => if (x * y = y * x) then { 1 } else { () + 1 }",
+    ]) {
+      const report = checked(source, [NO_WITNESS]);
+      expect(report.verdict).toBe("stuck");
+      expect(report.findings).toMatchObject([
+        {
+          kind: "stuck",
+          message:
+            "declared <succeeds>, but this function may get stuck (no example found): + only accepts integers.",
+          witness: null,
+          searched: false,
+          unconfirmed: true,
+        },
+      ]);
+      // Every run on the grid finishes with one result: the "may" is not a "does".
+      const runs = runsOver(source, "f", GRID_ARGUMENTS);
+      expect(runs.violations).toEqual([]);
+    }
+    // A world that takes a call by its declaration has no witness: no
+    // argument determines the callee's result. Running the function finds
+    // one, and what it runs is the function: a stuck run for a stuck finding.
+    const [, stuck] = verify(
+      parse("g := (n: int)<succeeds>: int => n; f := (x: int)<succeeds> => { g[x]; () + 1 }; 0"),
+    ).functions;
+    expect(stuck?.findings).toMatchObject([
+      { kind: "stuck", witness: "0", searched: true, unconfirmed: false },
+    ]);
+    const [, fails] = verify(
+      parse(
+        "g := (n: int)<succeeds>: int => n; f := (x: int)<succeeds> => { r := g[x]; r > 2; 1 }; 0",
+      ),
+    ).functions;
+    // f[0] fails, f[3] does not: the example is the first that does what the finding says.
+    expect(fails?.findings).toMatchObject([
+      {
+        message: "declared <succeeds>, but this function may fail",
+        assumptions: ["x is an integer", "g[x] is an integer", "g[x] <= 2"],
+        witness: "0",
+        searched: true,
+        unconfirmed: false,
+      },
+    ]);
+    const several = verify(
+      parse(
+        "g := (n: int)<succeeds>: int => n; f := (x: int)<decides> => { r := g[x]; (r > 2; 1) | (r > 4; 2) }; 0",
+      ),
+    ).functions[1];
+    expect(several?.findings).toMatchObject([
+      { message: "declared <decides>, but this function may give several results", witness: "5" },
+    ]);
+    // With the search off, the same finding has no example.
+    const [, off] = verify(
+      parse("g := (n: int)<succeeds>: int => n; f := (x: int)<succeeds> => { g[x]; fail }; 0"),
+      { exampleSteps: 0 },
+    ).functions;
+    expect(off?.findings.map((finding) => [finding.message, finding.unconfirmed])).toEqual([
+      ["declared <succeeds>, but this function may fail (no example found)", true],
+    ]);
   });
 
   it("bounds a difference by its operands, each way", () => {
@@ -554,6 +644,9 @@ describe("verify, machine mode: arithmetic keeps the bounds its operands give", 
     ["x >= 1; x <= 2", "x + y >= y + 1; x + y <= y + 2", "proved"],
     ["x >= 1; x <= 2", "x + y >= y + 2", "violated"],
     ["y >= 1; y <= 2", "x + y >= x + 1; x + y <= x + 2", "proved"],
+    // A sum is highest where the operand is: its upper bound is not the lower one.
+    ["y >= 1; y <= 2", "x + y <= x + 1", "violated"],
+    ["x >= 1; x <= 2", "x + y <= y + 1", "violated"],
     ["y >= 1; y <= 2", "x - y <= x - 2", "violated"],
   ])(
     "bounds a sum or a product no further than its operands allow: %s gives %s",
@@ -725,6 +818,26 @@ describe("verify, machine mode: a call taken by its declaration", () => {
     ]);
   });
 
+  it("runs the body when a tuple in the argument holds an unknown", () => {
+    // g binds the second item of its argument: y is 7 when `y = 8` runs.
+    const source =
+      "g := (a, b)<succeeds>: int => { b = 7; a }; f := (x: int)<succeeds> => exists y { g[x, y]; y = 8; 1 }";
+    const report = checked(source);
+    expect(report.findings.map((finding) => finding.message)).toEqual([
+      "declared <succeeds>, but this function fails",
+    ]);
+    expect(report.relies).toEqual([]);
+    expect(ending(`${source}; f(0)`)).toBe("error");
+    // A result that holds an unknown inside a tuple is not a known value either.
+    const [g, f] = verify(
+      parse(
+        "g := (a: int)<succeeds>: (r => r) => exists y { (a, y) }; f := (x: int)<decides> => { r := g[x]; (r = (x, 1); 10) | (r = (x, 2); 20) }; 0",
+      ),
+    ).functions;
+    expect([g?.verdict, g?.knownResults]).toEqual(["proved", false]);
+    expect(f?.verdict).toBe("unknown");
+  });
+
   it("runs the body when a function in the argument captures an unknown", () => {
     // g calls k, which binds the caller's y: an effect a declaration does not show.
     const source =
@@ -820,6 +933,20 @@ describe("verify, machine mode: a call taken by its declaration", () => {
     expect(caller?.findings).toEqual([]);
   });
 
+  it("gives up on a range with several results: it does not take the first", () => {
+    // The range gives r and r + 1 for one result r. Taking the first alone
+    // would prove f, which gives two results on every integer.
+    const source =
+      "g := (n: int)<succeeds>: (r => (r | r + 1)) => n; f := (x: int)<succeeds> => g[x]";
+    const [g, f] = verify(parse(`${source}; 0`)).functions;
+    expect(g?.verdict).toBe("violated");
+    expect(f?.verdict).toBe("unknown");
+    expect(f?.unknown).toEqual([
+      "Verify does not model a declared range with several results ((r => (r | r + 1))).",
+    ]);
+    expect(runsOver(source, "f", ["0"]).violations).toHaveLength(1);
+  });
+
   it("inlines a function with a range but no count: nothing says how many results it has", () => {
     const source = "g := (a: int): int => (a | a); f := (x: int)<decides> => g[x]";
     const report = checked(source);
@@ -856,8 +983,9 @@ describe("verify, machine mode: recursion is not unfolded", () => {
     // The analysis finds no result for f at all, so the world of the
     // recursive call is discharged: no finished run comes back from it.
     const fails = checked("f := (n: int)<succeeds> => if (n = 0) then { fail } else { f(n - 1) }");
+    // "may": the discharge rests on f's own declaration, which f breaks (A′ below).
     expect(fails.findings.map((finding) => finding.message)).toEqual([
-      "declared <succeeds>, but this function fails",
+      "declared <succeeds>, but this function may fail",
     ]);
     // down-not: the recursive call leaves the domain.
     const leaves = checked(
@@ -946,8 +1074,10 @@ describe("verify, machine mode: a parameter with a function type", () => {
       BY_DECLARATION,
     ]);
     expect(decides.findings.map((finding) => [finding.message, finding.assumptions])).toEqual([
-      ["declared <succeeds>, but this function may fail", ["g[3] fails"]],
+      // No argument is searched for a function type: none on the grid keeps it.
+      ["declared <succeeds>, but this function may fail (no example found)", ["g[3] fails"]],
     ]);
+    expect(decides.findings.map((finding) => finding.unconfirmed)).toEqual([true]);
   });
 
   it("does not take a result the type lets be a tuple for a known value", () => {
@@ -1009,7 +1139,7 @@ describe("verify, machine mode: a declaration is used only with its hypotheses e
     const report = checked(weaker, [BY_DECLARATION, BY_DECLARATION]);
     expect(report.verdict).toBe("violated");
     expect(report.findings.map((finding) => finding.message)).toEqual([
-      "declared <succeeds>, but this function may error: g(h, x) gave no result, but its results must be exactly one.",
+      "declared <succeeds>, but this function may error (no example found): g(h, x) gave no result, but its results must be exactly one.",
     ]);
     expect(runsOver(weaker, "f", ["((y => { y > 0; y }), 0)"]).violations).toHaveLength(1);
     // The same type: g is run on the function f assumes, and f is proved.
@@ -1084,6 +1214,33 @@ describe("verify, machine mode: a declaration is used only with its hypotheses e
     // A function type is the argument's to keep: nothing is verified of it.
     const typed = verify(parse(`f := (h: ${type})<succeeds> => h(3); 0`)).functions;
     expect(typed.at(-1)?.reliedOn.map((relied) => relied.verdict)).toEqual(["assumed"]);
+  });
+
+  it("claims no more of a recursive function that breaks its own declaration (A′)", () => {
+    // f's range holds only above 0, and f returns below it: f is violated.
+    // The world of `-3 <= n <= 1` is discharged by that range at f[n - 1],
+    // yet it is a real run: f[1] = 1. So "fails" would be false.
+    const source =
+      "f := (n: int)<succeeds>: (r => { n > 0; r }) => if (n < -3) then { 5 } else { one{ f[n - 1] | 1 }; n <= 1 }";
+    const [f] = verify(parse(`${source}; 0`)).functions;
+    expect(f?.verdict).toBe("violated");
+    expect(f?.findings.map((finding) => finding.message)).toEqual([
+      "declared <succeeds>, but this function may fail",
+    ]);
+    expect(f?.reliedOn.map((relied) => [relied.callee === f.lambda, relied.verdict])).toEqual([
+      [true, "violated"],
+    ]);
+    const answers = new Machine(parse(`${source}; all{f[1]}`)).run().answers;
+    expect(answers.map((answer) => answer.text)).toEqual(["(1,)"]);
+    // A recursive function with no finding is proved by induction, as before,
+    // and one that never calls itself may still be said to fail on every call.
+    const down = "f := (n: int)<succeeds> => if (n < 1) then { 0 } else { f[n - 1] }";
+    expect(checked(down, [BY_DECLARATION]).verdict).toBe("proved");
+    expect(
+      checked("f := (n: int)<succeeds> => { n > 0; n < 0 }").findings.map(
+        (finding) => finding.message,
+      ),
+    ).toEqual(["declared <succeeds>, but this function fails"]);
   });
 
   it("holds a caller with no function-typed parameter to the grid (R1)", () => {

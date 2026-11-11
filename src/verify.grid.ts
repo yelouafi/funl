@@ -20,15 +20,17 @@
  * grid therefore applies only where every declaration the function relies
  * on, directly or through those, is itself proved.
  */
-import { checkedBody, subexpressions } from "./ast.ts";
+import { checkedBody } from "./ast.ts";
 import type { Expression } from "./ast.ts";
 import { DEPTH_LIMIT_MESSAGE, Machine } from "./machine.ts";
-import type { BranchSnapshot, MachineSnapshot } from "./machine.ts";
 import { parse } from "./parser.ts";
 import type { Lambda } from "./runtime.ts";
+import { GRID_ARGUMENTS, boundaryValues, farInteger, stuckInBody } from "./verify.examples.ts";
 import { definitionOf } from "./verify.replay.ts";
 import { verify } from "./verify.ts";
 import type { VerifyOptions, VerifyReport } from "./verify.ts";
+
+export { GRID_ARGUMENTS } from "./verify.examples.ts";
 
 export interface Grid {
   /** Null when the grid applies; otherwise why the verdict is not held to runs. */
@@ -41,54 +43,10 @@ export interface Grid {
   readonly violations: readonly string[];
 }
 
-const integers = Array.from({ length: 14 }, (_, index) => String(index - 4));
-const few = ["-2", "0", "1", "3"];
-/** Past any small constant a program compares with, and past 32 and 64 bits. */
-const far = ["-1000000000000", "-1000", "-100", "-17", "17", "100", "1000", "1000000000000"];
-/**
- * Integers from -4 to 9, some far from zero, and small tuples of them, one
- * nested. `grid` adds the values around each integer the program writes.
- */
-export const GRID_ARGUMENTS: readonly string[] = [
-  ...integers,
-  ...far,
-  "()",
-  "(0,)",
-  ...few.flatMap((left) => few.map((right) => `(${left}, ${right})`)),
-  "(1, 2, 3)",
-  "((1, 2), 3)",
-  "(-1000, 1000)",
-  "(100, -100)",
-];
-
-/**
- * Arguments at the program's own boundaries: each integer it writes, the
- * one below and the one above (a function that compares with 100 changes at
- * 100, not near zero). For a function whose parameter is a tuple pattern,
- * tuples of that length instead: a boundary value in every position, and in
- * each position with zeros around it.
- */
+/** Arguments at the boundaries of `definitions`, for the function they define as `name` (see boundaryValues). */
 export function boundaryArguments(definitions: string, name: string): string[] {
   const program = parse(`${definitions}; 0`);
-  const literals = new Set<bigint>();
-  const visit = (node: Expression): void => {
-    if (node.kind === "integer") literals.add(node.value);
-    for (const part of subexpressions(node)) visit(part);
-  };
-  visit(program);
-  const around = new Set<bigint>();
-  for (const literal of literals) {
-    for (const value of [literal - 1n, literal, literal + 1n]) around.add(value);
-  }
-  const values = [...around].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).map(String);
-  const parameter = definitionOf(program, name)?.parameter;
-  if (parameter?.kind !== "tuple" || parameter.items.length < 2) return values;
-  const positions = parameter.items.map((_, position) => position);
-  const tuple = (items: readonly string[]): string => `(${items.join(", ")})`;
-  return values.flatMap((value) => [
-    tuple(positions.map(() => value)),
-    ...positions.map((at) => tuple(positions.map((position) => (position === at ? value : "0")))),
-  ]);
+  return boundaryValues(program, definitionOf(program, name)?.parameter);
 }
 
 /** Steps for one run on the grid. */
@@ -99,8 +57,6 @@ const GRID_STEPS = 20_000;
  * nests a search per `f(n - 1)`), and one that does not is done in a few.
  */
 const FAR_STEPS = 1_000;
-/** An integer of three digits or more: far from zero. */
-const farInteger = /\d{3}/;
 
 /**
  * Hold the verdict on the function `definitions` define as `name` to runs
@@ -167,44 +123,6 @@ export function runsOver(
     }
   }
   return { runs: candidates.length, finished, violations };
-}
-
-/**
- * For a stuck run of a checked call: what waits, when the call is stuck in
- * the function's checked body, that is, when the branch running the call
- * has no work left but the function's own check. Null when a parameter's
- * match (or anything else of the program) still waits: no call was made.
- */
-function stuckInBody(snapshot: MachineSnapshot, obligation: Expression): string | null {
-  // The call runs in the program's last search, `all{ name[argument] }`.
-  const calls = snapshot.branches.flatMap(
-    (branch) => branch.searches?.at(-1)?.snapshot.branches ?? [],
-  );
-  for (const call of calls) {
-    if (call.status !== "stuck") continue;
-    const check = call.searches?.find(
-      (search) =>
-        search.kind === "check" &&
-        search.source?.start === obligation.source?.start &&
-        search.source?.end === obligation.source?.end,
-    );
-    if (check === undefined || call.work.some((work) => work.id !== check.taskId)) continue;
-    return waitingIn(check.snapshot.branches).join(" ") || "Its check waits.";
-  }
-  return null;
-}
-
-/** Why the stuck branches wait, down through the searches that wait with them. */
-function waitingIn(branches: readonly BranchSnapshot[]): string[] {
-  return branches
-    .filter((branch) => branch.status === "stuck")
-    .flatMap((branch) => {
-      const inner = waitingIn(
-        (branch.searches ?? []).flatMap((search) => search.snapshot.branches),
-      );
-      if (inner.length > 0) return inner;
-      return branch.work.flatMap((work) => (work.waiting === null ? [] : [work.waiting.message]));
-    });
 }
 
 /** The functions with a declared count effect that the definitions define at top level. */
