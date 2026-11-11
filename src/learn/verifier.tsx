@@ -899,8 +899,7 @@ export const verifier: Part = {
             parameter's match still waits (think of <code>x: nat</code> with an untyped{" "}
             <code>nat := (n =&gt; {"{ n >= 0; n }"})</code>, called on a tuple) is not counted
             against the function. It's the type's doing, and it shows as a note. In the same way, a
-            check that ends while the parameter's match still waits is not a call. And where that
-            match may still run, the verdict is unknown.
+            check that ends while the parameter's match still waits is not a call.
           </p>
           <p>The second example is about a capture that is bound late</p>
           <Run id="verifyLate">
