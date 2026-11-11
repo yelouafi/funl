@@ -94,10 +94,11 @@ export interface World {
    */
   readonly computed: ReadonlyMap<SkolemId, Computation>;
   /**
-   * The skolems that stand for results of calls taken by declaration. No
+   * The skolems that stand for results of calls taken by declaration, each
+   * with the function term whose declaration gave it. No
    * argument determines them, so a world with one has no witness.
    */
-  readonly results: ReadonlySet<SkolemId>;
+  readonly results: ReadonlyMap<SkolemId, Lambda>;
   /**
    * The function terms whose declared effect and range this world took for
    * granted at a call: its verdict holds if theirs do ("modular proved").
@@ -125,7 +126,7 @@ export function newWorld(argumentName: string): World {
     next: ARGUMENT + 1,
     assumed: [],
     computed: new Map(),
-    results: new Set(),
+    results: new Map(),
     relies: new Set(),
   };
 }
@@ -274,11 +275,26 @@ export function resultSkolem(
       ...world,
       skolems: new Map(world.skolems).set(id, unknownSkolem(name, kinds)),
       next: id + 1,
-      results: new Set(world.results).add(id),
+      results: new Map(world.results).set(id, callee),
       relies: new Set(world.relies).add(callee),
     },
     id,
   ];
+}
+
+/**
+ * Whether the world took for a known value the result of an unknown function
+ * behind a function type, where the type lets it be more than an integer.
+ * A skolem is a known constant; a real function of that type may return a
+ * tuple or a function holding an unknown (`q => exists y { (1, y) }` keeps
+ * `(:int)<succeeds> => :tuple`), and no verification of the argument stands
+ * behind the assumption, as one does for a declared function's results.
+ */
+export function trustsOpenResult(world: World): boolean {
+  return [...world.results].some(([id, callee]) => {
+    const { kinds } = skolemAt(world, id);
+    return callee.declared?.contract === true && !(kinds.size === 1 && kinds.has("int"));
+  });
 }
 
 /** The world, relying on one more function term's declaration. */

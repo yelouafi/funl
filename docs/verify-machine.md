@@ -366,8 +366,12 @@ Decisions made while building, to review:
     reported of it, so nothing stands behind the caller's proof. A callee
     that is violated or stuck is reported itself, and the caller stays
     proved relative to it, as decided.
-    An unknown function behind a function type is assumed to return known
-    results and to bind nothing of the caller's: part of "keeps the type".
+    An unknown function behind a function type is assumed to bind nothing of
+    the caller's: part of "keeps the type". Its result is taken for a known
+    value only where the type's range leaves it an integer; a world whose
+    result may be a tuple or a function, which a real argument can return
+    holding an unknown (`q => exists y { (1, y) }`), makes the verdict unknown
+    (`trustsOpenResult` in `src/world.ts`; second review round).
 - **A stuck world is one of three things** (`stuckBy` in `src/verify.ts`):
   stuck in the parameter's matches (a note, as in stage 1); stuck with a
   call taken by declaration, or its range, among the waiting work and
@@ -588,6 +592,14 @@ recorded operations are checked against `<reads>`, `<writes>`,
   inlined or given up; a caller of a function with open results or no
   verdict is unknown. Each is a choice of ours (see "As built (stage 2)").
   Keep?
+- From the stage 2 review, a judgement call: a capture unbound when its
+  function is verified is taken as the program ends up binding it, even
+  when the binding comes from that function's own call (`g` returning
+  `(1, c)`, `f` matching it against two tuples: proved, and the plain run
+  has two answers; in checked form the call is stuck). A note on the
+  report when a capture was unbound at the call?
+- A caller stays proved relative to a violated callee: the UI must show
+  "relative to g, violated" prominently.
 - From the stage 2 review, not fixed: `x = (x,)` on a skolem splits "tuple
   of 1" to the budget (unknown) where the Machine fails at once by the
   occurs check; and the grid can run a proved function that does not end

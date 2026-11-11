@@ -182,6 +182,11 @@ function report(lambda: Lambda, verifications: readonly Verification[]): Functio
   const stuck: WorldOutcome[] = [];
   const notes = new Set<string>();
   for (const world of worlds) {
+    if (world.trustsOpenResult) {
+      unknown.add(
+        "It takes for a known value the result of a function argument whose type allows a tuple or a function, which may hold unknowns.",
+      );
+    }
     switch (world.status) {
       case "pruned":
         // A discharged world stands for no argument; an abandoned one for unknown ones.

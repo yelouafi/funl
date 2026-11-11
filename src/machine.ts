@@ -42,7 +42,15 @@ import type { Store } from "./store.ts";
 import type { SourceRange } from "./source.ts";
 import { codeSnippet, describeAlternative, describeOperation } from "./describe.ts";
 import { isBookkeeping } from "./bookkeeping.ts";
-import { ARGUMENT, ask, assume, newWorld, questionText, witness } from "./world.ts";
+import {
+  ARGUMENT,
+  ask,
+  assume,
+  newWorld,
+  questionText,
+  trustsOpenResult,
+  witness,
+} from "./world.ts";
 import type { Kind, Question, World, WorldHolder } from "./world.ts";
 
 /** An error, such as a broken check, stops a branch without being a failure. */
@@ -1378,6 +1386,12 @@ export interface WorldOutcome {
   /** The function terms whose declarations the world took for granted at a call. */
   readonly relies: readonly Lambda[];
   /**
+   * Whether the world took the result of an unknown function behind a
+   * function type for a known value though the type allows a tuple or a
+   * function, which may hold unknowns (see trustsOpenResult).
+   */
+  readonly trustsOpenResult: boolean;
+  /**
    * The function's `check<fx>`, once the world reached it: how many results
    * its body gave, and whether it could finish counting them. Null for a
    * world that stopped in the parameter's matches, which is not a call.
@@ -1475,6 +1489,10 @@ function worldOutcome(lambda: Lambda, world: Branch): WorldOutcome {
     world: world.store.world?.current ?? null,
     forked: world.choices.some((choice) => choice.assumption !== true),
     relies: [...(world.store.world?.current.relies ?? [])],
+    trustsOpenResult:
+      world.store.world !== null &&
+      world.dropped !== "discharged" &&
+      trustsOpenResult(world.store.world.current),
     check:
       check === undefined
         ? null

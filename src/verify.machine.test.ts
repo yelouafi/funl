@@ -842,6 +842,18 @@ describe("verify, machine mode: a parameter with a function type", () => {
     ]);
   });
 
+  it("does not take a result the type lets be a tuple for a known value", () => {
+    // `q => exists y { (1, y) }` keeps the type, and both alternatives match its result.
+    const source =
+      "f := (g: type{(:int)<succeeds> => :tuple})<decides> => { r := g[0]; (r = (1, 1); 10) | (r = (1, 2); 20) }";
+    const report = checked(
+      source,
+      Array.from({ length: 7 }, () => BY_DECLARATION),
+    );
+    expect(report.verdict).toBe("unknown");
+    expect(runsOver(source, "f", ["(q => exists y { (1, y) })"]).violations).toHaveLength(1);
+  });
+
   it("is unknown for an unknown value called with no type", () => {
     const report = checked("f := (g)<succeeds> => g[3]");
     expect(report.verdict).toBe("unknown");
