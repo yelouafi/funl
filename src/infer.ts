@@ -121,6 +121,11 @@ export interface Diagnostic {
   readonly node: Expression;
   readonly message: string;
   readonly culprits: readonly Expression[];
+  /**
+   * For a diagnostic on a function term about an effect it declares: which
+   * one, its count effect (`<succeeds>`) or a heap effect (`<writes>`).
+   */
+  readonly effect?: "count" | "heap";
 }
 
 export interface NodeInfo {
@@ -3386,14 +3391,16 @@ function effectDiagnostics(lambda: Expression, verified: Verification): Diagnost
         node: lambda,
         message: `declared ${effectsText({ heap: allowed })}, but ${subject} ${heapProblems[effect]}`,
         culprits: unique(nodes),
+        effect: "heap",
       });
     }
   }
   const effect = declared.effect;
   if (count === null || effect === undefined) return found;
   return found.concat(
-    effectProblems(effect, count).map((problem) => ({
+    effectProblems(effect, count).map((problem): Diagnostic => ({
       node: lambda,
+      effect: "count",
       message: `declared <${effect}>, but ${subject} ${problem}`,
       culprits:
         problem === "may give several results"

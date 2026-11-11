@@ -2,8 +2,8 @@ import { describe, expect, it } from "vite-plus/test";
 import { infer } from "./infer.ts";
 import { Machine } from "./machine.ts";
 import { parse } from "./parser.ts";
-import { conditionText, isBudgetReason, verdicts, whenText } from "./verdicts.ts";
-import { EARLY_CALL_REASON, verify } from "./verify.ts";
+import { conditionText, verdicts, whenText } from "./verdicts.ts";
+import { unknownText, verify } from "./verify.ts";
 import type { Verdicts } from "./verdicts.ts";
 
 function found(source: string, options: Parameters<typeof verdicts>[1] = {}): Verdicts {
@@ -111,8 +111,7 @@ count(2)`;
     // The whole run's budget: the program never finishes, so nothing is made.
     const cut = found("f := (x: int)<succeeds> => x; f[1]", { steps: 3 });
     expect(cut.functions.every((verdict) => verdict.via === "analysis")).toBe(true);
-    expect(isBudgetReason("Budget: more than 2 worlds in one verification.")).toBe(true);
-    expect(isBudgetReason("Verify does not model references yet.")).toBe(false);
+    expect(cut.functions.every((verdict) => verdict.budget)).toBe(true);
   });
 
   it("passes on what the analysis lists outside any declared function", () => {
@@ -410,7 +409,7 @@ f := (x: int)<succeeds> => g[x];
     for (const verdict of result.functions) {
       expect(verdict.verdict).not.toBe("proved");
       expect(verdict.via).toBe("analysis");
-      expect(verdict.unknown).toEqual([EARLY_CALL_REASON]);
+      expect(verdict.unknown).toEqual([unknownText({ kind: "early-call" })]);
     }
     expect(rows(result)).toEqual(["g: unrefuted via analysis", "f: violated via analysis"]);
     // Bound before the call, the captures are what every world saw: proved, and one answer.
@@ -437,7 +436,7 @@ even(2)`;
   (k[2] | k[3])
 }`;
     for (const verdict of found(through).functions) {
-      expect(verdict.unknown).toEqual([EARLY_CALL_REASON]);
+      expect(verdict.unknown).toEqual([unknownText({ kind: "early-call" })]);
     }
   });
 
@@ -469,5 +468,169 @@ f[1]`);
         unconfirmed: false,
       },
     ]);
+  });
+});
+
+describe("verdicts: the sixth review round", () => {
+  const digits = "1|2|3|4|5|6|7|8|9";
+  /** A loop of some 900 steps, between a function's definition and the rest of the program. */
+  const loop = `for (i := ${digits}) { for (j := ${digits}) { i + j } }`;
+
+  it("reads nothing from a run its step budget cut: no proof, and not complete (A)", () => {
+    // The first alternative of c makes a closure of f that keeps its effect;
+    // the run is cut before the second makes the one that breaks it.
+    const source = `c := (1 | 0);
+w := ${loop};
+f := (x: int)<succeeds> => { c > 0; x };
+all{f[1]}`;
+    const run = new Machine(parse(source)).run(5_000);
+    expect(run.status).toBe("complete");
+    expect(run.answers.map((answer) => answer.text)).toEqual(["(1,)", "()"]);
+    // 1,200 steps: past the first closure's verification, short of the second closure.
+    const cut = found(source, { steps: 1_200 });
+    expect(rows(cut)).toEqual(["f: violated via analysis"]);
+    expect(cut.functions[0]).toMatchObject({
+      budget: true,
+      unmade: false,
+      unknown: [unknownText({ kind: "run-cut" })],
+    });
+    expect(cut.complete).toBe(false);
+    // With the steps to finish, the machine mode has the finding itself.
+    const whole = found(source, { steps: 5_000 });
+    expect(rows(whole)).toEqual(["f: violated via machine"]);
+    expect(whole.diagnostics[0]?.message).toContain("this function may fail");
+    expect(whole.complete).toBe(true);
+  });
+
+  it("proves nothing of a function the run would call early after the cut (A)", () => {
+    // g's worlds all have one result; f[0], past the loop, calls g's caller
+    // while c is unknown (F3), which the cut run never gets to note.
+    const source = `exists c {
+  g := (u: int)<succeeds> => (1, c);
+  f := (x: int)<succeeds> => { r := g[x]; (r = (1, 2) | r = (1, 3)); 1 };
+  w := ${loop};
+  f[0]
+}`;
+    const cut = found(source, { steps: 500 });
+    for (const verdict of cut.functions) {
+      expect(verdict.verdict).not.toBe("proved");
+      expect(verdict).toMatchObject({ via: "analysis", budget: true });
+    }
+    expect(cut.complete).toBe(false);
+    const whole = verify(parse(source), { steps: 5_000 });
+    expect(whole.cut).toBe(false);
+    for (const report of whole.functions) {
+      expect(report.unknown).toEqual([{ kind: "early-call" }]);
+    }
+  });
+
+  it("reads no finding from a cut run either, though the verification ended (A)", () => {
+    const source = `f := (x: int)<succeeds> => { x > 0; x }; w := ${loop}; 0`;
+    const program = parse(source);
+    const report = verify(program, { steps: 500 });
+    expect(report.cut).toBe(true);
+    expect(report.functions).toMatchObject([
+      { verdict: "unknown", findings: [], unknown: [{ kind: "run-cut" }], notes: [], reliedOn: [] },
+    ]);
+    // The verification itself was done long before the cut.
+    expect(report.functions[0]?.worlds.every((world) => world.status !== "running")).toBe(true);
+    // Not cut, the same worlds are read.
+    const whole = verify(program);
+    expect([whole.cut, whole.functions[0]?.verdict]).toEqual([false, "violated"]);
+    // A cut run is never complete, even where the analysis has a finding for every function.
+    expect(found(source, { steps: 500 })).toMatchObject({
+      complete: false,
+      functions: [{ verdict: "violated", via: "analysis", budget: true }],
+    });
+  });
+
+  it("never throws or runs away looking for an example (C)", () => {
+    // Each call doubles its argument: a step that prints it would need gigabytes.
+    const source = "f := (x)<decides> => ((1 | 2) | f[(x, x)]); 0";
+    const result = found(source);
+    expect(rows(result)).toEqual(["f: violated via machine"]);
+    expect(result.diagnostics).toMatchObject([
+      {
+        message:
+          "declared <decides>, but this function may give several results (no example found)",
+        witness: null,
+        unconfirmed: true,
+      },
+    ]);
+  });
+
+  it("shows no example outside a parameter's function type (D)", () => {
+    const inline = "f := (h: type{(:int)<succeeds> => :int}, n: int)<succeeds> => { h = h; 1 }; 0";
+    const named = `t := type{(:int)<succeeds> => :int};
+f := (h: t, n: int)<succeeds> => { h = h; 1 };
+0`;
+    for (const source of [inline, named]) {
+      const result = found(source);
+      expect(rows(result)).toEqual(["f: stuck via machine"]);
+      expect(result.diagnostics).toMatchObject([
+        {
+          message:
+            "declared <succeeds>, but this function may get stuck (no example found): Function equality is outside this subset.",
+          witness: null,
+          unconfirmed: true,
+        },
+      ]);
+    }
+    // Without the function type, the same body has its example.
+    const untyped = found("f := (h, n: int)<succeeds> => { h = h; 1 }; 0");
+    expect(untyped.diagnostics.some((diagnostic) => diagnostic.witness !== null)).toBe(true);
+  });
+
+  it("shows no name the source does not write (E)", () => {
+    // The parser names the callee of `(h | h)[n]` $3, and the argument of f((y | y)) $1.
+    const source = `exists c {
+  f := (x: int)<succeeds> => { x > 0; x };
+  g := (y: int)<decides> => f((y | y));
+  k := (h: type{(:int)<decides> => :int}, n: int)<succeeds> => { (h | h)[n] };
+  m := (x: int)<succeeds> => { x = c; 1 };
+  0
+}`;
+    const result = found(source);
+    const shown = result.diagnostics.flatMap((diagnostic) => [
+      diagnostic.message,
+      ...diagnostic.when,
+    ]);
+    for (const text of shown) expect(text).not.toMatch(/[$#?]|(^|[^\w'])'\w/);
+    expect(shown).toContain(
+      "declared <decides>, but this function may error: f(…) gave no result, but its results must be exactly one.",
+    );
+    expect(shown).toContain("…[n] fails");
+    expect(shown).toContain(
+      "declared <succeeds>, but this function may get stuck: Outer variable c can be checked but not bound inside this search; waiting for the enclosing branch to supply it.",
+    );
+    // The machine's own trace keeps its names: an ordinary run is as it was.
+    const run = new Machine(parse("f := (x: int) => { x > 0; x }; all{ f((0 | 0)) }")).run();
+    expect(run.snapshot.branches[0]?.diagnostic).toContain("f($1) gave no result");
+  });
+
+  it("names a function by the definition that binds it, and no other by that name (E)", () => {
+    const source = `p := ((x: int)<succeeds> => { x > 0; x }, 1);
+q := ((y: int)<succeeds> => y);
+all{
+  ((z: int)<decides> => z)[1]
+}`;
+    const result = found(source);
+    expect(result.functions.map((verdict) => verdict.name)).toEqual([
+      "function at line 1",
+      "q",
+      "function at line 4",
+    ]);
+    // An example of a function with no name is its argument alone.
+    expect(result.diagnostics[0]).toMatchObject({ subject: "function at line 1" });
+    // Without the program's text there is no line to name: the code stands for it.
+    const [unnamed] = verdicts(parse(source)).functions;
+    expect(unnamed?.name).toContain("=>");
+  });
+
+  it("does not call a recursive function's verdict relative to itself (M14)", () => {
+    const source = "f := (n: int)<succeeds> => if (n < 1) then { fail } else { f[n - 1] }; f[2]";
+    const [f] = found(source).functions;
+    expect(f).toMatchObject({ verdict: "violated", via: "machine", relative: null });
+    expect(f?.reliedOn).toEqual([{ name: "f", verdict: "violated", self: true }]);
   });
 });

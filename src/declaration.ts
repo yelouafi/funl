@@ -32,7 +32,7 @@ import type {
 } from "./runtime.ts";
 import { bindVariable, dereference, freshVariable, instantiatePattern } from "./store.ts";
 import type { Store } from "./store.ts";
-import { ask, everyKind, isArgumentPart, relying, resultSkolem } from "./world.ts";
+import { ask, everyKind, isArgumentPart, partName, relying, resultSkolem } from "./world.ts";
 import type { Kind, Question } from "./world.ts";
 
 /**
@@ -504,7 +504,7 @@ function mayMakeContract(store: Store, value: Value, seen: Set<VariableId>): boo
 }
 
 /** Whether the code holds a contract's function term, at any depth. */
-function holdsContract(expression: Expression): boolean {
+export function holdsContract(expression: Expression): boolean {
   if (expression.kind === "lambda" && expression.declared?.contract === true) return true;
   return subexpressions(expression).some(holdsContract);
 }
@@ -534,8 +534,10 @@ export function finishByDeclaration(
   if (store.world === null) throw new Error("A call is taken by declaration only in a verify.");
   const holder = store.world;
   const { declaration } = operation;
-  // Named as the call reads now that its argument is known: `g[x]`.
-  const name = callLabel(store, operation);
+  // Named as the call reads now that its argument is known: `g[x]`. The
+  // name goes into the path condition, so a callee the source does not name
+  // (the parser's `$3` for `(h | h)[n]`) is left out: `…[n]`.
+  const name = callLabel(store, { ...operation, name: partName(operation.name) ?? "…" });
   if (inside.domainPending) {
     return {
       kind: "blocked",

@@ -2,8 +2,8 @@ import { describe, expect, it } from "vite-plus/test";
 import { infer } from "./infer.ts";
 import { Machine } from "./machine.ts";
 import { parse } from "./parser.ts";
-import { declaredNames, grid } from "./verify.grid.ts";
-import { replay } from "./verify.replay.ts";
+import { declaredNames, grid } from "./testing/grid.oracle.ts";
+import { replay } from "./testing/replay.oracle.ts";
 import { verify } from "./verify.ts";
 
 /*

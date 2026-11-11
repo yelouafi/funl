@@ -1132,6 +1132,7 @@ src/solver.ts       facts`,
             right={{
               label: "where it's argued",
               code: `docs/verify-machine.md    the design
+docs/verify-machine-log.md  its reviews
 docs/domains.md           how we got here
 docs/verify-explained.md  the authors' tests
 src/verify.table.test.ts  the 66 rows`,

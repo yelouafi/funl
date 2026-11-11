@@ -1,6 +1,6 @@
 /*
  * Runs of a declared function on concrete arguments, in its checked form:
- * what the grid oracle holds a "proved" to (src/verify.grid.ts), and where
+ * what the grid oracle holds a "proved" to (src/testing/grid.oracle.ts), and where
  * verify looks for an example of a finding whose world gave none
  * (docs/verify-machine.md, "An example for every finding").
  *
@@ -84,11 +84,25 @@ export const farInteger = /\d{3}/;
  * match (or anything else of the program) still waits: no call was made.
  */
 export function stuckInBody(snapshot: MachineSnapshot, obligation: Expression): string | null {
-  for (const { call, check } of checkedCalls(snapshot, obligation)) {
-    if (call.status !== "stuck" || call.work.some((work) => work.id !== check.taskId)) continue;
+  for (const { call, check, matched } of checkedCalls(snapshot, obligation)) {
+    if (call.status !== "stuck" || !matched) continue;
     return waitingIn(check.snapshot.branches).join(" ") || "Its check waits.";
   }
   return null;
+}
+
+/**
+ * Whether the run's error is the checked body's while a parameter's match
+ * still waits: the check ended with a wrong count, or a check inside it
+ * broke, on an argument the parameter neither takes nor rejects (`x: nat`
+ * on a tuple). No call was made, as when the run is stuck there: without
+ * the check the run would be.
+ */
+export function errorBesideMatches(snapshot: MachineSnapshot, obligation: Expression): boolean {
+  return checkedCalls(snapshot, obligation).some(
+    ({ call, check, matched }) =>
+      call.status === "error" && !matched && check.snapshot.branches.length > 0,
+  );
 }
 
 type SearchSnapshot = NonNullable<BranchSnapshot["searches"]>[number];
@@ -101,7 +115,12 @@ type SearchSnapshot = NonNullable<BranchSnapshot["searches"]>[number];
 function checkedCalls(
   snapshot: MachineSnapshot,
   obligation: Expression,
-): { readonly call: BranchSnapshot; readonly check: SearchSnapshot }[] {
+): {
+  readonly call: BranchSnapshot;
+  readonly check: SearchSnapshot;
+  /** Whether the parameter's matches are done: no work is left beside the check. */
+  readonly matched: boolean;
+}[] {
   const calls = snapshot.branches.flatMap(
     (branch) => branch.searches?.at(-1)?.snapshot.branches ?? [],
   );
@@ -112,7 +131,8 @@ function checkedCalls(
         search.source?.start === obligation.source?.start &&
         search.source?.end === obligation.source?.end,
     );
-    return check === undefined ? [] : [{ call, check }];
+    if (check === undefined) return [];
+    return [{ call, check, matched: !call.work.some((work) => work.id !== check.taskId) }];
   });
 }
 
@@ -133,8 +153,9 @@ function waitingIn(branches: readonly BranchSnapshot[]): string[] {
  * What a run of a checked call shows of the function, as a finding would
  * say it: it is stuck in the checked body, a check inside it broke, or the
  * body gave this many results. Null when the run shows nothing: it was cut
- * short, the parameter's matches rejected the argument or still wait, or
- * the program never got to the call.
+ * short, the parameter's matches rejected the argument or still wait (be
+ * the run stuck there or ended by the check meanwhile), or the program
+ * never got to the call.
  */
 export type Shown =
   | { readonly kind: "stuck" }
@@ -144,7 +165,9 @@ export type Shown =
 export function shownBy(result: RunResult, obligation: Expression): Shown | null {
   if (result.status === "limited") return null;
   if (stuckInBody(result.snapshot, obligation) !== null) return { kind: "stuck" };
-  for (const { check } of checkedCalls(result.snapshot, obligation)) {
+  for (const { call, check, matched } of checkedCalls(result.snapshot, obligation)) {
+    // An error while a parameter's match still waits is not a call's (errorBesideMatches).
+    if (call.status === "error" && !matched) continue;
     const inner = check.snapshot.branches;
     if (inner.every((branch) => branch.status === "succeeded" || branch.status === "failed")) {
       return {
@@ -237,6 +260,43 @@ function definedAtTopLevel(program: Expression, lambda: Lambda): boolean {
 /** Steps for one run of the search by default, and for an argument far from zero. */
 export const EXAMPLE_STEPS = 5_000;
 const FAR_EXAMPLE_STEPS = 500;
+/**
+ * The longest message a step of a concrete run may have before the run is
+ * given up. A value that doubles at each call (`f[(x, x)]`) is printed in
+ * full by every step that handles it, so its text grows geometrically and
+ * the host runs out of memory long before the step budget does. Trace
+ * messages of the programs this is for are a few hundred characters.
+ */
+const RUN_TEXT_LIMIT = 20_000;
+/** Wall-clock time for all the runs of one search: a last resort, behind the two bounds above. */
+const SEARCH_MILLISECONDS = 3_000;
+
+/**
+ * A run of the ordinary machine that cannot take the host down with it:
+ * bounded in steps, in the size of what a step prints, and, with a
+ * deadline, in time. Null when a bound other than the steps ends it, or the
+ * machine throws: such a run shows nothing. The oracles run arguments
+ * through this too.
+ */
+export function boundedRun(
+  program: Expression,
+  steps: number,
+  deadline: number | null = null,
+): RunResult | null {
+  try {
+    const machine = new Machine(program);
+    for (let count = 0; count < steps; count++) {
+      const event = machine.step();
+      if (event === null) break;
+      if (event.message.length > RUN_TEXT_LIMIT) return null;
+      if (deadline !== null && count % 64 === 0 && Date.now() > deadline) return null;
+    }
+    // No more steps: the status and the snapshot of the run as it stands.
+    return machine.run(0);
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Examples of findings, each a concrete run: nothing is an example of a
@@ -266,29 +326,42 @@ export const noExamples: ExampleSearch = { find: () => null, confirms: () => fal
 export function exampleSearch(program: Expression, steps: number = EXAMPLE_STEPS): ExampleSearch {
   const runs = new Map<Lambda, Map<string, Shown | null>>();
   /** What the function's run on one argument shows; undefined where it cannot be run at all. */
-  const runOn = (lambda: Lambda, argument: string): Shown | null | undefined => {
+  const runOn = (lambda: Lambda, argument: string, deadline: number): Shown | null | undefined => {
     const known = runs.get(lambda) ?? new Map<string, Shown | null>();
     runs.set(lambda, known);
     if (known.has(argument)) return known.get(argument) ?? null;
     const call = checkedCallOf(program, lambda, argument);
     if (call === null) return undefined;
     const budget = farInteger.test(argument) ? Math.min(steps, FAR_EXAMPLE_STEPS) : steps;
-    const shown = shownBy(new Machine(call.program).run(budget), call.obligation);
+    const result = boundedRun(call.program, budget, deadline);
+    const shown = result === null ? null : shownBy(result, call.obligation);
     known.set(argument, shown);
     return shown;
   };
+  // A search never throws and never runs away: without an example the
+  // finding stands as a "may" (no example found).
   return {
     find: (lambda, shows) => {
-      for (const argument of candidates(program, lambda)) {
-        const shown = runOn(lambda, argument);
-        if (shown === undefined) return null;
-        if (shown !== null && shows(shown)) return argument;
+      try {
+        const deadline = Date.now() + SEARCH_MILLISECONDS;
+        for (const argument of candidates(program, lambda)) {
+          if (Date.now() > deadline) return null;
+          const shown = runOn(lambda, argument, deadline);
+          if (shown === undefined) return null;
+          if (shown !== null && shows(shown)) return argument;
+        }
+        return null;
+      } catch {
+        return null;
       }
-      return null;
     },
     confirms: (lambda, argument, shows) => {
-      const shown = runOn(lambda, argument);
-      return shown !== null && shown !== undefined && shows(shown);
+      try {
+        const shown = runOn(lambda, argument, Date.now() + SEARCH_MILLISECONDS);
+        return shown !== null && shown !== undefined && shows(shown);
+      } catch {
+        return false;
+      }
     },
   };
 }

@@ -13,24 +13,32 @@
  * (checkedBody): an argument the parameter rejects fails quietly, and a body
  * with the wrong count breaks the check, which the run reports as an error.
  * One exception, as in the report: a run stuck while the parameter's matches
- * still wait is not a call (`x: nat` on a tuple), and is passed over, as a
- * run cut short by the step budget is.
+ * still wait is not a call (`x: nat` on a tuple), nor is one the check ends
+ * with an error meanwhile; both are passed over, as a run cut short by the
+ * step budget is.
  *
  * "proved" is modular: it takes each callee's declaration for granted. The
  * grid therefore applies only where every declaration the function relies
  * on, directly or through those, is itself proved.
  */
-import { checkedBody } from "./ast.ts";
-import type { Expression } from "./ast.ts";
-import { DEPTH_LIMIT_MESSAGE, Machine } from "./machine.ts";
-import { parse } from "./parser.ts";
-import type { Lambda } from "./runtime.ts";
-import { GRID_ARGUMENTS, boundaryValues, farInteger, stuckInBody } from "./verify.examples.ts";
-import { definitionOf } from "./verify.replay.ts";
-import { verify } from "./verify.ts";
-import type { VerifyOptions, VerifyReport } from "./verify.ts";
+import type { Expression } from "../ast.ts";
+import { DEPTH_LIMIT_MESSAGE } from "../machine.ts";
+import { parse } from "../parser.ts";
+import type { Lambda } from "../runtime.ts";
+import {
+  GRID_ARGUMENTS,
+  boundaryValues,
+  boundedRun,
+  checkedCallOf,
+  errorBesideMatches,
+  farInteger,
+  stuckInBody,
+} from "../verify.examples.ts";
+import { definitionOf } from "./replay.oracle.ts";
+import { verify } from "../verify.ts";
+import type { VerifyOptions, VerifyReport } from "../verify.ts";
 
-export { GRID_ARGUMENTS } from "./verify.examples.ts";
+export { GRID_ARGUMENTS } from "../verify.examples.ts";
 
 export interface Grid {
   /** Null when the grid applies; otherwise why the verdict is not held to runs. */
@@ -105,10 +113,15 @@ export function runsOver(
 ): Pick<Grid, "runs" | "finished" | "violations"> {
   let finished = 0;
   const violations: string[] = [];
+  const definitionsOnly = parse(`${definitions}; 0`);
+  const lambda = definitionOf(definitionsOnly, name);
   for (const argument of candidates) {
-    const { program, obligation } = checkedCall(definitions, name, argument);
-    const result = new Machine(program).run(farInteger.test(argument) ? FAR_STEPS : GRID_STEPS);
-    if (result.status === "limited") continue;
+    const call = lambda === null ? null : checkedCallOf(definitionsOnly, lambda, argument);
+    if (call === null) throw new Error(`${name} is not a function with a declared effect.`);
+    const { program, obligation } = call;
+    // Bounded as an example's run is: a run the host cannot hold is passed over, as a cut one is.
+    const result = boundedRun(program, farInteger.test(argument) ? FAR_STEPS : GRID_STEPS);
+    if (result === null || result.status === "limited") continue;
     if (result.status === "stuck") {
       const waits = stuckInBody(result.snapshot, obligation);
       if (waits !== null) violations.push(`${name}[${argument}]: stuck in its body. ${waits}`);
@@ -118,7 +131,8 @@ export function runsOver(
     // The machine's nesting limit ends a run it could not finish: no check broke.
     if (broke?.diagnostic === DEPTH_LIMIT_MESSAGE) continue;
     finished++;
-    if (result.status === "error") {
+    // An error while a parameter's match still waits is not a call's either.
+    if (result.status === "error" && !errorBesideMatches(result.snapshot, obligation)) {
       violations.push(`${name}[${argument}]: ${broke?.diagnostic ?? "a check broke"}`);
     }
   }
@@ -172,38 +186,4 @@ function reliedOn(reports: VerifyReport, start: Lambda): { readonly typed: boole
     }
   }
   return { typed };
-}
-
-/**
- * `definitions; all{ name[argument] }`, with name's body in its checked
- * form, and the `check<fx>` of that form.
- */
-function checkedCall(
-  definitions: string,
-  name: string,
-  argument: string,
-): { readonly program: Expression; readonly obligation: Expression } {
-  const program = parse(`${definitions}; all{${name}[${argument}]}`);
-  const lambda = definitionOf(program, name);
-  const checked = lambda === null ? null : checkedBody(lambda);
-  if (lambda === null || checked === null) {
-    throw new Error(`${name} is not a function with a declared effect.`);
-  }
-  const callee: Lambda = { ...lambda, body: checked.body };
-  // The call is the program's last expression, at the end of its spine.
-  const withCall = (node: Expression): Expression => {
-    switch (node.kind) {
-      case "exists":
-        return { ...node, body: withCall(node.body) };
-      case "sequence":
-        return { ...node, second: withCall(node.second) };
-      case "all":
-        if (node.body.kind === "apply") return { ...node, body: { ...node.body, callee } };
-        break;
-      default:
-        break;
-    }
-    throw new Error("The grid's call is not where it was written.");
-  };
-  return { program: withCall(program), obligation: checked.check };
 }

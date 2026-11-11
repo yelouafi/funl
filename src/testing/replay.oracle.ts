@@ -9,16 +9,16 @@
  * the ends of its bounds and inside them, and, where the assumptions leave a
  * value open, of each kind. A finished world that is not replayed is listed
  * with the reason, so a test can say which worlds it leaves to the second
- * oracle (src/verify.grid.ts).
+ * oracle (src/testing/grid.oracle.ts).
  */
-import type { Expression } from "./ast.ts";
-import { Machine } from "./machine.ts";
-import type { WorldOutcome } from "./verify.worlds.ts";
-import { parse } from "./parser.ts";
-import type { Lambda } from "./runtime.ts";
-import { stuckBy, verify } from "./verify.ts";
-import type { FunctionReport, VerifyOptions } from "./verify.ts";
-import { witnesses } from "./world.ts";
+import type { Expression } from "../ast.ts";
+import type { WorldOutcome } from "../verify.worlds.ts";
+import { parse } from "../parser.ts";
+import type { Lambda } from "../runtime.ts";
+import { boundedRun } from "../verify.examples.ts";
+import { stuckBy, verify } from "../verify.ts";
+import type { FunctionReport, VerifyOptions } from "../verify.ts";
+import { witnesses } from "../world.ts";
 
 /** How a call ends: its number of results, or the way it does not finish. */
 type Ending = number | "stuck" | "error" | "limited";
@@ -120,7 +120,9 @@ function claim(world: WorldOutcome): Claim {
 }
 
 function run(source: string): Ending {
-  const result = new Machine(parse(source)).run(50_000);
+  // Bounded as an example's run is: a run the host cannot hold counts as cut.
+  const result = boundedRun(parse(source), 50_000);
+  if (result === null) return "limited";
   if (result.status === "stuck" || result.status === "error" || result.status === "limited") {
     return result.status;
   }

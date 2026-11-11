@@ -26,7 +26,7 @@ import type { Diagnostic, Inference } from "./infer.ts";
 import type { VerifyLimits } from "./machine.ts";
 import type { Lambda } from "./runtime.ts";
 import type { SourceRange } from "./source.ts";
-import { NO_CLOSURE_REASON, RUN_BUDGET_REASON, declaredFunctions, verify } from "./verify.ts";
+import { claimText, declaredFunctions, isBudget, unknownText, verify } from "./verify.ts";
 import type { FunctionReport, Verdict } from "./verify.ts";
 
 export type { Verdict } from "./verify.ts";
@@ -125,9 +125,10 @@ export interface Verdicts {
   /** Every finding, and what else the analysis lists, in source order. */
   readonly diagnostics: readonly VerdictDiagnostic[];
   /**
-   * False when a budget left something unchecked: the analysis's own, or one
-   * of the machine mode's that left a function with no finding and no proof
-   * (unrefuted or unknown). No finding then means "not checked".
+   * False when a budget left something unchecked: the analysis's own, the
+   * run's (a cut run proves nothing, so every row is then the analysis's),
+   * or one of a verification's that left a function with no finding and no
+   * proof (unrefuted or unknown). No finding then means "not checked".
    */
   readonly complete: boolean;
 }
@@ -156,13 +157,13 @@ export function verdicts(program: Expression, options: VerdictOptions = {}): Ver
     steps: options.steps ?? VERDICT_RUN_STEPS,
   });
   const declared = declaredFunctions(program);
-  const nameOf = (lambda: Lambda): string => functionName(lambda, options.source);
+  const nameOf = functionNames(program, options.source);
 
   // What the analysis says of each declared function: its count effect, which
   // the machine mode may overrule, and its heap effects, which it may not.
   const ofFunction = (lambda: Lambda, count: boolean): Diagnostic[] =>
     inference.diagnostics.filter(
-      (diagnostic) => diagnostic.node === lambda && isCountDiagnostic(lambda, diagnostic) === count,
+      (diagnostic) => diagnostic.node === lambda && (diagnostic.effect === "count") === count,
     );
 
   const owners = enclosingLambdas(program);
@@ -219,7 +220,7 @@ export function verdicts(program: Expression, options: VerdictOptions = {}): Ver
     const findings = [...count, ...heap];
     // The analysis verified the function: it has a finding or a summary of it.
     const analysed = findings.length > 0 || inference.summary(lambda) !== undefined;
-    const unmade = found.unknown.includes(NO_CLOSURE_REASON);
+    const unmade = found.unknown.some((reason) => reason.kind === "no-closure");
     return {
       ...base,
       // Never "proved": the analysis does not check what that word claims.
@@ -228,10 +229,12 @@ export function verdicts(program: Expression, options: VerdictOptions = {}): Ver
       findings,
       relative: null,
       unknown: found.unknown.map((reason) =>
-        reason === NO_CLOSURE_REASON ? unmadeReason(owners.has(lambda), analysed) : reason,
+        reason.kind === "no-closure"
+          ? unmadeReason(owners.has(lambda), analysed)
+          : unknownText(reason),
       ),
       unmade,
-      budget: found.unknown.some(isBudgetReason),
+      budget: found.unknown.some(isBudget),
     };
   });
 
@@ -264,6 +267,8 @@ export function verdicts(program: Expression, options: VerdictOptions = {}): Ver
     diagnostics,
     complete:
       inference.complete &&
+      // A cut run proves nothing: what it left unchecked is everything.
+      !report.cut &&
       !functions.some(
         (found) => found.budget && (found.verdict === "unknown" || found.verdict === "unrefuted"),
       ),
@@ -281,11 +286,6 @@ export function verdicts(program: Expression, options: VerdictOptions = {}): Ver
 function unmadeReason(nested: boolean, analysed: boolean): string {
   const why = nested ? "made only inside another function" : "never made by the program's run";
   return `${why}; ${analysed ? "checked by analysis" : "not verified on its own"}`;
-}
-
-/** Whether an unknown reason is a budget running out: the machine's, or the whole run's. */
-export function isBudgetReason(reason: string): boolean {
-  return reason.startsWith("Budget:") || reason === RUN_BUDGET_REASON;
 }
 
 /** The path condition as the UI words it: "when x is an integer and x ≤ 0". */
@@ -307,16 +307,6 @@ export function conditionText(assumption: string): string {
 /** A witness argument as a call of the function, where the function has a name: `f[0]`. */
 function callText(name: string, argument: string): string {
   return /^[A-Za-z_]\w*$/.test(name) ? `${name}[${argument}]` : argument;
-}
-
-/**
- * Whether a diagnostic of the analysis on a function term is about its count
- * effect (`declared <succeeds>, but …`) rather than a heap effect
- * (`declared <writes>, but …`): only the first is the machine mode's to decide.
- */
-function isCountDiagnostic(lambda: Lambda, diagnostic: Diagnostic): boolean {
-  const effect = lambda.declared?.effect;
-  return effect !== undefined && diagnostic.message.startsWith(`declared <${effect}>, but `);
 }
 
 function fromAnalysis(
@@ -366,12 +356,9 @@ function relativeTo(
   if (broken.length === 0) return null;
   const parts = broken.map(({ callee, verdict }) => {
     const first = reports.find((other) => other.lambda === callee)?.findings[0];
-    // "declared <succeeds>, but this function may fail" gives "may fail".
-    const problem = first?.message.match(/, but (?:this function|a function of this type) (.*)$/s);
     const fallback = verdict === "stuck" ? "may get stuck" : "breaks its declared effect";
-    // Without the detail, or the note that no run was found to show it.
-    const says =
-      problem?.[1]?.replace(/:.*$/s, "").replace(/ \(no example found\)$/, "") ?? fallback;
+    // The claim alone: without its detail, or the note that no run was found to show it.
+    const says = first === undefined ? fallback : claimText(first.problem);
     // A function type is broken by a function matched against it, not by itself.
     return callee.declared?.contract === true
       ? `the type ${nameOf(callee)}, a function of which ${says}`
@@ -395,18 +382,40 @@ function enclosingLambdas(program: Expression): Map<Expression, Lambda> {
 const NAME_LENGTH = 36;
 
 /**
- * How a function is named in a row: the name it is bound to (`f` of
- * `f := (x: int)<succeeds> => …`), read from the text before it, or else
- * its code, cut short. A function type is named by the type.
+ * How each function is named in a row: by the name its term is bound to
+ * (`f` of `f := (x: int)<succeeds> => …`), read from the definition itself,
+ * so a function that is only part of what a name is bound to (the first
+ * item of `p := (… => …, 1)`) is not called `p`. A function with no name
+ * is called by its line, or by its code where the program's text is not at
+ * hand. A function type is named by the type.
  */
-function functionName(lambda: Lambda, source: string | undefined): string {
-  const range = lambda.source;
-  if (source !== undefined && range !== undefined) {
-    const bound = source.slice(0, range.start).match(/([A-Za-z_]\w*)\s*:=\s*\(?\s*$/);
-    if (bound?.[1] !== undefined && lambda.declared?.contract !== true) return bound[1];
-    return shortened(source.slice(range.start, range.end));
-  }
-  return shortened(codeSnippet(lambda));
+function functionNames(
+  program: Expression,
+  source: string | undefined,
+): (lambda: Lambda) => string {
+  const bound = new Map<Expression, string>();
+  const visit = (node: Expression): void => {
+    if (node.kind === "equal" && node.left.kind === "variable" && node.right.kind === "lambda") {
+      bound.set(node.right, node.left.name);
+    }
+    for (const part of subexpressions(node)) visit(part);
+  };
+  visit(program);
+  return (lambda) => {
+    const range = lambda.source;
+    if (lambda.declared?.contract === true) {
+      return shortened(
+        source !== undefined && range !== undefined
+          ? source.slice(range.start, range.end)
+          : codeSnippet(lambda),
+      );
+    }
+    const name = bound.get(lambda);
+    if (name !== undefined) return name;
+    if (source === undefined || range === undefined) return shortened(codeSnippet(lambda));
+    const line = source.slice(0, range.start).split("\n").length;
+    return `function at line ${line}`;
+  };
 }
 
 function shortened(text: string): string {

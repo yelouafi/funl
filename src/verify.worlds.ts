@@ -8,7 +8,7 @@
 import { checkedBody } from "./ast.ts";
 import { reachesUnknown } from "./declaration.ts";
 import { codeSnippet } from "./describe.ts";
-import type { Branch, BranchStatus, SearchState } from "./machine.ts";
+import type { AbandonCause, Branch, BranchStatus, SearchState, Task } from "./machine.state.ts";
 import type { Blocker, Lambda, SearchRequest, Transition, Value } from "./runtime.ts";
 import type { SourceRange } from "./source.ts";
 import { answerImporter, formatValue } from "./store.ts";
@@ -21,6 +21,8 @@ export interface WorldOutcome {
   readonly id: string;
   readonly status: BranchStatus;
   readonly dropped: Branch["dropped"];
+  /** For an abandoned world: a budget ran out, or verify does not model a step. */
+  readonly abandonedFor: AbandonCause | null;
   readonly diagnostic: string | null;
   /** The path condition, in the order assumed. */
   readonly assumptions: readonly string[];
@@ -63,12 +65,25 @@ export interface WorldOutcome {
   /** The check inside the world that broke, with its message; null when none did. */
   readonly broken: { readonly message: string; readonly source: SourceRange | null } | null;
   /**
+   * For a world that ended in an error: whether the function's own check
+   * gave it (a wrong count, or a check that broke inside the body), or the
+   * parameter's matches did (a check that broke inside a type).
+   */
+  readonly errorIn: "check" | "matches" | null;
+  /**
    * Whether the parameter's matches are done, so only the check is left. A
    * world stuck with a match still waiting, as `x: nat` waits on a tuple, is
    * an argument the parameter neither takes nor rejects: not the body's doing.
    */
   readonly matched: boolean;
-  /** For a stuck world: the work that waits, and why. */
+  /**
+   * How the work beside the check waits, where some is left: "for-good" when
+   * all of it waits on what no binding supplies (`n >= 0` on a tuple), so no
+   * call is ever made on such an argument; "for-now" when some of it may
+   * still run, as a match that waits for a capture the program binds.
+   */
+  readonly matchesWait: "no" | "for-good" | "for-now";
+  /** The work that still waits, and why: what a stuck world is stuck on. */
   readonly waiting: readonly Waiting[];
 }
 
@@ -97,7 +112,7 @@ export interface Verification {
  */
 export function verificationsIn(
   state: SearchState,
-  seen: Map<SearchRequest, string[]> = new Map(),
+  seen: Map<SearchRequest, (readonly WorldOutcome[])[]> = new Map(),
 ): Verification[] {
   const found: Verification[] = [];
   for (const branch of state.branches) {
@@ -108,16 +123,31 @@ export function verificationsIn(
       }
       const { lambda } = entry.request;
       const worlds = entry.state.branches.map((world) => worldOutcome(lambda, world));
-      const summary = JSON.stringify(
-        worlds.map((world) => [world.id, world.status, world.assumptions, world.check?.results]),
-      );
       const reported = seen.get(entry.request) ?? [];
-      if (reported.includes(summary)) continue;
-      seen.set(entry.request, [...reported, summary]);
+      if (reported.some((other) => foundTheSame(other, worlds))) continue;
+      seen.set(entry.request, [...reported, worlds]);
       found.push({ lambda, ended: entry.decidedAt !== null, worlds });
     }
   }
   return found;
+}
+
+/** Whether two copies of a verification have the same worlds, ended the same way. */
+function foundTheSame(left: readonly WorldOutcome[], right: readonly WorldOutcome[]): boolean {
+  return (
+    left.length === right.length &&
+    left.every((world, index) => {
+      const other = right[index];
+      return (
+        other !== undefined &&
+        world.id === other.id &&
+        world.status === other.status &&
+        world.check?.results === other.check?.results &&
+        world.assumptions.length === other.assumptions.length &&
+        world.assumptions.every((assumption, at) => assumption === other.assumptions[at])
+      );
+    })
+  );
 }
 
 function worldOutcome(lambda: Lambda, world: Branch): WorldOutcome {
@@ -130,10 +160,13 @@ function worldOutcome(lambda: Lambda, world: Branch): WorldOutcome {
   ) ?? [undefined, undefined];
   const inner = check?.state.branches ?? [];
   const broken = firstBroken(world);
+  const beside = world.work.filter((task) => task.id !== checkTask);
+  const besideWaits = waitingWork(world, beside);
   return {
     id: world.id,
     status: world.status,
     dropped: world.dropped,
+    abandonedFor: world.abandonedFor,
     diagnostic: world.diagnostic,
     assumptions: world.store.world?.current.assumed ?? [],
     witness: world.store.world === null ? null : witness(world.store.world.current),
@@ -170,9 +203,34 @@ function worldOutcome(lambda: Lambda, world: Branch): WorldOutcome {
             message: broken.diagnostic ?? "A check broke.",
             source: broken.lastStep?.source ?? null,
           },
-    matched: world.work.every((task) => task.id === checkTask),
-    waiting: world.status === "stuck" ? waitingWork(world) : [],
+    errorIn:
+      world.status !== "error"
+        ? null
+        : errorTask(world) === checkTask && checkTask !== undefined
+          ? "check"
+          : "matches",
+    matched: beside.length === 0,
+    matchesWait:
+      beside.length === 0
+        ? "no"
+        : beside.every((task) => task.waiting !== null) &&
+            besideWaits.every((work) => work.reason === "unsupported")
+          ? "for-good"
+          : "for-now",
+    waiting: world.status === "stuck" ? waitingWork(world) : besideWaits,
   };
+}
+
+/**
+ * The task of an errored branch that the error came from: the one whose
+ * search holds the branch that broke, or else the one whose step ended the
+ * branch.
+ */
+function errorTask(branch: Branch): number | null {
+  for (const [task, entry] of branch.searches) {
+    if (entry.state.branches.some((inner) => firstBroken(inner) !== null)) return task;
+  }
+  return branch.lastStep?.taskId ?? null;
 }
 
 /** The innermost branch with an error under a branch: where a check broke. */
@@ -187,9 +245,9 @@ function firstBroken(branch: Branch): Branch | null {
 }
 
 /** The work a stuck branch waits on, down through the searches that wait with it. */
-function waitingWork(branch: Branch): Waiting[] {
+function waitingWork(branch: Branch, tasks: readonly Task[] = branch.work): Waiting[] {
   const found: Waiting[] = [];
-  for (const task of branch.work) {
+  for (const task of tasks) {
     if (task.waiting === null) continue;
     const declared =
       task.operation.kind === "opaque" ||

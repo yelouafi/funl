@@ -158,21 +158,19 @@ function shifted(term: Term, by: bigint): Term {
 
 /**
  * The result of arithmetic the facts cannot express as a term, as the
- * authors' fresh `r` with `r = op[gv]`: the integer itself when the facts fix
- * it (`x - y` under `x = y`), otherwise a new integer skolem with the bounds
+ * authors' fresh `r` with `r = op[gv]`: a new integer skolem with the bounds
  * the operands' bounds imply. Those are consequences of what the world
  * already assumes, so they exclude no argument; whatever else is true of the
  * result is left open, which is sound: it may be any integer within them.
+ * Where the bounds fix it (`x - y` under `x = y` is between 0 and 0), the
+ * skolem reads as that integer wherever it is used (resolveSkolem), so no
+ * case here folds it.
  */
 export function computedInteger(
   world: World,
   name: string,
   computation: Computation,
-): [World, Extract<Value, { kind: "skolem" | "integer" }>] {
-  if (computation.operator === "-") {
-    const { min, max } = difference(world.facts, computation.left, computation.right);
-    if (min !== null && min === max) return [world, { kind: "integer", value: min }];
-  }
+): [World, Extract<Value, { kind: "skolem" }>] {
   const id = world.next;
   const skolems = new Map(world.skolems).set(id, unknownSkolem(name, new Set<Kind>(["int"])));
   const computed = new Map(world.computed).set(id, computation);
@@ -482,6 +480,23 @@ const kindText: Record<Kind, string> = {
   function: "a function",
   reference: "a reference",
 };
+
+/**
+ * A text of the machine as a reader of a verdict is shown it, with nothing
+ * the source does not write: a skolem without its marks, an unknown
+ * variable by its name (`c` for `?c#2`), and `…` for a name the machine
+ * made up (the parser's `$1` for an argument that is not a variable, `'u1`
+ * inside a function type's wrapper). The machine's own messages keep those
+ * for the debugger, which shows the cells they name.
+ */
+export function readerText(text: string): string {
+  return unmarked(text)
+    .replace(/\?([^\s#?]+)#\d+/g, (_, name: string) =>
+      partName(name) === null ? "an intermediate value" : name,
+    )
+    .replace(/\$\w+/g, "…")
+    .replace(/(^|[^\w'])'\w+/g, "$1…");
+}
 
 /** An assumption as the path condition lists it: `x > 5`, `x is not an integer`. */
 export function questionText(world: World, question: Question, answer: boolean): string {

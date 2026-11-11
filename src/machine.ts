@@ -18,7 +18,6 @@ import type {
   SearchRequest,
   Transition,
   Value,
-  Variable,
   VariableId,
 } from "./runtime.ts";
 import {
@@ -42,163 +41,39 @@ import type { SourceRange } from "./source.ts";
 import { codeSnippet, describeAlternative, describeOperation } from "./describe.ts";
 import { isBookkeeping } from "./bookkeeping.ts";
 import { ARGUMENT, ask, assume, newWorld, partName, questionText } from "./world.ts";
-import type { Kind, Question, WorldHolder } from "./world.ts";
+import type { WorldHolder } from "./world.ts";
 import { reachesUnknown } from "./declaration.ts";
 import { assumedInto, verificationsIn, verifiedInto } from "./verify.worlds.ts";
 import type { Verification } from "./verify.worlds.ts";
+import type {
+  AbandonCause,
+  Branch,
+  BranchStatus,
+  ChoiceStep,
+  SearchEntry,
+  SearchState,
+  StepEvent,
+  Summaries,
+  Task,
+  VerifyLimits,
+  WorldRequest,
+} from "./machine.state.ts";
 
-/** An error, such as a broken check, stops a branch without being a failure. */
-export type BranchStatus = "running" | "succeeded" | "failed" | "stuck" | "error" | "pruned";
-
-/** One piece of pending work of a branch. Exported for reading only (src/verify.worlds.ts). */
-export interface Task {
-  readonly id: number;
-  /** The step (in this search's numbering) whose transition created the task; 0 initially. */
-  readonly created: number;
-  readonly operation: Operation;
-  readonly source: SourceRange | null;
-  /** The body an if selected; its first transition pauses a step, like an alternative's start. */
-  readonly opensBody: boolean;
-  /** The function call this work belongs to, like `fact(2)`; null outside any call. */
-  readonly frame: string | null;
-  /** The fork (by step) whose alternative this work descends from; null before any fork. */
-  readonly origin: number | null;
-  /** Inside a verification: the calls this work runs inside, innermost first. */
-  readonly calls: CallChain | null;
-  waiting: { readonly revision: number; readonly blocker: Blocker } | null;
-}
-
-/** One fork on the path from the search root to a branch. */
-export interface ChoiceStep {
-  /** The step that forked; together with depth it identifies the tree node. */
-  readonly step: number;
-  /** Source of the forking choice or lookup. */
-  readonly forkSource: SourceRange | null;
-  readonly alternative: number;
-  readonly count: number;
-  /** Source-like text for the alternative this branch took. */
-  readonly label: string;
-  readonly source: SourceRange | null;
-  /**
-   * The fork (by step) whose alternative produced the forking work, as in
-   * `a | (b | c)` or a generator's recursive call; null for work that was
-   * already pending, such as a later expression or a for's next body.
-   */
-  readonly within: number | null;
-  /** Set on a world's split: the copies differ by an assumption, not by a choice the program made. */
-  readonly assumption?: true;
-}
-
-/** One alternative of a search, with all its state. Exported for reading only. */
-export interface Branch {
-  readonly id: string;
-  /** Forks from the search root to this branch, outermost first. */
-  readonly choices: readonly ChoiceStep[];
-  readonly store: Store;
-  readonly output: Variable;
-  readonly work: Task[];
-  /** Keyed by the id of the task that started the search. */
-  readonly searches: Map<number, SearchEntry>;
-  revision: number;
-  status: BranchStatus;
-  diagnostic: string | null;
-  lastStep: StepEvent | null;
-  lastVisibleStep: StepEvent | null;
-  /** The branch has had its turn with the heap, so its heap is final. */
-  settled: boolean;
-  /** The search's success count when this branch's heap was last set. */
-  heapAt: number;
-  /** The success count this branch's success made, if it succeeded in its turn. */
-  successAt: number | null;
-  /**
-   * Why a world of a verification was dropped, on a pruned branch of a verify
-   * search: its assumptions cannot hold together (the authors' VUnsat), or
-   * verify gave up on it (a budget, or something it does not model).
-   */
-  dropped: "discharged" | "abandoned" | null;
-  /**
-   * For a discharged world: what of a callee's declaration ruled it out
-   * ("g's declared range"); null when its own assumptions contradict each other.
-   */
-  dischargedBy: string | null;
-}
-
-/**
- * What a step inside a verification asks of its world: to split on a
- * question no assumption settles, or to be abandoned. The step itself changes
- * nothing; the request travels up to the world's branch, which acts on it.
- */
-export type WorldRequest =
-  | { readonly kind: "assume"; readonly question: Question }
-  | { readonly kind: "abandon"; readonly reason: string }
-  /**
-   * The world cannot be: what it assumes rules out every run. With
-   * `declaration`, only as far as that callee keeps what it declares.
-   */
-  | { readonly kind: "discharge"; readonly reason: string; readonly declaration?: string };
-
-/**
- * What the analysis proved of a function term's results, for a recursive
- * call verify does not unfold: the kinds they have on any ground argument of
- * the domain, or null when it proved nothing.
- */
-export type Summaries = (lambda: Lambda) => ReadonlySet<Kind> | null;
-
-/** Verify mode's budgets, per verification; running out abandons the worlds still open. */
-export interface VerifyLimits {
-  /** Machine steps inside one verification. */
-  readonly steps: number;
-  /** Worlds one verification may hold, finished ones included. */
-  readonly worlds: number;
-  /** Assumptions on one world's path. */
-  readonly assumptions: number;
-  /**
-   * Verify this function term only, for stepping one verification in the
-   * debugger: the others are made as in an ordinary run. A world's steps do
-   * not depend on which other functions are verified, only its report does.
-   */
-  readonly only?: Lambda;
-}
+export type {
+  AbandonCause,
+  Branch,
+  BranchStatus,
+  ChoiceStep,
+  SearchEntry,
+  SearchState,
+  StepEvent,
+  Summaries,
+  Task,
+  VerifyLimits,
+  WorldRequest,
+} from "./machine.state.ts";
 
 export const DEFAULT_VERIFY_LIMITS: VerifyLimits = { steps: 20_000, worlds: 64, assumptions: 32 };
-
-export interface StepEvent {
-  readonly step: number;
-  readonly branchId: string;
-  readonly kind:
-    | "commit"
-    | "progress"
-    | "suspend"
-    | "fork"
-    | "succeeded"
-    | "failed"
-    | "stuck"
-    | "error"
-    | "search"
-    /** A step that needs its world to split or be abandoned; see `world`. */
-    | "assume";
-  /** The request this step, or the innermost step it wraps, makes of its world. */
-  readonly world?: WorldRequest;
-  /** A child transition belongs to its local branch, not the enclosing branch. */
-  readonly searchEvent?: StepEvent;
-  readonly searchKind?: SearchKind;
-  readonly operation: Operation["kind"] | null;
-  readonly resumed: boolean;
-  readonly message: string;
-  /** Origin of the executed task; branch-wide completion/stuck events have none. */
-  readonly source: SourceRange | null;
-  /** Identity of the attempted task; null for branch-wide transitions. */
-  readonly taskId: number | null;
-  readonly internal: boolean;
-  /** Variables of this branch's store that acquired a binding during this step. */
-  readonly bound: readonly { readonly id: number; readonly name: string }[];
-  /** The branch's own first transition: the root's first step or an alternative starting. */
-  readonly branchStart: boolean;
-  /** The first transition of the body an if selected, so it can be seen pending first. */
-  readonly bodyStart: boolean;
-  /** The function call the executed task belongs to, like `fact(2)`; null outside calls. */
-  readonly frame: string | null;
-}
 
 export interface Answer {
   readonly branchId: string;
@@ -267,60 +142,6 @@ export interface RunResult {
   readonly answers: readonly Answer[];
   readonly events: readonly StepEvent[];
   readonly snapshot: MachineSnapshot;
-}
-
-export interface SearchEntry {
-  /** What the search runs, to tell a verification's own check from others. */
-  readonly request: SearchRequest;
-  readonly source: SourceRange | null;
-  /** The call whose work started the search, so nested searches can say which call they serve. */
-  readonly frame: string | null;
-  readonly state: SearchState;
-  /** The step at which the search's result replaced its task; null until then. */
-  decidedAt: number | null;
-  /** A for's items so far, one per success taken, in this branch's store. */
-  readonly items: Variable[];
-  /**
-   * Whether the remaining condition alternatives run on this branch's current
-   * heap. Taking a success clears it: they must first see its body's writes.
-   */
-  ready: boolean;
-}
-
-export interface SearchState {
-  readonly kind: SearchKind;
-  /** An if's condition variables, created in the root store; forks keep their ids. */
-  readonly declared: ReadonlyMap<string, VariableId>;
-  readonly branches: Branch[];
-  steps: number;
-  nextTaskId: number;
-  /** Successes so far that had their turn with the heap, to order handoffs. */
-  successes: number;
-  /** A for's alternatives before this index are done: failed, or taken by the for. */
-  taken: number;
-  /** How many searches enclose this one; the program's own search is 0. */
-  readonly depth: number;
-  /** Verify mode's budgets; null in an ordinary run, where nothing is verified. */
-  readonly limits: VerifyLimits | null;
-  /** Verify mode: the analysis's summaries of recursive functions, when it was run. */
-  readonly summaries: Summaries | null;
-  /**
-   * Verify mode: the declared function terms the program's own run called
-   * while something they capture was still unknown (noteEarlyCall). One set
-   * for the whole machine, which owns it; null in an ordinary run.
-   */
-  readonly calledEarly: Set<Lambda> | null;
-  /**
-   * For a verify search: the body of its function's `check<fx>`, the part of
-   * the function the effect is checked for; null for any other search.
-   */
-  readonly obligation: Expression | null;
-  /**
-   * Inside a verification: whether this search runs the parameter's matches
-   * of the function being verified, as the verify search itself does and
-   * every search under it but the one of its obligation.
-   */
-  readonly matching: boolean;
 }
 
 /**
@@ -540,6 +361,7 @@ function createSearch(
     heapAt: 0,
     successAt: null,
     dropped: null,
+    abandonedFor: null,
     dischargedBy: null,
   });
   return state;
@@ -1198,6 +1020,7 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
           heapAt: branch.heapAt,
           successAt: null,
           dropped: null,
+          abandonedFor: null,
           dischargedBy: null,
         };
       });
@@ -1313,7 +1136,7 @@ function actOnRequest(
   const limits = state.limits;
   if (holder === null || limits === null) throw new Error("A world belongs to a verification.");
   if (request.kind === "abandon") {
-    abandon(branch, request.reason);
+    abandon(branch, request.reason, "unmodelled");
     return;
   }
   if (request.kind === "discharge") {
@@ -1324,11 +1147,11 @@ function actOnRequest(
   }
   const world = holder.current;
   if (world.assumed.length >= limits.assumptions) {
-    abandon(branch, `Budget: more than ${limits.assumptions} assumptions on one path.`);
+    abandon(branch, `Budget: more than ${limits.assumptions} assumptions on one path.`, "budget");
     return;
   }
   if (state.branches.length >= limits.worlds) {
-    abandon(branch, `Budget: more than ${limits.worlds} worlds in one verification.`);
+    abandon(branch, `Budget: more than ${limits.worlds} worlds in one verification.`, "budget");
     return;
   }
   const { question } = request;
@@ -1364,6 +1187,7 @@ function actOnRequest(
       heapAt: branch.heapAt,
       successAt: null,
       dropped: null,
+      abandonedFor: null,
       dischargedBy: null,
     };
     if (assumed === "unsat") {
@@ -1376,7 +1200,7 @@ function actOnRequest(
     } else if (ask(assumed, question) === "unknown") {
       // The solver kept nothing of the assumption (it holds a bounded number
       // of skolems), so the copy would ask again without end.
-      abandon(child, `The solver cannot hold the assumption ${label}.`);
+      abandon(child, `The solver cannot hold the assumption ${label}.`, "unmodelled");
     }
     return child;
   });
@@ -1384,9 +1208,10 @@ function actOnRequest(
 }
 
 /** Give up on a world: its verification's verdict is unknown, whatever the others find. */
-function abandon(branch: Branch, reason: string): void {
+function abandon(branch: Branch, reason: string, cause: AbandonCause): void {
   pruneBranch(branch, reason);
   branch.dropped = "abandoned";
+  branch.abandonedFor = cause;
 }
 
 /** Past its step budget a verification abandons the worlds it has not finished. */
@@ -1394,7 +1219,7 @@ function enforceLimits(search: SearchState): void {
   if (search.limits === null || search.steps < search.limits.steps) return;
   for (const world of search.branches) {
     if (world.status !== "running" && world.status !== "stuck") continue;
-    abandon(world, `Budget: more than ${search.limits.steps} steps in one verification.`);
+    abandon(world, `Budget: more than ${search.limits.steps} steps in one verification.`, "budget");
   }
 }
 
