@@ -898,7 +898,9 @@ export const verifier: Part = {
             the reason. There's one exception, which is mine: a world that is stuck while the
             parameter's match still waits (think of <code>x: nat</code> with an untyped{" "}
             <code>nat := (n =&gt; {"{ n >= 0; n }"})</code>, called on a tuple) is not counted
-            against the function. It's the type's doing, and it shows as a note.
+            against the function. It's the type's doing, and it shows as a note. In the same way, a
+            check that ends while the parameter's match still waits is not a call. And where that
+            match may still run, the verdict is unknown.
           </p>
           <p>The second example is about a capture that is bound late</p>
           <Run id="verifyLate">
@@ -951,12 +953,18 @@ export const verifier: Part = {
             What does "unknown" mean then? It's what running says when it ran out of budget (a
             verification has a budget of steps, of worlds, and of assumptions on one path), when the
             body does something that worlds don't model, like the references above, or when the
-            second proviso doesn't hold. When it says unknown, it didn't guess. What is shown then
-            comes from the analysis. If it has findings, the function is violated, "via analysis".
-            If it looked and found nothing, we get the "no finding" of the previous section. And if
-            it didn't look either, the debugger tags the function "not checked", and the examples of
-            this guide print "has no verdict". So in all a function reads proved, violated, stuck,
-            no finding or not checked, and only the machine says the first and the third.
+            second proviso doesn't hold. There's also a budget for the verifying run as a whole
+            (20,000 steps on this page), and it is stricter. If that run is cut, <em>every</em>{" "}
+            function is unknown, even the ones whose worlds all ended well. Why? Because a branch of
+            the program is still running, and it may make the function again with other captures, or
+            call it before a capture is bound. So a run that is cut proves nothing, and the row in
+            the debugger says "budget". When running says unknown, it didn't guess. What is shown
+            then comes from the analysis. If it has findings, the function is violated, "via
+            analysis". If it looked and found nothing, we get the "no finding" of the previous
+            section. And if it didn't look either, the debugger tags the function "not checked", and
+            the examples of this guide print "has no verdict". So in all a function reads proved,
+            violated, stuck, no finding or not checked, and only the machine says the first and the
+            third.
           </p>
           <p>
             What about the findings? Every finding is a "may", and funl tries to back it with a real
@@ -965,8 +973,9 @@ export const verifier: Part = {
             ordinary machine, and it becomes the example (the <code>e.g. f[0]</code> we saw) only if
             that run does what the finding says. Otherwise the function is run on a grid of ordinary
             arguments, to look for a run that shows the finding. And when nothing shows it, or when
-            the function can't be run on its own (a function type, a function that isn't defined at
-            top level), the finding stays but it says so.
+            the function can't be run on its own (a function type, a function with a function-typed
+            parameter, a function that isn't defined at top level), the finding stays but it says
+            so.
           </p>
           <Run id="verifyNoExample">
             No integer has a negative square, but the facts only keep bounds, so the world of{" "}
