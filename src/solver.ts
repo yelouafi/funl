@@ -167,6 +167,28 @@ export function valueOf(facts: Facts, term: Term): bigint | null {
   return upper.bound + term.offset;
 }
 
+/**
+ * The tightest bounds the facts give on `left - right`, null on a side they
+ * leave open: `x - y` is 0 under `x = y`, and `0 - x` is at most -1 under
+ * `x > 0`. Exact for the bounds, as the matrix is closed.
+ */
+export function difference(
+  facts: Facts,
+  left: Term,
+  right: Term,
+): { readonly min: bigint | null; readonly max: bigint | null } {
+  const a: Vertex = left.variable ?? ZERO;
+  const b: Vertex = right.variable ?? ZERO;
+  const offset = left.offset - right.offset;
+  if (a === b) return { min: offset, max: offset };
+  const upper = facts.bounds.get(key(a, b));
+  const lower = facts.bounds.get(key(b, a));
+  return {
+    min: lower === undefined ? null : offset - lower.bound,
+    max: upper === undefined ? null : offset + upper.bound,
+  };
+}
+
 /** What the facts say about a comparison: it holds, it fails, or either may happen. */
 export function ask(facts: Facts, comparison: Comparison): "true" | "false" | "unknown" {
   if (entails(facts, comparison)) return "true";

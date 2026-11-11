@@ -145,6 +145,10 @@ export function describeOperation(store: Store, operation: Operation): string {
         .join(" | ")}`;
     case "verify":
       return `Verify (${patternText(operation.lambda.parameter)} => …)`;
+    case "opaque":
+      return `${operation.name}[${show(operation.argument)}] by its declaration → ${to(operation.destination)}`;
+    case "assume":
+      return `Assume the range ${expressionText(operation.check)} → ${to(operation.destination)}`;
     case "for-next":
       return `Next success of ${codeSnippet(splitCondition(operation.expression.condition).checks)} → ${to(operation.destination)}`;
   }

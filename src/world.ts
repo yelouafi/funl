@@ -16,6 +16,7 @@ import {
   ask as askFacts,
   assume as assumeFacts,
   comparisons,
+  difference,
   holds,
   negate,
   noFacts,
@@ -23,12 +24,19 @@ import {
   variables,
 } from "./solver.ts";
 import type { Comparison, Facts, Term } from "./solver.ts";
-import type { SkolemId, Value } from "./runtime.ts";
+import { unreachable } from "./ast.ts";
+import type { ArithmeticOperator } from "./ast.ts";
+import type { Lambda, SkolemId, Value } from "./runtime.ts";
 
 /** What a value can be, as far as the machine's operations tell values apart. */
 export type Kind = "int" | "tuple" | "function" | "reference";
 
-const everyKind: ReadonlySet<Kind> = new Set<Kind>(["int", "tuple", "function", "reference"]);
+export const everyKind: ReadonlySet<Kind> = new Set<Kind>([
+  "int",
+  "tuple",
+  "function",
+  "reference",
+]);
 
 export type Question =
   /** A comparison or equation between integers, at least one a skolem. */
@@ -44,7 +52,12 @@ export type Question =
       readonly skolem: SkolemId;
       readonly length: number;
       readonly names: readonly (string | null)[];
-    };
+    }
+  /**
+   * Whether a call taken by its declared `<decides>` returned: the skolem is
+   * its result, should it have one (the authors' two copies of Skolemise).
+   */
+  | { readonly kind: "returns"; readonly skolem: SkolemId };
 
 interface Skolem {
   /** How traces and path conditions show it: a parameter's name, or the sum that made it. */
@@ -55,6 +68,15 @@ interface Skolem {
   readonly items: readonly SkolemId[] | null;
   /** Tuple lengths it is assumed not to have. */
   readonly notLengths: ReadonlySet<number>;
+  /** For the result of a call taken by declaration: whether the call returned, once assumed. */
+  readonly returned: boolean | null;
+}
+
+/** The arithmetic a computed skolem stands for, over terms of the facts. */
+export interface Computation {
+  readonly operator: ArithmeticOperator;
+  readonly left: Term;
+  readonly right: Term;
 }
 
 export interface World {
@@ -65,11 +87,23 @@ export interface World {
   /** The path condition as text, in the order it was assumed. */
   readonly assumed: readonly string[];
   /**
-   * How many skolems stand for arithmetic the facts do not describe, as a
-   * product. Their facts are not tied to their operands, so such a world may
-   * hold for no argument: a witness cannot be drawn from it.
+   * The skolems that stand for arithmetic the facts cannot express, as a
+   * product, each with its operation. The facts hold only the bounds the
+   * operands give, so a witness computes these from the argument and checks
+   * the facts on the values.
    */
-  readonly computed: number;
+  readonly computed: ReadonlyMap<SkolemId, Computation>;
+  /**
+   * The skolems that stand for results of calls taken by declaration. No
+   * argument determines them, so a world with one has no witness.
+   */
+  readonly results: ReadonlySet<SkolemId>;
+  /**
+   * The function terms whose declared effect and range this world took for
+   * granted at a call: its verdict holds if theirs do ("modular proved").
+   * A contract's wrapper stands for the parameter's function type.
+   */
+  readonly relies: ReadonlySet<Lambda>;
 }
 
 /**
@@ -90,12 +124,14 @@ export function newWorld(argumentName: string): World {
     skolems: new Map([[ARGUMENT, unknownSkolem(argumentName)]]),
     next: ARGUMENT + 1,
     assumed: [],
-    computed: 0,
+    computed: new Map(),
+    results: new Set(),
+    relies: new Set(),
   };
 }
 
 function unknownSkolem(name: string, kinds: ReadonlySet<Kind> = everyKind): Skolem {
-  return { name, kinds, items: null, notLengths: new Set() };
+  return { name, kinds, items: null, notLengths: new Set(), returned: null };
 }
 
 function skolemAt(world: World, id: SkolemId): Skolem {
@@ -104,15 +140,150 @@ function skolemAt(world: World, id: SkolemId): Skolem {
   return skolem;
 }
 
+const ZERO: Term = { variable: null, offset: 0n };
+
+function constant(value: bigint): Term {
+  return { variable: null, offset: value };
+}
+
+function shifted(term: Term, by: bigint): Term {
+  return { variable: term.variable, offset: term.offset + by };
+}
+
 /**
- * A new integer skolem for the result of arithmetic the facts cannot
- * express, as the authors' fresh `r` with `r = op[gv]`. Nothing ties it to
- * its operands here, which is sound: it may be any integer.
+ * The result of arithmetic the facts cannot express as a term, as the
+ * authors' fresh `r` with `r = op[gv]`: the integer itself when the facts fix
+ * it (`x - y` under `x = y`), otherwise a new integer skolem with the bounds
+ * the operands' bounds imply. Those are consequences of what the world
+ * already assumes, so they exclude no argument; whatever else is true of the
+ * result is left open, which is sound: it may be any integer within them.
  */
-export function computedInteger(world: World, name: string): [World, SkolemId] {
+export function computedInteger(
+  world: World,
+  name: string,
+  computation: Computation,
+): [World, Extract<Value, { kind: "skolem" | "integer" }>] {
+  if (computation.operator === "-") {
+    const { min, max } = difference(world.facts, computation.left, computation.right);
+    if (min !== null && min === max) return [world, { kind: "integer", value: min }];
+  }
   const id = world.next;
   const skolems = new Map(world.skolems).set(id, unknownSkolem(name, new Set<Kind>(["int"])));
-  return [{ ...world, skolems, next: id + 1, computed: world.computed + 1 }, id];
+  let facts = world.facts;
+  for (const implied of impliedBounds(facts, { variable: id, offset: 0n }, computation)) {
+    const next = assumeFacts(facts, implied);
+    // A consequence of the facts contradicts them only where they already
+    // cannot hold together, unnoticed (the solver is incomplete for
+    // disequalities). Knowing less is sound: the bound is left out.
+    if (next !== "unsat") facts = next;
+  }
+  const computed = new Map(world.computed).set(id, computation);
+  return [
+    { ...world, facts, skolems, next: id + 1, computed },
+    { kind: "skolem", id, offset: 0n },
+  ];
+}
+
+/**
+ * What the operands' bounds say of `result = left op right`, as difference
+ * constraints: its own bounds, and its distance from an operand where the
+ * other's sign gives one (`x + y >= x` under `y >= 0`, `x * 2 >= x` under
+ * `x >= 0`).
+ */
+function impliedBounds(facts: Facts, result: Term, computation: Computation): Comparison[] {
+  const { operator, left, right } = computation;
+  const l = difference(facts, left, ZERO);
+  const r = difference(facts, right, ZERO);
+  const found: Comparison[] = [];
+  const atLeast = (low: Term): void => {
+    found.push({ left: low, relation: "<=", right: result });
+  };
+  const atMost = (high: Term): void => {
+    found.push({ left: result, relation: "<=", right: high });
+  };
+  switch (operator) {
+    case "+":
+      // result - left = right, and the same with the operands swapped.
+      if (r.min !== null) atLeast(shifted(left, r.min));
+      if (r.max !== null) atMost(shifted(left, r.max));
+      if (l.min !== null) atLeast(shifted(right, l.min));
+      if (l.max !== null) atMost(shifted(right, l.max));
+      break;
+    case "-": {
+      const whole = difference(facts, left, right);
+      if (whole.min !== null) atLeast(constant(whole.min));
+      if (whole.max !== null) atMost(constant(whole.max));
+      // result - left = -right
+      if (r.max !== null) atLeast(shifted(left, -r.max));
+      if (r.min !== null) atMost(shifted(left, -r.min));
+      break;
+    }
+    case "*": {
+      const nonNegative = (side: typeof l): boolean => side.min !== null && side.min >= 0n;
+      const nonPositive = (side: typeof l): boolean => side.max !== null && side.max <= 0n;
+      if (l.min !== null && l.max !== null && r.min !== null && r.max !== null) {
+        const corners = [l.min * r.min, l.min * r.max, l.max * r.min, l.max * r.max];
+        atLeast(constant(corners.reduce((a, b) => (a < b ? a : b))));
+        atMost(constant(corners.reduce((a, b) => (a > b ? a : b))));
+      } else {
+        // With an open side only the signs say something.
+        if (l.min !== null && r.min !== null && l.min >= 0n && r.min >= 0n) {
+          atLeast(constant(l.min * r.min));
+        }
+        if (l.max !== null && r.max !== null && l.max <= 0n && r.max <= 0n) {
+          atLeast(constant(l.max * r.max));
+        }
+        if (l.min !== null && r.max !== null && l.min >= 0n && r.max <= 0n) {
+          atMost(constant(l.min * r.max));
+        }
+        if (l.max !== null && r.min !== null && l.max <= 0n && r.min >= 0n) {
+          atMost(constant(l.max * r.min));
+        }
+      }
+      // Times at least 1, a value moves away from zero or stays.
+      for (const [term, own, other] of [
+        [left, l, r],
+        [right, r, l],
+      ] as const) {
+        if (other.min === null || other.min < 1n) continue;
+        if (nonNegative(own)) atLeast(term);
+        if (nonPositive(own)) atMost(term);
+      }
+      break;
+    }
+    default:
+      unreachable(operator);
+  }
+  return found;
+}
+
+/**
+ * A new skolem for the result of a call taken by its declaration, the
+ * authors' `sk` of Skolemise: any value of the kinds given, of which the
+ * callee's range, run on it, says more. The world then relies on `callee`.
+ */
+export function resultSkolem(
+  world: World,
+  name: string,
+  kinds: ReadonlySet<Kind>,
+  callee: Lambda,
+): [World, SkolemId] {
+  const id = world.next;
+  return [
+    {
+      ...world,
+      skolems: new Map(world.skolems).set(id, unknownSkolem(name, kinds)),
+      next: id + 1,
+      results: new Set(world.results).add(id),
+      relies: new Set(world.relies).add(callee),
+    },
+    id,
+  ];
+}
+
+/** The world, relying on one more function term's declaration. */
+export function relying(world: World, callee: Lambda): World {
+  return world.relies.has(callee) ? world : { ...world, relies: new Set(world.relies).add(callee) };
 }
 
 /** A skolem as an integer term for the facts; only meaningful once it is an int. */
@@ -155,6 +326,10 @@ export function ask(world: World, question: Question): "true" | "false" | "unkno
       if (!skolem.kinds.has("tuple") || skolem.notLengths.has(question.length)) return "false";
       return "unknown";
     }
+    case "returns": {
+      const { returned } = skolemAt(world, question.skolem);
+      return returned === null ? "unknown" : returned ? "true" : "false";
+    }
   }
 }
 
@@ -192,6 +367,12 @@ export function assume(world: World, question: Question, answer: boolean): World
       skolems.set(question.skolem, { ...skolem, kinds: new Set<Kind>(["tuple"]), items });
       return { ...world, skolems, next: world.next + question.length, assumed };
     }
+    case "returns": {
+      const skolem = skolemAt(world, question.skolem);
+      if (skolem.returned !== null && skolem.returned !== answer) return "unsat";
+      const skolems = new Map(world.skolems).set(question.skolem, { ...skolem, returned: answer });
+      return { ...world, skolems, assumed };
+    }
   }
 }
 
@@ -227,64 +408,182 @@ export function questionText(world: World, question: Question, answer: boolean):
       return `${skolemAt(world, question.skolem).name} is ${answer ? "" : "not "}${kindText[question.is]}`;
     case "tuple":
       return `${skolemAt(world, question.skolem).name} is ${answer ? "" : "not "}a tuple of ${question.length}`;
+    case "returns":
+      return `${skolemAt(world, question.skolem).name} ${answer ? "returns" : "fails"}`;
   }
 }
 
-/** Integers tried for each skolem when looking for a witness. */
-const WITNESS_RANGE = 12n;
-/** Assignments tried before giving up on a witness. */
-const WITNESS_TRIES = 200_000;
+/** Witnesses drawn from one world: near zero, at each end of its bounds, and inside. */
+const WITNESSES = 4;
+/** Assignments tried for one witness before giving up on it. */
+const WITNESS_TRIES = 20_000;
+/** How far past a bound, or from zero, a witness goes where nothing bounds it. */
+const WITNESS_REACH = 50n;
+
+export type Witnesses =
+  | { readonly kind: "found"; readonly arguments: readonly string[] }
+  /** No argument can be written for the world, and why. */
+  | { readonly kind: "none"; readonly reason: string };
 
 /**
- * An argument the world's assumptions allow, as funl source: `7`, `(0, -1)`.
- * It makes a path condition concrete, and lets a test replay the world on
- * the ordinary machine. Null when none is found in a small box of integers,
- * or when the world has skolems its facts do not tie to the argument.
+ * Arguments the world's assumptions allow, as funl source: `7`, `(0, -1)`.
+ * They make a path condition concrete, and let a test replay the world on
+ * the ordinary machine. The integers solve the facts: each is taken from the
+ * bounds the facts give against those already chosen, the first witness
+ * nearest zero and the others at the ends of the bounds and inside them, and
+ * a computed skolem is computed, so facts about `x * 2` are checked on real
+ * values. What the assumptions leave open is varied too: a value never
+ * asked about is an integer in one witness and a tuple or a function in
+ * others, and a tuple holds functions in some.
  */
+export function witnesses(world: World, wanted = WITNESSES): Witnesses {
+  if (world.results.size > 0) {
+    return {
+      kind: "none",
+      reason: "its path assumes the result of a call taken by its declaration",
+    };
+  }
+  const found: string[] = [];
+  let reason = "no integers satisfying its facts were found";
+  for (let strategy = 0; strategy < wanted; strategy++) {
+    const values = integers(world, strategy);
+    if (values === null) continue;
+    const text = skolemSource(world, ARGUMENT, values, strategy);
+    if (text === null) reason = "it needs a reference from outside the call, which has no source";
+    else if (!found.includes(text)) found.push(text);
+  }
+  return found.length > 0 ? { kind: "found", arguments: found } : { kind: "none", reason };
+}
+
+/** The first witness: the one a finding shows. */
 export function witness(world: World): string | null {
-  if (world.computed > 0) return null;
+  const found = witnesses(world, 1);
+  return found.kind === "found" ? (found.arguments[0] ?? null) : null;
+}
+
+/** Integers for the skolems the facts and computations mention, or null when none are found. */
+function integers(world: World, strategy: number): Map<SkolemId, bigint> | null {
   const facts = comparisons(world.facts);
-  const ids = [...variables(world.facts)];
+  const mentioned = new Set<SkolemId>(variables(world.facts));
+  for (const [id, { left, right }] of world.computed) {
+    mentioned.add(id);
+    for (const term of [left, right]) if (term.variable !== null) mentioned.add(term.variable);
+  }
+  // A computed skolem comes after its operands, so ascending order computes it from them.
+  const ids = [...mentioned].sort((a, b) => a - b);
   const values = new Map<SkolemId, bigint>();
+  const valueOfTerm = (term: Term): bigint | null => {
+    if (term.variable === null) return term.offset;
+    const value = values.get(term.variable);
+    return value === undefined ? null : value + term.offset;
+  };
+  const consistent = (): boolean =>
+    facts.every((fact) => {
+      const decided = valueOfTerm(fact.left) !== null && valueOfTerm(fact.right) !== null;
+      return !decided || holds(fact, (variable) => values.get(variable) ?? 0n);
+    });
   let tries = 0;
-  // Backtracking: a fact is checked as soon as every skolem in it has a value.
-  const decided = (comparison: Comparison): boolean =>
-    [comparison.left.variable, comparison.right.variable].every(
-      (id) => id === null || values.has(id),
-    );
   const assign = (position: number): boolean => {
     const id = ids[position];
     if (id === undefined) return true;
-    // Near zero first, so witnesses read as small numbers.
-    for (let step = 0n; step <= 2n * WITNESS_RANGE; step++) {
-      if (tries++ > WITNESS_TRIES) return false;
-      values.set(id, step % 2n === 0n ? step / 2n : -(step + 1n) / 2n);
-      const consistent = facts.every(
-        (fact) => !decided(fact) || holds(fact, (variable) => values.get(variable) ?? 0n),
-      );
-      if (consistent && assign(position + 1)) return true;
+    const computation = world.computed.get(id);
+    const candidates =
+      computation === undefined
+        ? candidateIntegers(facts, id, valueOfTerm, strategy)
+        : [calculated(computation, valueOfTerm)];
+    for (const candidate of candidates) {
+      if (candidate === null || tries++ > WITNESS_TRIES) break;
+      values.set(id, candidate);
+      if (consistent() && assign(position + 1)) return true;
     }
     values.delete(id);
     return false;
   };
-  if (!assign(0)) return null;
-  const text = (id: SkolemId): string | null => {
-    const skolem = skolemAt(world, id);
-    if (skolem.items !== null) {
-      const items = skolem.items.map(text);
-      if (items.some((item) => item === null)) return null;
-      return `(${items.join(", ")}${items.length === 1 ? "," : ""})`;
-    }
-    if (skolem.kinds.has("int")) return String(values.get(id) ?? 0n);
-    if (skolem.kinds.has("tuple")) {
-      for (let length = 0; length < 8; length++) {
-        if (skolem.notLengths.has(length)) continue;
-        const zeros = Array.from({ length }, () => "0");
-        return `(${zeros.join(", ")}${length === 1 ? "," : ""})`;
+  return assign(0) ? values : null;
+}
+
+function calculated(
+  { operator, left, right }: Computation,
+  valueOfTerm: (term: Term) => bigint | null,
+): bigint | null {
+  const [a, b] = [valueOfTerm(left), valueOfTerm(right)];
+  if (a === null || b === null) return null;
+  switch (operator) {
+    case "+":
+      return a + b;
+    case "-":
+      return a - b;
+    case "*":
+      return a * b;
+    default:
+      return unreachable(operator);
+  }
+}
+
+/**
+ * Values to try for one skolem, given those already chosen: within the
+ * bounds the facts give against them (the facts are closed, so for plain
+ * difference constraints any value there extends to the rest). The strategy
+ * picks which comes first: nearest zero, the low end, the high end, inside.
+ */
+function candidateIntegers(
+  facts: readonly Comparison[],
+  id: SkolemId,
+  valueOfTerm: (term: Term) => bigint | null,
+  strategy: number,
+): bigint[] {
+  let low: bigint | null = null;
+  let high: bigint | null = null;
+  for (const { left, relation, right } of facts) {
+    if (relation !== "<=") continue;
+    if (left.variable === id && right.variable !== id) {
+      const bound = valueOfTerm(right);
+      if (bound !== null && (high === null || bound - left.offset < high)) {
+        high = bound - left.offset;
       }
-      return null;
     }
-    return skolem.kinds.has("function") ? "(q => q)" : null;
-  };
-  return text(ARGUMENT);
+    if (right.variable === id && left.variable !== id) {
+      const bound = valueOfTerm(left);
+      if (bound !== null && (low === null || bound - right.offset > low)) {
+        low = bound - right.offset;
+      }
+    }
+  }
+  const nearest = low !== null && low > 0n ? low : high !== null && high < 0n ? high : 0n;
+  const bottom = low ?? (high !== null && high < 0n ? high : 0n) - WITNESS_REACH;
+  const top = high ?? (low !== null && low > 0n ? low : 0n) + WITNESS_REACH;
+  const ordered = [nearest, bottom, top, bottom + 1n, top - 1n, nearest + 1n, nearest - 1n];
+  const allowed = [...new Set(ordered)].filter(
+    (value) => (low === null || value >= low) && (high === null || value <= high),
+  );
+  const first = strategy % Math.max(allowed.length, 1);
+  return [...allowed.slice(first), ...allowed.slice(0, first)];
+}
+
+/** A skolem as source, under the integers chosen; null when no source can stand for it. */
+function skolemSource(
+  world: World,
+  id: SkolemId,
+  values: ReadonlyMap<SkolemId, bigint>,
+  strategy: number,
+): string | null {
+  const skolem = skolemAt(world, id);
+  if (skolem.items !== null) {
+    const items = skolem.items.map((item) => skolemSource(world, item, values, strategy));
+    if (items.some((item) => item === null)) return null;
+    return `(${items.join(", ")}${items.length === 1 ? "," : ""})`;
+  }
+  const value = values.get(id);
+  if (value !== undefined) return String(value);
+  // Whatever the assumptions leave open: each kind in turn, and tuples holding functions.
+  const options: string[] = [];
+  if (skolem.kinds.has("int")) options.push(["0", "1", "-2", "7"][strategy % 4] ?? "0");
+  const tuples = ["()", "((q => q),)", "(0, (1, 2))", "(1, 2, 3)"].filter(
+    (_, length) => !skolem.notLengths.has(length),
+  );
+  const [shortest, ...longer] = skolem.kinds.has("tuple") ? tuples : [];
+  if (shortest !== undefined) options.push(shortest);
+  if (skolem.kinds.has("function")) options.push("(q => q)");
+  options.push(...longer);
+  return options[strategy % Math.max(options.length, 1)] ?? null;
 }

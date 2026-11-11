@@ -140,7 +140,8 @@ export function unify(store: Store, left: Value, right: Value): Transition {
  * true of every x); the equation holds or fails as it would for the value
  * the skolem is, and where the world's assumptions do not say, the world
  * splits on the question (the authors' reduceVarEq). Each answer below is
- * the one the cases above give for a known value of that kind.
+ * the one the cases above give for a known value of that kind, and the same
+ * kind of transition: failure where they fail, blocked where they block.
  */
 function unifySkolem(
   store: Store,
@@ -190,10 +191,21 @@ function unifySkolem(
     case "skolem": {
       if (other.id === skolem.id) {
         if (other.offset !== skolem.offset) return differs("they are different integers");
-        // The same value, which matches itself unless it is a function.
-        const callable = ask(world, is(skolem.id, "function"));
-        if (callable === "unknown") return { kind: "assume", question: is(skolem.id, "function") };
-        return callable === "true" ? functionEquality : matches;
+        // The same value, compared as a known value of each kind is: an
+        // integer or a reference matches itself, and functions are not
+        // compared. A tuple is matched item by item, and an item may be a
+        // function (`((q => q),)` does not match itself: it is stuck). One
+        // whose length is assumed has resolved to its items before this; of
+        // any other, nothing says it holds no function.
+        for (const kind of ["int", "function", "reference"] as const) {
+          const answer = ask(world, is(skolem.id, kind));
+          if (answer === "unknown") return { kind: "assume", question: is(skolem.id, kind) };
+          if (answer === "true") return kind === "function" ? functionEquality : matches;
+        }
+        return {
+          kind: "unmodelled",
+          message: `Verify does not model the equation of ${skolemShown}, a tuple of unknown length, with itself: its items may hold functions, which cannot be compared.`,
+        };
       }
       const kinds = [skolem.id, other.id].map((id) => {
         const question = is(id, "int");

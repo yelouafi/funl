@@ -7,10 +7,14 @@ import type {
   Pattern,
   BuiltinName,
 } from "./ast.ts";
-import type { Question } from "./world.ts";
+import type { Kind, Question } from "./world.ts";
 
-/** verify exists only in verify mode (docs/verify-machine.md): each of its branches is a world. */
-export type SearchKind = "all" | "one" | "if" | "for" | "check" | "verify";
+/**
+ * verify and assume exist only in verify mode (docs/verify-machine.md): each
+ * branch of a verify is a world, and an assume runs a callee's declared range
+ * on the unknown result of a call.
+ */
+export type SearchKind = "all" | "one" | "if" | "for" | "check" | "verify" | "assume";
 
 /** A function term, as verify names the function it checks. */
 export type Lambda = Extract<Atom, { readonly kind: "lambda" }>;
@@ -57,7 +61,48 @@ export type SearchRequest =
       readonly lambda: Lambda;
       readonly body: Expression;
       readonly declared: readonly string[];
+    }
+  | {
+      /**
+       * A declared range run on the result of a call taken by declaration
+       * (the authors' `z = range[sk]` of Skolemise). The call returned, so
+       * the range accepted its result: an alternative that fails is not a
+       * failure of the program but a world that cannot be, and is discharged.
+       */
+      readonly kind: "assume";
+      readonly body: Expression;
     };
+
+/**
+ * One call a verification is running: its function term. Each call has an
+ * object of its own, so its identity tells two calls of one function apart.
+ */
+export interface Call {
+  readonly lambda: Lambda;
+}
+
+/**
+ * The calls work runs inside, innermost first: a verification's own function,
+ * then each call it inlined. A call to a function already on the chain is
+ * re-entrant (recursion), which verify does not unfold.
+ */
+export interface CallChain {
+  readonly call: Call;
+  readonly outer: CallChain | null;
+}
+
+/**
+ * What a call taken by declaration gives, instead of running the body:
+ * the declared count, and the declared range, or, for a rangeless function
+ * that re-enters itself, the kinds the analysis proved its results have.
+ */
+export interface Declaration {
+  readonly effect: CheckEffect;
+  /** The range's match, run on the result bound to `input`; null without a range. */
+  readonly range: { readonly input: string; readonly check: Expression } | null;
+  /** What the result may be before the range narrows it. */
+  readonly kinds: ReadonlySet<Kind>;
+}
 
 export type VariableId = number;
 export type Environment = ReadonlyMap<string, VariableId>;
@@ -72,6 +117,18 @@ export type Value =
       readonly parameter: Pattern;
       readonly body: Expression;
       readonly environment: Environment;
+      /**
+       * The function term it was made from, where a call inside a
+       * verification finds what the term declares. A closure built by hand,
+       * without one, declares nothing.
+       */
+      readonly lambda?: Lambda;
+      /**
+       * Made inside a verification. No verification checks such a closure
+       * (only those the program's own run makes are verified), so a call to
+       * it is never taken by what its term declares.
+       */
+      readonly inside?: true;
     }
   /** A built-in function, such as the type `int` or the reference operation `write`. */
   | { readonly kind: "builtin"; readonly name: BuiltinName }
@@ -98,6 +155,8 @@ export type Operation =
        * or one round of a for's body, like `for #2`.
        */
       readonly frame?: string;
+      /** Verify mode only: this work, and what it becomes, runs inside this call. */
+      readonly call?: Call;
     }
   | { readonly kind: "unify"; readonly left: Value; readonly right: Value }
   | {
@@ -126,6 +185,14 @@ export type Operation =
        * checkType): only the check remains, so its destination is not unified.
        */
       readonly returned?: true;
+      /**
+       * Verify mode only: when first reached, this call to a function verify
+       * cannot run (recursion, an unknown function) had an unknown in its
+       * argument or its function's captures. The body could have bound it
+       * then, before whatever binds it later, so the call is never taken by
+       * declaration: it waits, and if the unknown comes the world is given up.
+       */
+      readonly late?: true;
     }
   | { readonly kind: "choose"; readonly alternatives: readonly (readonly Operation[])[] }
   | {
@@ -136,6 +203,32 @@ export type Operation =
       readonly kind: "verify";
       readonly lambda: Lambda;
       readonly environment: Environment;
+    }
+  | {
+      /**
+       * Verify mode only: the rest of a call taken by its declaration, once
+       * the parameter's matches (work that carries `call`) are done and the
+       * argument is ground. The call then fails or returns as declared, its
+       * result an unknown the declaration describes.
+       */
+      readonly kind: "opaque";
+      readonly call: Call;
+      /** How the source names the callee, for naming the call and its result: `g`. */
+      readonly name: string;
+      readonly declaration: Declaration;
+      /** The callee's scope with the parameter's names bound, for the range. */
+      readonly environment: Environment;
+      readonly argument: Value;
+      readonly destination: Value;
+      /** The result's skolem, once the step that makes it has run. */
+      readonly result: SkolemId | null;
+    }
+  | {
+      /** Verify mode only: run a declared range on a call's unknown result. */
+      readonly kind: "assume";
+      readonly check: Expression;
+      readonly environment: Environment;
+      readonly destination: Value;
     }
   | {
       /**
@@ -182,6 +275,12 @@ export type Transition =
    * is unknown, never a guess.
    */
   | { readonly kind: "unmodelled"; readonly message: string }
+  /**
+   * Inside a verification: what this world assumes cannot be, as when a
+   * callee's declared range rejects every result the call could have. The
+   * world stands for no run and is dropped (the authors' VUnsat).
+   */
+  | { readonly kind: "discharge"; readonly message: string }
   /**
    * A broken check, such as `f(x)` giving no result or two. Unlike failure it
    * is not an answer of the logic program: the branch stops with the error,

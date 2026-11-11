@@ -10,10 +10,14 @@
  */
 import { effectsText, unreachable } from "./ast.ts";
 import type { Expression } from "./ast.ts";
+import { infer } from "./infer.ts";
+import type { Summary } from "./infer.ts";
 import { DEFAULT_VERIFY_LIMITS, Machine } from "./machine.ts";
 import type { Verification, VerifyLimits, WorldOutcome } from "./machine.ts";
 import type { Lambda } from "./runtime.ts";
 import type { SourceRange } from "./source.ts";
+import { everyKind } from "./world.ts";
+import type { Kind } from "./world.ts";
 
 /**
  * proved: every world keeps the effect, given the declared effects and
@@ -47,6 +51,19 @@ export interface FunctionReport {
   readonly notes: readonly string[];
   /** The worlds of every closure the run made of the function. */
   readonly worlds: readonly WorldOutcome[];
+  /**
+   * The function terms whose declared effect and range a world took for
+   * granted at a call: "proved" holds if their declarations do, which their
+   * own reports say. A contract's wrapper here stands for a parameter's
+   * function type, which the argument is assumed to keep.
+   */
+  readonly relies: readonly Lambda[];
+  /**
+   * Whether every result is a known value. One that holds an unknown (as
+   * `exists y { y }`) keeps the count, but a caller cannot take the call by
+   * its declaration: that gives it a known result.
+   */
+  readonly knownResults: boolean;
 }
 
 export interface VerifyReport {
@@ -65,19 +82,88 @@ export interface VerifyOptions {
 export const VERIFY_RUN_STEPS = 100_000;
 
 export function verify(program: Expression, options: VerifyOptions = {}): VerifyReport {
-  const machine = new Machine(program, { verify: options.limits ?? DEFAULT_VERIFY_LIMITS });
+  // The analysis supplies what a recursive call returns: verify does not unfold recursion.
+  const inference = infer(program);
+  const machine = new Machine(program, {
+    verify: options.limits ?? DEFAULT_VERIFY_LIMITS,
+    summaries: (lambda) => resultKinds(inference.summary(lambda)),
+  });
   machine.run(options.steps ?? VERIFY_RUN_STEPS);
   const verifications = machine.verifications();
-  const functions = declaredFunctions(program).map((lambda) =>
-    report(
-      lambda,
-      verifications.filter((verification) => verification.lambda === lambda),
-    ),
-  );
+  const functions = declaredFunctions(program).flatMap((lambda) => {
+    const made = verifications.filter((verification) => verification.lambda === lambda);
+    // A contract's wrapper stands for a function type: where the run matched
+    // no function against the type, there is nothing to hold to it.
+    return made.length === 0 && lambda.declared?.contract === true ? [] : [report(lambda, made)];
+  });
+  relative(functions);
   return {
     functions,
     of: (lambda) => functions.find((found) => found.lambda === lambda),
   };
+}
+
+/**
+ * "Proved" takes for granted the declaration of each callee a world relied
+ * on. A callee that breaks its declaration is reported itself, and the
+ * caller stays proved relative to it. But where nothing is reported of the
+ * callee, because its own verdict is unknown, or its results may hold
+ * unknowns (which its count effect does not forbid, and a caller's world
+ * took for known), the caller's proof rests on nothing: it is unknown too.
+ * Repeated until stable, since that makes more verdicts unknown.
+ */
+function relative(functions: FunctionReport[]): void {
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const [index, current] of functions.entries()) {
+      if (current.verdict !== "proved") continue;
+      const reasons = current.relies.flatMap((callee) => {
+        const relied = functions.find((found) => found.lambda === callee);
+        // A function type no value was matched against: the argument is assumed to keep it.
+        if (relied === undefined) return callee.declared?.contract === true ? [] : [unverified];
+        if (!relied.knownResults) return [openResults];
+        return relied.verdict === "unknown" ? [unverified] : [];
+      });
+      if (reasons.length === 0) continue;
+      functions[index] = { ...current, verdict: "unknown", unknown: [...new Set(reasons)] };
+      changed = true;
+    }
+  }
+}
+
+const unverified = "It takes a call by a declaration that no verification establishes.";
+const openResults =
+  "It takes a call by the declaration of a function whose results may hold unknowns.";
+
+/**
+ * The kinds of value a summary's results may be: all that crosses from the
+ * analysis to the machine mode. None when the analysis finds no result at
+ * all; null without a summary.
+ */
+function resultKinds(summary: Summary | undefined): ReadonlySet<Kind> | null {
+  if (summary === undefined) return null;
+  if (summary.count === null || summary.count.max === 0) return new Set();
+  const shape = summary.range;
+  if (shape.kind === "any") return everyKind;
+  const kinds = new Set<Kind>();
+  if (shape.int) kinds.add("int");
+  if (shape.tuples.length > 0 || shape.array !== null) kinds.add("tuple");
+  if (shape.functions !== null) kinds.add("function");
+  if (shape.reference !== null) kinds.add("reference");
+  return kinds;
+}
+
+/**
+ * Why a stuck world is stuck. "matches": a parameter's match still waits, so
+ * no call was made. "declaration": a call taken by its declaration, or its
+ * range, waits, and nothing waits for good; a real run, with the callee's
+ * body, may not wait there at all, so this says nothing of runs. "run": as a
+ * run on such an argument would be.
+ */
+export function stuckBy(world: WorldOutcome): "matches" | "declaration" | "run" {
+  if (!world.matched) return "matches";
+  const forGood = world.waiting.some((work) => work.reason === "unsupported");
+  return world.waiting.some((work) => work.declared) && !forGood ? "declaration" : "run";
 }
 
 function report(lambda: Lambda, verifications: readonly Verification[]): FunctionReport {
@@ -105,9 +191,18 @@ function report(lambda: Lambda, verifications: readonly Verification[]): Functio
         unknown.add("The run's step budget ended before the verification did.");
         break;
       case "stuck":
-        // Stuck in the parameter's matches: no call was made, as when they fail.
-        if (world.matched) stuck.push(world);
-        else notes.add(`The parameter's matches may get stuck: ${waits(world)}`);
+        switch (stuckBy(world)) {
+          case "matches":
+            // No call was made, as when the matches fail.
+            notes.add(`The parameter's matches may get stuck: ${waits(world)}`);
+            break;
+          case "declaration":
+            unknown.add(`A call taken by its declaration waits: ${waits(world)}`);
+            break;
+          case "run":
+            stuck.push(world);
+            break;
+        }
         break;
       case "error":
         if (world.check?.finished === true) {
@@ -127,6 +222,11 @@ function report(lambda: Lambda, verifications: readonly Verification[]): Functio
     }
   }
 
+  if (worlds.some((world) => world.forked)) {
+    notes.add(
+      "The parameter's matches make a choice: the effect is checked for each alternative, so a call gives the body's results once per alternative.",
+    );
+  }
   const findings: Finding[] = [];
   const add = (
     kind: Finding["kind"],
@@ -210,7 +310,17 @@ function report(lambda: Lambda, verifications: readonly Verification[]): Functio
       : unknown.size > 0
         ? "unknown"
         : "proved";
-  return { lambda, verdict, findings, unknown: [...unknown], notes: [...notes], worlds };
+  const relies = [...new Set(worlds.flatMap((world) => world.relies))];
+  return {
+    lambda,
+    verdict,
+    findings,
+    unknown: [...unknown],
+    notes: [...notes],
+    worlds,
+    relies,
+    knownResults: !worlds.some((world) => world.check?.open === true),
+  };
 }
 
 /** Why a stuck world waits, in the machine's words. */

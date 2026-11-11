@@ -95,6 +95,13 @@ export interface Inference {
   /** A shape as text, with each known function as its signature: `(int)<decides> => int`. */
   shapeText(shape: Shape): string;
   /**
+   * What verify found of a function with declared effects on an unknown
+   * ground argument: see Summary. Undefined for a function no run makes
+   * outside a verify, one that declares nothing, or one whose verify
+   * stopped on its budget.
+   */
+  summary(lambda: Expression): Summary | undefined;
+  /**
    * What verify finds: each function whose body may break its declared
    * effect, and each check whose body may give the wrong count. Diagnostics
    * only; the program runs as before.
@@ -139,6 +146,20 @@ export interface Signature {
   readonly count: Count | null;
 }
 
+/**
+ * A function's results on any ground argument its parameter accepts, with
+ * the captures it has where the program makes it: the join over its
+ * verifies, each of which analyzes the body on an unknown argument from
+ * outside. Unlike a signature it does not depend on the calls the program
+ * happens to make, so it holds at a call the analysis never saw; verify's
+ * machine mode takes a recursive call by it (docs/verify-machine.md).
+ */
+export interface Summary {
+  readonly range: Shape;
+  /** Null when no run gets through the body. */
+  readonly count: Count | null;
+}
+
 export function infer(program: Expression): Inference {
   const analysis = new Analysis();
   analysis.run(program);
@@ -147,6 +168,7 @@ export function infer(program: Expression): Inference {
     info: (node) => analysis.records.get(node),
     signature,
     shapeText: (shape) => shapeText(shape, signature),
+    summary: (lambda) => analysis.summary(lambda),
     diagnostics: analysis.diagnostics(),
     complete: analysis.complete,
   };
@@ -1862,6 +1884,7 @@ class Analysis {
         lambda: closure.lambda,
         declared,
         count,
+        range: this.shapeOf(result.term),
         fails: culpritsWhere((count) => count.min === 0),
         several: culpritsWhere((count) => count.max > 1),
         notes: reported(this.records),
@@ -1899,6 +1922,23 @@ class Analysis {
         this.verifications.set(key, { ...found, partial });
       }
     }
+  }
+
+  /** A function's results over its verifies; undefined when one is missing or stopped early. */
+  summary(lambda: Expression): Summary | undefined {
+    let joined: Summary | undefined;
+    for (const verification of this.verifications.values()) {
+      if (verification.lambda !== lambda) continue;
+      if (verification.partial) return undefined;
+      joined =
+        joined === undefined
+          ? { range: verification.range, count: verification.count }
+          : {
+              range: join(joined.range, verification.range),
+              count: joinCount(joined.count, verification.count),
+            };
+    }
+    return joined;
   }
 
   /** Verify's findings, then checks and calls that may break an effect, in source order. */
@@ -3164,6 +3204,8 @@ interface Verification {
   readonly declared: DeclaredEffect;
   /** Null when no run gets through the body, which breaks no effect. */
   readonly count: Count | null;
+  /** The shape of the body's results on the unknown argument. */
+  readonly range: Shape;
   /** Nodes that may fail, and nodes that may give several results. */
   readonly fails: readonly Expression[];
   readonly several: readonly Expression[];

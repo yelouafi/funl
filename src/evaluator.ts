@@ -1,5 +1,8 @@
 import {
+  bodySpine,
   checkedBody,
+  contractCall,
+  freeVariables,
   isTypeName,
   patternNames,
   patternText,
@@ -16,6 +19,9 @@ import type {
   TypeName,
 } from "./ast.ts";
 import type {
+  Call,
+  CallChain,
+  Declaration,
   Environment,
   Lambda,
   Operation,
@@ -25,11 +31,11 @@ import type {
   Variable,
   VariableId,
 } from "./runtime.ts";
-import { ask, computedInteger, integerTerm } from "./world.ts";
-import type { Question } from "./world.ts";
+import { ask, computedInteger, everyKind, integerTerm, relying, resultSkolem } from "./world.ts";
+import type { Kind, Question } from "./world.ts";
 import type { Comparison } from "./solver.ts";
 import { codeSnippet, isMultiTuple, showDestination } from "./describe.ts";
-import { dereference, formatValue, freshVariable, refName } from "./store.ts";
+import { bindVariable, dereference, formatValue, freshVariable, refName } from "./store.ts";
 import type { Store } from "./store.ts";
 import { unify } from "./unification.ts";
 
@@ -40,7 +46,13 @@ function progress(message: string, ...operations: Operation[]): Transition {
 /** Values of the vars a step reads, taken from the heap as the step runs. */
 type Reads = ReadonlyMap<string, Value>;
 
-function atomValue(atom: Atom, environment: Environment, reads: Reads): Value {
+function atomValue(
+  atom: Atom,
+  environment: Environment,
+  reads: Reads,
+  /** Whether the step runs inside a verification, which a closure made there records. */
+  inside: boolean,
+): Value {
   switch (atom.kind) {
     case "integer":
       return atom;
@@ -52,7 +64,7 @@ function atomValue(atom: Atom, environment: Environment, reads: Reads): Value {
     case "tuple":
       return {
         kind: "tuple",
-        items: atom.items.map((item) => atomValue(item, environment, reads)),
+        items: atom.items.map((item) => atomValue(item, environment, reads, inside)),
       };
     case "lambda":
       return {
@@ -60,6 +72,8 @@ function atomValue(atom: Atom, environment: Environment, reads: Reads): Value {
         parameter: atom.parameter,
         body: atom.body,
         environment,
+        lambda: atom,
+        ...(inside ? { inside } : {}),
       };
     case "builtin":
       return atom;
@@ -235,7 +249,7 @@ function evaluateWith(
         {
           kind: "unify",
           left: destination,
-          right: atomValue(expression, environment, reads),
+          right: atomValue(expression, environment, reads, store.world !== null),
         },
       );
     case "exists": {
@@ -285,7 +299,7 @@ function evaluateWith(
       );
     }
     case "equal": {
-      const left = atomValue(expression.left, environment, reads);
+      const left = atomValue(expression.left, environment, reads, store.world !== null);
       // The RHS can supply or check the LHS. The result wire never cancels that work.
       return progress(
         `Equation ${codeSnippet(expression)}: evaluate ${codeSnippet(expression.right)} into ${codeSnippet(expression.left)}.`,
@@ -351,8 +365,8 @@ function evaluateWith(
     case "compare":
       return progress(`Resolve names in ${codeSnippet(expression)}.`, {
         ...expression,
-        left: atomValue(expression.left, environment, reads),
-        right: atomValue(expression.right, environment, reads),
+        left: atomValue(expression.left, environment, reads, store.world !== null),
+        right: atomValue(expression.right, environment, reads, store.world !== null),
         destination,
       });
     case "apply":
@@ -362,8 +376,8 @@ function evaluateWith(
           expression.callee.kind === "variable"
             ? expression.callee.name
             : codeSnippet(expression.callee),
-        callee: atomValue(expression.callee, environment, reads),
-        argument: atomValue(expression.argument, environment, reads),
+        callee: atomValue(expression.callee, environment, reads, store.world !== null),
+        argument: atomValue(expression.argument, environment, reads, store.world !== null),
         destination,
       });
     default:
@@ -484,7 +498,11 @@ function comparisonOf(
  * the copy where it is not one waits forever, as `1 + ()` does. A comparison
  * then holds or fails as the assumptions say, or the world splits on it.
  * `x + 1` stays a term the facts understand; any other result is a new
- * skolem known only to be an integer.
+ * integer skolem with the bounds its operands' bounds imply.
+ *
+ * Each answer is the kind of transition the known values give: blocked for
+ * an operand that is not an integer, failure or progress for a comparison,
+ * progress for arithmetic.
  */
 function executeOnSkolems(
   store: Store,
@@ -542,9 +560,13 @@ function executeOnSkolems(
   if (exact !== null) {
     result = exact;
   } else {
-    const [world, id] = computedInteger(holder.current, `(${text})`);
+    const [world, computed] = computedInteger(holder.current, `(${text})`, {
+      operator: operation.operator,
+      left: integerTerm(left),
+      right: integerTerm(right),
+    });
     holder.current = world;
-    result = { kind: "skolem", id, offset: 0n };
+    result = computed;
   }
   return progress(`Calculate ${text} = ${show(result)}.`, {
     kind: "unify",
@@ -594,6 +616,7 @@ function apply(
   store: Store,
   operation: Extract<Operation, { kind: "apply" }>,
   effectWait: string | null,
+  inside: VerifyContext,
 ): Transition {
   const callee = dereference(store, operation.callee);
   switch (callee.kind) {
@@ -629,6 +652,11 @@ function apply(
         },
       };
     case "closure": {
+      // Inside a verification a call may be taken by what its function declares.
+      const taken = store.world === null ? null : declarationAt(store, callee, operation, inside);
+      if (taken !== null) {
+        return "kind" in taken ? taken : callByDeclaration(store, operation, callee, taken);
+      }
       const environment = new Map(callee.environment);
       const created: Variable[] = [];
       const call = callLabel(store, operation);
@@ -648,17 +676,26 @@ function apply(
           environment,
           destination: operation.destination,
           frame: call,
+          // An inlined call is on the chain of the work it becomes.
+          ...(store.world === null || callee.lambda === undefined
+            ? {}
+            : { call: { lambda: callee.lambda } }),
         },
       );
     }
     case "skolem":
+      // Only a contract's wrapper says what an unknown function does (callByDeclaration).
       return {
         kind: "unmodelled",
-        message: "Verify does not model a call to an unknown function yet.",
+        message:
+          "Verify does not model a call to an unknown value with no function type: it may be a function of any effect, a tuple, or neither.",
       };
     case "tuple": {
       const index = dereference(store, operation.argument);
-      if (index.kind === "skolem") return selectBySkolem(store, operation, callee.items, index);
+      if (index.kind === "skolem") {
+        const selected = selectBySkolem(store, operation, callee.items, index);
+        if (selected !== null) return selected;
+      }
       if (index.kind === "integer") {
         // Check bounds as bigint before conversion; arbitrarily large indices must not round.
         if (index.value < 0n || index.value >= BigInt(callee.items.length)) {
@@ -693,20 +730,24 @@ function apply(
  * `t[i]` with a skolem index, inside a verification. An integer index
  * selects its item or fails out of bounds, so the world is asked, position
  * by position, whether the index is that one, splitting where it does not
- * say. An index that is not an integer selects nothing, as a known one does.
+ * say. An index that is not an integer is null here: the caller treats it as
+ * any index that is not a known integer, with a choice over the positions,
+ * each of which then fails. Failing at once would be the same outcome but
+ * another kind of step: a choice waits behind earlier work that may choose,
+ * and a world that waits forever there is stuck, not failed.
  */
 function selectBySkolem(
   store: Store,
   operation: Extract<Operation, { kind: "apply" }>,
   items: readonly Value[],
   index: Extract<Value, { kind: "skolem" }>,
-): Transition {
+): Transition | null {
   if (store.world === null) throw new Error("A skolem exists only inside a verification.");
   const world = store.world.current;
   const integer: Question = { kind: "is", skolem: index.id, is: "int" };
   const known = ask(world, integer);
   if (known === "unknown") return { kind: "assume", question: integer };
-  if (known === "false") return { kind: "failure", message: "The index is not an integer." };
+  if (known === "false") return null;
   for (const [position, item] of items.entries()) {
     const question: Question = {
       kind: "compare",
@@ -727,6 +768,303 @@ function selectBySkolem(
     }
   }
   return { kind: "failure", message: "Tuple index is out of bounds." };
+}
+
+/**
+ * What verify knows, at a step inside a verification, beyond the store: the
+ * calls the step's work runs inside, and what the analysis proved of
+ * functions (docs/verify-machine.md, "Calls").
+ */
+export interface VerifyContext {
+  readonly calls: CallChain | null;
+  /**
+   * The kinds a function term's results have on any ground argument of its
+   * domain, as the analysis proved them; null when it proved nothing.
+   */
+  readonly summaries: ((lambda: Lambda) => ReadonlySet<Kind> | null) | null;
+  /** For the rest of a call taken by declaration: its parameter's matches still run. */
+  readonly domainPending: boolean;
+}
+
+const outsideVerify: VerifyContext = { calls: null, summaries: null, domainPending: false };
+
+function onChain(calls: CallChain | null, lambda: Lambda): boolean {
+  for (let link = calls; link !== null; link = link.outer) {
+    if (link.call.lambda === lambda) return true;
+  }
+  return false;
+}
+
+/** A call taken by declaration: what stands for the body, and how many statements match the parameter. */
+interface Taken {
+  readonly lambda: Lambda;
+  readonly declaration: Declaration;
+  readonly domain: number;
+}
+
+/**
+ * Whether a call inside a verification is taken by what its function
+ * declares, instead of running the body; null to run it (inlined).
+ *
+ * - A contract's wrapper around an unknown function: by the function type's
+ *   count and range, which the unknown function is assumed to keep.
+ * - A declared range and count: as the authors' Skolemise. The caller is
+ *   checked against the declaration; the callee's own verification checks
+ *   the declaration.
+ * - A function already being run here (recursion): by its declared count,
+ *   which holds by induction over finished runs, and the kinds the analysis
+ *   proved of its results.
+ *
+ * A declaration is only as good as the verification behind it, which is of
+ * the closures the program's own run makes, on a known argument. So a
+ * closure made inside this verification is never taken by its term's
+ * declaration, and neither is a call whose argument, or whose function's
+ * captures, hold an unknown when the call is made: the body may bind it,
+ * and no declaration says so. Such a call is run (inlined), which is exact;
+ * if it re-enters a function, running it would not end, and the verdict is
+ * unknown, as it is wherever recursion has no declared count or summary.
+ */
+function declarationAt(
+  store: Store,
+  callee: Extract<Value, { kind: "closure" }>,
+  operation: Extract<Operation, { kind: "apply" }>,
+  inside: VerifyContext,
+): Taken | Extract<Transition, { kind: "unmodelled" | "progress" | "blocked" }> | null {
+  const { lambda } = callee;
+  if (lambda === undefined) return null;
+  const effect = lambda.declared?.effect;
+  const known = !reachesUnknown(store, callee) && !reachesUnknown(store, operation.argument);
+  // A call that can be neither run nor taken by declaration, for an unknown
+  // it holds. Reached first with the unknown, it waits, marked: the body
+  // would have run with it. Should the unknown come, what the body did with
+  // it meanwhile is not known, and the world is given up.
+  const withUnknown = (
+    what: string,
+  ): Extract<Transition, { kind: "unmodelled" | "progress" | "blocked" }> => {
+    if (operation.late !== true) {
+      return {
+        kind: "progress",
+        message: `This ${what} holds an unknown: it cannot be taken by declaration.`,
+        operations: [{ ...operation, late: true }],
+      };
+    }
+    if (known) {
+      return {
+        kind: "unmodelled",
+        message: `Verify does not model a ${what} that held an unknown when it was reached: its body may have bound it before the rest did.`,
+      };
+    }
+    return {
+      kind: "blocked",
+      blocker: {
+        reason: "unknown",
+        message: `This ${what} holds an unknown, which no declaration speaks of.`,
+        variables: [],
+      },
+    };
+  };
+  const contract = contractCall(lambda);
+  if (contract !== null && effect !== undefined && lambda.declared !== undefined) {
+    const id =
+      contract.wrapped.kind === "variable"
+        ? callee.environment.get(contract.wrapped.name)
+        : undefined;
+    const wrapped = id === undefined ? null : dereference(store, { kind: "variable", id });
+    if (wrapped?.kind === "skolem") {
+      if (!known || operation.late === true) return withUnknown("call to an unknown function");
+      const { input, check } = contract;
+      return {
+        lambda,
+        declaration: { effect, range: { input, check }, kinds: everyKind },
+        domain: lambda.declared.domain,
+      };
+    }
+  }
+  const reentrant = onChain(inside.calls, lambda);
+  const trusted = known && callee.inside !== true;
+  if (!reentrant) {
+    if (!trusted || lambda.range === undefined || effect === undefined) return null;
+    const { input, check, domain } = lambda.range;
+    return { lambda, declaration: { effect, range: { input, check }, kinds: everyKind }, domain };
+  }
+  const unfolds = (why: string): Extract<Transition, { kind: "unmodelled" }> => ({
+    kind: "unmodelled",
+    message: `Verify does not unfold recursion, and ${why}.`,
+  });
+  if (callee.inside === true) {
+    return unfolds(
+      "this recursive function is made inside the verification, where no verification checks its declaration",
+    );
+  }
+  if (!known || operation.late === true) return withUnknown("recursive call");
+  if (effect === undefined || lambda.declared === undefined) {
+    return unfolds("this recursive function declares no count effect to take its call by");
+  }
+  if (lambda.range !== undefined) {
+    const { input, check, domain } = lambda.range;
+    return { lambda, declaration: { effect, range: { input, check }, kinds: everyKind }, domain };
+  }
+  const kinds = inside.summaries?.(lambda) ?? null;
+  if (kinds === null) {
+    return unfolds("the analysis has no summary of this recursive function's results");
+  }
+  return { lambda, declaration: { effect, range: null, kinds }, domain: lambda.declared.domain };
+}
+
+/**
+ * A call taken by declaration (the authors' Skolemise): the parameter is
+ * matched and its domain statements run for real, so an argument outside the
+ * domain is still found; the rest of the body is replaced by `opaque` work,
+ * which waits for those matches.
+ */
+function callByDeclaration(
+  store: Store,
+  operation: Extract<Operation, { kind: "apply" }>,
+  callee: Extract<Value, { kind: "closure" }>,
+  { lambda, declaration, domain }: Taken,
+): Transition {
+  const environment = new Map(callee.environment);
+  const created: Variable[] = [];
+  const name = callLabel(store, operation);
+  const parameter = instantiatePattern(store, callee.parameter, environment, created, name);
+  const { names, matches } = bodySpine(callee.body, domain);
+  for (const declared of names) {
+    environment.set(declared, freshVariable(store, declared, name).id);
+  }
+  const call: Call = { lambda };
+  return progress(
+    `Call ${name} by its declaration: match the parameter, then take its ${declaration.range === null ? "declared effect" : "declared effect and range"} for the body.`,
+    { kind: "unify", left: parameter, right: operation.argument },
+    ...matches.map((expression): Operation => ({
+      kind: "evaluate",
+      expression,
+      environment,
+      destination: freshVariable(store, "$discard"),
+      frame: name,
+      call,
+    })),
+    {
+      kind: "opaque",
+      call,
+      name: operation.name,
+      declaration,
+      environment,
+      argument: operation.argument,
+      destination: operation.destination,
+      result: null,
+    },
+  );
+}
+
+/**
+ * Whether a value holds an unknown, or a function in it captures one: such a
+ * value is not a known one, since whoever gets it may bind the unknown, or
+ * be changed by its binding.
+ */
+export function reachesUnknown(
+  store: Store,
+  value: Value,
+  seen: Set<VariableId> = new Set(),
+): boolean {
+  if (value.kind === "variable") {
+    // A function may capture itself: a cell already on the way holds nothing new.
+    if (seen.has(value.id)) return false;
+    seen.add(value.id);
+  }
+  const resolved = dereference(store, value);
+  switch (resolved.kind) {
+    case "variable":
+      return true;
+    case "tuple":
+      return resolved.items.some((item) => reachesUnknown(store, item, seen));
+    case "closure": {
+      const names = resolved.lambda === undefined ? null : freeVariables(resolved.lambda);
+      return [...resolved.environment].some(
+        ([name, id]) =>
+          (names === null || names.has(name)) &&
+          reachesUnknown(store, { kind: "variable", id }, seen),
+      );
+    }
+    case "integer":
+    case "builtin":
+    case "ref":
+    case "skolem":
+      return false;
+    default:
+      return unreachable(resolved);
+  }
+}
+
+/**
+ * The rest of a call taken by declaration. It waits for the parameter's
+ * matches, so that a call outside the domain fails as it would, before the
+ * declaration is used. Then it fails or returns as declared:
+ * `<decides>` splits the world on which. The result is a new skolem; a
+ * declared range is run on it, as an assumption (see the assume search).
+ */
+function finishByDeclaration(
+  store: Store,
+  operation: Extract<Operation, { kind: "opaque" }>,
+  inside: VerifyContext,
+): Transition {
+  if (store.world === null) throw new Error("A call is taken by declaration only in a verify.");
+  const holder = store.world;
+  const { declaration } = operation;
+  // Named as the call reads now that its argument is known: `g[x]`.
+  const name = callLabel(store, operation);
+  if (inside.domainPending) {
+    return {
+      kind: "blocked",
+      blocker: {
+        reason: "unknown",
+        message: `${name} is taken by its declaration once its parameter's matches are done.`,
+        variables: [],
+      },
+    };
+  }
+  const callee = operation.call.lambda;
+  if (declaration.effect === "fails" || declaration.kinds.size === 0) {
+    holder.current = relying(holder.current, callee);
+    // No finished run of the callee has a result: declared so, or found so by the analysis.
+    return declaration.effect === "succeeds"
+      ? {
+          kind: "discharge",
+          message: `${name} is declared <succeeds>, yet the analysis finds no result for it: no finished run comes here.`,
+        }
+      : { kind: "failure", message: `${name} fails: its function gives no result.` };
+  }
+  if (operation.result === null) {
+    const [world, result] = resultSkolem(holder.current, name, declaration.kinds, callee);
+    holder.current = world;
+    return progress(
+      `${name} is not run: its result, if it has one, is an unknown its declaration describes.`,
+      { ...operation, result },
+    );
+  }
+  if (declaration.effect === "decides") {
+    const question: Question = { kind: "returns", skolem: operation.result };
+    const answer = ask(holder.current, question);
+    if (answer === "unknown") return { kind: "assume", question };
+    if (answer === "false") {
+      return { kind: "failure", message: `${name} fails here, as <decides> allows.` };
+    }
+  }
+  const result: Value = { kind: "skolem", id: operation.result, offset: 0n };
+  if (declaration.range === null) {
+    return progress(`${name} returns as declared: an unknown result.`, {
+      kind: "unify",
+      left: operation.destination,
+      right: result,
+    });
+  }
+  const input = freshVariable(store, declaration.range.input, name);
+  bindVariable(store, input, result);
+  return progress(`${name} returns as declared: its range holds of the unknown result.`, {
+    kind: "assume",
+    check: declaration.range.check,
+    environment: new Map(operation.environment).set(declaration.range.input, input.id),
+    destination: operation.destination,
+  });
 }
 
 /** What a value is, for type checks: `3 is not a tuple`. */
@@ -909,7 +1247,10 @@ function useReference(
  * `fact[2]` or `add[1, 2]`: the callee's name and its argument when the call
  * starts. The frame is the plain call f[x], which f(x) runs inside its check.
  */
-function callLabel(store: Store, operation: Extract<Operation, { kind: "apply" }>): string {
+function callLabel(
+  store: Store,
+  operation: Pick<Extract<Operation, { kind: "apply" }>, "name" | "argument">,
+): string {
   const show = (value: Value): string => formatValue(store, value, { showInternalNames: false });
   const argument = dereference(store, operation.argument);
   const inside =
@@ -951,12 +1292,20 @@ export interface OrderBarriers {
   readonly effectWait?: string;
   /** Verify mode: making a function with a declared count effect also verifies it. */
   readonly verify?: boolean;
+  /** For a step inside a verification. */
+  readonly inside?: VerifyContext;
 }
 
 export function executeOperation(
   store: Store,
   operation: Operation,
-  { choiceAllowed, effectAllowed, effectWait: reason, verify = false }: OrderBarriers,
+  {
+    choiceAllowed,
+    effectAllowed,
+    effectWait: reason,
+    verify = false,
+    inside = outsideVerify,
+  }: OrderBarriers,
 ): Transition {
   const effectWait = effectAllowed ? null : (reason ?? EARLIER_WORK_WAIT);
   switch (operation.kind) {
@@ -989,7 +1338,16 @@ export function executeOperation(
     case "compare":
       return executePrimitive(store, operation);
     case "apply":
-      return apply(store, operation, effectWait);
+      return apply(store, operation, effectWait, inside);
+    case "opaque":
+      return finishByDeclaration(store, operation, inside);
+    case "assume":
+      return {
+        kind: "collect",
+        search: { kind: "assume", body: operation.check },
+        environment: operation.environment,
+        destination: operation.destination,
+      };
     case "choose":
       if (!choiceAllowed) {
         return {
@@ -1055,6 +1413,9 @@ export function mayChoose(store: Store, operation: Operation): boolean {
     case "compare":
     // A verification is hypothetical: it never forks or touches the program's heap.
     case "verify":
+    // A call taken by declaration gives one result at most, and its range one.
+    case "opaque":
+    case "assume":
       return false;
     default:
       return unreachable(operation);
@@ -1075,9 +1436,10 @@ export function mayUseReferences(store: Store, operation: Operation): boolean {
     case "apply": {
       const builtin = calledBuiltin(store, operation);
       if (builtin !== null) return !isTypeName(builtin);
-      // A tuple lookup or an integer never runs code; a function might.
+      // A tuple lookup or an integer never runs code; a function might, and
+      // so might the unknown value of a verification.
       const callee = dereference(store, operation.callee);
-      return callee.kind === "closure" || callee.kind === "variable";
+      return callee.kind === "closure" || callee.kind === "variable" || callee.kind === "skolem";
     }
     case "evaluate":
       return expressionMayUseReferences(operation.expression);
@@ -1087,6 +1449,8 @@ export function mayUseReferences(store: Store, operation: Operation): boolean {
     case "arithmetic":
     case "compare":
     case "verify":
+    case "opaque":
+    case "assume":
       return false;
     default:
       return unreachable(operation);
@@ -1108,6 +1472,8 @@ export function runsBeforeFork(store: Store, operation: Operation): boolean {
     case "choose":
     case "for-next":
     case "verify":
+    case "opaque":
+    case "assume":
       return false;
     case "apply": {
       // A type check is as simple as a comparison.

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { infer } from "./infer.ts";
 import { Machine } from "./machine.ts";
 import { parse } from "./parser.ts";
+import { declaredNames, grid } from "./verify.grid.ts";
 import { replay } from "./verify.replay.ts";
 import { verify } from "./verify.ts";
 
@@ -20,9 +21,14 @@ import { verify } from "./verify.ts";
  *   should fail must fail today: a miss is a soundness bug.
  *
  * And a third time against verify's machine mode, which is not the default
- * verifier yet: its verdict is recorded beside today's, each of its finished
- * worlds is replayed on the Machine, and the rows where the two verifiers
- * differ are listed at the end.
+ * verifier yet: its verdict is recorded beside today's, and the rows where
+ * the two verifiers differ are listed at the end. Two oracles hold it to
+ * runs. Each finished world is replayed on the Machine on several witnesses,
+ * and the worlds that cannot be (their path takes a call by its
+ * declaration, so no argument determines it) are listed. And each function
+ * reported proved, in a program whose declarations it relies on are proved
+ * too, is run over a grid of arguments, where every finished run must keep
+ * the effect.
  */
 
 type Effect = "succeeds" | "decides" | "fails";
@@ -58,8 +64,8 @@ interface Row {
   /**
    * Verify's machine mode on the row (docs/verify-machine.md, src/verify.ts):
    * the worst verdict over the program's functions. stuck is its own
-   * verdict there. unknown is not one: the mode gave up, on recursion, a
-   * reference or a function argument, which stage 1 leaves to the analysis.
+   * verdict there. unknown is not one: the mode gave up, as it does on a
+   * reference, and the analysis's verdict stands.
    */
   readonly machine: "pass" | "fail" | "stuck" | "unknown";
   readonly needs: Needs;
@@ -189,7 +195,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
-    machine: "unknown",
+    machine: "pass",
     needs: "none",
     authors: "pass",
   },
@@ -210,7 +216,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
-    machine: "unknown",
+    machine: "pass",
     needs: "none",
     authors: "pass",
   },
@@ -279,7 +285,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
-    machine: "unknown",
+    machine: "pass",
     needs: "none",
     authors: "pass",
     args: ["(n => n)", "(n => n + 1)"],
@@ -321,7 +327,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
-    machine: "unknown",
+    machine: "pass",
     needs: "none",
     authors: "pass",
     args: ["(gg, 3)", "(gg, -1)"],
@@ -459,7 +465,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
-    machine: "unknown",
+    machine: "pass",
     needs: "none",
     authors: "pass",
     args: ["0", "1", "4"],
@@ -473,7 +479,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
-    machine: "unknown",
+    machine: "pass",
     needs: "none",
     authors: "fail",
     args: ["0", "1", "4"],
@@ -572,7 +578,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
-    machine: "unknown",
+    machine: "pass",
     needs: "none",
     authors: "pass",
     args: ["0", "1", "4"],
@@ -760,7 +766,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
-    machine: "unknown",
+    machine: "pass",
     needs: "none",
     authors: "fail",
     args: ["0", "1", "5"],
@@ -835,7 +841,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "fail",
-    machine: "unknown",
+    machine: "pass",
     because: "this function may fail",
     needs: "beyond",
     authors: "fail",
@@ -847,13 +853,53 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "fail",
-    machine: "fail",
+    machine: "pass",
     because: "this function may fail",
     needs: "beyond",
     authors: "pass",
     args: ["0", "1", "5"],
   },
+  // Mutual recursion: the analysis has no proved summary of odd while it
+  // verifies even, and reports the call. The machine mode inlines odd and
+  // takes the call back to even by even's declaration (induction).
+  {
+    id: "mutual",
+    source:
+      "even := (n: nat)<succeeds> => if (n = 0) then { 1 } else { odd(n - 1) }; odd := (n: nat)<succeeds> => if (n = 0) then { 0 } else { even(n - 1) }; f := (x: nat)<succeeds> => even(x)",
+    effect: "succeeds",
+    expected: "pass",
+    today: "fail",
+    machine: "pass",
+    because: "may error",
+    needs: "beyond",
+    authors: "n/a",
+    args: ["0", "1", "4"],
+  },
 ];
+
+/**
+ * The finished worlds replay leaves out, by row, each with the reason: all
+ * are worlds whose path takes a call by its declaration (a recursive call, a
+ * declared range, a function type), which the grid covers instead.
+ */
+const byDeclaration = "its path takes a call by its declaration";
+const unreplayed: Readonly<Record<string, readonly string[]>> = {
+  Rec1: [byDeclaration],
+  Rec2: [byDeclaration],
+  Rec3: [byDeclaration],
+  HO1: [byDeclaration],
+  "HO13-arg": [byDeclaration],
+  "HO14-arg": [byDeclaration],
+  "HO15-arg": [byDeclaration],
+  down: [byDeclaration],
+  "down-equal": [byDeclaration],
+  "down-gt": [byDeclaration],
+  "range-down": [byDeclaration],
+  "call-range": [byDeclaration],
+  "range-shift": [byDeclaration, byDeclaration],
+  "range-sum": [byDeclaration],
+  mutual: [byDeclaration],
+};
 
 const ints = ["-3", "-2", "-1", "0", "1", "2", "3", "4", "5", "6", "7"];
 const allowed: Record<Effect, { min: number; max: number }> = {
@@ -928,14 +974,52 @@ describe("verdict table", () => {
       expect(machineVerdict(row)).toBe(row.machine);
       // A function that breaks its effect is never accepted; unknown accepts nothing.
       if (row.expected === "fail") expect(["fail", "unknown"]).toContain(row.machine);
-      // A function that keeps its effect is never called stuck, and is only
-      // rejected where the analysis rejects it too (mult: a product is as
-      // unknown to the solver as it is to the analysis).
-      if (row.expected === "pass") expect(row.machine).not.toBe("stuck");
-      if (row.expected === "pass" && row.machine === "fail") expect(row.today).toBe("fail");
-      expect(replay(`${prelude}${row.source}`, "f").mismatches).toEqual([]);
+      // A function that keeps its effect is never called stuck or rejected.
+      if (row.expected === "pass") expect(["pass", "unknown"]).toContain(row.machine);
+      const replayed = replay(`${prelude}${row.source}`, "f");
+      expect(replayed.mismatches).toEqual([]);
+      // Every finished world is replayed, but those listed, for the reason given.
+      expect(replayed.skipped.map((skipped) => skipped.reason)).toEqual(unreplayed[row.id] ?? []);
     },
   );
+
+  it.each(rows.map((row) => [row.id, row] as const))(
+    "%s: each function the machine mode proves keeps its effect over a grid of arguments",
+    (_, row) => {
+      const source = `${prelude}${row.source}`;
+      for (const name of declaredNames(source)) {
+        // The row's own arguments are in f's domain where the row passes;
+        // a function type is only kept by those (HO1, HO14-arg).
+        const held = grid(source, name, name === "f" && row.machine === "pass" ? row.args : []);
+        expect(held.violations).toEqual([]);
+        if (name === "f" && row.machine === "pass") {
+          expect(held.inapplicable).toBeNull();
+          expect(held.finished).toBeGreaterThan(0);
+        }
+      }
+    },
+  );
+
+  it("the two oracles cover the table as counted", () => {
+    const worlds = { replayed: 0, runs: 0, unreplayed: 0 };
+    const held = { functions: 0, runs: 0, finished: 0 };
+    for (const row of rows) {
+      const source = `${prelude}${row.source}`;
+      const replayed = replay(source, "f");
+      worlds.replayed += replayed.replayed;
+      worlds.runs += replayed.runs;
+      worlds.unreplayed += replayed.skipped.length;
+      for (const name of declaredNames(source)) {
+        const run = grid(source, name, name === "f" && row.machine === "pass" ? row.args : []);
+        if (run.inapplicable !== null) continue;
+        held.functions++;
+        held.runs += run.runs;
+        held.finished += run.finished;
+      }
+    }
+    expect(worlds).toEqual({ replayed: 187, runs: 695, unreplayed: 16 });
+    expect(held).toEqual({ functions: 56, runs: 1847, finished: 1547 });
+  });
 
   it("the machine mode differs from the analysis only on the rows listed", () => {
     const differing = rows
@@ -953,25 +1037,17 @@ describe("verdict table", () => {
       "exclusive: fail today, pass in machine mode",
       "unbound: fail today, pass in machine mode",
       "call-result: fail today, pass in machine mode",
+      // Bounds on a sum and a product from their operands' bounds, which the
+      // analysis's numbers do not carry.
+      "range-sum: fail today, pass in machine mode",
+      "mult: fail today, pass in machine mode",
+      // A call back into a function being verified, through another one.
+      "mutual: fail today, pass in machine mode",
     ]);
-    // Where stage 1 gives up, and the analysis's verdict stands.
+    // Where the mode gives up, and the analysis's verdict stands: references
+    // (stage 4, if wanted).
     const unknown = rows.filter((row) => row.machine === "unknown").map((row) => row.id);
-    expect(unknown).toEqual([
-      // Recursion, which stage 2 summarizes.
-      "Rec1",
-      "Rec3",
-      // A call to a function argument (stage 2).
-      "HO1",
-      "HO14-arg",
-      "down",
-      "down-equal",
-      "down-gt",
-      // References (stage 4, if wanted).
-      "ref-write",
-      "ref-read",
-      "range-down",
-      "range-sum",
-    ]);
+    expect(unknown).toEqual(["ref-write", "ref-read"]);
   });
 
   it.each(rows.map((row) => [row.id, row] as const))(

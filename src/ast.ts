@@ -114,18 +114,7 @@ export function checkedBody(
   if (lambda.declared === undefined || effect === undefined) return null;
   const known = checkedBodies.get(lambda);
   if (known !== undefined) return known;
-  const names: string[] = [];
-  const matches: Expression[] = [];
-  let rest = lambda.body;
-  for (;;) {
-    if (rest.kind === "exists") {
-      names.push(rest.name);
-      rest = rest.body;
-    } else if (matches.length < lambda.declared.domain && rest.kind === "sequence") {
-      matches.push(rest.first);
-      rest = rest.second;
-    } else break;
-  }
+  const { names, matches, rest } = bodySpine(lambda.body, lambda.declared.domain);
   const matched = new Set(matches.flatMap((match) => [...freeVariables(match)]));
   const inside = names.filter((name) => !matched.has(name));
   const check: Expression = {
@@ -144,6 +133,54 @@ export function checkedBody(
   const checked = { body, check };
   checkedBodies.set(lambda, checked);
   return checked;
+}
+
+/**
+ * The start of a function's body: the first `domain` statements along its
+ * spine of sequences, which match the parameter, the names the spine
+ * declares on the way (through exists), and what follows.
+ */
+export function bodySpine(
+  body: Expression,
+  domain: number,
+): {
+  readonly names: readonly string[];
+  readonly matches: readonly Expression[];
+  readonly rest: Expression;
+} {
+  const names: string[] = [];
+  const matches: Expression[] = [];
+  let rest = body;
+  for (;;) {
+    if (rest.kind === "exists") {
+      names.push(rest.name);
+      rest = rest.body;
+    } else if (matches.length < domain && rest.kind === "sequence") {
+      matches.push(rest.first);
+      rest = rest.second;
+    } else break;
+  }
+  return { names, matches, rest };
+}
+
+/**
+ * A contract's wrapper (MFUN) taken apart: after the parameter's matches its
+ * body is `q := f[p]; q ⇝ bt`, the call to the wrapped function and the
+ * range's match on its result. Null for any other function.
+ */
+export function contractCall(lambda: Extract<Atom, { readonly kind: "lambda" }>): {
+  readonly wrapped: Atom;
+  readonly input: string;
+  readonly check: Expression;
+} | null {
+  if (lambda.declared?.contract !== true) return null;
+  const { rest } = bodySpine(lambda.body, lambda.declared.domain);
+  if (rest.kind !== "sequence" || rest.first.kind !== "equal") return null;
+  const { left, right } = rest.first;
+  if (left.kind !== "variable" || right.kind !== "apply" || right.assumed === undefined) {
+    return null;
+  }
+  return { wrapped: right.callee, input: left.name, check: rest.second };
 }
 
 export interface CheckedBody {
