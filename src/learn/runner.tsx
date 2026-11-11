@@ -176,18 +176,51 @@ expression ::= atom
           />
           <p>
             There is a second scheduling rule, and it exists for programs that run backwards. Take{" "}
-            <code>append</code> from Part I. With a plain depth-first, leftmost order the machine
-            would unfold the recursive call (and fork again) before reaching the check that would
-            reject the split. So before a fork, we try the later work that <em>cannot</em> fork
-            (unifications, arithmetic, comparisons) on a scratch copy of the branch. If that fails
-            on the copy, it would fail in every child as well, so the branch fails right away
-            without forking.
+            <code>append</code> from Part I. We call it with both lists unknown, only the result{" "}
+            <code>w</code> is known:
           </p>
           <Run id="append">
-            Without the check ahead, this search never ends. You may wonder if this is cheating.
-            It's not: the rewrite rules may fire in any order, so trying the checks first is an
-            admissible strategy, not a change of meaning.
+            The run ends with 3 answers and 1 failed branch. Keep an eye on that failed branch,
+            we'll come back to it.
           </Run>
+          <p>
+            With a plain depth-first, leftmost order this program would never end. Why? Let's go
+            step by step. The equation <code>w = append[a, b]</code> can't compare anything until
+            the call gives a result. And the result of the second alternative is{" "}
+            <code>(h, append[t, ys])</code>, which needs the recursive call first. So at each level
+            the comparison with <code>w</code> stays behind, waiting, while the machine goes on to
+            the next call, which forks again:
+          </p>
+          <Listing
+            label="a plain leftmost order, level by level"
+            code={`a = ()                  // result b: compared with w, 1st answer
+a = (h1, t1)            // result (h1, ?): waits for the next call
+  t1 = ()               // result (h1, b): 2nd answer
+  t1 = (h2, t2)         // result (h1, (h2, ?)): waits again
+    t2 = ()             // result (h1, (h2, b)): 3rd answer
+    t2 = (h3, t3)       // 3 elements or more, but w has only 2
+      t3 = ()           // complete at last: compared with w, fails
+      t3 = (h4, t4)     // 4 or more ... and so on, forever`}
+          />
+          <p>
+            We get our 3 answers, but the search doesn't stop there. Nobody told the machine that{" "}
+            <code>w</code> has only 2 elements. The last alternative keeps building longer lists, a
+            list is rejected only once it's complete, and there is always a longer one to try.
+          </p>
+          <p>
+            But observe that the machine already had what it needed to give up. At the 3rd level,
+            the waiting comparison says that the rest of <code>w</code>, which is <code>()</code>,
+            must be a pair. No call is needed to see that this fails. So here is the rule: before a
+            fork, we try the later work that <em>cannot</em> fork (unifications, arithmetic,
+            comparisons) on a scratch copy of the branch. If that fails on the copy, it would fail
+            in every child as well, so the branch fails right away without forking. That's the
+            failed branch we saw under the answers: <code>()</code> against a pair, at the 3rd
+            level.
+          </p>
+          <p>
+            You may wonder if this is cheating. It's not: the rewrite rules may fire in any order,
+            so trying the checks first is an admissible strategy, not a change of meaning.
+          </p>
           <p>
             One thing the scheduler is not, though, is <T k="normalizing" />. Leftmost-first means
             that endlessly runnable work on the left starves everything to its right, including a
@@ -298,6 +331,17 @@ fail            // never reached: the run ends at its step budget, not in failur
           >
             <MachineFilm only={[3]} />
           </Fig>
+          <p>
+            If you come from Haskell, you may wonder which monad this is. There are 2 usual ways to
+            mix state with nondeterminism, and it's neither of them. In <code>StateT s []</code>,
+            i.e. <code>s -&gt; [(a, s)]</code>, the state lives <em>inside</em> each alternative:
+            every alternative starts from its own copy of the state at the fork, so nothing an
+            alternative writes is seen by the others (failed or not). In{" "}
+            <code>LogicT (State s)</code> it's the other way around. There is one state{" "}
+            <em>under</em> the whole search, threaded through the alternatives in order, so each one
+            sees what the previous one wrote. But backtracking doesn't undo anything there, so the
+            writes of a failed alternative stay. Verse takes one half from each:
+          </p>
           <Table
             head={["Model", "An alternative starts from", "A failed alternative's writes"]}
             rows={[
