@@ -95,6 +95,8 @@ export interface CallChain {
  * What a call taken by declaration gives, instead of running the body:
  * the declared count, and the declared range, or, for a rangeless function
  * that re-enters itself, the kinds the analysis proved its results have.
+ * It is a proof step with hypotheses, which the call site must establish
+ * before it uses one (src/declaration.ts).
  */
 export interface Declaration {
   readonly effect: CheckEffect;
@@ -102,6 +104,13 @@ export interface Declaration {
   readonly range: { readonly input: string; readonly check: Expression } | null;
   /** What the result may be before the range narrows it. */
   readonly kinds: ReadonlySet<Kind>;
+  /**
+   * Who stands behind the count and the results. "verification": the
+   * function's own verification, whose verdict the report holds the caller
+   * to. "assumption": the verification assumes it of its own argument, an
+   * unknown function behind a function type of its parameter.
+   */
+  readonly vouched: "verification" | "assumption";
 }
 
 export type VariableId = number;
@@ -124,11 +133,15 @@ export type Value =
        */
       readonly lambda?: Lambda;
       /**
-       * Made inside a verification. No verification checks such a closure
-       * (only those the program's own run makes are verified), so a call to
-       * it is never taken by what its term declares.
+       * Made inside a verification, and where. No verification checks such
+       * a closure (only those the program's own run makes are verified), so
+       * a call to it is never taken by what its term declares. "matches":
+       * by the parameter's matches of the function being verified, so a
+       * contract's wrapper made there states what the verification assumes
+       * of its argument. "body": anywhere else, where a wrapper assumes
+       * nothing: whatever it wraps must be shown to keep the type.
        */
-      readonly inside?: true;
+      readonly inside?: "matches" | "body";
     }
   /** A built-in function, such as the type `int` or the reference operation `write`. */
   | { readonly kind: "builtin"; readonly name: BuiltinName }

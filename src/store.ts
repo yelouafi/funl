@@ -1,4 +1,5 @@
 import { patternText, unreachable } from "./ast.ts";
+import type { Pattern } from "./ast.ts";
 import type { Environment, RefId, Value, Variable, VariableId } from "./runtime.ts";
 import { resolveSkolem, skolemText } from "./world.ts";
 import type { WorldHolder } from "./world.ts";
@@ -481,4 +482,26 @@ export function resolveValue(store: Store, value: Value): Value {
 /** `ref1`: how values, trace messages and the inspector name a reference. */
 export function refName(id: RefId): string {
   return `ref${id}`;
+}
+
+/** Fresh variables for the names a parameter pattern binds, shaped like the pattern. */
+export function instantiatePattern(
+  store: Store,
+  pattern: Pattern,
+  environment: Map<string, VariableId>,
+  created: Variable[],
+  call: string,
+): Value {
+  if (pattern.kind === "tuple") {
+    return {
+      kind: "tuple",
+      items: pattern.items.map((item) =>
+        instantiatePattern(store, item, environment, created, call),
+      ),
+    };
+  }
+  const variable = freshVariable(store, pattern.name, call);
+  environment.set(pattern.name, variable.id);
+  created.push(variable);
+  return variable;
 }

@@ -1,12 +1,13 @@
 # Verify as a mode of the Machine
 
-Status: stages 1 (skolems and worlds) and 2 (calls) built; stages 3 and 4 are
-a plan. `infer` is still the verifier the UI shows; the mode is reached
+Status: stages 1 (skolems and worlds) and 2 (calls) built, the second
+through two review rounds ("Stage 2, second review round"); stages 3 and 4
+are a plan. `infer` is still the verifier the UI shows; the mode is reached
 through `src/verify.ts` and tests only. This note builds design C of
 [domains.md](domains.md) ("verify as a Machine mode"), which that plan kept
 as a reference. "As built" below says where the code is and where it left
-the design; to continue, read "As built (stage 2)", "The audit of skolem
-steps" and "Open questions".
+the design; to continue, read "As built (stage 2)", "The hypotheses of a
+declaration", "The audit of skolem steps" and "Open questions".
 
 ## The gap
 
@@ -51,7 +52,9 @@ run on a ground argument of the domain gives a count the effect allows, and
 breaks no check inside. Three qualifications, each decided below. "Proved" is
 modular: it assumes the declared effect and range of each callee taken by
 declaration, which that callee's own verify checks (`FunctionReport.relies`
-lists them). The count is that of the checked part of the body, once per way
+lists them). It also says that no run on such an argument gets stuck in the
+checked body: a stuck world is a verdict of its own, so "proved" has none.
+The count is that of the checked part of the body, once per way
 the parameter's matches succeed ("A choice in the parameter's matches"). And
 captures are taken with the bindings the program ends up giving them, as in
 stage 1. Results are proved, may violate, may get stuck, or unknown.
@@ -113,7 +116,7 @@ Where an operation asks:
 | `int[sk]`, `tuple[sk]`                                | kind                                                                                                                                                  |
 | `t[sk]`, t a known tuple                              | kind int (else a choice over the positions, as for any index that is not an integer); then `sk = 0`, `sk = 1`, …; none holds: out of bounds, it fails |
 | a call to a `<decides>` function taken by declaration | "it returns": yes gives its result, no fails                                                                                                          |
-| a skolem callee at a contract's call                  | none: assumed a function with the type's effect                                                                                                       |
+| a skolem callee at a contract's call                  | none: assumed a function with the type's effect, where the contract is of the verified function's own parameter; otherwise not modelled               |
 | anything else on a skolem (`sk[i]`, ref)              | not modelled: the verification is unknown                                                                                                             |
 
 A comparison on an unbound variable still waits; binding it to a skolem wakes
@@ -146,9 +149,16 @@ finding.
 | re-entrant, with no declared count or no summary               | not modelled: unknown, never proved                                                                        |
 | a skolem called with no function type                          | not modelled: unknown                                                                                      |
 
+Each of the three "taken by declaration" rows holds only with the
+hypotheses of the declaration established at the call ("The hypotheses of a
+declaration" below). Where one is not, the first row falls to the third
+(the call is inlined), the second to the last, and the fourth to the fifth.
+
 A call taken by declaration runs the parameter's match and the domain
 statements for real (so a call outside the domain is still found), and only
-then, per effect, returns (`<succeeds>`), fails (`<fails>`), or splits the
+then, and only once no earlier work may still make a choice (its body may
+fork, and a fork waits there), per effect, returns (`<succeeds>`), fails
+(`<fails>`), or splits the
 world on whether it returns (`<decides>`). A returning call's result is the
 range applied to a fresh skolem, run in an `assume` search: a world where the
 range rejects the skolem is discharged, not failed. Running the range, rather
@@ -224,11 +234,18 @@ every finished world of every program they verify, and list the worlds that
 are not replayed with the reason. The grid: a world whose path takes a call
 by its declaration has no witness (no argument determines the callee's
 result), so the verdict itself is held to runs: a function reported proved
-is run over a grid of arguments in its checked form, and every finished run
-must keep the effect (`src/verify.grid.ts`). It applies only where every
+is run over a grid of arguments in its checked form, every finished run
+must keep the effect, and no run may be stuck in the checked body
+(`src/verify.grid.ts`). A run stuck while a parameter's match still waits
+is passed over, as the report makes it a note; so is a run the step budget
+cuts short. The grid is the integers from -4 to 9, eight far from zero (to
+±10^12), small tuples of them, and the program's own boundaries: each
+integer it writes with the one below and the one above, as tuples of the
+parameter's length where it is a tuple pattern. It applies only where every
 declaration the function relies on, transitively, is proved too, and to a
-function whose parameter has a function type only on arguments known to
-keep the type.
+function whose own parameter has a function type only on arguments known to
+keep the type. (A callee's function type does not restrict its caller's
+arguments: the caller is never proved through it, see R1.)
 
 **A choice in the parameter's matches** (decided: as the authors', and as
 `infer`). With `t := (n => (n | n))`, `f := (x: t)<succeeds> => 1` gives two
@@ -290,20 +307,22 @@ ref-read). The other 47 agree. No replay mismatch.
 
 ## As built (stage 2)
 
-| File                         | What                                                                                                                                                                                                                  |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/runtime.ts`             | `closure.lambda` (the function term, optional: a hand-built closure declares nothing); `Call`, `CallChain`; `Declaration`; the `opaque` and `assume` operations; the `assume` search kind; the `discharge` transition |
-| `src/ast.ts`                 | `bodySpine` (the parameter's match statements and the names the spine declares), `contractCall` (a contract wrapper taken apart: wrapped callee, result name, range match)                                            |
-| `src/evaluator.ts`           | `declarationAt` (which calls are taken by declaration), `callByDeclaration`, `finishByDeclaration`, `VerifyContext`                                                                                                   |
-| `src/machine.ts`             | `Task.calls`, `domainPending`, `assumedInto`, the `discharge` request, `Summaries`, `Waiting`, `WorldOutcome.world/forked/relies`; a branch left with only verifications succeeds                                     |
-| `src/world.ts`               | `computed` as a map to each computation, `impliedBounds`, `results`, `relies`, the `returns` question, `resultSkolem`, `witnesses`                                                                                    |
-| `src/solver.ts`              | `difference`: the bounds the zone gives on `left - right`                                                                                                                                                             |
-| `src/infer.ts`               | `Inference.summary(lambda)`: range shape and count over the function's verifies; a `range` field on its internal `Verification`. No change of behaviour.                                                              |
-| `src/verify.ts`              | runs `infer` first and hands `resultKinds(summary)` to the machine; `stuckBy`; `FunctionReport.relies`                                                                                                                |
-| `src/verify.replay.ts`       | several witnesses per world, `skipped` with reasons                                                                                                                                                                   |
-| `src/verify.grid.ts`         | the grid oracle: `grid`, `runsOver`, `declaredNames`, `GRID_ARGUMENTS`                                                                                                                                                |
-| `src/verify.machine.test.ts` | the mode's tests, one group per finding and per kind of call                                                                                                                                                          |
-| `src/verify.table.test.ts`   | the `machine` column, replay with the unreplayed worlds listed per row, the grid over every top-level declared function of every row, and the counted coverage                                                        |
+| File                         | What                                                                                                                                                                                                                      |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/runtime.ts`             | `closure.lambda` (the function term, optional: a hand-built closure declares nothing); `Call`, `CallChain`; `Declaration`; the `opaque` and `assume` operations; the `assume` search kind; the `discharge` transition     |
+| `src/ast.ts`                 | `bodySpine` (the parameter's match statements and the names the spine declares), `contractCall` (a contract wrapper taken apart: wrapped callee, result name, range match)                                                |
+| `src/declaration.ts`         | calls taken by declaration: the three policies (`contractAroundSkolem`, `declaredRange`, `reentrantSummary`), the hypotheses and `discharge`, `callByDeclaration`, `finishByDeclaration`, `VerifyContext`                 |
+| `src/evaluator.ts`           | `apply` asks `declarationAt`; a closure records where in a verification it was made (`closure.inside`)                                                                                                                    |
+| `src/machine.ts`             | `Task.calls`, `domainPending`, the `discharge` request, `Summaries`, `SearchState.matching/obligation`; a branch left with only verifications succeeds                                                                    |
+| `src/verify.worlds.ts`       | a verification read from the machine's state: `WorldOutcome`, `Waiting`, `Verification`, `verificationsIn`, `worldOutcome`, `waitingWork`, and the ends of the verify and assume searches (`verifiedInto`, `assumedInto`) |
+| `src/world.ts`               | `computed` as a map to each computation, `impliedBounds`, `withBounds`, `results`, `relies`, the `returns` question, `resultSkolem`, `isArgumentPart`, `witnesses`                                                        |
+| `src/solver.ts`              | `difference`: the bounds the zone gives on `left - right`                                                                                                                                                                 |
+| `src/infer.ts`               | `Inference.summary(lambda)`: range shape and count over the function's verifies; a `range` field on its internal `Verification`. No change of behaviour.                                                                  |
+| `src/verify.ts`              | runs `infer` first and hands `resultKinds(summary)` to the machine; `stuckBy`; `FunctionReport.relies`; `relative`, which holds each world to the reports of what it relied on                                            |
+| `src/verify.replay.ts`       | several witnesses per world, `skipped` with reasons                                                                                                                                                                       |
+| `src/verify.grid.ts`         | the grid oracle: `grid`, `runsOver`, `declaredNames`, `GRID_ARGUMENTS`, `boundaryArguments`, `stuckInBody`                                                                                                                |
+| `src/verify.machine.test.ts` | the mode's tests, one group per finding and per kind of call                                                                                                                                                              |
+| `src/verify.table.test.ts`   | the `machine` column, replay with the unreplayed worlds listed per row, the grid over every top-level declared function of every row, and the counted coverage                                                            |
 
 How a call is taken by declaration. `apply` on a closure inside a
 verification asks `declarationAt`. If it answers, the step becomes: the
@@ -312,7 +331,9 @@ work that carries the call's `Call` object, and an `opaque` operation. The
 `opaque` work waits while any work to its left carries its `Call`
 (`domainPending`): the domain is checked before the declaration is used, so
 `g := (n: nat)<succeeds>: (r => fail) => n` called on a negative argument is
-still a failed call, not a discharged world. Then: `<fails>`, or a summary with no result,
+still a failed call, not a discharged world. It also waits, as a choice
+does, while earlier waiting work may still make a choice (R2 below). Then:
+`<fails>`, or a summary with no result,
 fails (or discharges, for `<succeeds>` with no result: no finished run comes
 back); otherwise a result skolem is made (`resultSkolem`, which also records
 the callee in `World.relies`), `<decides>` asks the `returns` question of
@@ -374,10 +395,14 @@ Decisions made while building, to review:
     (`trustsOpenResult` in `src/world.ts`; second review round).
 - **A stuck world is one of three things** (`stuckBy` in `src/verify.ts`):
   stuck in the parameter's matches (a note, as in stage 1); stuck with a
-  call taken by declaration, or its range, among the waiting work and
-  a late call among the waiting work and nothing waiting for good (unknown:
-  the real body may not wait there);
-  otherwise stuck as a run would be (the finding).
+  call taken by declaration, its range, or a late call among the waiting
+  work (unknown: the step taken for the call is not the body's, which
+  starts whatever the parameter's matches do and may fail the run, wait to
+  fork, or not wait at all, so the run may be stuck, fail or go on);
+  otherwise stuck as a run would be (the finding). Until the second review
+  round such a world was a finding where something else waited for good;
+  a body that fails at once made that a false "may get stuck", and a
+  replay mismatch.
 - **Re-entrancy is by function term, not by closure.** A call to another
   closure of a term on the chain, made by the program's run, is taken by the
   term's declaration, which that closure's own verification checks (a
@@ -393,7 +418,12 @@ Decisions made while building, to review:
   mode, and have no report; calls to them are run, so the caller's verdict
   does not depend on what they declare.
 - **Bounds on arithmetic.** A computed skolem gets the bounds its operands'
-  bounds imply, as facts: `r = a + b` gives `a + min(b) <= r <= a + max(b)`
+  bounds imply, as facts, when it is made and again each time a comparison
+  is assumed (`withBounds`: the world keeps each defining equation in
+  `computed`, so `z := x + y` made before `x >= 0` and `y >= 0` is at least
+  0 after them; R4). One pass over the computed skolems, operands first, not
+  a fixpoint. A bound that contradicts the facts discharges the copy: no
+  argument satisfies them. `r = a + b` gives `a + min(b) <= r <= a + max(b)`
   and the same with the operands swapped; `r = a - b` gives the zone's
   bounds on `a - b` (and is that integer when they meet, as under `a = b`)
   and `a - max(b) <= r <= a - min(b)`; `r = a * b` gives the corner
@@ -439,13 +469,49 @@ a failed one). Each skolem case, against the concrete case:
 A call taken by declaration is deliberately not the concrete step: the body
 is not run. What it keeps: the parameter's unification and domain
 statements are the concrete ones, in the concrete order relative to the
-rest; what it changes: the body's own choices and waiting are gone, so
-work after the call may run where a run would still wait behind the body.
-That is harmless only if the body does nothing to the caller but return a
-known value: the conditions under "A declaration is used only where a
-verification stands behind it". Given those, it can only turn a run that
-does not finish into a world that does, which the soundness statement
-allows.
+rest. What it cannot keep is the kind of each step of the body, which the
+declaration does not say: the body may fork (and then waits behind earlier
+work that may choose), fail at once, or return at once. The step taken for
+it is the most patient of these: it waits for the parameter's matches and
+as a choice waits. So a world can only wait where the run goes on, never go
+on where the run waits; and a world left stuck with such a step waiting
+says nothing, since the run may have gone on to fail or finish (`stuckBy`).
+The step is not itself a barrier to later choices (`mayChoose` is false for
+it): whatever holds it back as a choice is earlier work, which holds them
+back too, and in the same order once it resolves; and where it waits for
+good on its parameter's matches, later work can only fail the world, which
+fails the run too, or leave it stuck, which says nothing. The rest is the
+hypotheses below: the body does nothing to the caller but return a known
+value.
+
+## The hypotheses of a declaration
+
+Taking a call by a declaration is a proof step. Its hypotheses are listed
+once (`hypotheses` in `src/declaration.ts`) and each is established where
+the call is made, in `discharge`, or the call is not taken: it is inlined
+where that is exact (not re-entrant), and unknown otherwise.
+
+| Hypothesis   | Says                                                                      | Established by                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ------------ | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| count        | a finished call has the count the effect allows                           | a verification of the callee: the closure is one the program's run made (`closure.inside` unset), and the report holds the world to that verification's verdict (`World.relies`, `relative`). For a function type: the wrapper was made by the verified function's own parameter matches (`closure.inside === "matches"`) around a part of its argument (`isArgumentPart`), which is what the verification assumes |
+| step         | the call does to the caller's branch only what the step taken for it does | the argument and the callee's captures hold no unknown (`reachesUnknown`), so the body binds nothing of the caller's; the `opaque` step waits as a choice does (R2)                                                                                                                                                                                                                                                |
+| domain       | the argument is in the callee's domain, function types included           | the parameter's matches are run for real (integers, tuples). A function type's match only wraps, so the hypothesis is open whenever the matches may make a contract (`mayWrapArgument`: a contract's function term in the matches, in a function they can reach, or in the argument)                                                                                                                               |
+| known-result | a result holds no unknown                                                 | recorded at the call (`World.results`), settled in the report: a callee with `knownResults: false` makes the world say nothing (`relative`), and a function type that allows more than an integer makes the verdict unknown (`trustsOpenResult`)                                                                                                                                                                   |
+
+Which declaration a call could be taken by is one of three policies, tried
+in this order: `contractAroundSkolem` (the type's count and range, vouched
+by the verification's assumption), then, for a function on the call chain,
+`reentrantSummary` (the declared count by induction, the declared range or
+the analysis's kinds; an open hypothesis is unknown), otherwise
+`declaredRange` (an open hypothesis inlines).
+
+Where a closure was made is recorded on it (`closure.inside`): `"matches"`
+for work of a verify search outside its obligation (`SearchState.matching`,
+false from the search of the function's own `check<fx>` down), with no
+declared function's call between it and the verified function on the call
+chain (a type may be a function that builds the contract; a declared
+function called from a type wraps for itself); `"body"` anywhere else in a
+verification.
 
 ## Stage 1 review findings, as fixed
 
@@ -470,6 +536,77 @@ allows.
 - Precision: `0 - x` and `x - y` carry bounds ("arithmetic keeps the
   bounds" group).
 
+## Stage 2, second review round: findings as fixed
+
+- **R1, a callee with a function-typed parameter** (wrong "proved"). `g :=
+  (h: type{(:int)<succeeds> => :int}, n: int)<succeeds>: int => h[n]` was
+  taken by declaration whatever was passed for `h`: `g((y => (y | y)), x)`,
+  `g(5, x)`, `g((7, 8, 9), x)`, an untyped parameter passed on, a parameter
+  of a weaker type passed on. All were proved; all break on the machine.
+  The domain hypothesis was established by nothing for a function type,
+  whose match wraps and checks nothing. Now it is open whenever the
+  callee's matches may make a contract, and the call is inlined: the
+  wrapper is then around a known function, or around the caller's own typed
+  parameter, and is run. And a wrapper around an unknown is taken by its
+  type only where the verified function's own parameter made it: `(h, x:
+  int) => g(h, x)` reaches `h[n]` on a value nothing is assumed of, and is
+  unknown. A recursive function with a function-typed parameter is unknown
+  at its recursive call (it was proved by passing the wrapper on; see the
+  open questions). Both oracles missed it: replay skips a world that relies
+  on a declaration, and the grid called the caller inapplicable, since a
+  callee's function type counted as the caller's. Now the caller relies on
+  nothing (replay runs every world), and only a function's own parameter
+  type restricts its grid. Tests: "runs a callee with a function-typed
+  parameter on …", "assumes a function type only of the verified
+  function's own parameter", "holds a caller with no function-typed
+  parameter to the grid", "does not take a recursive call whose parameter
+  has a function type".
+- **R2, the kind of step** (wrong "proved"; decided: schedule like the
+  call, and say nothing of a world where that step waits). `g :=
+  (n)<fails>: int => { (fail | fail) }` and `f := (x)<decides> => { r :=
+  all{ x > 0 }; r[0]; g[x] }`: on `()` the body's choice waits behind
+  `r[0]` for good and the run is stuck; the opaque call failed at once, so
+  the world failed and `f` was proved. The `opaque` step now needs what a
+  choice needs (`choiceAllowed`). The body it stands for may also not fork at
+  all, and then the run does not wait where the world does: with `g :=
+  (n)<fails>: int => fail` the same `f[()]` fails. So a stuck world with
+  such a step waiting is unknown, not "stuck", whatever else waits
+  (`stuckBy`); here `f` is unknown in both cases. That also fixes a replay
+  mismatch that was there before (a callee's parameter match waiting for
+  good, as `nat` on a tuple: the world was reported stuck, the run fails).
+  Consequence for the verdicts: "proved" never rests on an opaque step
+  running earlier than its body could, and "stuck" never rests on one
+  waiting longer than its body would. The grid holds "proved" to it: a run
+  stuck in the checked body is a violation, a run stuck in the parameter's
+  matches is not (`stuckInBody`). Tests: "makes a call taken by declaration
+  wait where its body may wait to fork", "lets later work fail a world
+  where a call taken by declaration waits", "says nothing of a world where a call
+  waits on its parameter's matches for good", "counts a run stuck in the
+  checked body against a proved function, not one stuck in the matches".
+- **R3, findings on an unreliable callee.** `relative` only turned
+  "proved" into unknown, so a finding from a world that took an open
+  result for a known value was kept (`r := g[x]; (r = 1 | r = 2)` with `g`
+  returning an unknown: "may fail", where the run has two results). It is
+  now per world: a world that relies on a callee whose results may hold
+  unknowns, or of which nothing is reported (its verdict is unknown, or no
+  closure was made), contributes nothing but the reason, whether it passed,
+  failed or was discharged. A function's own recursive calls stay taken by
+  induction when its verdict is unknown for another reason. Test: "keeps no
+  finding either that rests on a callee whose results hold unknowns".
+- **R4, facts that come after a computation.** See "Bounds on arithmetic"
+  above. Tests: "draws the bounds again when facts about the operands come
+  later", "discharges a world whose later facts contradict what was
+  computed".
+- **Mutations.** Dropping a sign guard of "times at least 1" and swapping
+  the ends of the `-` bound survived; "gives a product and a difference the
+  right end of each bound" kills each (checked by planting them).
+- **Structure.** The reviewer's root cause: a proof step whose hypotheses
+  nothing established. See "The hypotheses of a declaration". The
+  verify-only reading of the machine's state moved to
+  `src/verify.worlds.ts`, and calls taken by declaration to
+  `src/declaration.ts`; `machine.ts` and `evaluator.ts` are each some 250
+  lines shorter and hold no reporting.
+
 ## Table, stage 2
 
 66 rows. The machine mode differs from the analysis on 10: T4, T44, Rec2
@@ -485,7 +622,14 @@ range-captured, range-dispatch, HO2, HO13-arg, HO15-arg fail.
 Coverage, asserted by "the two oracles cover the table as counted": replay
 ran 187 worlds on 695 witnesses with no mismatch and left 16 worlds, all
 because their path takes a call by its declaration; the grid held 56 proved
-functions to 1847 runs, 1547 of which finished, with no violation.
+functions to 2434 runs, 2071 of which finished, with no violation and no
+run stuck in a checked body. (Before the second review round: 1847 runs,
+1547 finished, on integers from -4 to 9 only, stuck runs not looked at.)
+The runs that do not finish are cut short by the step budget or the
+nesting limit: recursion from an argument far from zero, which gets a
+smaller budget (`FAR_STEPS`).
+
+No table verdict changed in the second review round.
 
 ## Departures from the authors
 
@@ -496,10 +640,11 @@ functions to 1847 runs, 1547 of which finished, with no violation.
 - Rangeless recursion is summarized from the analysis instead of diverging.
 - Offsets and disequality sharpening come from our solver (rows offset, nat,
   down-equal, which their rewriter rejects).
-- A call is taken by declaration only once its parameter's matches are done,
-  only for a closure the program made, and only if its argument and
-  captures hold no unknown when it is reached; theirs fires where the
-  rewriter reaches it.
+- A call is taken by declaration only once its parameter's matches are done
+  and no earlier work may still choose, only for a closure the program
+  made, only if its argument and captures hold no unknown when it is
+  reached, and only if its parameter's matches make no contract; theirs
+  fires where the rewriter reaches it.
 - A range with no count effect is inlined, not taken by declaration.
 - A computed integer keeps the bounds its operands give (sums, differences,
   products); theirs is a fresh unknown.
@@ -592,12 +737,35 @@ recorded operations are checked against `<reads>`, `<writes>`,
   inlined or given up; a caller of a function with open results or no
   verdict is unknown. Each is a choice of ours (see "As built (stage 2)").
   Keep?
-- From the stage 2 review, a judgement call: a capture unbound when its
-  function is verified is taken as the program ends up binding it, even
-  when the binding comes from that function's own call (`g` returning
-  `(1, c)`, `f` matching it against two tuples: proved, and the plain run
-  has two answers; in checked form the call is stuck). A note on the
-  report when a capture was unbound at the call?
+- Left open by stage 2, not decided: **a capture unbound when its function
+  is verified is taken as the program ends up binding it, even when that
+  function's own call does the binding** (`g` returning `(1, c)`, `f`
+  matching it against two tuples: proved, and the plain run has two
+  answers; in checked form the call is stuck). The verification's captures
+  are rigid proxies refreshed as the program binds them, so a world sees
+  the final binding, where the call that made it saw an unknown. The grid
+  now counts a run stuck in the checked body against "proved", so a table
+  row of this shape would fail it; none has it. Options: a note on the
+  report when a capture was unbound at a call; unknown for a function
+  whose verification saw a capture bound only after it started; or the
+  authors' reading (the verify runs where the function is made, with what
+  is known then).
+- From the second review round: a function type is established of an
+  argument in no way but "it is the verified function's own typed
+  parameter", and even then the callee is inlined, not taken by
+  declaration, since a wrapper around a function that keeps a type keeps
+  it only for types that are idempotent (`t := (k => { k > 0; k - 10 })`
+  as a range is not). So recursion with a function-typed parameter is
+  unknown. Establish the hypothesis instead: verify the wrapper on a skolem
+  inside the caller's world (a nested verification), or compare types?
+- From the second review round: a stuck world in which a call taken by
+  declaration waits is unknown, though the run is often stuck too (R2's
+  first example). A declaration does not say whether the body forks; a
+  summary of "may fork" from the analysis would let the step wait only
+  where the body does, and make these worlds findings again.
+- `trustsOpenResult` flags a world as soon as the result's skolem exists,
+  also where the call then fails (`<decides>`) and no result was used: an
+  unknown reason more than needed, never a wrong verdict.
 - A caller stays proved relative to a violated callee: the UI must show
   "relative to g, violated" prominently.
 - From the stage 2 review, not fixed: `x = (x,)` on a skolem splits "tuple
@@ -607,9 +775,9 @@ recorded operations are checked against `<reads>`, `<writes>`,
 - `finishByDeclaration` and arithmetic write the world holder in place
   before returning; safe because `peek` and the check ahead run on copies
   with holders of their own (tested), but fragile.
-- The grid cannot hold a function with a function-typed parameter to runs
-  without arguments known to keep the type. Generate such functions from
-  the type?
+- The grid cannot hold a function whose own parameter has a function type
+  to runs without arguments known to keep the type. Generate such functions
+  from the type?
 - Summaries cover declared functions only, and only kinds. Worth a query
   for undeclared recursive helpers, or item shapes?
 - After the comparison: does the Machine mode replace verify's count

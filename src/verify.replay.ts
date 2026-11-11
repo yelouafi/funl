@@ -13,7 +13,7 @@
  */
 import type { Expression } from "./ast.ts";
 import { Machine } from "./machine.ts";
-import type { WorldOutcome } from "./machine.ts";
+import type { WorldOutcome } from "./verify.worlds.ts";
 import { parse } from "./parser.ts";
 import type { Lambda } from "./runtime.ts";
 import { stuckBy, verify } from "./verify.ts";

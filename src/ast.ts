@@ -117,7 +117,7 @@ export function checkedBody(
   const { names, matches, rest } = bodySpine(lambda.body, lambda.declared.domain);
   const matched = new Set(matches.flatMap((match) => [...freeVariables(match)]));
   const inside = names.filter((name) => !matched.has(name));
-  const check: Expression = {
+  const check: CheckedBody["check"] = {
     kind: "check",
     effect,
     body: exists(inside, rest),
@@ -186,7 +186,7 @@ export function contractCall(lambda: Extract<Atom, { readonly kind: "lambda" }>)
 export interface CheckedBody {
   readonly body: Expression;
   /** The `check<fx>` node around the checked part: verify's obligation. */
-  readonly check: Expression;
+  readonly check: Extract<Expression, { readonly kind: "check" }>;
 }
 
 const checkedBodies = new WeakMap<Expression, CheckedBody>();
@@ -571,4 +571,43 @@ export function freeVariables(expression: Expression): ReadonlySet<string> {
 /** Reject unbound names before execution, including inside uncalled functions. */
 export function validateScope(expression: Expression): void {
   for (const name of freeVariables(expression)) throw new Error(`Unbound variable: ${name}`);
+}
+
+/** The expressions directly inside one, a function's body included. */
+export function subexpressions(node: Expression): readonly Expression[] {
+  switch (node.kind) {
+    case "integer":
+    case "variable":
+    case "builtin":
+    case "current":
+    case "fail":
+      return [];
+    case "tuple":
+      return node.items;
+    case "lambda":
+    case "exists":
+    case "all":
+    case "one":
+    case "check":
+      return [node.body];
+    case "var":
+      return [node.value, node.body];
+    case "set":
+      return [node.value];
+    case "equal":
+    case "choice":
+    case "arithmetic":
+    case "compare":
+      return [node.left, node.right];
+    case "sequence":
+      return [node.first, node.second];
+    case "if":
+      return [node.condition, node.thenBody, node.elseBody];
+    case "for":
+      return [node.condition, node.body];
+    case "apply":
+      return [node.callee, node.argument];
+    default:
+      return unreachable(node);
+  }
 }

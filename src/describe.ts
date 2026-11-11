@@ -171,3 +171,20 @@ export function describeAlternative(
   }
   return { label: describeOperation(store, first), source: null };
 }
+
+/**
+ * `fact[2]` or `add[1, 2]`: the callee's name and its argument when the call
+ * starts. The frame is the plain call f[x], which f(x) runs inside its check.
+ */
+export function callLabel(
+  store: Store,
+  operation: Pick<Extract<Operation, { kind: "apply" }>, "name" | "argument">,
+): string {
+  const show = (value: Value): string => formatValue(store, value, { showInternalNames: false });
+  const argument = dereference(store, operation.argument);
+  const inside =
+    argument.kind === "tuple" && isMultiTuple(argument)
+      ? argument.items.map(show).join(", ")
+      : show(operation.argument);
+  return `${operation.name}[${inside}]`;
+}

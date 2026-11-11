@@ -88,8 +88,9 @@ export interface World {
   readonly assumed: readonly string[];
   /**
    * The skolems that stand for arithmetic the facts cannot express, as a
-   * product, each with its operation. The facts hold only the bounds the
-   * operands give, so a witness computes these from the argument and checks
+   * product, each with its operation: its defining equation. The facts hold
+   * only the bounds the operands give, drawn again as the facts grow
+   * (withBounds), so a witness computes these from the argument and checks
    * the facts on the values.
    */
   readonly computed: ReadonlyMap<SkolemId, Computation>;
@@ -170,19 +171,41 @@ export function computedInteger(
   }
   const id = world.next;
   const skolems = new Map(world.skolems).set(id, unknownSkolem(name, new Set<Kind>(["int"])));
-  let facts = world.facts;
-  for (const implied of impliedBounds(facts, { variable: id, offset: 0n }, computation)) {
-    const next = assumeFacts(facts, implied);
-    // A consequence of the facts contradicts them only where they already
-    // cannot hold together, unnoticed (the solver is incomplete for
-    // disequalities). Knowing less is sound: the bound is left out.
-    if (next !== "unsat") facts = next;
-  }
   const computed = new Map(world.computed).set(id, computation);
+  // The result is new, so its bounds contradict the facts only where those
+  // already cannot hold together, unnoticed (the solver is incomplete for
+  // disequalities). Knowing less is sound: the bounds are then left out.
+  const facts = withBounds(world.facts, new Map([[id, computation]])) ?? world.facts;
   return [
     { ...world, facts, skolems, next: id + 1, computed },
     { kind: "skolem", id, offset: 0n },
   ];
+}
+
+/**
+ * The facts with the bounds they imply for each computed skolem, or null
+ * when a bound contradicts them. A computed skolem keeps its defining
+ * equation (World.computed), so the bounds are drawn again whenever the
+ * facts grow: `z := x + y` made before `x >= 0` and `y >= 0` are assumed is
+ * known to be at least 0 after them. A bound is a consequence of the facts
+ * and the equation, so adding it excludes no argument, and a contradiction
+ * means no argument satisfies the facts at all.
+ *
+ * One pass, each skolem after its operands (ids ascend). Not a fixpoint: a
+ * bound on a result can tighten an operand through the zone, and so another
+ * result, without end where the facts cannot hold (`z = x + z` with
+ * `x >= 1`). Stopping early only knows less.
+ */
+function withBounds(facts: Facts, computed: ReadonlyMap<SkolemId, Computation>): Facts | null {
+  let bounded = facts;
+  for (const [id, computation] of [...computed].sort(([a], [b]) => a - b)) {
+    for (const implied of impliedBounds(bounded, { variable: id, offset: 0n }, computation)) {
+      const next = assumeFacts(bounded, implied);
+      if (next === "unsat") return null;
+      bounded = next;
+    }
+  }
+  return bounded;
 }
 
 /**
@@ -297,6 +320,17 @@ export function trustsOpenResult(world: World): boolean {
   });
 }
 
+/**
+ * Whether the skolem is the verification's argument or a part of it (an
+ * item of the tuple it is assumed to be), not something computed or
+ * returned by a call.
+ */
+export function isArgumentPart(world: World, id: SkolemId): boolean {
+  const within = (part: SkolemId): boolean =>
+    part === id || (skolemAt(world, part).items ?? []).some(within);
+  return within(ARGUMENT);
+}
+
 /** The world, relying on one more function term's declaration. */
 export function relying(world: World, callee: Lambda): World {
   return world.relies.has(callee) ? world : { ...world, relies: new Set(world.relies).add(callee) };
@@ -355,8 +389,11 @@ export function assume(world: World, question: Question, answer: boolean): World
   switch (question.kind) {
     case "compare": {
       const comparison = answer ? question.comparison : negate(question.comparison);
-      const facts = assumeFacts(world.facts, comparison);
-      return facts === "unsat" ? "unsat" : { ...world, facts, assumed };
+      const assumedFacts = assumeFacts(world.facts, comparison);
+      if (assumedFacts === "unsat") return "unsat";
+      // What is now known of an operand is known of what was computed from it.
+      const facts = withBounds(assumedFacts, world.computed);
+      return facts === null ? "unsat" : { ...world, facts, assumed };
     }
     case "is": {
       const skolem = skolemAt(world, question.skolem);

@@ -1018,7 +1018,10 @@ describe("verdict table", () => {
       }
     }
     expect(worlds).toEqual({ replayed: 187, runs: 695, unreplayed: 16 });
-    expect(held).toEqual({ functions: 56, runs: 1847, finished: 1547 });
+    // The grid: 44 fixed arguments (8 of them far from zero) and the
+    // boundaries each program writes. A run that does not finish is one cut
+    // short by its step budget or the nesting limit (recursion from far out).
+    expect(held).toEqual({ functions: 56, runs: 2434, finished: 2071 });
   });
 
   it("the machine mode differs from the analysis only on the rows listed", () => {

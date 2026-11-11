@@ -6,7 +6,6 @@ import {
   executeOperation,
   mayChoose,
   mayUseReferences,
-  reachesUnknown,
   runsBeforeFork,
 } from "./evaluator.ts";
 import type {
@@ -42,21 +41,16 @@ import type { Store } from "./store.ts";
 import type { SourceRange } from "./source.ts";
 import { codeSnippet, describeAlternative, describeOperation } from "./describe.ts";
 import { isBookkeeping } from "./bookkeeping.ts";
-import {
-  ARGUMENT,
-  ask,
-  assume,
-  newWorld,
-  questionText,
-  trustsOpenResult,
-  witness,
-} from "./world.ts";
-import type { Kind, Question, World, WorldHolder } from "./world.ts";
+import { ARGUMENT, ask, assume, newWorld, questionText } from "./world.ts";
+import type { Kind, Question, WorldHolder } from "./world.ts";
+import { assumedInto, verificationsIn, verifiedInto } from "./verify.worlds.ts";
+import type { Verification } from "./verify.worlds.ts";
 
 /** An error, such as a broken check, stops a branch without being a failure. */
-type BranchStatus = "running" | "succeeded" | "failed" | "stuck" | "error" | "pruned";
+export type BranchStatus = "running" | "succeeded" | "failed" | "stuck" | "error" | "pruned";
 
-interface Task {
+/** One piece of pending work of a branch. Exported for reading only (src/verify.worlds.ts). */
+export interface Task {
   readonly id: number;
   /** The step (in this search's numbering) whose transition created the task; 0 initially. */
   readonly created: number;
@@ -94,7 +88,8 @@ export interface ChoiceStep {
   readonly assumption?: true;
 }
 
-interface Branch {
+/** One alternative of a search, with all its state. Exported for reading only. */
+export interface Branch {
   readonly id: string;
   /** Forks from the search root to this branch, outermost first. */
   readonly choices: readonly ChoiceStep[];
@@ -255,7 +250,7 @@ export interface RunResult {
   readonly snapshot: MachineSnapshot;
 }
 
-interface SearchEntry {
+export interface SearchEntry {
   /** What the search runs, to tell a verification's own check from others. */
   readonly request: SearchRequest;
   readonly source: SourceRange | null;
@@ -273,7 +268,7 @@ interface SearchEntry {
   ready: boolean;
 }
 
-interface SearchState {
+export interface SearchState {
   readonly kind: SearchKind;
   /** An if's condition variables, created in the root store; forks keep their ids. */
   readonly declared: ReadonlyMap<string, VariableId>;
@@ -290,6 +285,17 @@ interface SearchState {
   readonly limits: VerifyLimits | null;
   /** Verify mode: the analysis's summaries of recursive functions, when it was run. */
   readonly summaries: Summaries | null;
+  /**
+   * For a verify search: the body of its function's `check<fx>`, the part of
+   * the function the effect is checked for; null for any other search.
+   */
+  readonly obligation: Expression | null;
+  /**
+   * Inside a verification: whether this search runs the parameter's matches
+   * of the function being verified, as the verify search itself does and
+   * every search under it but the one of its obligation.
+   */
+  readonly matching: boolean;
 }
 
 /**
@@ -327,6 +333,7 @@ export class Machine {
       depth: 0,
       limits: options.verify ?? null,
       summaries: options.summaries ?? null,
+      matching: false,
     });
   }
 
@@ -393,13 +400,15 @@ interface SearchContext {
   readonly depth: number;
   readonly limits: VerifyLimits | null;
   readonly summaries: Summaries | null;
+  /** Whether the work that starts the search runs a verified function's parameter matches. */
+  readonly matching: boolean;
 }
 
 function createSearch(
   request: SearchRequest,
   outerStore: Store | undefined,
   outerEnvironment: Environment,
-  { frame, calls, depth, limits, summaries }: SearchContext,
+  { frame, calls, depth, limits, summaries, matching }: SearchContext,
 ): SearchState {
   const expression = request.body;
   const declaredNames =
@@ -436,6 +445,9 @@ function createSearch(
     depth,
     limits,
     summaries,
+    obligation:
+      request.kind === "verify" ? (checkedBody(request.lambda)?.check.body ?? null) : null,
+    matching: request.kind === "verify" || matching,
   };
   // A verification's body runs inside its own function: a call back to it is recursion.
   const root = {
@@ -559,6 +571,8 @@ function cloneSearch(state: SearchState, world: WorldHolder | null = null): Sear
     depth: state.depth,
     limits: state.limits,
     summaries: state.summaries,
+    obligation: state.obligation,
+    matching: state.matching,
     branches: state.branches.map((branch) => {
       const holder = ownWorld(state, branch) ?? world;
       return {
@@ -770,6 +784,7 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
               calls: current.calls,
               summaries: state.summaries,
               domainPending: domainPending(branch, index, current.operation),
+              matching: state.matching,
             },
           }),
     });
@@ -819,6 +834,10 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
             depth: state.depth + 1,
             limits: state.limits,
             summaries: state.summaries,
+            // The matches end where the function's own check begins.
+            matching:
+              state.matching &&
+              !(transition.search.kind === "check" && transition.search.body === state.obligation),
           }),
           items: [],
           ready: true,
@@ -1278,287 +1297,6 @@ function enforceLimits(search: SearchState): void {
     if (world.status !== "running" && world.status !== "stuck") continue;
     abandon(world, `Budget: more than ${search.limits.steps} steps in one verification.`);
   }
-}
-
-/**
- * A verification ends when no world can run. It gives the program nothing:
- * what its worlds found is read from them (Machine.verifications). A stuck
- * world may only be waiting for a definition later in the program, so the
- * verification waits with it.
- */
-function verifiedInto(state: SearchState): Extract<Transition, { kind: "progress" | "blocked" }> {
-  if (state.branches.some((branch) => branch.status === "stuck")) {
-    return {
-      kind: "blocked",
-      blocker: {
-        reason: "search",
-        variables: [],
-        message: "verify waits: one of its worlds is blocked.",
-      },
-    };
-  }
-  const worlds = state.branches.filter((branch) => branch.dropped !== "discharged").length;
-  return {
-    kind: "progress",
-    message: `Verification ends: ${worlds} ${worlds === 1 ? "world" : "worlds"}.`,
-    operations: [],
-  };
-}
-
-/** Whether a stuck branch waits on something no binding can supply, here or in a search it runs. */
-function waitsForever(branch: Branch): boolean {
-  return waitingWork(branch).some((work) => work.reason === "unsupported");
-}
-
-/**
- * A declared range, run on the unknown result of a call taken by
- * declaration. The call returned, so its body's own match of the result
- * against the range succeeded: the result is one the range accepts, and what
- * the range's checks ask of it holds here. Where the range has no result for
- * this world's result (it fails, or is stuck for good, as `n >= 0` on a
- * result that is not an integer), no finished run of the callee returned it,
- * and the world is discharged. A range with several results, or one that
- * still waits, is not modelled.
- */
-function assumedInto(
-  state: SearchState,
-  store: Store,
-  request: Extract<SearchRequest, { kind: "assume" }>,
-  destination: Value,
-): Extract<Transition, { kind: "progress" | "blocked" | "discharge" | "unmodelled" }> {
-  // A range is written as a type, and its match is that type applied to the result.
-  const { body } = request;
-  const range = codeSnippet(body.kind === "apply" && body.typeCheck === true ? body.callee : body);
-  const stuck = state.branches.filter((branch) => branch.status === "stuck");
-  if (stuck.length > 0) {
-    if (stuck.every(waitsForever)) {
-      return {
-        kind: "discharge",
-        message: `the range ${range} cannot accept this result: its check never finishes on it.`,
-      };
-    }
-    return {
-      kind: "blocked",
-      blocker: {
-        reason: "search",
-        variables: [],
-        message: "A declared range waits: an inner branch is blocked.",
-      },
-    };
-  }
-  const successes = state.branches.filter((branch) => branch.status === "succeeded");
-  const [winner, ...others] = successes;
-  if (winner === undefined) {
-    return { kind: "discharge", message: `the range ${range} rejects this result.` };
-  }
-  if (others.length > 0) {
-    return {
-      kind: "unmodelled",
-      message: `Verify does not model a declared range with several results (${range}).`,
-    };
-  }
-  const value = answerImporter(winner.store, store).importValue(winner.output);
-  return {
-    kind: "progress",
-    message: `The range accepts the unknown result under this world's assumptions, giving ${formatValue(winner.store, winner.output)}.`,
-    operations: [{ kind: "unify", left: destination, right: value }],
-  };
-}
-
-/** One world of a verification, as it stands. */
-export interface WorldOutcome {
-  readonly id: string;
-  readonly status: BranchStatus;
-  readonly dropped: Branch["dropped"];
-  readonly diagnostic: string | null;
-  /** The path condition, in the order assumed. */
-  readonly assumptions: readonly string[];
-  /** An argument the path condition allows, as source; null when none was found. */
-  readonly witness: string | null;
-  /** What the world assumes, for drawing more witnesses from it; null outside a verification. */
-  readonly world: World | null;
-  /**
-   * Whether the parameter's matches made a choice on the way here, as a
-   * type `(n => (n | n))` does. The effect is checked for each alternative
-   * on its own, so a call's count is the sum over the worlds of its argument.
-   */
-  readonly forked: boolean;
-  /** The function terms whose declarations the world took for granted at a call. */
-  readonly relies: readonly Lambda[];
-  /**
-   * Whether the world took the result of an unknown function behind a
-   * function type for a known value though the type allows a tuple or a
-   * function, which may hold unknowns (see trustsOpenResult).
-   */
-  readonly trustsOpenResult: boolean;
-  /**
-   * The function's `check<fx>`, once the world reached it: how many results
-   * its body gave, and whether it could finish counting them. Null for a
-   * world that stopped in the parameter's matches, which is not a call.
-   */
-  readonly check: {
-    readonly finished: boolean;
-    readonly results: number;
-    /** Where each alternative without a result failed. */
-    readonly failures: readonly (SourceRange | null)[];
-    /** The alternative each result came from. */
-    readonly successes: readonly (SourceRange | null)[];
-    /**
-     * Whether a result holds an unknown (or a function capturing one). A
-     * caller that took the call by declaration would take it as a known value.
-     */
-    readonly open: boolean;
-  } | null;
-  /** The check inside the world that broke, with its message; null when none did. */
-  readonly broken: { readonly message: string; readonly source: SourceRange | null } | null;
-  /**
-   * Whether the parameter's matches are done, so only the check is left. A
-   * world stuck with a match still waiting, as `x: nat` waits on a tuple, is
-   * an argument the parameter neither takes nor rejects: not the body's doing.
-   */
-  readonly matched: boolean;
-  /** For a stuck world: the work that waits, and why. */
-  readonly waiting: readonly Waiting[];
-}
-
-/** One piece of work a stuck world waits on. */
-export interface Waiting {
-  readonly message: string;
-  readonly source: SourceRange | null;
-  readonly reason: Blocker["reason"];
-  /** The work is a call taken by declaration, or its range: verify's own waiting, not a run's. */
-  readonly declared: boolean;
-}
-
-/** One verification a run started: the function term, and its worlds so far. */
-export interface Verification {
-  readonly lambda: Lambda;
-  /** Whether it ended: every world finished, was discharged or was abandoned. */
-  readonly ended: boolean;
-  readonly worlds: readonly WorldOutcome[];
-}
-
-/**
- * A fork copies its branch's searches, verifications included. A copy that
- * found the same as one already reported is the same verification, known by
- * the request they share, and is reported once; copies that differ, as when
- * the branches bind a capture differently, are each reported.
- */
-function verificationsIn(
-  state: SearchState,
-  seen: Map<SearchRequest, string[]> = new Map(),
-): Verification[] {
-  const found: Verification[] = [];
-  for (const branch of state.branches) {
-    for (const entry of branch.searches.values()) {
-      if (entry.request.kind !== "verify") {
-        found.push(...verificationsIn(entry.state, seen));
-        continue;
-      }
-      const { lambda } = entry.request;
-      const worlds = entry.state.branches.map((world) => worldOutcome(lambda, world));
-      const summary = JSON.stringify(
-        worlds.map((world) => [world.id, world.status, world.assumptions, world.check?.results]),
-      );
-      const reported = seen.get(entry.request) ?? [];
-      if (reported.includes(summary)) continue;
-      seen.set(entry.request, [...reported, summary]);
-      found.push({ lambda, ended: entry.decidedAt !== null, worlds });
-    }
-  }
-  return found;
-}
-
-function worldOutcome(lambda: Lambda, world: Branch): WorldOutcome {
-  const obligation = checkedBody(lambda)?.check;
-  const [checkTask, check] = [...world.searches].find(
-    ([, entry]) =>
-      entry.request.kind === "check" &&
-      obligation?.kind === "check" &&
-      entry.request.body === obligation.body,
-  ) ?? [undefined, undefined];
-  const inner = check?.state.branches ?? [];
-  const broken = firstBroken(world);
-  return {
-    id: world.id,
-    status: world.status,
-    dropped: world.dropped,
-    diagnostic: world.diagnostic,
-    assumptions: world.store.world?.current.assumed ?? [],
-    witness: world.store.world === null ? null : witness(world.store.world.current),
-    world: world.store.world?.current ?? null,
-    forked: world.choices.some((choice) => choice.assumption !== true),
-    relies: [...(world.store.world?.current.relies ?? [])],
-    trustsOpenResult:
-      world.store.world !== null &&
-      world.dropped !== "discharged" &&
-      trustsOpenResult(world.store.world.current),
-    check:
-      check === undefined
-        ? null
-        : {
-            finished: inner.every(
-              (branch) => branch.status === "succeeded" || branch.status === "failed",
-            ),
-            results: inner.filter((branch) => branch.status === "succeeded").length,
-            failures: inner
-              .filter((branch) => branch.status === "failed")
-              .map((branch) => branch.lastStep?.source ?? null),
-            successes: inner
-              .filter((branch) => branch.status === "succeeded")
-              .map((branch) => branch.choices.at(-1)?.source ?? null),
-            open: inner.some(
-              (branch) =>
-                branch.status === "succeeded" && reachesUnknown(branch.store, branch.output),
-            ),
-          },
-    broken:
-      broken === null
-        ? null
-        : {
-            message: broken.diagnostic ?? "A check broke.",
-            source: broken.lastStep?.source ?? null,
-          },
-    matched: world.work.every((task) => task.id === checkTask),
-    waiting: world.status === "stuck" ? waitingWork(world) : [],
-  };
-}
-
-/** The innermost branch with an error under a branch: where a check broke. */
-function firstBroken(branch: Branch): Branch | null {
-  for (const entry of branch.searches.values()) {
-    for (const inner of entry.state.branches) {
-      const found = firstBroken(inner);
-      if (found !== null) return found;
-    }
-  }
-  return branch.status === "error" ? branch : null;
-}
-
-/** The work a stuck branch waits on, down through the searches that wait with it. */
-function waitingWork(branch: Branch): Waiting[] {
-  const found: Waiting[] = [];
-  for (const task of branch.work) {
-    if (task.waiting === null) continue;
-    const declared =
-      task.operation.kind === "opaque" ||
-      task.operation.kind === "assume" ||
-      (task.operation.kind === "apply" && task.operation.late === true);
-    const entry = branch.searches.get(task.id);
-    const inner =
-      task.waiting.blocker.reason === "search" && entry !== undefined
-        ? entry.state.branches
-            .filter((child) => child.status === "stuck")
-            .flatMap((child) => waitingWork(child))
-        : [];
-    if (inner.length > 0) {
-      found.push(...inner.map((work) => (declared ? { ...work, declared } : work)));
-    } else {
-      const { message, reason } = task.waiting.blocker;
-      found.push({ message, source: task.source, reason, declared });
-    }
-  }
-  return found;
 }
 
 /**
