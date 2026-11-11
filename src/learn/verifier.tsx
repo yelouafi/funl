@@ -214,7 +214,7 @@ export const verifier: Part = {
             What about the diagnostic? Saying "this function may fail" about a body of 50 lines is
             not very helpful. A finding of verify comes with 3 things: the code to blame, which is
             the step that failed in the world that broke the claim, the assumptions of that world,
-            and a call that shows it.
+            and (when one is found) a call that shows it.
           </p>
           <Run id="effects">
             Here we have the same comparison in 2 functions. Wrap the body of <code>safe</code> as{" "}
@@ -586,9 +586,10 @@ export const verifier: Part = {
           <Run id="verifyHigherOrder">
             <code>apply</code> is proved under its assumption. The finding is on the type, with{" "}
             <code>gg</code> inside: it promises to succeed on every int, and the <code>nat</code>{" "}
-            check of <code>gg</code> fails on −1. (The second line is the analysis, which reports
-            the same thing at the call.) Change <code>gg</code> to take an <code>int</code> and both
-            go away.
+            check of <code>gg</code> fails below 0. It says "no example found" because a function
+            type isn't something we can call on its own to show you. (The second line is the
+            analysis, which reports the same thing at the call.) Change <code>gg</code> to take an{" "}
+            <code>int</code> and both go away.
           </Run>
           <p>
             What we just saw is <T k="contravariant">contravariance</T>, and nobody wrote a
@@ -600,8 +601,8 @@ export const verifier: Part = {
           <p>
             And without a type? Then a call <code>f[x]</code> on the unknown could be a function of
             any effect, a tuple, or neither. Verify doesn't guess: the function has no verdict from
-            running, and the analysis gives its own (it says "may fail" and "may give several
-            results", which is all one can say).
+            running, and what we see are the findings of the analysis ("may fail" and "may give
+            several results", which is all one can say).
           </p>
           <Aside label="what the trust covers">
             The type is assumed only for the verified function's own typed parameter. The result of
@@ -636,7 +637,10 @@ export const verifier: Part = {
               It checks the heap effects, and the checks and calls that are outside any verified
               function
             </li>
-            <li>It gives a verdict where running has none (the fallback)</li>
+            <li>
+              It looks for findings where running has no verdict (the fallback). We'll see that this
+              is less than a verdict
+            </li>
           </ol>
           <p>Let's see how it works, and then why it's no longer the one that decides.</p>
           <p>
@@ -811,14 +815,24 @@ export const verifier: Part = {
             On the other hand, there are things that running doesn't model, and the first one is
             state. The authors' rewriter has no state at all, so here funl is past its reference,
             and we follow the effect names of shipped Verse. Inside a verification, any operation on
-            a reference makes the world give up, and the verdict falls back to the analysis.
+            a reference makes the world give up, and we fall back to the analysis.
           </p>
           <Run id="verifyFallback">
             <code>c</code> is a var, so the verification of <code>f</code> stops at the read. The
             finding is marked "by analysis". And the analysis doesn't know what <code>c</code> holds
             when <code>f</code> is called (reading a var gives a value about which nothing is
-            known), so it says "may fail".
+            known), so it says "may fail". Change <code>&lt;succeeds&gt;</code> to{" "}
+            <code>&lt;decides&gt;</code>: the finding goes away, and a muted line says "by analysis:
+            no finding".
           </Run>
+          <p>
+            Does "no finding" mean proved? No, and funl is careful not to say so.{" "}
+            <strong>"Proved" is the word of the machine alone.</strong> It claims that no call
+            breaks the effect <em>or gets stuck</em>, and the analysis never looks for a stuck run
+            (it's also silent on some calls that error). So when running has no verdict and the
+            analysis finds nothing, the function is shown as <T k="unrefuted">"no finding"</T>, with
+            the reason why running gave up. Nothing was found, and nothing was proved.
+          </p>
           <p>
             For the heap effects themselves, the claim to check is about state <em>outside</em> the
             call: a function that makes a var, uses it and drops it is <code>&lt;computes&gt;</code>
@@ -830,8 +844,9 @@ export const verifier: Part = {
             ignored. The rest are the heap effects of the function.
           </p>
           <Run id="heapEffects">
-            <code>count</code>'s var never leaves. <code>add</code> touches <code>total</code>,
-            which it captured.
+            <code>count</code>'s var never leaves, so the analysis has nothing against it (that's
+            the muted line: no finding, which is not "proved"). <code>add</code> touches{" "}
+            <code>total</code>, which it captured.
           </Run>
           <Run id="verifyLeak">
             The var itself is local, but the returned closure captures it, so it outlives the call.
@@ -865,8 +880,9 @@ export const verifier: Part = {
             parameter's matches succeed, the checked body gives a number of results that the effect
             allows, breaks no check inside it, and doesn't get stuck. This holds provided that (1)
             each function-typed part of the argument keeps its type, (2) the captures are as the
-            program finally binds them, (3) every callee it relied on keeps its declaration, and (4)
-            the run is not cut by divergence or by the nesting limit.
+            program finally binds them, and the run calls the function only once they are so bound,
+            (3) every callee it relied on keeps its declaration, and (4) the run is not cut by
+            divergence or by the nesting limit.
           </blockquote>
           <p>We've met most of the 4 provisos already. Let's go through them:</p>
           <ol>
@@ -876,9 +892,10 @@ export const verifier: Part = {
             </li>
             <li>
               The second one is about a function that captures a variable which is bound later. The
-              verification sees the final binding. There's an open corner here: if the function's
-              own call is what binds the capture, that call saw an unknown where the verification
-              saw a value. I haven't decided what to do about it
+              verification sees the final binding. But a call made <em>before</em> the binding
+              doesn't: it sees an unknown, and it may even bind it itself. So a function that the
+              run calls while something it captures (directly or through a captured function) is
+              still unknown is never proved. Its verdict from running is unknown
             </li>
             <li>
               The third one is "relative to": a callee that breaks its declaration is reported
@@ -889,6 +906,13 @@ export const verifier: Part = {
               The last one is <T k="partialCorrectness" />: the claim is about the runs that end
             </li>
           </ol>
+          <Run id="verifyLate">
+            Here is the second proviso at work. Every world of <code>g</code> gives one known
+            result, and the worlds of <code>f</code> would add up to "proved" too. But{" "}
+            <code>f[0]</code> runs while <code>c</code> is still unknown, the call binds it once in
+            each alternative, and we get 2 answers. So neither function is proved: <code>g</code>{" "}
+            reads "no finding", and <code>f</code> has the findings of the analysis.
+          </Run>
           <Aside label="once per alternative">
             If the parameter's match itself makes a choice, as with a type{" "}
             <code>t := (n =&gt; (n | n))</code>, each alternative is a world and the effect is
@@ -912,18 +936,24 @@ export const verifier: Part = {
             against the function. It's the type's doing, and it shows as a note.
           </p>
           <p>
-            What about "unknown"? It's what verify says when it ran out of budget (a verification
-            has a budget of steps, of worlds, and of assumptions on one path) or when the body does
-            something that worlds don't model, like the references above. Unknown is never a guess
-            in either direction. The verdict shown is then the one of the analysis, marked as such,
-            and if the analysis has none the function reads "not checked".
+            What about "unknown"? It's what running says when it ran out of budget (a verification
+            has a budget of steps, of worlds, and of assumptions on one path), when the body does
+            something that worlds don't model, like the references above, or when the second proviso
+            doesn't hold. Unknown is never a guess in either direction. What is shown then comes
+            from the analysis: its findings if it has some (the function is violated, "via
+            analysis"), "no finding" if it looked and found nothing, and "not checked" if it didn't
+            look either. So in all a function reads proved, violated, stuck, no finding or not
+            checked, and only the machine says the first and the third.
           </p>
           <p>
             And the findings? Every finding is a "may", and funl tries to back it with a real call.
-            Most of the time the assumptions of the world give one directly (the{" "}
-            <code>e.g. f[0]</code> we saw). When they don't, the function is run on a grid of
-            ordinary arguments, to look for a run that shows the finding. And when nothing shows it,
-            the finding stays but it says so.
+            The assumptions of the world usually give a candidate argument. But a candidate is not
+            shown on the word of the assumptions alone: the function is first run on it, on the
+            ordinary machine, and it becomes the example (the <code>e.g. f[0]</code> we saw) only if
+            that run does what the finding says. Otherwise the function is run on a grid of ordinary
+            arguments, to look for a run that shows the finding. And when nothing shows it, or when
+            the function can't be run on its own (a function type, a function that isn't defined at
+            top level), the finding stays but it says so.
           </p>
           <Run id="verifyNoExample">
             No integer has a negative square, but the facts only keep bounds, so the world of{" "}
@@ -1111,11 +1141,12 @@ src/verify.table.test.ts  the 66 rows`,
             </li>
             <li>
               "Proved" is relative to the declarations it relied on, it covers stuck runs, and it's
-              about ground arguments and runs that end
+              about ground arguments and runs that end. An example next to a finding is always a
+              call that was really run
             </li>
             <li>
               The analysis joins where verify splits. It still gives signatures, shapes and counts,
-              heap effects, and a verdict where running has none
+              heap effects, and its findings where running has no verdict. It never says "proved"
             </li>
             <li>The soundness of all this is not proved, it's tested against the machine</li>
           </ol>

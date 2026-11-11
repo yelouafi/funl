@@ -275,6 +275,19 @@ f[2]`,
     ["1"],
     { diagnostics: 1 },
   ),
+  verifyLate: snippet(
+    `exists c {
+  g := (u: int)<succeeds> => (1, c);
+  f := (x: int)<succeeds> => {
+    r := g[x];
+    (r = (1, 2) | r = (1, 3));
+    1
+  };
+  f[0]
+}`,
+    ["1", "1"],
+    { diagnostics: 4 },
+  ),
   verifyFallback: snippet(`var c := 5;\nf := (x: int)<succeeds> => { c > 3; x };\nf[1]`, ["1"], {
     diagnostics: 1,
   }),

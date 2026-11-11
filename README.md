@@ -19,7 +19,7 @@ the text says.
 
 ## Browser debugger
 
-The React debugger uses CSS Modules. Choose from 32 numbered examples, then Step
+The React debugger uses CSS Modules. Choose from 81 numbered examples, then Step
 through execution or Run with a bounded step budget. It starts with a single
 value and builds toward suspension and ordered search. Collapsed **Example notes**
 give a teaching point and expected answers without crowding the workspace.
@@ -751,13 +751,20 @@ e.g. `safe[0]`.
   gives a count the effect does not allow, or breaks a check. Stuck: some
   world cannot finish, as a run on those arguments cannot
   (`f := (x)<succeeds> => x + 1` on `()`); a world stuck in the parameter's
-  matches is only a note. Unknown: a budget ran out or the body does
+  matches is only a note. Unknown: a budget ran out, the body does
   something the mode does not model (references, a call to an unknown value
-  with no function type); the analysis's verdict is then shown, marked "via
-  analysis", and "not checked" where it has none.
+  with no function type), or the run calls the function while something it
+  captures is still unknown. What the analysis found is then shown:
+  violated, marked "via analysis", where it has a finding; "no finding"
+  where it has none, which is not proved (the analysis does not look for a
+  stuck run); "not checked" where it did not look either. Only the machine
+  mode says proved or stuck.
 - **Findings.** A finding names the step that failed, the arguments it
-  happens on and a call that shows it, drawn from the path condition or
-  found by running the function over a grid of arguments. With neither it
+  happens on and a call that shows it. The call is always one the ordinary
+  machine was run on and seen to do it: drawn from the path condition and
+  then run, or found by running the function over a grid of arguments. A
+  function type, or a function not defined at top level, cannot be run so
+  and has no example. With none it
   reads `may fail (no example found)`: the facts keep only bounds of a
   product, so a path may be one no argument takes.
 - **Failure contexts.** A failure an `if` or `for` condition, `one`, `all` or
@@ -888,8 +895,9 @@ own brackets, next to a count: `(r)<decides><reads> => …`. They come from
 shipped Verse, not from the notes or the authors' rewriter, which has no side
 effects, so this goes beyond the reference. Like counts, they do not change a
 run (this program gives `5`). They are checked by the analysis, not by the
-machine mode, which does not model references: a function that uses one has
-the analysis's verdict for its count too, marked "via analysis".
+machine mode, which does not model references: for a function that uses
+one, the count too is the analysis's to look at, and with no finding it
+reads "no finding", not proved (`count` here).
 
 - **Only outside state counts.** `count`'s var `t` is made in each call and
   never leaves it, so `count` is `<computes>`; `add` writes `total`, which

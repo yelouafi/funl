@@ -312,8 +312,9 @@ test's expectation.
 
 **funl today:** the core of this is caught. Matching `gg` against
 `type{(:int)<succeeds> => :int}` gives "declared <succeeds>, but a function
-of this type may fail", when the argument is below 0, e.g. `-1`, because
-`gg`'s `nat` check fails there.
+of this type may fail (no example found)", when the argument is below 0,
+because `gg`'s `nat` check fails there. (No example: a function type is
+not run on its own.)
 
 ## Summary
 

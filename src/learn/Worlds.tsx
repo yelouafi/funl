@@ -2,6 +2,7 @@ import { useDeferredValue, useMemo, useState } from "react";
 import { infer } from "../infer.ts";
 import { parse } from "../parser.ts";
 import {
+  UNREFUTED_TEXT,
   VERDICT_LIMITS,
   VERDICT_RUN_STEPS,
   conditionText,
@@ -136,8 +137,18 @@ function SplitNode({ split }: { readonly split: Split }) {
   );
 }
 
+/** The verdict as the debugger's rows word it: only the machine mode says "proved". */
 function verdictWord(verdict: FunctionVerdict): string {
-  return verdict.verdict === "unknown" ? "not checked" : verdict.verdict;
+  switch (verdict.verdict) {
+    case "unknown":
+      return "not checked";
+    case "unrefuted":
+      return "no finding";
+    case "proved":
+    case "violated":
+    case "stuck":
+      return verdict.verdict;
+  }
 }
 
 function FunctionWorlds({ found }: { readonly found: Verified }) {
@@ -148,7 +159,8 @@ function FunctionWorlds({ found }: { readonly found: Verified }) {
       <h4>
         <code>{verdict.name}</code>
         <span data-verdict={verdict.verdict}>{verdictWord(verdict)}</span>
-        {verdict.via === "analysis" && verdict.verdict !== "unknown" && <em>via analysis</em>}
+        {verdict.verdict === "unrefuted" && <em>{UNREFUTED_TEXT}</em>}
+        {verdict.via === "analysis" && verdict.verdict === "violated" && <em>via analysis</em>}
         {verdict.relative !== null && <em>{verdict.relative}</em>}
         {verdict.reliedOn.some((relied) => relied.self) && <em>relies on itself</em>}
       </h4>

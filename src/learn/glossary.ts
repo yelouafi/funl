@@ -180,6 +180,12 @@ export const glossary = {
       "Said of a world that is thrown away because what it assumes can't hold together: no argument takes it, so it has nothing to say about the function.",
     also: "A world is also discharged when a callee's declared range rejects the unknown result of a call. That one is relative: it stands for no run only as long as the callee keeps its declaration.",
   },
+  unrefuted: {
+    term: "no finding",
+    means:
+      'What a function reads when running it on an unknown gave no verdict (a reference, a budget, a capture bound too late) and the analysis found nothing against it. It is not "proved": the analysis doesn\'t look for a stuck run.',
+    also: 'The code calls this verdict `unrefuted`. Only the machine says "proved" and "stuck".',
+  },
   takenByDeclaration: {
     term: "taken by declaration",
     means:
@@ -190,7 +196,7 @@ export const glossary = {
     term: "abstract interpretation",
     means:
       "Running a program on descriptions of values (int, a range, a set of facts) so that one run stands for all concrete runs. Where runs meet, descriptions are joined; loops iterate to a fixpoint.",
-    also: "funl's analysis (`infer.ts`) is one. It is no longer what decides a declared effect, verify is. It gives shapes, counts and signatures, the heap effects, and a verdict where verify has none.",
+    also: "funl's analysis (`infer.ts`) is one. It is no longer what decides a declared effect, verify is. It gives shapes, counts and signatures, the heap effects, and its findings where verify has no verdict.",
   },
   lattice: {
     term: "lattice",

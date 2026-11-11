@@ -215,8 +215,10 @@ semantics is unchanged, so the verifier only rejects programs. Two exceptions:
    function with a declared range and effect is taken by its declaration,
    and a recursive call with no range takes the result kinds the analysis
    inferred. Its verdict (proved, violated, stuck, unknown) is the one
-   shown; the analysis of steps 3 to 6 is the fallback where it is unknown,
-   and keeps signatures, shapes and counts, and heap effects. Design,
+   shown; where it is unknown the analysis of steps 3 to 6 is the fallback,
+   whose findings are shown, or "no finding" (never proved) where it has
+   none. The analysis also keeps signatures, shapes and counts, and heap
+   effects. Design,
    decisions, the three-way comparison with the authors' rewriter and the
    open questions are in [verify-machine.md](verify-machine.md). Not built:
    references inside a verification (its stage 4).

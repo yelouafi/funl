@@ -57,7 +57,10 @@ matches, the checked body gives a count the effect allows, breaks no inner
 check and does not get stuck, provided
 
 1. each function-typed part of the argument keeps its type,
-2. captures are as the program finally binds them,
+2. captures are as the program finally binds them, and the run calls the
+   function only once they are so bound: a function called while something
+   it captures, directly or through a captured function, is still unknown
+   is unknown, never proved,
 3. every callee in `relies` keeps its declaration,
 4. the run is not cut by divergence or the nesting limit.
 
@@ -86,7 +89,9 @@ A finding for which no argument was found says so, "may fail (no example
 found)": see "An example for every finding".
 Provisos 1, 2 and the "once per alternative" count are decided below; 4 is
 partial correctness ("Why taking a recursive call by its own declaration is
-not circular"). Verdicts are proved, violated, stuck, or unknown.
+not circular"). The mode's verdicts are proved, violated, stuck, or
+unknown; the product shows proved, violated, stuck, unrefuted ("no
+finding") or unknown ("not checked"): see "Decision".
 
 **A skolem is a value, not a variable.** `Value` gains
 `{ kind: "skolem", id, offset }`: an unknown constant, plus a literal offset
@@ -287,8 +292,9 @@ What the argument takes from elsewhere, so that it is not more than it is:
 **Budgets.** Per verification: machine steps, worlds, and the assumptions on
 one path. Per program: the steps of the verifying run, the program's own
 included (`VERIFY_RUN_STEPS`). Running out gives unknown for that function,
-never a verdict, and falls back to the analysis's verdict in the UI, marked
-as such.
+never a verdict; the UI then shows what the analysis found, marked as such
+("Decision"), and `Verdicts.complete` is false where a budget left a
+function unrefuted or unknown.
 
 **Selection.** `src/verify.ts` runs the mode and returns one report per
 declared function. `infer()` is unchanged; since the three-way comparison
@@ -547,10 +553,12 @@ Scoped out of stage 2, with the reason:
 
 ## As built (stage 3, UI)
 
-Decided: the verdict shown is the machine mode's; where it says unknown the
-analysis's is shown, marked "via analysis". `infer` keeps inferred
-signatures, the shape and count view, heap effects, and the checks and calls
-outside any verified function.
+Decided: the verdict shown is the machine mode's; where it says unknown,
+what the analysis found is shown: its findings (violated, "via analysis"),
+or "no finding" where it has none (unrefuted, since the fifth review
+round), never "proved". `infer` keeps inferred signatures, the shape and
+count view, heap effects, and the checks and calls outside any verified
+function.
 
 | File                                         | What                                                                                                                                                                                                                          |
 | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -807,6 +815,48 @@ No wrong "proved" was found. What was:
   from the audit of skolem steps ("Why taking a recursive call by its own
   declaration is not circular"). The claim stands as stated.
 
+## Fifth review round: findings as fixed
+
+The review found no wrong machine "proved" in fuzzing, and ordinary runs
+identical to main. What it found:
+
+- **F1, a wrong example.** A witness drawn from a path condition was shown
+  as the finding's example, but a path condition says which arguments take
+  the world's path only as far as every step of the world is the run's:
+  where the world took a call by a declaration the callee breaks, the
+  argument runs another way (`f[(0, (0, 0))]` shown for "may error", and
+  stuck when run). Now a world that relies on a callee draws no witness,
+  every witness is run before it is shown, and otherwise the grid is
+  searched: "An example for every finding". Test: "shows no example that
+  a run on the machine does not show (F1)".
+- **F2, "proved" by fallback meant less.** Where the mode said unknown and
+  the analysis had no finding, the row read "proved", though the analysis
+  does not check what that word claims (`(x: tuple)<decides> => { x = x; 1 }`
+  waits for good on the machine). The shown verdict is now `unrefuted`:
+  "Decision". Test: "keeps proved for the machine mode: a fallback with no
+  finding is unrefuted (F2)".
+- **F3, a proved function contradicted through a late-bound capture.** The
+  open question of stage 2: `exists c { g := (u: int)<succeeds> => (1, c);
+  f := (x: int)<succeeds> => { r := g[x]; (r = (1, 2) | r = (1, 3)); 1 };
+  f[0] }` proved both, and the run has two answers. The machine now
+  records each declared function the program's own run calls while
+  something it captures, directly or through a captured function, is still
+  unknown (`Machine.calledEarly`), and its report is unknown with
+  `EARLY_CALL_REASON`; none of its worlds is read. Here `g` is unrefuted
+  and `f` violated via analysis. The test is on calls, not on where the
+  closure is made, so recursion and mutual recursion are untouched; it is
+  conservative (a call inside a search, where the unknown is rigid, counts
+  too). Tests: "records a call made while a capture is unknown, and only a
+  call made (F3)", "proves nothing of a function the run calls before what
+  it captures is known (F3)".
+- **F4, five surviving mutations**, each now killed by a test: a heap
+  effect the analysis finds broken counts against a function the mode
+  proved; a check's note is dropped only inside a function the mode
+  decided; a proof that rests on a callee that may get stuck says so;
+  `complete` is false only when a budget left a function with no finding
+  and no proof; no count is read from a check that did not finish
+  counting.
+
 ### An example for every finding
 
 A world's path condition may be one no argument satisfies: the facts keep
@@ -819,9 +869,11 @@ never says more than "may" of it), but `f := (x: int)<succeeds> => { y := x
 
 Decided: a finding carries an example, or says it has none.
 
-- The world's own witness, where the solver draws one from its path
-  condition (as before). A finding shows a world that has one, if any of
-  its worlds does.
+- An example is always a concrete run (since the fifth review round, F1).
+  A witness the solver draws from a world's path condition is run on the
+  ordinary machine, in the function's checked form, and shown only if that
+  run shows the finding (up to four witnesses of the finding's worlds are
+  tried). A world that took a call by a declaration draws no witness.
 - Otherwise the function is run on the ordinary machine, in its checked
   form, over the grid of arguments the second oracle uses and the
   program's own boundaries, small integers first
@@ -840,8 +892,11 @@ Decided: a finding carries an example, or says it has none.
 Limits, ours: only a function the program defines at top level is run (its
 captures are in scope at the end of the program); a function whose
 parameter has a function type is not (no argument on the grid keeps the
-type, and a run on one that does not shows nothing of the function); each
-run has a step budget (`VerifyOptions.exampleSteps`, 0 for no search).
+type, and a run on one that does not shows nothing of the function). A
+function that cannot be run has no example at all, a confirmed witness
+included: a finding on a function type reads "(no example found)". Each
+run has a step budget (`VerifyOptions.exampleSteps`, 0 for no run, and
+then no example).
 
 ### What a finding shows
 
@@ -1027,9 +1082,17 @@ no row regresses against the analysis, ten improve or name a stuck run,
 and the two unknown rows are references).
 
 - `verdicts()` (`src/verdicts.ts`) shows the mode's verdict for each
-  declared function, and the analysis's where the mode says unknown (a
-  reference, something not modelled, a budget), marked "via analysis".
-  Where neither has one the function reads "not checked".
+  declared function. Where the mode says unknown (a reference, something
+  not modelled, a budget, a call before a capture is bound) it shows what
+  the analysis found: violated, marked "via analysis", where it has a
+  finding; unrefuted where it has none (tag "no finding", text "by
+  analysis: no finding; getting stuck is not checked", with the mode's
+  reason); unknown ("not checked") where neither looked.
+- "proved" and "stuck" are only ever the mode's. The analysis claims less
+  than "proved" does: it never looks for a stuck run, and is silent on
+  some calls that error.
+- `Verdicts.complete` is false when a budget, the analysis's or the
+  mode's, left a function unrefuted or unknown.
 - The analysis keeps what only it does: inferred signatures, the shape and
   count of each node (the Core view, the guide's X-ray), the summaries of
   recursive functions the mode calls for, heap effects, and the checks and
@@ -1149,19 +1212,12 @@ recorded operations are checked against `<reads>`, `<writes>`,
   inlined or given up; a caller of a function with open results or no
   verdict is unknown. Each is a choice of ours (see "As built (stage 2)").
   Keep?
-- Left open by stage 2, not decided: **a capture unbound when its function
-  is verified is taken as the program ends up binding it, even when that
-  function's own call does the binding** (`g` returning `(1, c)`, `f`
-  matching it against two tuples: proved, and the plain run has two
-  answers; in checked form the call is stuck). The verification's captures
-  are rigid proxies refreshed as the program binds them, so a world sees
-  the final binding, where the call that made it saw an unknown. The grid
-  now counts a run stuck in the checked body against "proved", so a table
-  row of this shape would fail it; none has it. Options: a note on the
-  report when a capture was unbound at a call; unknown for a function
-  whose verification saw a capture bound only after it started; or the
-  authors' reading (the verify runs where the function is made, with what
-  is known then).
+- (Decided in the fifth review round, F3.) A capture unbound when its
+  function is verified is taken as the program ends up binding it; a call
+  the run makes before then saw an unknown, and may bind it itself (`g`
+  returning `(1, c)`, `f` matching it against two tuples: every world has
+  one result, the run has two answers). Such a function is now unknown,
+  never proved: proviso 2, and the fifth round below.
 - From the second review round: a function type is established of an
   argument in no way but "it is the verified function's own typed
   parameter", and even then the callee is inlined, not taken by

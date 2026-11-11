@@ -408,8 +408,9 @@ export const tour: Part = {
           </p>
           <Run id="heapEffects">
             <code>count</code> uses a var, but one that lives and dies inside the call, so{" "}
-            <code>&lt;computes&gt;</code> holds. <code>add</code> declares that it writes outside
-            state. It also reads it, which it didn't declare.
+            <code>&lt;computes&gt;</code> holds (the muted line says who looked at{" "}
+            <code>count</code> and how far, more about it in Part III). <code>add</code> declares
+            that it writes outside state. It also reads it, which it didn't declare.
           </Run>
           <Table
             head={["Effect", "Claims that a call"]}
