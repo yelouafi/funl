@@ -491,6 +491,11 @@ const kindText: Record<Kind, string> = {
  */
 export function readerText(text: string): string {
   return unmarked(text)
+    .replace(/Outer variable \?([^\s#?]+)#\d+/g, (_, name: string) =>
+      partName(name) === null
+        ? "A value from outside this search that is not known yet"
+        : `Outer variable ${name}`,
+    )
     .replace(/\?([^\s#?]+)#\d+/g, (_, name: string) =>
       partName(name) === null ? "an intermediate value" : name,
     )

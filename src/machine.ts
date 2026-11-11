@@ -861,6 +861,29 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
             unreachable(request);
         }
       }
+      if (
+        transition.kind === "error" &&
+        state.kind === "verify" &&
+        request.kind === "check" &&
+        request.body === state.obligation &&
+        branch.work.some((other) => other !== current)
+      ) {
+        // The function's own check has ended, with a wrong count or a broken
+        // check inside, while a parameter's match is not done. Whether this
+        // is a call is the match's to say, and the program may still bind
+        // what the match waits on (a type defined after the function): so
+        // the error waits for the matches. Where they never finish, the
+        // world stays stuck in them, which is not a call.
+        transition = {
+          kind: "blocked",
+          blocker: {
+            reason: "search",
+            variables: [],
+            message:
+              "The check has ended, and waits for the parameter's matches: an argument they do not finish on is not a call.",
+          },
+        };
+      }
       // A for is decided once its condition has no more successes to give.
       if (
         transition.kind === "progress" &&

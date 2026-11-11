@@ -126,12 +126,6 @@ export type Unknown =
   | { readonly kind: "open-callee-results" }
   /** A world took the result of a function argument for a known value (trustsOpenResult). */
   | { readonly kind: "open-argument-result" }
-  /**
-   * A check ended with a wrong count, or broke, while a parameter's match
-   * still waited for a value the program binds: whether it is a call's is
-   * not known.
-   */
-  | { readonly kind: "match-pending" }
   /** Verify gave up on a world: a budget of the verification, or a step it does not model. */
   | { readonly kind: "abandoned"; readonly cause: AbandonCause; readonly message: string }
   /** A call taken by its declaration waits, which says nothing of the run (stuckBy). */
@@ -151,8 +145,6 @@ export function unknownText(reason: Unknown): string {
       return "It takes a call by the declaration of a function whose results may hold unknowns.";
     case "open-argument-result":
       return "It takes for a known value the result of a function argument whose type allows a tuple or a function, which may hold unknowns.";
-    case "match-pending":
-      return "Its check ended while a parameter's match still waited for a value the program binds: whether that is a call is not known.";
     case "abandoned":
       return reason.message;
     case "declaration-waits":
@@ -475,8 +467,15 @@ function readWorlds(made: Made, worlds: readonly WorldOutcome[], standing: Stand
     unknown.set(unknownText(reason), reason);
   };
   const notes = new Set<string>();
+  // No call is made on an argument the matches do not finish on. Where the
+  // check ended meanwhile, a run on one need not be stuck: it has no check,
+  // and fails, errors or waits as the body does.
   const matchesStuck = (world: WorldOutcome): void => {
-    notes.add(`The parameter's matches may get stuck: ${waits(world)}`);
+    notes.add(
+      world.checkHeld
+        ? `The parameter's matches do not finish on some arguments, which are then not calls: ${waits(world)}`
+        : `The parameter's matches may get stuck: ${waits(world)}`,
+    );
   };
   if (made.verifications.length === 0) unknownFor({ kind: "no-closure" });
   // No world is the early call's: a world holds the unknown rigid and waits
@@ -524,19 +523,11 @@ function readWorlds(made: Made, worlds: readonly WorldOutcome[], standing: Stand
         }
         break;
       case "error":
-        if (world.errorIn !== "check") {
-          // A check broke inside the parameter's matches: a run errors there too.
-          broken.push(world);
-        } else if (world.matchesWait === "for-good") {
-          // The check ended, with a wrong count or a broken check inside,
-          // while a parameter's match still waits: the world is not a call
-          // either, though it is not stuck. `x: nat` waits for good on a
-          // tuple, whatever the body gives for it, and a run on one is
-          // stuck in the match.
-          matchesStuck(world);
-        } else if (world.matchesWait === "for-now") {
-          unknownFor({ kind: "match-pending" });
-        } else if (world.check?.finished === true) {
+        // The machine holds the check's own error back until the matches
+        // are done, so a world that ends with it is a call. An error
+        // inside the parameter's matches is a broken check too: a run
+        // errors there as well.
+        if (world.errorIn === "check" && world.check?.finished === true) {
           calls.push(world);
           miscounted.push(world);
         } else {

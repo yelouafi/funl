@@ -1,14 +1,24 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { examples } from "./examples.ts";
 import { infer } from "./infer.ts";
 import { DEFAULT_VERIFY_LIMITS, Machine } from "./machine.ts";
 import type { RunResult } from "./machine.ts";
 import { parse } from "./parser.ts";
-import { ARGUMENT, ask, assume, computedInteger, newWorld, witness, witnesses } from "./world.ts";
+import {
+  ARGUMENT,
+  ask,
+  assume,
+  computedInteger,
+  newWorld,
+  readerText,
+  witness,
+  witnesses,
+} from "./world.ts";
 import type { Question, World } from "./world.ts";
 import { GRID_ARGUMENTS, boundaryArguments, grid, runsOver } from "./testing/grid.oracle.ts";
 import { boundedRun, checkedCallOf, exampleSearch, shownBy } from "./verify.examples.ts";
 import { definitionOf, replay } from "./testing/replay.oracle.ts";
+import { verdicts } from "./verdicts.ts";
 import { declaredFunctions, unknownText, verify, verifyingMachine } from "./verify.ts";
 
 /*
@@ -1537,35 +1547,156 @@ g := (x: nat)<decides> => ((int[x]; 1) | (tuple[x]; (1 | 2)))`;
     const [g] = reports(`${definitions}; 0`);
     expect(g?.verdict).toBe("proved");
     expect(g?.findings).toEqual([]);
-    expect(g?.notes).toEqual(["The parameter's matches may get stuck: >= only accepts integers."]);
-    const miscounted = g?.worlds.find((world) => world.status === "error");
-    expect(miscounted).toMatchObject({ matched: false, matchesWait: "for-good" });
-    expect(miscounted?.check).toMatchObject({ finished: true, results: 2 });
+    // The note says what is known: not that a run is stuck, which g[()] happens to be.
+    const NOT_CALLS =
+      "The parameter's matches do not finish on some arguments, which are then not calls: >= only accepts integers.";
+    expect(g?.notes).toEqual([NOT_CALLS]);
+    // The machine holds the check's error back: the world stays stuck in the match.
+    const held = g?.worlds.find((world) => world.checkHeld);
+    expect(held).toMatchObject({ status: "stuck", matched: false });
+    expect(held?.check).toMatchObject({ finished: true, results: 2 });
+    expect(g?.worlds.some((world) => world.status === "error")).toBe(false);
     expect(grid(definitions, "g").violations).toEqual([]);
     // The same for a check that breaks inside the body while the match waits.
     const broken = `nat := (n => { n >= 0; n });
 pos := (n: int) => { n > 0; n };
 g := (x: nat)<decides> => { tuple[x]; pos(0) }`;
-    const [, inner] = [null, ...reports(`${broken}; 0`)];
+    const [inner] = reports(`${broken}; 0`);
     expect(inner?.verdict).toBe("proved");
-    expect(inner?.worlds.some((world) => world.status === "error" && !world.matched)).toBe(true);
+    expect(inner?.worlds.some((world) => world.checkHeld && !world.check?.finished)).toBe(true);
+    // Such a run errors (the body's check breaks) where no world is stuck:
+    // the note does not say "may get stuck" of it.
+    expect(ending(`${broken}; g[()]`)).toBe("error");
+    expect(inner?.notes).toEqual([NOT_CALLS]);
+    // A match that waits with the check still to finish is a run stuck in it, as before.
+    const [plain] = reports("nat := (n => { n >= 0; n }); f := (x: nat)<succeeds> => 1; 0");
+    expect(plain?.notes).toEqual([
+      "The parameter's matches may get stuck: >= only accepts integers.",
+    ]);
   });
 
-  it("is unknown where the match that waits may still run (B)", () => {
+  it("reads the matches once the program has bound what they wait on (B, confirmation 1)", () => {
     // t waits for c, which the program binds after the check has miscounted:
-    // whether g[5] is a call depends on a match the world never ran.
-    const source = `exists c {
+    // the world waits with it, and is read with its matches done.
+    const captured = `exists c {
   t := (n => { n >= c; n });
   g := (x: t)<decides> => (1 | 2);
   c = 0;
   all{g[5]}
 }`;
-    expect(new Machine(parse(source)).run().answers.map((answer) => answer.text)).toEqual([
+    expect(new Machine(parse(captured)).run().answers.map((answer) => answer.text)).toEqual([
       "(1, 2)",
     ]);
-    const [g] = reports(source);
-    expect(g?.verdict).toBe("unknown");
-    expect(g?.unknown).toEqual([{ kind: "match-pending" }]);
+    const [g] = reports(captured);
+    expect(g?.verdict).toBe("violated");
+    expect(g?.findings).toMatchObject([
+      { message: "declared <decides>, but this function may give several results" },
+    ]);
+    // A type defined after the function, whose body ends before the type is bound.
+    const late = (source: string) =>
+      verdicts(parse(source), { source }).functions.map((verdict) => [
+        verdict.verdict,
+        verdict.via,
+        verdict.findings.map((finding) => [finding.message, finding.witness]),
+      ]);
+    expect(late("f := (x: nat)<succeeds> => (1 | 2); nat := (n => { n >= 0; n }); 0")).toEqual([
+      [
+        "violated",
+        "machine",
+        [["declared <succeeds>, but this function may give several results", "f[0]"]],
+      ],
+    ]);
+    expect(late("f := (x: t)<fails> => 1; t := int; 0")).toEqual([
+      ["violated", "machine", [["declared <fails>, but this function may succeed", "f[0]"]]],
+    ]);
+    // Never bound, the type leaves every world in its match: no call, no finding.
+    const [never] = reports("exists t { f := (x: t)<fails> => 1; 0 }");
+    expect([never?.verdict, never?.findings]).toEqual(["proved", []]);
+  });
+
+  it("takes a check that breaks inside the parameter's matches for an error of a call (confirmation 2)", () => {
+    const bad = "bad := (n => { check<succeeds>{ n > 0 }; n })";
+    const f = "f := (x: bad)<succeeds> => 1";
+    for (const definitions of [`${bad}; ${f}`, `${f}; ${bad}`]) {
+      expect(ending(`${definitions}; f[0]`)).toBe("error");
+      const report = reports(`${definitions}; 0`).at(-1);
+      expect(report?.verdict).toBe("violated");
+      expect(report?.findings.map((finding) => finding.problem.kind)).toEqual(["errors"]);
+      expect(report?.worlds.find((world) => world.status === "error")?.errorIn).toBe("matches");
+    }
+    // With the type bound after the function, the body has counted one
+    // result before the match breaks: that count is not what is read.
+    const [late] = reports(`${f}; ${bad}; 0`);
+    const world = late?.worlds.find((found) => found.status === "error");
+    expect(world?.check).toMatchObject({ finished: true, results: 1 });
+  });
+
+  it("reads no count from a checked run that errors while a match waits (confirmation 2)", () => {
+    // The checked form has a check the run does not: on a tuple it errors
+    // with two results, where the run is stuck in nat. Not an example.
+    const program = parse(`nat := (n => { n >= 0; n });
+g := (x: nat)<decides> => ((int[x]; (1 | 2)) | (tuple[x]; (1 | 2)));
+0`);
+    const g = definitionOf(program, "g");
+    if (g === null) throw new Error("g is defined.");
+    const several = (argument: string) => {
+      const call = checkedCallOf(program, g, argument);
+      if (call === null) throw new Error("g is defined at top level.");
+      const run = new Machine(call.program).run(5_000);
+      return [run.status, shownBy(run, call.obligation)];
+    };
+    expect(several("()")).toEqual(["error", null]);
+    expect(several("0")).toEqual(["error", { kind: "count", results: 2 }]);
+    const search = exampleSearch(program);
+    const shows = (shown: { kind: string; results?: number }) =>
+      shown.kind === "count" && (shown.results ?? 0) > 1;
+    expect(search.confirms(g, "()", shows)).toBe(false);
+    expect(search.confirms(g, "0", shows)).toBe(true);
+  });
+
+  it("finds its examples by counting steps, never by a clock (confirmation 3)", () => {
+    const source = `g := (n: int)<succeeds>: int => n;
+f := (x: int)<succeeds> => { g[x]; fail };
+h := (x: int)<succeeds> => { y := x * x; if (y < 0) then { () + 1 } else { 1 } };
+0`;
+    const shown = () =>
+      verdicts(parse(source), { source }).diagnostics.map((diagnostic) => [
+        diagnostic.message,
+        diagnostic.witness,
+      ]);
+    const expected = shown();
+    expect(expected).toEqual([
+      ["declared <succeeds>, but this function fails", "f[0]"],
+      [
+        "declared <succeeds>, but this function may get stuck (no example found): + only accepts integers.",
+        null,
+      ],
+    ]);
+    // With no clock to read, the same.
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => {
+      throw new Error("The search reads no clock.");
+    });
+    try {
+      expect(shown()).toEqual(expected);
+    } finally {
+      clock.mockRestore();
+    }
+    // A function whose runs never end uses up its steps and has no example.
+    const spins = parse("spin := (n) => spin[n]; f := (x)<decides> => (spin[x] | 1 | 2); 0");
+    const f = definitionOf(spins, "f");
+    if (f === null) throw new Error("f is defined.");
+    expect(exampleSearch(spins).find(f, () => true)).toBeNull();
+  });
+
+  it("names nothing the source does not write in a wait on an outer value (confirmation 5)", () => {
+    expect(
+      readerText("Outer variable ?$1#7 can be checked but not bound inside this search."),
+    ).toBe(
+      "A value from outside this search that is not known yet can be checked but not bound inside this search.",
+    );
+    expect(readerText("Outer variable ?c#2 can be checked; ⟨x⟩ = ?$4#9, f($1)")).toBe(
+      "Outer variable c can be checked; x = an intermediate value, f(…)",
+    );
   });
 
   it("bounds a concrete run by what its steps print, in the search and in both oracles (C)", () => {

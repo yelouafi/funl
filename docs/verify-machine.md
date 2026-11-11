@@ -78,7 +78,11 @@ unknown, which takes back every world of it (proviso 2); or bind what a
 stuck world waits on. No function's closures are then known to be all
 made, so every function is unknown, with the reason `run-cut`, no finding
 of the mode is read either, and `Verdicts.complete` is false: the rows are
-the analysis's. One place says so, `report` in `src/verify.ts`, before it
+the analysis's. The cost is known and kept: a correct function in a program
+whose own run is longer than the page's budget (`VERDICT_RUN_STEPS`) shows
+the analysis's answer, marked "budget", where the mode would have proved
+it. Telling which functions no running branch can still affect needs to
+know what that branch can reach and call; nothing cheap does that soundly. One place says so, `report` in `src/verify.ts`, before it
 reads anything (sixth review round, A: `c := (1 | 0)`, a long loop, then
 `f := (x: int)<succeeds> => { c > 0; x }` read "proved" from the one
 closure the cut run had made).
@@ -241,13 +245,18 @@ any more: with results, with a broken check, or stuck. One that diverges,
 or that the nesting limit cuts, does not end, and P says nothing of it
 (partial correctness, proviso 4). A run stuck while the parameter's matches
 still wait is not a call (the note on the report), so "stuck" below is
-stuck in the checked body. Nor is a world a call when its check ends, with
-a wrong count or a broken check inside, while a match still waits for good
-(`WorldOutcome.matchesWait`; `x: nat` on a tuple, whatever the body gives
-for one): it is a note too, and where the match may still run, because it
-waits for a capture the program binds, the verdict is unknown
-(`match-pending`). An error inside the matches themselves is a run's error
-(`WorldOutcome.errorIn`).
+stuck in the checked body. Nor is a world a call because its check has
+ended, with a wrong count or a broken check inside, while a match is not
+done: the machine holds that error back until the matches are
+(`WorldOutcome.checkHeld`), since the program may still bind what a match
+waits on (a type defined after the function, a type that reads a capture).
+Once they are done the world ends with the error, and is a call; where they
+never finish (`x: nat` on a tuple, whatever the body gives for one) the
+world stays stuck in them, and is a note: "the parameter's matches do not
+finish on some arguments, which are then not calls". It does not say such a
+run is stuck: without the check it fails, errors or waits as the body does.
+An error inside the matches themselves is a call's error, as in a run,
+whatever the body counted meanwhile (`WorldOutcome.errorIn`).
 
 The proof is an induction on the number of machine steps of a run that
 ends. Until round 4 it was written for finished runs only, and said nothing
@@ -731,12 +740,18 @@ example found)".
 
 A search for an example never throws and never runs away (`boundedRun`).
 Each run has a step budget (`VerifyOptions.exampleSteps`, 0 for no run,
-and then no example), is given up when a step prints more than a bound (a
-value that doubles at each call, `f[(x, x)]`, is printed in full by every
-step that handles it, and exhausts the host long before the steps do), and
-the runs of one search share a deadline as a last resort. A run given up
-shows nothing, and the finding reads "(no example found)". The two oracles
-run arguments the same way.
+and then no example), and is given up when a step prints more than a bound
+(a value that doubles at each call, `f[(x, x)]`, is printed in full by
+every step that handles it, and exhausts the host long before the steps
+do); the runs made of one function share a budget of steps too
+(`SEARCH_STEPS`). A run given up shows nothing, and the finding reads "(no
+example found)". The two oracles run arguments the same way.
+
+Every bound counts what the machine does, none reads a clock, so
+`verdicts()` is a function of the program alone. That matters because the
+wording depends on the example: a finding without one says "may … (no
+example found)", and "fails" or "succeeds" (every call does) is only said
+with one. The same program gives the same wording on any host.
 
 ## What a finding shows
 

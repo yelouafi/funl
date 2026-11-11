@@ -77,13 +77,13 @@ export interface WorldOutcome {
    */
   readonly matched: boolean;
   /**
-   * How the work beside the check waits, where some is left: "for-good" when
-   * all of it waits on what no binding supplies (`n >= 0` on a tuple), so no
-   * call is ever made on such an argument; "for-now" when some of it may
-   * still run, as a match that waits for a capture the program binds.
+   * Whether the check has ended, with a wrong count or a broken check
+   * inside, and is held back because a parameter's match is not done (the
+   * machine does not end the world on it). A run on such an argument has
+   * no check to end it: it fails, errors or is stuck, and is not a call.
    */
-  readonly matchesWait: "no" | "for-good" | "for-now";
-  /** The work that still waits, and why: what a stuck world is stuck on. */
+  readonly checkHeld: boolean;
+  /** For a stuck world: the work that waits, and why. */
   readonly waiting: readonly Waiting[];
 }
 
@@ -161,7 +161,13 @@ function worldOutcome(lambda: Lambda, world: Branch): WorldOutcome {
   const inner = check?.state.branches ?? [];
   const broken = firstBroken(world);
   const beside = world.work.filter((task) => task.id !== checkTask);
-  const besideWaits = waitingWork(world, beside);
+  const checkHolder = world.work.find((task) => task.id === checkTask);
+  const checkHeld =
+    checkHolder !== undefined &&
+    checkHolder.waiting !== null &&
+    beside.length > 0 &&
+    inner.length > 0 &&
+    inner.every((branch) => branch.status !== "running" && branch.status !== "stuck");
   return {
     id: world.id,
     status: world.status,
@@ -210,14 +216,9 @@ function worldOutcome(lambda: Lambda, world: Branch): WorldOutcome {
           ? "check"
           : "matches",
     matched: beside.length === 0,
-    matchesWait:
-      beside.length === 0
-        ? "no"
-        : beside.every((task) => task.waiting !== null) &&
-            besideWaits.every((work) => work.reason === "unsupported")
-          ? "for-good"
-          : "for-now",
-    waiting: world.status === "stuck" ? waitingWork(world) : besideWaits,
+    checkHeld,
+    // What a held check waits on is the matches: its own wait says nothing more.
+    waiting: world.status === "stuck" ? waitingWork(world, checkHeld ? beside : world.work) : [],
   };
 }
 

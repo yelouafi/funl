@@ -329,3 +329,52 @@ No behaviour changed by these.
   `src/verify.worlds.ts` reads; it no longer imports `src/machine.ts`,
   which imports it.
 - This log was split from the specification.
+
+## Confirmation round
+
+The review of the sixth round's fixes confirmed A to E and found no verdict
+regression, and these.
+
+- **1, a precision lost to B.** `f := (x: nat)<succeeds> => (1 | 2); nat :=
+  (n => { n >= 0; n })`, the type defined after the function, read unknown
+  (`match-pending`) where the mode had a finding with `f[0]`: the world was
+  read as it stood when the check ended, with the match still waiting for
+  `nat`. The sixth round read an error world by what its matches were
+  doing; now the machine does not end the world there. In a verification,
+  the error of the function's own check waits while other work of the
+  world is not done (`src/machine.ts`, where a search's result is taken),
+  so the match runs once the program binds the type, and the world then
+  ends with the error, a call. Where the match never finishes the world
+  stays stuck in it, which was already not a call. `matchesWait` and
+  `match-pending` are gone; `WorldOutcome.checkHeld` says the check ended
+  and is held. Test: "reads the matches once the program has bound what
+  they wait on (B, confirmation 1)".
+- **2, two surviving mutations.** `errorIn` always "check": `f := (x:
+  bad)<succeeds> => 1; bad := (n => { check<succeeds>{ n > 0 }; n })`
+  counts one result before the match breaks, and must stay violated. Test:
+  "takes a check that breaks inside the parameter's matches for an error of
+  a call (confirmation 2)". `shownBy` without the skip of an error beside
+  the matches: the skip is needed, since a concrete run is of the checked
+  form, whose check errors where the run is stuck. Test: "reads no count
+  from a checked run that errors while a match waits (confirmation 2)".
+- **3, a clock in the example search.** The 3 s deadline made an example,
+  and so a wording, depend on the host's load. It is gone: a run is bounded
+  by steps and by what a step prints, and the runs of one function by
+  `SEARCH_STEPS`. Test: "finds its examples by counting steps, never by a
+  clock (confirmation 3)". Measured on the catalog, the guide's snippets
+  and the worlds figure (148 programs): the slowest `verdicts()` is 1.8 s,
+  `infiniteAll`, all of it the program's own run to the page's budget, as
+  before the sixth round; no verdict, example or message of any of them
+  changed.
+- **4, a note that said "may get stuck"** of an argument on which the run
+  fails or errors (`f := (x: nat)<decides>: int => k(5, x)` on `()`). A
+  world whose check is held is noted as "The parameter's matches do not
+  finish on some arguments, which are then not calls: …". Test: "does not
+  take a check that ends while a parameter's match waits for a call (B)".
+- **5, "Outer variable an intermediate value can be checked…".** Reads "A
+  value from outside this search that is not known yet can be checked…"
+  (`readerText`). Test: "names nothing the source does not write in a wait
+  on an outer value (confirmation 5)".
+- **6, the cost of A** is stated in the specification ("A cut run proves
+  nothing") and kept: no cheap sound way was seen to tell which functions
+  a still-running branch cannot affect.

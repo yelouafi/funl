@@ -268,28 +268,28 @@ const FAR_EXAMPLE_STEPS = 500;
  * messages of the programs this is for are a few hundred characters.
  */
 const RUN_TEXT_LIMIT = 20_000;
-/** Wall-clock time for all the runs of one search: a last resort, behind the two bounds above. */
-const SEARCH_MILLISECONDS = 3_000;
+/**
+ * Machine steps for all the runs made of one function, over every finding
+ * of it: some twenty full runs. Past it the function's remaining arguments
+ * are not run. No bound is a clock's, so what a search finds depends on
+ * the program alone.
+ */
+const SEARCH_STEPS = 100_000;
 
 /**
  * A run of the ordinary machine that cannot take the host down with it:
- * bounded in steps, in the size of what a step prints, and, with a
- * deadline, in time. Null when a bound other than the steps ends it, or the
- * machine throws: such a run shows nothing. The oracles run arguments
- * through this too.
+ * bounded in steps and in the size of what a step prints. Null when the
+ * size ends it, or the machine throws: such a run shows nothing. Both
+ * bounds count what the machine does, never time, so the same program
+ * gives the same run. The oracles run arguments through this too.
  */
-export function boundedRun(
-  program: Expression,
-  steps: number,
-  deadline: number | null = null,
-): RunResult | null {
+export function boundedRun(program: Expression, steps: number): RunResult | null {
   try {
     const machine = new Machine(program);
     for (let count = 0; count < steps; count++) {
       const event = machine.step();
       if (event === null) break;
       if (event.message.length > RUN_TEXT_LIMIT) return null;
-      if (deadline !== null && count % 64 === 0 && Date.now() > deadline) return null;
     }
     // No more steps: the status and the snapshot of the run as it stands.
     return machine.run(0);
@@ -325,15 +325,23 @@ export const noExamples: ExampleSearch = { find: () => null, confirms: () => fal
  */
 export function exampleSearch(program: Expression, steps: number = EXAMPLE_STEPS): ExampleSearch {
   const runs = new Map<Lambda, Map<string, Shown | null>>();
+  /** The steps each function's runs have left (SEARCH_STEPS). */
+  const left = new Map<Lambda, number>();
   /** What the function's run on one argument shows; undefined where it cannot be run at all. */
-  const runOn = (lambda: Lambda, argument: string, deadline: number): Shown | null | undefined => {
+  const runOn = (lambda: Lambda, argument: string): Shown | null | undefined => {
     const known = runs.get(lambda) ?? new Map<string, Shown | null>();
     runs.set(lambda, known);
     if (known.has(argument)) return known.get(argument) ?? null;
     const call = checkedCallOf(program, lambda, argument);
     if (call === null) return undefined;
-    const budget = farInteger.test(argument) ? Math.min(steps, FAR_EXAMPLE_STEPS) : steps;
-    const result = boundedRun(call.program, budget, deadline);
+    const remaining = left.get(lambda) ?? SEARCH_STEPS;
+    const budget = Math.min(
+      remaining,
+      farInteger.test(argument) ? Math.min(steps, FAR_EXAMPLE_STEPS) : steps,
+    );
+    const result = boundedRun(call.program, budget);
+    // A run given up for its size is charged its whole budget.
+    left.set(lambda, remaining - (result?.snapshot.steps ?? budget));
     const shown = result === null ? null : shownBy(result, call.obligation);
     known.set(argument, shown);
     return shown;
@@ -343,12 +351,11 @@ export function exampleSearch(program: Expression, steps: number = EXAMPLE_STEPS
   return {
     find: (lambda, shows) => {
       try {
-        const deadline = Date.now() + SEARCH_MILLISECONDS;
         for (const argument of candidates(program, lambda)) {
-          if (Date.now() > deadline) return null;
-          const shown = runOn(lambda, argument, deadline);
+          const shown = runOn(lambda, argument);
           if (shown === undefined) return null;
           if (shown !== null && shows(shown)) return argument;
+          if ((left.get(lambda) ?? SEARCH_STEPS) <= 0) return null;
         }
         return null;
       } catch {
@@ -357,7 +364,7 @@ export function exampleSearch(program: Expression, steps: number = EXAMPLE_STEPS
     },
     confirms: (lambda, argument, shows) => {
       try {
-        const shown = runOn(lambda, argument, Date.now() + SEARCH_MILLISECONDS);
+        const shown = runOn(lambda, argument);
         return shown !== null && shown !== undefined && shows(shown);
       } catch {
         return false;
