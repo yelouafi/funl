@@ -76,7 +76,7 @@ export const snippets = {
   one: snippet(`one { x := (1 | 2 | 3); x > 1; x }`, ["2"], { debug: "firstMatching" }),
   oneCommits: snippet(`x := one { 1 | 2 };\nx = 2;\nx`, [], { debug: "firstCommitted" }),
   ifFinds: snippet(
-    `xs := (3, 8, 9);\nif (i := (0 | 1 | 2); y := xs[i]; y > 5) then { (i, y) } else { 0 }`,
+    `xs := (3, 8, 9);\nif (i := (0 | 1 | 2); y := xs[i]; y > 5)\n  then { (i, y) }\n  else { 0 }`,
     ["(1, 8)"],
     { debug: "conditionFinds" },
   ),
@@ -105,18 +105,17 @@ export const snippets = {
     debug: "recursiveFactorial",
   }),
   range: snippet(
-    `range := (lo, hi) => (lo <= hi; next := lo + 1; lo | range[next, hi]);\nall { range[1, 3] }`,
+    `range := (lo, hi) => (lo <= hi; lo | range[lo + 1, hi]);\nall { range[1, 3] }`,
     ["(1, 2, 3)"],
     { debug: "recursiveRange" },
   ),
-  from: snippet(
-    `from := n => (next := n + 1; n | from[next]);\none { x := from[1]; x * x > 50; x }`,
-    ["8"],
-    { debug: "infiniteFirst" },
-  ),
+  from: snippet(`from := n => (n | from[n + 1]);\none { x := from[1]; x * x > 50; x }`, ["8"], {
+    debug: "infiniteFirst",
+  }),
   append: snippet(
     `append := (xs, ys) =>
-  (xs = (); ys) | (exists h, t { xs = (h, t); r := append[t, ys]; (h, r) });
+  (xs = (); ys) |
+  (exists h, t { xs = (h, t); (h, append[t, ys]) });
 w := (1, (2, ()));
 exists a, b { w = append[a, b]; (a, b) }`,
     ["((), (1, (2, ())))", "((1, ()), (2, ()))", "((1, (2, ())), ())"],
@@ -161,19 +160,22 @@ positive[-1] | safe[3]`,
     ["3"],
     { diagnostics: 1, debug: "effectDeclared" },
   ),
-  facts: snippet(`g := (x: int)<succeeds> => if (x > 5) then { x > 3; x } else { 0 };\ng[7]`, [
+  facts: snippet(`g := (x: int)<succeeds> =>\n  if (x > 5) then { x > 3; x } else { 0 };\ng[7]`, [
     "7",
   ]),
   ranges: snippet(
     `nat := (n: int) => { n >= 0; n };
-down := (n: nat)<succeeds>: nat => if (n = 0) then { 0 } else { down(n - 1) };
+down := (n: nat)<succeeds>: nat =>
+  if (n = 0) then { 0 } else { down(n - 1) };
 down(3)`,
     ["0"],
   ),
   heapEffects: snippet(
     `var total := 0;
-count := (n: int)<succeeds><computes> => { var t := 0; set t = t + n; t };
-add := (n: int)<succeeds><writes> => { set total = total + n; total };
+count := (n: int)<succeeds><computes> =>
+  { var t := 0; set t = t + n; t };
+add := (n: int)<succeeds><writes> =>
+  { set total = total + n; total };
 a := count(2);
 b := add(3);
 a + b`,
@@ -194,7 +196,7 @@ a + b`,
     debug: "refBranches",
   }),
   oneKeeps: snippet(
-    `var hits := 0;\none { (set hits = hits + 1; fail) | (set hits = hits + 10; hits) }`,
+    `var hits := 0;\none {\n  (set hits = hits + 1; fail) |\n  (set hits = hits + 10; hits)\n}`,
     ["10"],
     { debug: "refOneCommits" },
   ),
@@ -234,20 +236,23 @@ k[9]`,
   }),
   verifyInduction: snippet(
     `nat := (n: int) => { n >= 0; n };
-f := (n: nat)<succeeds> => if (n < 1) then { 0 } else { f(n - 1) };
+f := (n: nat)<succeeds> =>
+  if (n < 1) then { 0 } else { f(n - 1) };
 f(4)`,
     ["0"],
   ),
   verifyRanges: snippet(
     `nat := (n: int) => { n >= 0; n };
-down := (n: nat)<succeeds>: nat => if (n = 0) then { 0 } else { down(n - 1) };
+down := (n: nat)<succeeds>: nat =>
+  if (n = 0) then { 0 } else { down(n - 1) };
 g := (n: int)<succeeds>: (r => { r > n; r }) => n + 1;
 f := (x: nat)<succeeds> => { y := down(x); y >= 0; g(y) > y; y };
 f(2)`,
     ["0"],
   ),
   verifyHigherOrder: snippet(
-    `apply := (f: type{(:int)<succeeds> => :int}, x: int)<succeeds> => f[f[x]];
+    `apply := (f: type{(:int)<succeeds> => :int}, x: int)<succeeds> =>
+  f[f[x]];
 nat := (n: int) => { n >= 0; n };
 gg := (x: nat) => 1;
 apply[gg, 2]`,
@@ -255,7 +260,7 @@ apply[gg, 2]`,
     { diagnostics: 2 },
   ),
   verifyLeak: snippet(
-    `leak := (n: int)<succeeds><computes> => { var t := n; (() => t) };\nleak(1)`,
+    `leak := (n: int)<succeeds><computes> =>\n  { var t := n; (() => t) };\nleak(1)`,
     ["<function ()>"],
     { diagnostics: 1 },
   ),

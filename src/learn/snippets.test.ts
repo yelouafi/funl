@@ -18,6 +18,12 @@ describe("guide snippets", () => {
     });
   }
 
+  test("each line fits the example box without scrolling", () => {
+    for (const snippet of Object.values(snippets)) {
+      for (const line of snippet.source.split("\n")) expect(line.length).toBeLessThanOrEqual(66);
+    }
+  });
+
   test("each debugger link names a catalog example", () => {
     const ids = new Set<string>(catalog.map((example) => example.id));
     for (const snippet of Object.values(snippets)) {

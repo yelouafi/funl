@@ -391,6 +391,12 @@
   white-space: pre;
   tab-size: 2;
 }
+/* The coloured text lies over the input, so a selection shows behind it. */
+.editorText {
+  position: relative;
+  z-index: 1;
+  pointer-events: none;
+}
 .editorText code {
   font-size: inherit;
 }
