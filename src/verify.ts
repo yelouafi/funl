@@ -60,6 +60,14 @@ export interface FunctionReport {
    */
   readonly relies: readonly Lambda[];
   /**
+   * The same functions, each with the verdict of its own report, for
+   * showing next to this one: "proved" is relative to them, and stays
+   * proved when one is violated or stuck (that one is reported itself).
+   * "assumed" for a function type no value was matched against: nothing is
+   * verified of it, the argument is assumed to keep it.
+   */
+  readonly reliedOn: readonly { readonly callee: Lambda; readonly verdict: Verdict | "assumed" }[];
+  /**
    * Whether every result is a known value. One that holds an unknown (as
    * `exists y { y }`) keeps the count, but a caller cannot take the call by
    * its declaration: that gives it a known result.
@@ -106,8 +114,16 @@ export function verify(program: Expression, options: VerifyOptions = {}): Verify
   };
 }
 
-/** What a world that relied on a function's declaration needs of that function's own report. */
-type Standing = (callee: Lambda, caller: Lambda) => string | null;
+/** What a report needs of the reports of the functions its worlds relied on. */
+interface Standing {
+  /** Why a world of `caller` that relied on `callee` rests on nothing; null when it stands. */
+  baseless(callee: Lambda, caller: Lambda): string | null;
+  /** The callee's own verdict; "assumed" for a function type nothing was matched against. */
+  verdictOf(callee: Lambda): Verdict | "assumed";
+}
+
+/** Before any report exists: every callee is taken to keep its declaration. */
+const optimistic: Standing = { baseless: () => null, verdictOf: () => "proved" };
 
 /**
  * A world that took a call by a declaration holds only as far as the
@@ -125,16 +141,23 @@ type Standing = (callee: Lambda, caller: Lambda) => string | null;
 function relative(
   made: readonly { readonly lambda: Lambda; readonly verifications: readonly Verification[] }[],
 ): FunctionReport[] {
-  let reports = made.map(({ lambda, verifications }) => report(lambda, verifications, () => null));
+  let reports = made.map(({ lambda, verifications }) => report(lambda, verifications, optimistic));
   for (;;) {
     const known = reports;
-    const standing: Standing = (callee, caller) => {
-      const relied = known.find((found) => found.lambda === callee);
-      // A function type no value was matched against: the argument is assumed to keep it.
-      if (relied === undefined) return callee.declared?.contract === true ? null : unverified;
-      if (!relied.knownResults) return openResults;
-      // Its own recursive calls it takes by induction, whatever else is unknown of it.
-      return relied.verdict === "unknown" && callee !== caller ? unverified : null;
+    const standing: Standing = {
+      baseless: (callee, caller) => {
+        const relied = known.find((found) => found.lambda === callee);
+        // A function type no value was matched against: the argument is assumed to keep it.
+        if (relied === undefined) return callee.declared?.contract === true ? null : unverified;
+        if (!relied.knownResults) return openResults;
+        // Its own recursive calls it takes by induction, whatever else is unknown of it.
+        return relied.verdict === "unknown" && callee !== caller ? unverified : null;
+      },
+      verdictOf: (callee) => {
+        const relied = known.find((found) => found.lambda === callee);
+        if (relied !== undefined) return relied.verdict;
+        return callee.declared?.contract === true ? "assumed" : "unknown";
+      },
     };
     const next = made.map(({ lambda, verifications }) => report(lambda, verifications, standing));
     const stable = next.every((found, index) => found.verdict === known[index]?.verdict);
@@ -199,7 +222,7 @@ function report(
   const stuck: WorldOutcome[] = [];
   const notes = new Set<string>();
   for (const world of worlds) {
-    const baseless = world.relies.flatMap((callee) => standing(callee, lambda) ?? []);
+    const baseless = world.relies.flatMap((callee) => standing.baseless(callee, lambda) ?? []);
     if (baseless.length > 0) {
       // Whatever this world found, or was discharged for, rests on a callee
       // that is not as the world took it.
@@ -273,8 +296,21 @@ function report(
       witness: first.witness,
     });
   };
-  // "fails" and "succeeds" claim every call does; they need every world's count.
+  // A world relative to a callee that does not keep its declaration speaks
+  // only of the runs where the callee behaves as declared, and a world its
+  // range discharged may be a real run (`g := (n: int)<succeeds>: (r => { n
+  // > 0; r }) => n` returns on no n <= 0, as declared; it does in a run).
+  // Its own recursive calls a function takes by induction, and a function
+  // type is the argument's to keep.
+  const relies = [...new Set(worlds.flatMap((world) => world.relies))];
+  const reliedOn = relies.map((callee) => ({ callee, verdict: standing.verdictOf(callee) }));
+  const conditional = reliedOn.some(
+    ({ callee, verdict }) => callee !== lambda && verdict !== "proved" && verdict !== "assumed",
+  );
+  // "fails" and "succeeds" claim every call does; they need every world's
+  // count, and every world discharged to be no run at all.
   const every = (wrong: readonly WorldOutcome[]): boolean =>
+    !conditional &&
     unknown.size === 0 &&
     stuck.length === 0 &&
     broken.length === 0 &&
@@ -339,7 +375,6 @@ function report(
       : unknown.size > 0
         ? "unknown"
         : "proved";
-  const relies = [...new Set(worlds.flatMap((world) => world.relies))];
   return {
     lambda,
     verdict,
@@ -348,6 +383,7 @@ function report(
     notes: [...notes],
     worlds,
     relies,
+    reliedOn,
     knownResults: !worlds.some((world) => world.check?.open === true),
   };
 }

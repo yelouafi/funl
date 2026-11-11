@@ -574,13 +574,17 @@ describe("verify, machine mode: arithmetic keeps the bounds its operands give", 
     ["y >= 1; y <= 2", "x - y >= x - 1", "violated", []],
     ["y >= 1", "x - y >= x - 1", "violated", []],
     ["y >= 1; y <= 2", "x - y >= x - 2; x - y <= x - 1", "proved", []],
+    // x + y is lowest where y is, and a product is highest at its highest corner.
+    ["y >= 1; y <= 2", "x + y >= x + 2", "violated", []],
+    ["x >= -2; x <= 3; y >= -1; y <= 4", "x * y <= 11", "violated", []],
   ])(
     "gives a product and a difference the right end of each bound: %s gives %s",
     (given, claim, verdict, unreplayed) => {
       const source = `f := (x: int, y: int)<succeeds> => if (${given}) then { ${claim}; 1 } else { 2 }`;
       expect(checked(source, unreplayed).verdict).toBe(verdict);
       // What the claim says of real arguments, whatever the bounds say.
-      const breaks = runsOver(source, "f", ["(-3, 2)", "(3, 2)", "(-3, 5)", "(3, 5)"]).violations;
+      const real = ["(-3, 2)", "(3, 2)", "(-3, 5)", "(3, 5)", "(3, 4)", "(3, 1)", "(1, 2)"];
+      const breaks = runsOver(source, "f", real).violations;
       expect(breaks.length > 0).toBe(verdict === "violated");
     },
   );
@@ -612,6 +616,19 @@ describe("verify, machine mode: arithmetic keeps the bounds its operands give", 
     );
     expect(report.verdict).toBe("proved");
     expect(report.worlds.every((world) => world.assumptions.at(-1) !== "(x + y) < 0")).toBe(true);
+  });
+
+  it("discharges a copy whose assumption contradicts a bound only drawing it again shows", () => {
+    // z >= 7 is assumed first. Asked, `y <= 3` is open (nothing relates y to
+    // z); assumed, the corners of x in 0..2 and y in 0..3 put z at most 6.
+    const report = checked(
+      "f := (x: int, y: int)<succeeds> => { z := x * y; if (z >= 7; x >= 0; x <= 2; y >= 0; y <= 3) then { fail } else { 1 } }",
+    );
+    expect(report.verdict).toBe("proved");
+    const discharged = report.worlds.filter((world) => world.dropped === "discharged");
+    expect(discharged.map((world) => world.diagnostic)).toContain(
+      "Discharged: y <= 3 contradicts the assumptions.",
+    );
   });
 
   it("knows a difference the facts fix: x - y under x = y", () => {
@@ -1020,6 +1037,53 @@ describe("verify, machine mode: a declaration is used only with its hypotheses e
     const [proved] = verify(parse(`${named}0`)).functions;
     expect(proved?.verdict).toBe("proved");
     expect(checked(`${named}f := (x: int)<succeeds> => g(${two}, x)`).verdict).toBe("violated");
+  });
+
+  it("finds a contract a parameter's match reaches through what a type captures, or through the argument", () => {
+    const two = "(y => (y | y))";
+    // t holds no contract itself: it calls T, which it captures.
+    const captured = `T := ${type}; t := (q => T[q]); g := (h: t, n: int)<succeeds>: int => h[n]; `;
+    expect(verify(parse(`${captured}0`)).functions[0]?.verdict).toBe("proved");
+    expect(checked(`${captured}f := (x: int)<succeeds> => g(${two}, x)`).verdict).toBe("violated");
+    // The type is itself a parameter: the contract comes in with the argument.
+    // (g is unknown, an unknown value being applied in its matches; run
+    // instead of taken by that, the call shows what f does.)
+    const passed = `T := ${type}; g := (t, h: t, n: int)<succeeds>: int => h[n]; f := (x: int)<succeeds> => g(T, ${two}, x)`;
+    expect(checked(passed).verdict).toBe("violated");
+  });
+
+  it("claims that every call fails or succeeds only where no world is relative to a broken callee", () => {
+    // g returns on every integer, though its range says only above 0: the
+    // world of f where x <= 0 is discharged, and is a real run, f[0] = 0.
+    const g = "g := (n: int)<succeeds>: (r => { n > 0; r }) => n; ";
+    const source = `${g}f := (x: int)<succeeds> => { one{ g[x] | 1 }; x <= 0 }`;
+    const [callee, f] = verify(parse(`${source}; 0`)).functions;
+    expect(callee?.verdict).toBe("violated");
+    expect(f?.findings.map((finding) => finding.message)).toEqual([
+      "declared <succeeds>, but this function may fail",
+    ]);
+    expect(f?.reliedOn.map((relied) => relied.verdict)).toEqual(["violated"]);
+    const answers = (argument: string) =>
+      new Machine(parse(`${source}; all{f[${argument}]}`)).run().answers.map((a) => a.text);
+    expect([answers("0"), answers("1")]).toEqual([["(0,)"], ["()"]]);
+    // The same for <fails>: "may succeed", since f[0] fails.
+    const fails = verify(parse(`${g}f := (x: int)<fails> => { one{ g[x] | 1 }; x > 0 }; 0`))
+      .functions[1];
+    expect(fails?.findings.map((finding) => finding.message)).toEqual([
+      "declared <fails>, but this function may succeed",
+    ]);
+    // With a callee that keeps its declaration the claim is definite, and
+    // a function's own recursive calls do not weaken it.
+    const kept = verify(
+      parse("g := (n: int)<succeeds>: int => n; f := (x: int)<succeeds> => { g[x]; fail }; 0"),
+    ).functions[1];
+    expect(kept?.findings.map((finding) => finding.message)).toEqual([
+      "declared <succeeds>, but this function fails",
+    ]);
+    expect(kept?.reliedOn.map((relied) => relied.verdict)).toEqual(["proved"]);
+    // A function type is the argument's to keep: nothing is verified of it.
+    const typed = verify(parse(`f := (h: ${type})<succeeds> => h(3); 0`)).functions;
+    expect(typed.at(-1)?.reliedOn.map((relied) => relied.verdict)).toEqual(["assumed"]);
   });
 
   it("holds a caller with no function-typed parameter to the grid (R1)", () => {

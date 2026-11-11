@@ -47,17 +47,30 @@ real Machine and keep the analysis beside it.
 
 ## Decisions
 
-**Soundness statement.** From domains.md: no diagnostic means every finished
-run on a ground argument of the domain gives a count the effect allows, and
-breaks no check inside. Three qualifications, each decided below. "Proved" is
-modular: it assumes the declared effect and range of each callee taken by
-declaration, which that callee's own verify checks (`FunctionReport.relies`
-lists them). It also says that no run on such an argument gets stuck in the
-checked body: a stuck world is a verdict of its own, so "proved" has none.
-The count is that of the checked part of the body, once per way
-the parameter's matches succeed ("A choice in the parameter's matches"). And
-captures are taken with the bindings the program ends up giving them, as in
-stage 1. Results are proved, may violate, may get stuck, or unknown.
+**Soundness statement: what "proved" claims.** For every ground argument on
+which the parameter's matches succeed, once per alternative of those
+matches, the checked body gives a count the effect allows, breaks no inner
+check and does not get stuck, provided
+
+1. each function-typed part of the argument keeps its type,
+2. captures are as the program finally binds them,
+3. every callee in `relies` keeps its declaration,
+4. the run is not cut by divergence or the nesting limit.
+
+Proviso 3 is relative, not a condition the report has checked: a callee
+that is violated or stuck leaves the caller proved relative to its
+declaration, and is reported itself. So "proved" must be read with
+`FunctionReport.reliedOn`, which gives each callee in `relies` with the
+verdict of its own report ("assumed" for a function type, which is proviso
+1). Only a callee of which nothing is reported (its verdict is unknown, or
+its results may hold unknowns) makes the caller unknown. A finding is
+relative in the same way, and a definite one ("this function fails",
+"succeeds": every call does) is only made where every callee relied on,
+other than the function itself, is proved: otherwise a world its range
+discharged may be a real run, and the finding says "may" (round 3, A).
+Provisos 1, 2 and the "once per alternative" count are decided below; 4 is
+partial correctness ("Why taking a recursive call by its own declaration is
+not circular"). Verdicts are proved, violated, stuck, or unknown.
 
 **A skolem is a value, not a variable.** `Value` gains
 `{ kind: "skolem", id, offset }`: an unknown constant, plus a literal offset
@@ -600,6 +613,20 @@ verification.
 - **Mutations.** Dropping a sign guard of "times at least 1" and swapping
   the ends of the `-` bound survived; "gives a product and a difference the
   right end of each bound" kills each (checked by planting them).
+- **Round 3.** No wrong "proved". A: `g := (n: int)<succeeds>: (r => { n >
+  0; r }) => n` is violated, and `f := (x: int)<succeeds> => { one{ g[x] |
+  1 }; x <= 0 }` took `g[x]` by its declaration, so the world `x <= 0` was
+  discharged by `g`'s range and the one left made the finding "this
+  function fails"; `f[0]` gives a result. "fails" and "succeeds" (the only
+  definite wordings) now need every callee relied on to be proved. Test:
+  "claims that every call fails or succeeds only where no world is relative
+  to a broken callee". B, mutations killed: the lower bound of `+` and the
+  upper corner of a product ("gives a product and a difference the right
+  end of each bound"), a contract reached through a type's captures or
+  through the argument ("finds a contract a parameter's match reaches
+  …"; the second is reachable, with a type passed as a parameter), and a
+  contradicting re-derived bound ignored ("discharges a copy whose
+  assumption contradicts a bound only drawing it again shows").
 - **Structure.** The reviewer's root cause: a proof step whose hypotheses
   nothing established. See "The hypotheses of a declaration". The
   verify-only reading of the machine's state moved to

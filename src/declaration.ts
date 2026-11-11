@@ -199,11 +199,18 @@ function discharge(
           )
         : null;
     case "known-result":
-      // Not known here. The result's skolem is recorded with its callee
-      // (resultSkolem), and the report settles it: a callee whose results
-      // may hold unknowns makes this world say nothing (`relative`), and a
-      // function type that lets the result be more than an integer makes
-      // the verdict unknown (`trustsOpenResult`).
+      // Not known here, so nothing is refused: the hypothesis is settled
+      // later, in exactly two places, both fed by what finishByDeclaration
+      // records in the world (resultSkolem: World.results and World.relies).
+      // 1. Vouched by a verification: `relative` in src/verify.ts. The
+      //    callee's own report says whether its results are known values
+      //    (FunctionReport.knownResults); if not, a world relying on it
+      //    contributes nothing but the reason.
+      // 2. Vouched by an assumption (a function type): `trustsOpenResult`
+      //    in src/world.ts, read in `report`. No report stands behind an
+      //    argument, so a result the type lets be more than an integer
+      //    makes the verdict unknown.
+      // A third way to take a call by declaration must settle it too.
       return null;
   }
 }
