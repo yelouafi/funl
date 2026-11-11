@@ -3,9 +3,18 @@
  * machine mode (src/verify.ts), which runs each declared function on an
  * unknown argument and splits into worlds, and the analysis (src/infer.ts).
  * The machine's verdict is shown where it has one; where it says unknown (a
- * reference, a budget, something it does not model), the analysis's verdict
+ * reference, a budget, something it does not model), what the analysis found
  * is shown instead, marked as such. The analysis keeps what only it does:
  * heap effects, and the checks and calls outside any verified function.
+ *
+ * "proved" is the machine mode's word alone. It claims that no call on a
+ * ground argument breaks the effect or gets stuck (docs/verify-machine.md,
+ * the soundness statement). The analysis claims less, and with gaps of its
+ * own: it never looks for a stuck run (`(x: tuple)<decides> => { x = x; 1 }`
+ * and `(h)<decides> => { one{ h[1] } }` wait for good on the machine), and it
+ * is silent on some calls that error. So where the machine mode has no
+ * verdict and the analysis no finding, the row says exactly that,
+ * `unrefuted`: nothing was found, and nothing was proved.
  *
  * Everything returned is plain data, so it can cross a worker boundary.
  */
@@ -21,6 +30,16 @@ import { NO_CLOSURE_REASON, RUN_BUDGET_REASON, declaredFunctions, verify } from 
 import type { FunctionReport, Verdict } from "./verify.ts";
 
 export type { Verdict } from "./verify.ts";
+
+/**
+ * What a row shows: the machine mode's verdict, or, where that is unknown,
+ * the analysis's finding (violated), its lack of one (unrefuted), or
+ * nothing at all (unknown: neither verifier looked at the function).
+ */
+export type ShownVerdict = Verdict | "unrefuted";
+
+/** What `unrefuted` claims, and what it leaves out, as every page words it. */
+export const UNREFUTED_TEXT = "by analysis: no finding; getting stuck is not checked";
 
 /**
  * One thing found, in the shape the debugger and the guide list: a message,
@@ -75,8 +94,9 @@ export interface FunctionVerdict {
   /** The name it is bound to, or its code. */
   readonly name: string;
   readonly range: SourceRange | null;
-  readonly verdict: Verdict;
-  /** analysis: the machine mode said unknown, and this is the analysis's verdict. */
+  /** proved, stuck: only ever the machine mode's. unrefuted, unknown: only ever a fallback's. */
+  readonly verdict: ShownVerdict;
+  /** analysis: the machine mode said unknown, and this is what the analysis found. */
   readonly via: "machine" | "analysis";
   readonly findings: readonly VerdictDiagnostic[];
   readonly reliedOn: readonly ReliedOn[];
@@ -104,7 +124,11 @@ export interface Verdicts {
   readonly functions: readonly FunctionVerdict[];
   /** Every finding, and what else the analysis lists, in source order. */
   readonly diagnostics: readonly VerdictDiagnostic[];
-  /** False when a budget left something unchecked: no finding then means "not checked". */
+  /**
+   * False when a budget left something unchecked: the analysis's own, or one
+   * of the machine mode's that left a function with no finding and no proof
+   * (unrefuted or unknown). No finding then means "not checked".
+   */
   readonly complete: boolean;
 }
 
@@ -198,7 +222,8 @@ export function verdicts(program: Expression, options: VerdictOptions = {}): Ver
     const unmade = found.unknown.includes(NO_CLOSURE_REASON);
     return {
       ...base,
-      verdict: findings.length > 0 ? "violated" : analysed ? "proved" : "unknown",
+      // Never "proved": the analysis does not check what that word claims.
+      verdict: findings.length > 0 ? "violated" : analysed ? "unrefuted" : "unknown",
       via: "analysis",
       findings,
       relative: null,
@@ -238,7 +263,10 @@ export function verdicts(program: Expression, options: VerdictOptions = {}): Ver
     functions,
     diagnostics,
     complete:
-      inference.complete && !functions.some((found) => found.verdict === "unknown" && found.budget),
+      inference.complete &&
+      !functions.some(
+        (found) => found.budget && (found.verdict === "unknown" || found.verdict === "unrefuted"),
+      ),
   };
 }
 
@@ -341,7 +369,9 @@ function relativeTo(
     // "declared <succeeds>, but this function may fail" gives "may fail".
     const problem = first?.message.match(/, but (?:this function|a function of this type) (.*)$/s);
     const fallback = verdict === "stuck" ? "may get stuck" : "breaks its declared effect";
-    const says = problem?.[1]?.replace(/:.*$/s, "") ?? fallback;
+    // Without the detail, or the note that no run was found to show it.
+    const says =
+      problem?.[1]?.replace(/:.*$/s, "").replace(/ \(no example found\)$/, "") ?? fallback;
     // A function type is broken by a function matched against it, not by itself.
     return callee.declared?.contract === true
       ? `the type ${nameOf(callee)}, a function of which ${says}`

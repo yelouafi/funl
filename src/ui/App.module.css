@@ -436,7 +436,8 @@
 }
 /*
  * A verdict is a small tag in its colour, as a branch's status is in the
- * guide: only a broken effect is filled.
+ * guide: only a broken effect is filled. "no finding" (unrefuted) and "not
+ * checked" (unknown) keep the muted default: neither is a proof or a finding.
  */
 .verdictTag {
   font-size: var(--type-micro);

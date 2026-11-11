@@ -7,8 +7,9 @@ import { parse } from "./parser.ts";
 import { ARGUMENT, ask, assume, computedInteger, newWorld, witness, witnesses } from "./world.ts";
 import type { Question, World } from "./world.ts";
 import { GRID_ARGUMENTS, boundaryArguments, grid, runsOver } from "./verify.grid.ts";
-import { replay } from "./verify.replay.ts";
-import { verify } from "./verify.ts";
+import { checkedCallOf, exampleSearch, shownBy } from "./verify.examples.ts";
+import { definitionOf, replay } from "./verify.replay.ts";
+import { declaredFunctions, verify, verifyingMachine } from "./verify.ts";
 
 /*
  * Verify as a mode of the machine (docs/verify-machine.md): skolems and
@@ -292,6 +293,37 @@ describe("verify, machine mode: the machine around it", () => {
     expect(machine.verifications()).toEqual([]);
   });
 
+  it("records a call made while a capture is unknown, and only a call made (F3)", () => {
+    const early = parse(`exists c {
+  g := (u: int)<succeeds> => (1, c);
+  g[0];
+  c = 2;
+  g[1]
+}`);
+    const g = declaredFunctions(early)[0];
+    // An ordinary run records nothing: the mode is off.
+    const plain = new Machine(early);
+    plain.run();
+    expect(plain.calledEarly().size).toBe(0);
+    const machine = verifyingMachine(early, infer(early));
+    // Peeking at the call does not make it.
+    for (let steps = 0; steps < 200 && machine.calledEarly().size === 0; steps++) {
+      machine.peek();
+      expect(machine.calledEarly().size).toBe(0);
+      if (machine.step() === null) break;
+    }
+    expect([...machine.calledEarly()]).toEqual([g]);
+    // Bound first, the same calls record nothing.
+    const late = parse(`exists c {
+  g := (u: int)<succeeds> => (1, c);
+  c = 2;
+  g[0]
+}`);
+    const bound = verifyingMachine(late, infer(late));
+    expect(bound.run().status).toBe("complete");
+    expect(bound.calledEarly().size).toBe(0);
+  });
+
   it("gives the program the same answers while verifying", () => {
     const machine = new Machine(parse(source), { verify: DEFAULT_VERIFY_LIMITS });
     const result = machine.run();
@@ -551,6 +583,75 @@ describe("verify, machine mode: arithmetic keeps the bounds its operands give", 
     expect(report.findings.map((finding) => [finding.message, finding.unconfirmed])).toEqual([
       ["declared <succeeds>, but this function may fail (no example found)", true],
     ]);
+  });
+
+  it("shows no example that a run on the machine does not show (F1)", () => {
+    // The first alternative takes f[y] by f's own <fails>, which f breaks:
+    // the world relies on a declaration but holds no result of a call, and
+    // its path condition (y is a tuple of 2) says nothing of what f[y]
+    // really does. Its witness (0, (0, 0)) is a stuck call, not an error.
+    const definitions = `h := (n: int)<succeeds>: int => n;
+f := (x: int, y)<fails> => one{ (100 * y >= f[y]; 1) | h(y) }`;
+    expect(ending(`${definitions}; f[(0, (0, 0))]`)).toBe("stuck");
+    const program = parse(`${definitions}; 0`);
+    const f = definitionOf(program, "f");
+    if (f === null) throw new Error("f is defined.");
+    const report = verify(program).of(f);
+    // No witness is drawn from a world that took a call by a declaration.
+    const relying = report?.worlds.filter((world) => world.relies.length > 0) ?? [];
+    expect(relying.length).toBeGreaterThan(0);
+    expect(relying.map((world) => world.witness)).toEqual(relying.map(() => null));
+    const errors = report?.findings.find((finding) => finding.message.includes("may error"));
+    expect(errors?.message).toBe(
+      "declared <fails>, but this function may error: h(y) gave no result, but its results must be exactly one.",
+    );
+    // Every example shown is a call that does what its finding says.
+    expect(errors?.witness).not.toBeNull();
+    expect(errors?.witness).not.toBe("(0, (0, 0))");
+    expect(ending(`${definitions}; f[${errors?.witness}]`)).toBe("error");
+    const succeeds = report?.findings.find((finding) => finding.message.includes("may succeed"));
+    expect(succeeds?.witness).not.toBeNull();
+    expect(
+      new Machine(parse(`${definitions}; all{f[${succeeds?.witness}]}`)).run().answers[0]?.text,
+    ).not.toBe("()");
+    // A witness is held to a run before it is shown, whatever world drew it.
+    const examples = exampleSearch(program);
+    const broken = (shown: { kind: string }) => shown.kind === "broken";
+    expect(examples.confirms(f, "(0, (0, 0))", broken)).toBe(false);
+    expect(examples.confirms(f, "(0, ())", broken)).toBe(true);
+    expect(examples.confirms(f, "(0, ())", (shown) => shown.kind === "stuck")).toBe(false);
+    // With no run allowed, nothing is an example: the finding says so.
+    const unrun = verify(parse("f := (x: int)<succeeds> => { x > 0; 1 }; 0"), { exampleSteps: 0 });
+    expect(unrun.functions[0]?.findings).toMatchObject([
+      {
+        message: "declared <succeeds>, but this function may fail (no example found)",
+        witness: null,
+        unconfirmed: true,
+      },
+    ]);
+  });
+
+  it("reads no count from a check that did not finish counting (F4)", () => {
+    // On 0 the first alternative succeeds and g(x) breaks: an error, not "one result".
+    const program = parse(`g := (n: int) => { n > 100; n };
+f := (x: int)<decides> => (1 | g(x));
+0`);
+    const f = definitionOf(program, "f");
+    if (f === null) throw new Error("f is defined.");
+    const shown = (argument: string) => {
+      const call = checkedCallOf(program, f, argument);
+      if (call === null) throw new Error("f is defined at top level.");
+      return shownBy(new Machine(call.program).run(), call.obligation);
+    };
+    expect(shown("0")).toEqual({ kind: "broken" });
+    expect(shown("101")).toEqual({ kind: "count", results: 2 });
+    // Stuck after a first result: neither a count nor a broken check.
+    const waits = parse("f := (x)<decides> => (1 | x + 1); 0");
+    const waiting = definitionOf(waits, "f");
+    if (waiting === null) throw new Error("f is defined.");
+    const call = checkedCallOf(waits, waiting, "()");
+    if (call === null) throw new Error("f is defined at top level.");
+    expect(shownBy(new Machine(call.program).run(), call.obligation)).toEqual({ kind: "stuck" });
   });
 
   it("searches the grid for an example where the path condition gives none, and never proves without one (C)", () => {

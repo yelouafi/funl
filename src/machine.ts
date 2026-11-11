@@ -43,6 +43,7 @@ import { codeSnippet, describeAlternative, describeOperation } from "./describe.
 import { isBookkeeping } from "./bookkeeping.ts";
 import { ARGUMENT, ask, assume, newWorld, partName, questionText } from "./world.ts";
 import type { Kind, Question, WorldHolder } from "./world.ts";
+import { reachesUnknown } from "./declaration.ts";
 import { assumedInto, verificationsIn, verifiedInto } from "./verify.worlds.ts";
 import type { Verification } from "./verify.worlds.ts";
 
@@ -304,6 +305,12 @@ export interface SearchState {
   /** Verify mode: the analysis's summaries of recursive functions, when it was run. */
   readonly summaries: Summaries | null;
   /**
+   * Verify mode: the declared function terms the program's own run called
+   * while something they capture was still unknown (noteEarlyCall). One set
+   * for the whole machine, which owns it; null in an ordinary run.
+   */
+  readonly calledEarly: Set<Lambda> | null;
+  /**
    * For a verify search: the body of its function's `check<fx>`, the part of
    * the function the effect is checked for; null for any other search.
    */
@@ -334,6 +341,7 @@ function needsAttempt(task: Task, revision: number): boolean {
 /** Public execution API; each nested search owns the same plain state shape. */
 export class Machine {
   private readonly state: SearchState;
+  private readonly early: Set<Lambda> | null;
 
   /**
    * With `verify`, the run also verifies each function with a declared count
@@ -345,14 +353,25 @@ export class Machine {
     options: { readonly verify?: VerifyLimits; readonly summaries?: Summaries } = {},
   ) {
     validateScope(expression);
+    this.early = options.verify === undefined ? null : new Set();
     this.state = createSearch({ kind: "all", body: expression }, undefined, new Map(), {
       frame: null,
       calls: null,
       depth: 0,
       limits: options.verify ?? null,
       summaries: options.summaries ?? null,
+      calledEarly: this.early,
       matching: false,
     });
+  }
+
+  /**
+   * Verify mode: the declared function terms the run has called while
+   * something they capture, directly or through a function they capture,
+   * was still unknown. Nothing is proved of such a function (noteEarlyCall).
+   */
+  calledEarly(): ReadonlySet<Lambda> {
+    return this.early ?? new Set();
   }
 
   /** Every verification the run has started, in the order the tree holds them. */
@@ -374,10 +393,16 @@ export class Machine {
     // The copy shares the machine's reference numbering; restore it after.
     const refs = this.state.branches[0]?.store.refs;
     const next = refs?.next;
+    // So does it share the set of early calls: a call only peeked at was not made.
+    const early = this.early === null ? null : [...this.early];
     try {
       return stepSearch(cloneSearch(this.state));
     } finally {
       if (refs && next !== undefined) refs.next = next;
+      if (this.early !== null && early !== null) {
+        this.early.clear();
+        for (const lambda of early) this.early.add(lambda);
+      }
     }
   }
 
@@ -418,6 +443,7 @@ interface SearchContext {
   readonly depth: number;
   readonly limits: VerifyLimits | null;
   readonly summaries: Summaries | null;
+  readonly calledEarly: Set<Lambda> | null;
   /** Whether the work that starts the search runs a verified function's parameter matches. */
   readonly matching: boolean;
 }
@@ -426,7 +452,7 @@ function createSearch(
   request: SearchRequest,
   outerStore: Store | undefined,
   outerEnvironment: Environment,
-  { frame, calls, depth, limits, summaries, matching }: SearchContext,
+  { frame, calls, depth, limits, summaries, calledEarly, matching }: SearchContext,
 ): SearchState {
   const expression = request.body;
   const declaredNames =
@@ -463,6 +489,7 @@ function createSearch(
     depth,
     limits,
     summaries,
+    calledEarly,
     obligation:
       request.kind === "verify" ? (checkedBody(request.lambda)?.check.body ?? null) : null,
     matching: request.kind === "verify" || matching,
@@ -516,6 +543,47 @@ function createSearch(
     dischargedBy: null,
   });
   return state;
+}
+
+/**
+ * Proviso 2 of what "proved" claims (docs/verify-machine.md). A verification
+ * reads its function's captures as rigid proxies, refreshed as the program
+ * binds them: what depends on a capture waits for its value, so a world
+ * speaks of the function as the program finally binds its captures. A call
+ * the program's own run makes is such a run only if the captures already
+ * have those values. Where one is still unknown, the call differs: it may
+ * bind the unknown itself, as a world cannot, and differently in each of its
+ * alternatives (`g := (u: int)<succeeds> => (1, c)` and a caller matching
+ * its result against `(1, 2) | (1, 3)`: one result in every world, two in
+ * the run that binds c). So a declared function the run calls while it
+ * reaches an unknown through what it captures is recorded, and nothing is
+ * proved of it (src/verify.ts).
+ *
+ * Why calls are enough, and no capture needs to be bound when the closure is
+ * made (a recursive function is not, nor is the first of two mutually
+ * recursive ones). Every run of the function in the program is a call of a
+ * closure of it, and each such call is a step here, in a store outside any
+ * verification: at top level, in a search, or inlined from another
+ * function's body. If at that step the closure reaches no unknown
+ * (reachesUnknown: through tuples and through what the functions it
+ * captures capture, so a callee's captures count), then all its body can
+ * read from outside is known values, which nothing binds again: they are
+ * the final ones, those every world saw once refreshed. A caller that
+ * reaches the function is recorded for its own call, by the same test.
+ * The test is conservative: a call inside a search, where the unknown is
+ * rigid and the call could only wait for it, is recorded too.
+ */
+function noteEarlyCall(
+  state: SearchState,
+  store: Store,
+  operation: Operation,
+  transition: Transition,
+): void {
+  if (state.calledEarly === null || store.world !== null) return;
+  if (operation.kind !== "apply" || transition.kind !== "progress") return;
+  const callee = dereference(store, operation.callee);
+  if (callee.kind !== "closure" || callee.lambda?.declared?.effect === undefined) return;
+  if (reachesUnknown(store, callee)) state.calledEarly.add(callee.lambda);
 }
 
 /** A parameter pattern as a value over the variables a verify search declared for its names. */
@@ -590,6 +658,7 @@ function cloneSearch(state: SearchState, world: WorldHolder | null = null): Sear
     depth: state.depth,
     limits: state.limits,
     summaries: state.summaries,
+    calledEarly: state.calledEarly,
     obligation: state.obligation,
     matching: state.matching,
     branches: state.branches.map((branch) => {
@@ -807,6 +876,7 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
             },
           }),
     });
+    noteEarlyCall(state, branch.store, current.operation, transition);
     if (
       transition.kind === "collect" &&
       (entry === undefined || !entry.ready) &&
@@ -853,6 +923,7 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
             depth: state.depth + 1,
             limits: state.limits,
             summaries: state.summaries,
+            calledEarly: state.calledEarly,
             // The matches end where the function's own check begins.
             matching:
               state.matching &&

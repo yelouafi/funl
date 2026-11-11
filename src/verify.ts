@@ -18,16 +18,19 @@ import type { VerifyLimits } from "./machine.ts";
 import type { Verification, WorldOutcome } from "./verify.worlds.ts";
 import type { Lambda } from "./runtime.ts";
 import type { SourceRange } from "./source.ts";
-import { EXAMPLE_STEPS, exampleSearch } from "./verify.examples.ts";
+import { EXAMPLE_STEPS, exampleSearch, noExamples } from "./verify.examples.ts";
 import type { ExampleSearch, Shown } from "./verify.examples.ts";
 import { everyKind, minimalCondition, partName, unmarked } from "./world.ts";
 import type { Kind, ParameterFacts } from "./world.ts";
 
 /**
  * proved: every world keeps the effect, given the declared effects and
- * ranges of the functions it treats as opaque. violated: some world breaks
- * it. stuck: none breaks it, but some world cannot finish. unknown: a budget
- * ran out or the body does something verify does not model; never a guess.
+ * ranges of the functions it treats as opaque, with captures as the program
+ * finally binds them; and the run calls the function only once they are so
+ * bound (proviso 2, EARLY_CALL_REASON). violated: some world breaks it.
+ * stuck: none breaks it, but some world cannot finish. unknown: a budget ran
+ * out, the body does something verify does not model, or the run calls the
+ * function while a capture is still unknown; never a guess.
  */
 export type Verdict = "proved" | "violated" | "stuck" | "unknown";
 
@@ -44,9 +47,10 @@ export interface Finding {
    */
   readonly condition: readonly string[];
   /**
-   * An argument that shows it, as source, when one was found: drawn from
-   * that world's path condition, or, where the solver draws none, found by
-   * running the function over a grid of arguments (`searched`).
+   * An argument that shows it, as source, when one was found. Always one
+   * the ordinary machine was run on and seen to show the finding: drawn
+   * from a world's path condition and then run, or, where that gives none,
+   * found by running the function over a grid of arguments (`searched`).
    */
   readonly witness: string | null;
   /**
@@ -129,17 +133,18 @@ export function verify(program: Expression, options: VerifyOptions = {}): Verify
   // A run cut by its budget may not have reached a function it would make.
   const cut = machine.run(options.steps ?? VERIFY_RUN_STEPS).status === "limited";
   const verifications = machine.verifications();
+  const early = machine.calledEarly();
   const made = declaredFunctions(program).flatMap((lambda) => {
     const found = verifications.filter((verification) => verification.lambda === lambda);
     // A contract's wrapper stands for a function type: where the run matched
     // no function against the type, there is nothing to hold to it.
     return found.length === 0 && lambda.declared?.contract === true
       ? []
-      : [{ lambda, verifications: found, cut }];
+      : [{ lambda, verifications: found, cut, early: early.has(lambda) }];
   });
   const exampleSteps = options.exampleSteps ?? EXAMPLE_STEPS;
   const examples: ExampleSearch =
-    exampleSteps > 0 ? exampleSearch(program, exampleSteps) : () => null;
+    exampleSteps > 0 ? exampleSearch(program, exampleSteps) : noExamples;
   const functions = relative(made, examples);
   return {
     functions,
@@ -163,12 +168,21 @@ export function verifyingMachine(
   });
 }
 
+/** The witnesses of one finding's worlds that are run to confirm one as its example. */
+const WITNESSES_TRIED = 4;
+
 /** A declared function term with the verifications the run started of it. */
 interface Made {
   readonly lambda: Lambda;
   readonly verifications: readonly Verification[];
   /** The run's step budget ended it: a function with no verification may only not have been reached. */
   readonly cut: boolean;
+  /**
+   * The run called the function while something it captures was still
+   * unknown (Machine.calledEarly): its worlds saw the captures as finally
+   * bound, which that call did not, so they prove nothing of it.
+   */
+  readonly early: boolean;
 }
 
 /** What a report needs of the reports of the functions its worlds relied on. */
@@ -231,6 +245,13 @@ export const NO_CLOSURE_REASON = "The run made no closure of this function.";
 /** The unknown reason of a world still running when the whole run's steps ended. */
 export const RUN_BUDGET_REASON = "The run's step budget ended before the verification did.";
 
+/**
+ * The unknown reason of a function the run calls before its captures are
+ * known values (proviso 2: see noteEarlyCall in src/machine.ts).
+ */
+export const EARLY_CALL_REASON =
+  "It captures an unknown that is bound later, if at all: the run calls it before then, and that call may bind the unknown itself.";
+
 const unverified = "It takes a call by a declaration that no verification establishes.";
 const openResults =
   "It takes a call by the declaration of a function whose results may hold unknowns.";
@@ -268,7 +289,7 @@ export function stuckBy(world: WorldOutcome): "matches" | "declaration" | "run" 
 }
 
 function report(
-  { lambda, verifications, cut }: Made,
+  { lambda, verifications, cut, early }: Made,
   standing: Standing,
   examples: ExampleSearch,
 ): FunctionReport {
@@ -279,6 +300,11 @@ function report(
   const worlds = verifications.flatMap((verification) => verification.worlds);
   const unknown = new Set<string>();
   if (verifications.length === 0) unknown.add(cut ? RUN_BUDGET_REASON : NO_CLOSURE_REASON);
+  // No world is the early call's: a world holds the unknown rigid and waits
+  // for the program to bind it, where that call may bind it itself. So the
+  // worlds neither add up to "proved" nor show what the function does (a
+  // world stuck on the unknown is a call that went on), and none is read.
+  if (early) unknown.add(EARLY_CALL_REASON);
 
   // Worlds that are calls with a counted body, and those among them with a wrong count.
   const calls: WorldOutcome[] = [];
@@ -286,7 +312,7 @@ function report(
   const broken: WorldOutcome[] = [];
   const stuck: WorldOutcome[] = [];
   const notes = new Set<string>();
-  for (const world of worlds) {
+  for (const world of early ? [] : worlds) {
     const baseless = world.relies.flatMap((callee) => standing.baseless(callee, lambda) ?? []);
     if (baseless.length > 0) {
       // Whatever this world found, or was discharged for, rests on a callee
@@ -365,11 +391,26 @@ function report(
     culprits: readonly (SourceRange | null)[],
     shows: (run: Shown) => boolean,
   ): void => {
-    // The world to show: one with a witness, where there is one.
-    const first = shown.find((world) => world.witness !== null) ?? shown[0];
+    // An example is a call the ordinary machine was seen to end this way,
+    // never a path condition's word alone: a world's witness is run before
+    // it is shown, and where none of them shows the finding, the grid is
+    // searched. (A world that took a call by a declaration has no witness
+    // at all: see `witnesses`.)
+    const drawn = [...new Set(shown.flatMap((world) => world.witness ?? []))].slice(
+      0,
+      WITNESSES_TRIED,
+    );
+    const confirmed = searchable
+      ? drawn.find((argument) => examples.confirms(lambda, argument, shows))
+      : undefined;
+    // The world to show: the one whose witness is the example; else one with a witness.
+    const first =
+      shown.find((world) => world.witness !== null && world.witness === confirmed) ??
+      shown.find((world) => world.witness !== null) ??
+      shown[0];
     if (first === undefined) return;
-    const searched = first.witness === null && searchable ? examples(lambda, shows) : null;
-    const witness = first.witness ?? searched;
+    const searched = confirmed === undefined && searchable ? examples.find(lambda, shows) : null;
+    const witness = confirmed ?? searched;
     const says =
       witness === null ? `${problem.may} (no example found)` : (problem.definite ?? problem.may);
     findings.push({

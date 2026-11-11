@@ -584,6 +584,13 @@ export function witnesses(world: World, wanted = WITNESSES): Witnesses {
       reason: "its path assumes the result of a call taken by its declaration",
     };
   }
+  // A call taken by a declaration leaves no result where the declared
+  // effect is <fails>, or the world is discharged; the path is still one
+  // the declaration chose, not the argument. `f[y]` taken as failing by f's
+  // own <fails>, which f breaks, gave a witness whose run is stuck.
+  if (world.relies.size > 0) {
+    return { kind: "none", reason: "its path takes a call by a declaration" };
+  }
   const found: string[] = [];
   let reason = "no integers satisfying its facts were found";
   for (let strategy = 0; strategy < wanted; strategy++) {

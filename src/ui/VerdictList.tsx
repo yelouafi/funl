@@ -1,6 +1,6 @@
 import { Collapsible } from "@base-ui/react/collapsible";
 import type { SourceRange } from "../source.ts";
-import { whenText } from "../verdicts.ts";
+import { UNREFUTED_TEXT, whenText } from "../verdicts.ts";
 import type { FunctionVerdict, VerdictDiagnostic, Verdicts } from "../verdicts.ts";
 import styles from "./App.module.css";
 
@@ -85,6 +85,24 @@ function Finding({
   );
 }
 
+/**
+ * A verdict as its tag words it. Where the machine mode has none, the row
+ * does not borrow its words: the analysis finding nothing is "no finding",
+ * not "proved", and neither verifier looking is "not checked".
+ */
+function tagText(verdict: FunctionVerdict["verdict"]): string {
+  switch (verdict) {
+    case "unknown":
+      return "not checked";
+    case "unrefuted":
+      return "no finding";
+    case "proved":
+    case "violated":
+    case "stuck":
+      return verdict;
+  }
+}
+
 /** What a row shows when opened: findings, what the verdict rests on, and why it is not the machine's. */
 function hasDetails(verdict: FunctionVerdict): boolean {
   return (
@@ -116,8 +134,7 @@ function FunctionRow({
       <span className={styles.verdictCaret} aria-hidden="true" data-empty={!details || undefined} />
       <code className={styles.verdictName}>{verdict.name}</code>
       <span className={styles.verdictTag} data-verdict={verdict.verdict}>
-        {/* Neither verifier has a verdict: nothing was found, and nothing was proved. */}
-        {verdict.verdict === "unknown" ? "not checked" : verdict.verdict}
+        {tagText(verdict.verdict)}
       </span>
     </>
   );
@@ -135,7 +152,21 @@ function FunctionRow({
         ) : (
           <span className={styles.verdictTrigger}>{heading}</span>
         )}
-        {verdict.via === "analysis" && verdict.verdict !== "unknown" && (
+        {verdict.verdict === "unrefuted" && (
+          <span
+            className={styles.verdictVia}
+            title={`Verify by running has no verdict here${verdict.budget ? " (a budget ran out)" : ""}, and the analysis found nothing. That is not a proof: the analysis does not look for a stuck run. ${verdict.unknown.join(" ")}`}
+          >
+            {UNREFUTED_TEXT}
+            {/* Why running has no verdict: what stands between this row and a proof. */}
+            {verdict.budget
+              ? " · budget"
+              : verdict.unknown[0] === undefined
+                ? ""
+                : ` · ${verdict.unknown[0]}`}
+          </span>
+        )}
+        {verdict.via === "analysis" && verdict.verdict === "violated" && (
           <span
             className={styles.verdictVia}
             title={`Verify by running has no verdict here${verdict.budget ? " (a budget ran out)" : ""}: this is the analysis's. ${verdict.unknown.join(" ")}`}

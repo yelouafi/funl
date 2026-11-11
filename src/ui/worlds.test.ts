@@ -231,6 +231,27 @@ f := (x: int)<succeeds> => { y := x * x; if (y < 0) then { () + 1 } else { 1 } }
     expect(text).toContain("when (x * x) &lt; 0");
   });
 
+  it("shows a fallback with no finding as no finding, never as proved", () => {
+    // References are not modelled by the mode, and the analysis finds nothing.
+    const source = "f := (x)<decides> => { var c := 0; x > 0; 1 }; 0";
+    const markup = renderToStaticMarkup(
+      createElement(VerdictList, {
+        verdicts: verdicts(parse(source), { source }),
+        source,
+        verifying: null,
+        onVerify: () => {},
+        onPoint: () => {},
+      }),
+    );
+    expect(markup).toContain('data-verdict="unrefuted"');
+    expect(markup).not.toContain('data-verdict="proved"');
+    const text = markup.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    expect(text).toContain(
+      "f no finding by analysis: no finding; getting stuck is not checked · Verify does not model references yet.",
+    );
+    expect(text).not.toContain("proved");
+  });
+
   it("draws a skolem as its own chip, apart from an unknown variable", () => {
     const markup = renderToStaticMarkup(
       createElement(RuntimeText, { text: "⟨g[x]⟩ + 1 must match ?y#3" }),

@@ -20,6 +20,22 @@ describe("guide snippets", () => {
     });
   }
 
+  test("a function with no finding and no proof is listed apart from the findings", () => {
+    // The mode does not model the reference, and the analysis finds nothing:
+    // not a diagnostic, and not proved (f[()] waits for good).
+    const outcome = runProgram("f := (x)<decides> => { var c := 0; x > 0; 1 }; f[1]");
+    expect(outcome.diagnostics).toEqual([]);
+    expect(outcome.unchecked).toEqual([
+      { name: "f", reasons: ["Verify does not model references yet."], analysed: true },
+    ]);
+    expect(outcome.verified).toBe(true);
+    // Neither verifier looked: still listed, as having no verdict.
+    const nested = runProgram(
+      "g := (u: int)<succeeds> => { h := (v: int)<succeeds> => v; h[u] }; 0",
+    );
+    expect(nested.unchecked).toMatchObject([{ name: "h", analysed: false }]);
+  });
+
   test("each line fits the example box without scrolling", () => {
     for (const snippet of Object.values(snippets)) {
       for (const line of snippet.source.split("\n")) expect(line.length).toBeLessThanOrEqual(66);
