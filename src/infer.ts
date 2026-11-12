@@ -2299,13 +2299,16 @@ class Analysis {
         ? { node: rangeOf(closure.body, declared.domain), depth: 0, count: undefined }
         : null;
     const approximations = this.approximations;
+    // Read before the call is followed: the body may bind an unknown argument,
+    // which would then look ground.
+    const groundArgument = this.isGround(argument);
     // Verify's skolem argument is ground: a call whose argument may hold an
     // unknown can bind it to a reference it makes, so it is checked here.
     const heapCheck =
       declared?.heap !== undefined &&
       !this.verifying &&
       (!this.speculative || this.lost) &&
-      !this.isGround(argument);
+      !groundArgument;
     // Inside another call's check it is checked on its own too, and its
     // operations are the outer call's as well.
     const outer = this.operations;
@@ -2357,7 +2360,7 @@ class Analysis {
     const problems = effectProblems(effect, target.count);
     if (problems.length === 0) return result;
     // Verify proved the effect for ground arguments and settled captures.
-    const reason = this.isGround(argument)
+    const reason = groundArgument
       ? "before what the function captures is known"
       : "with this argument";
     const notes = problems.map(

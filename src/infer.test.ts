@@ -799,15 +799,16 @@ describe("verify", () => {
     // A declared type outside what verify proves is checked as a call is.
     [
       "t := (i: int)<decides> => (3, 7)[i]; g := (x: t) => x; exists i { g[i] }",
-      [
-        "declared <decides>, but this call may give several results before what the function captures is known",
-      ],
+      ["declared <decides>, but this call may give several results with this argument"],
     ],
     [
       "t := (i: int)<decides> => (3, 7)[i]; exists i { :t = i }",
-      [
-        "declared <decides>, but this call may give several results before what the function captures is known",
-      ],
+      ["declared <decides>, but this call may give several results with this argument"],
+    ],
+    // The reason is read before the body binds the unknown argument.
+    [
+      "f := (i: int)<decides> => (3, 7)[i]; exists i { f[i] }",
+      ["declared <decides>, but this call may give several results with this argument"],
     ],
     // A recursive declared function is proved once its definition binds it,
     // so its uses later in the block take it as their summary.
