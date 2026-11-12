@@ -226,13 +226,14 @@ export const verifier: Part = {
             and the finding goes away.
           </Run>
           <p>
-            If you know Verse, you've probably recognized its surface rule here: a failable
-            expression may only appear in a <T k="failureContext" />. We didn't implement that rule
-            though, we got it back as a by-product. A failure that an <code>if</code>, a{" "}
-            <code>one</code> or an <code>all</code> consumes never reaches the check of the
-            function, so no world breaks because of it. There's one caveat, a context can itself
-            fail, like <code>one</code> does when its body gives nothing, and then the context is
-            what the finding blames.
+            We saw in Part I that an <code>if</code>, a <code>one</code> or an <code>all</code>{" "}
+            consumes the failures of what it runs. Verse, the language as it is shipped, makes a
+            rule of this on its surface. It says that a failable expression may only appear in a{" "}
+            <T k="failureContext" />. We didn't implement that rule though, we got it back as a
+            by-product. A failure that is consumed this way never reaches the check of the function,
+            so no world breaks because of it. There's one caveat, a context can itself fail, like{" "}
+            <code>one</code> does when its body gives nothing, and then the context is what the
+            finding blames.
           </p>
           <p>
             Now back to "ground". A call that passes an unknown (a logic variable, this time) is
