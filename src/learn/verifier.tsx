@@ -92,8 +92,9 @@ export const verifier: Part = {
             signature <code>(n: nat)&lt;succeeds&gt;: nat</code> is a proposition: for every
             natural, the body gives exactly one result, and it's a natural. But the body is not a
             proof term and nothing is constructed. The verifier searches for the proof (and may not
-            find one that exists). Also, equality here is unification, decided as the program runs.
-            There are no identity proofs to transport along.
+            find one that exists, we'll come back to this when we ask what verified means). Also,
+            equality here is unification, decided as the program runs. There are no identity proofs
+            to transport along.
           </Aside>
           <p>
             Before going further, remember that everything in this part is{" "}
@@ -982,6 +983,36 @@ export const verifier: Part = {
             reads "may get stuck (no example found)". The verdict isn't softened, a function with
             such a finding is never proved.
           </Run>
+          <p>
+            Before we look at the status of all this, let's see what kind of tool verify is. There
+            are 2 ways for a program to establish that a claim holds. A <T k="proofChecker" /> is
+            handed the proof, and it only verifies that each step follows the rules. A{" "}
+            <T k="prover" /> is handed only the claim, and it has to search for the proof itself.
+            It's a bit like the difference between marking a student's solution and solving the
+            exercise yourself.
+          </p>
+          <p>
+            A proof assistant like Coq works the first way. The program you write there <em>is</em>{" "}
+            the proof, and type checking it is the checking (its tactics do search, but they have to
+            hand a proof to a small kernel, so only the kernel needs to be trusted). Prolog works
+            the second way. The program is a list of rules, the query is a claim, and running it is
+            the search. Each answer is a proof that was found.
+          </p>
+          <p>
+            funl works the second way too, and at 2 levels. Running a program searches for values
+            that make its equations hold, like Prolog does. And verify searches for a proof of a
+            claim about <em>every</em> argument. In fact its moves are the usual ones of a proof on
+            paper. The unknown argument is "take any <code>n</code>", a split is a proof by cases,
+            and a call taken by its declaration plays the role of the <T k="inductionHypothesis" />.
+          </p>
+          <p>
+            What does it change in practice? It changes what we have to trust. Verify doesn't write
+            its proof down in a form that a smaller program could check again (the tree of worlds is
+            the closest thing we have). So trusting "proved" means trusting all the machinery of
+            this part, not a small kernel. Note that the type checker of most languages is in the
+            same situation, it doesn't give a proof either. But its rules are fewer and much older
+            than ours.
+          </p>
           <p>
             Now, what is the status of all this? The verifier is <T k="sound" /> by intent. A split
             loses nothing, and an approximation of the facts (a bound instead of a product, a fact

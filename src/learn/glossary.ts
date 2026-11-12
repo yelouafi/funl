@@ -129,6 +129,18 @@ export const glossary = {
       "Reading a type as a proposition and a program of that type as its proof. A total function `A → B` proves that A implies B.",
     also: "Here the proposition is the effect: `(n: nat)<succeeds>: nat` claims that for every natural the body gives exactly one result, and that it is a natural. The body isn't the proof though, verify has to find one.",
   },
+  proofChecker: {
+    term: "proof checker",
+    means:
+      "A program that is given a claim together with its proof, and only verifies that each step of the proof is allowed. It doesn't have to be clever, so it can be small.",
+    also: "The kernel of Coq is one. funl has none: verify keeps no proof that could be checked again.",
+  },
+  prover: {
+    term: "prover",
+    means:
+      "A program that is given only a claim and searches for a proof of it. It may find one, find a counterexample, or give up.",
+    also: 'Verify is one, and so is an SMT solver. Prolog is one too, for the claim "this query has an answer".',
+  },
   count: {
     term: "count",
     means:
