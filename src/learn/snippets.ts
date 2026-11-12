@@ -291,6 +291,14 @@ f[2]`,
   verifyFallback: snippet(`var c := 5;\nf := (x: int)<succeeds> => { c > 3; x };\nf[1]`, ["1"], {
     diagnostics: 1,
   }),
+  verifyCapture: snippet(`k := 3;\nf := (x: int)<succeeds> => { k > 0; x };\nf[5]`, ["5"]),
+  verifyNeverMade: snippet(
+    `if (0 > 1) then {
+  f := (x: int)<succeeds> => { x > 0; x };
+  0
+} else { 1 }`,
+    ["1"],
+  ),
   verifyNested: snippet(
     `g := (u: int)<succeeds> => {
   h := (v: int)<succeeds> => v;

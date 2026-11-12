@@ -153,16 +153,83 @@ export const verifier: Part = {
           >
             <VerifyAnatomy />
           </Fig>
-          <Aside label="when it runs">
-            When the run reaches a function like <code>f := (x: int) =&gt; …</code>, the machine
-            makes a function value out of it, i.e. the code of the function together with the
-            variables it uses from around it (a <T k="closure" />, in the usual jargon). That's
-            where a verification starts, with those variables as they are, and it runs beside the
-            program without changing what the program does. Every closure that the program's own run
-            makes of a declared function is verified. A function made <em>inside</em> a verification
-            is not verified there (same as the authors), its calls are simply run. And a declared
-            function that the run never makes is not verified this way (we'll come back to it).
-          </Aside>
+        </>
+      ),
+    },
+    {
+      id: "when",
+      title: "When a function is verified",
+      body: (
+        <>
+          <p>
+            Before we go on, you may wonder <em>when</em> all this happens. A typechecker reads the
+            source text once, before anything runs, and checks every function in it, whether the
+            program uses it or not. Verify works differently, and the line between static and
+            dynamic is a bit blurred here, so let's be precise.
+          </p>
+          <p>
+            To verify a program, funl runs it once with verify switched on. We'll call this the{" "}
+            <em>verifying run</em>. You don't start it (the debugger and this guide do it for you),
+            and it is not the run you step through (unless you open a verification with its{" "}
+            <code>step it</code> link), but it does what an ordinary run does, on the same machine.
+            There's nothing unknown in it, since a program has no inputs. What it adds happens at
+            function definitions. When it reaches one like <code>f := (x: int) =&gt; …</code>, the
+            machine builds a function value out of it, i.e. the code of the function together with
+            the variables it uses from around it (a <T k="closure" />, in the usual jargon). If the
+            function declares an effect, the verifying run also starts the <em>verification</em> of{" "}
+            <code>f</code> right there. That one is the other kind of run, the one of the previous
+            section. It runs the body of <code>f</code> on a skolem, so it is symbolic, and it goes
+            beside the program without changing what the program does (the answers are the same with
+            or without it).
+          </p>
+          <Run id="verifyCapture">
+            <code>f</code> is proved. Its body tests <code>k &gt; 0</code>, and <code>k</code> isn't
+            a parameter, it comes from around <code>f</code>. The verification knows that{" "}
+            <code>k</code> is 3, so the test always passes. Now change <code>k := 3</code> to{" "}
+            <code>k := 0</code>. The verdict flips to "this function fails", whatever the argument
+            (and <code>f[5]</code> fails too).
+          </Run>
+          <p>
+            That's the reason for doing it this way. A checker that only reads the source would have
+            to treat <code>k</code> as some unknown integer, and the best it could say about{" "}
+            <code>k &gt; 0</code> is "may fail". Starting where the verifying run makes{" "}
+            <code>f</code> means the verification sees what <code>f</code> captures, as the program
+            binds it. It's also what the authors do, their rewriter puts the check at each function
+            definition (the figure above).
+          </p>
+          <p>
+            But there's a flip side. A function that the verifying run never makes is not verified
+            this way
+          </p>
+          <Run id="verifyNeverMade">
+            The test <code>0 &gt; 1</code> fails, so the verifying run never reaches the definition
+            of <code>f</code>, and nobody verifies it. Note that the example doesn't say{" "}
+            <code>f</code> is fine, it says that <code>f</code> has no verdict. Change the test to{" "}
+            <code>0 &lt; 1</code> and <code>f</code> is verified, and flagged (it may fail where{" "}
+            <code>x ≤ 0</code>; with no example, since <code>f</code> isn't defined at the top of
+            the program).
+          </Run>
+          <p>
+            Is that a weakness? Less than it looks. A function is made wherever its definition is
+            evaluated, and that includes a function passed inline as an argument, like a callback
+            given to a map function (it is made when the call runs). And the verifying run is not a
+            sample of what the program does. The program has no inputs, and the run follows every
+            alternative of every choice (it only drops what <code>one</code> or <code>if</code>{" "}
+            commit away), so it <em>is</em> what the program does (as long as it ends within its
+            budget, we'll come to that). In the example above, the branch isn't skipped by chance,
+            no run of this program will ever take it. So a function that the verifying run never
+            makes never runs in this program, and nothing in this program can break it. Its verdict
+            would only matter if you reused it in another program, and there it would be verified
+            where that program makes it.
+          </p>
+          <p>
+            There's one real gap though. A function defined inside another one is made each time the
+            outer one is called. If the program never calls the outer function, the inner one is
+            only made inside the outer one's verification, on a skolem. And a function made inside a
+            verification is not verified there (same as the authors), its calls are simply run. So
+            it falls between the 2 kinds of run. We'll see what funl says about it in a moment, when
+            running has no verdict.
+          </p>
         </>
       ),
     },
@@ -172,10 +239,10 @@ export const verifier: Part = {
       body: (
         <>
           <p>
-            In the previous section the test <code>x = 3</code> could go both ways, and the finding
-            even told us when it fails. So the machine must have a way to follow both answers. What
-            does it do exactly when the body asks a question about the skolem that nobody can
-            answer? Take a simple function
+            In the first example of this part, the test <code>x = 3</code> could go both ways, and
+            the finding even told us when it fails. So the machine must have a way to follow both
+            answers. What does it do exactly when the body asks a question about the skolem that
+            nobody can answer? Take a simple function
           </p>
           <Run id="verifySplit">
             Is <code>x &gt; 0</code>? It depends on the argument. Verify reports nothing here, and
@@ -342,12 +409,13 @@ export const verifier: Part = {
           <Run id="verifyNested">
             <code>g</code> is proved. In its verification the call to <code>h</code> was simply run,
             on the unknown <code>u</code>. But <code>h</code> itself has no verdict, because nobody
-            verified it on its own. Now replace the last line with <code>g[1]</code>. The run makes{" "}
-            <code>h</code>, so it is verified like any other function, and the line goes away.
+            verified it on its own. Now replace the last line with <code>g[1]</code>. The verifying
+            run makes <code>h</code>, so it is verified like any other function, and the line goes
+            away.
           </Run>
           <p>
-            We said that a function made inside a verification is not verified there. The program's
-            own run never makes <code>h</code>, so running says <em>unknown</em> for it, and the
+            We saw that a function made inside a verification is not verified there. The verifying
+            run never makes <code>h</code>, so running says <em>unknown</em> for it, and the
             analysis has no verdict on it either (its own pass also meets <code>h</code> only inside
             the check of <code>g</code>, and it doesn't check a function there). Such a function is{" "}
             <em>not checked</em> (the examples of this guide print "has no verdict", and the
@@ -1246,13 +1314,13 @@ export const verifier: Part = {
             bound <code>c</code> itself, once in each alternative.
           </p>
           <p>
-            So funl has a rule for this. A function that the run calls while something it captures
-            (directly or through a captured function) is still unknown is never proved. Running says{" "}
-            <em>unknown</em> for it. Here <code>g</code> reads "no finding", and <code>f</code> has
-            the 2 findings of the analysis, marked "by analysis". The 2 other lines are about the
-            call <code>f[0]</code> itself. It is made before what <code>f</code> captures is known,
-            so the analysis reports it where it's made too. "May give several results" is what
-            really happens, and "may fail" is its conservative half.
+            So funl has a rule for this. A function that the verifying run calls while something it
+            captures (directly or through a captured function) is still unknown is never proved.
+            Running says <em>unknown</em> for it. Here <code>g</code> reads "no finding", and{" "}
+            <code>f</code> has the 2 findings of the analysis, marked "by analysis". The 2 other
+            lines are about the call <code>f[0]</code> itself. It is made before what <code>f</code>{" "}
+            captures is known, so the analysis reports it where it's made too. "May give several
+            results" is what really happens, and "may fail" is its conservative half.
           </p>
           <p>
             <strong>Every callee we relied on keeps its declaration.</strong> This is "relative to",
