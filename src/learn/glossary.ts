@@ -208,7 +208,7 @@ export const glossary = {
     term: "abstract interpretation",
     means:
       "Running a program on descriptions of values (int, a range, a set of facts) so that one run stands for all concrete runs. Where runs meet, descriptions are joined; loops iterate to a fixpoint.",
-    also: "funl's analysis (`infer.ts`) is one. It is no longer what decides a declared effect, verify is. It gives shapes, counts and signatures, the heap effects, and its findings where verify has no verdict.",
+    also: "funl's analysis (`infer.ts`) is one. Running, not the analysis, decides a declared count (`<succeeds>`, `<decides>`, `<fails>`). The analysis gives shapes, counts and signatures, the heap effects, and its findings where verify has no verdict.",
   },
   lattice: {
     term: "lattice",

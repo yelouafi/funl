@@ -17,9 +17,9 @@ export const verifier: Part = {
       textbook. There's no language of types, no typing judgement, and no unification of type
       variables. What we have instead is a program, a claim about how many results a function gives,
       and a checker that runs the function on an unknown argument to see if the claim can break. In
-      this part we'll see how funl does it: the machine of Part II runs the function, and splits the
-      run in two each time the unknown would decide. We'll also meet an older analysis, which funl
-      keeps for the jobs that running can't do.
+      this part we'll see how funl does it. The machine of Part II runs the function, and splits the
+      run in two each time the unknown would decide. Where running can't give an answer, funl falls
+      back on a coarser analysis, which we'll meet when we need it.
     </>
   ),
   sections: [
@@ -93,91 +93,16 @@ export const verifier: Part = {
       ),
     },
     {
-      id: "two-checkers",
-      title: "Two checkers",
-      body: (
-        <>
-          <p>
-            Now the second question, how to know about every call. funl has 2 checkers for that, an
-            older one and a newer one, and the best way to tell them apart is a function on which
-            they disagree. Take this one
-          </p>
-          <Run id="verifyCover">
-            Each alternative may fail, but one of the 2 always succeeds, since an integer is either
-            above 5 or it isn't. So the <code>one</code> always has a first result, the claim holds,
-            and verify reports nothing (under an example, a function that is proved prints no line).
-          </Run>
-          <p>
-            That's the newer checker speaking. The older one, which we'll call <em>the analysis</em>
-            , doesn't run anything. It walks over the program once and computes a description of
-            each expression: its count, and the shape of its values (an integer, a tuple, a
-            function). At a choice it follows every alternative, then it merges what they gave into
-            one description and goes on with it. This merge is called a <T k="join" />.
-          </p>
-          <Fig
-            caption={
-              <>
-                Here is the analysis alone, on the same function. On the right is the core of the
-                program (the form we saw in Part II). Hover a node to see what the analysis computed
-                for it. The line under the panes is its finding. The second tab has the same problem
-                in a program with no function.
-              </>
-            }
-          >
-            <XRay ids={["cover", "forgets"]} />
-          </Fig>
-          <p>
-            The analysis says that <code>h</code> may fail. Here's how it gets there:
-          </p>
-          <ul>
-            <li>
-              <code>x &gt; 5</code> may fail, so the first alternative is <code>0..1</code>
-            </li>
-            <li>
-              <code>x &lt;= 5</code> may fail too, so the second one is <code>0..1</code> as well
-            </li>
-            <li>
-              A choice adds the counts of its alternatives, which gives <code>0..2</code>. And{" "}
-              <code>one</code> of <code>0..2</code> is <code>decides</code>
-            </li>
-          </ul>
-          <p>
-            What's lost is the "either/or". Inside each alternative the analysis knows which test
-            passed. But the counts are added as if the 2 tests had nothing to do with each other,
-            and when the join merges what the alternatives know, nothing records that one of the 2
-            always passes. The second tab shows the same thing on a value. After{" "}
-            <code>x := (1 | 2)</code> the analysis has a single <code>x</code>, and all it knows is{" "}
-            <code>1 ≤ x ≤ 2</code>. It can't say "<code>x</code> is 1, or <code>x</code> is 2", so
-            each test on <code>x</code> only decides, and the program comes out as <code>0..2</code>{" "}
-            where the machine gives exactly 2 answers.
-          </p>
-          <p>
-            Proving <code>&lt;succeeds&gt;</code> for <code>h</code> takes a case split on{" "}
-            <code>x &gt; 5</code>, which is precisely what a join throws away. The verifier of the
-            authors of Verse splits, and funl's newer checker does too. Instead of describing the
-            function, it <em>runs</em> it, and each case is a run of its own. This is the checker
-            that decides today, and when we say "verify" or "running" in this part, we mean this
-            one.
-          </p>
-          <p>
-            The analysis is still there though, because there are jobs that running can't do. It
-            speaks when running has no verdict, it checks the effects that are about state, and it
-            looks at the calls that are outside any verified function. We'll see how it works in the
-            second half of the part. Until then, "the analysis" just means the older checker, the
-            one that joins.
-          </p>
-        </>
-      ),
-    },
-    {
       id: "skolem",
       title: "Running the function on an unknown",
       body: (
         <>
           <p>
-            A declared effect is a claim about <em>every</em> call of a function. How can running
-            check that? We do what a proof of a universal statement does: we pick an arbitrary
-            argument and run the body on it. Take a simple function
+            A declared effect is a claim about <em>every</em> call of a function, and we can't run
+            them all. So how can we check it? We do what a proof of a universal statement does: we
+            pick an arbitrary argument and run the body on it. This is the method of the authors of
+            Verse, and it's what "verify" (or just "running") means in this part. Take a simple
+            function
           </p>
           <Run id="verifyRigid">
             The call <code>f[3]</code> is fine, the claim isn't. Observe that the finding says on
@@ -196,10 +121,11 @@ export const verifier: Part = {
             fail.
           </p>
           <Run id="verifyDomain">
-            Now put the same test in the domain and the claim holds. The claim is only about the
-            calls that the parameter accepts, so an argument that fails the domain simply wasn't a
-            call of <code>f</code>. And what the domain establishes (<code>x = 3</code>) is known in
-            the body.
+            Now put the same test in the domain and the claim holds, so verify reports nothing
+            (under an example, a function that is proved prints no line). The claim is only about
+            the calls that the parameter accepts, so an argument that fails the domain simply wasn't
+            a call of <code>f</code>. And what the domain establishes (<code>x = 3</code>) is known
+            in the body.
           </Run>
           <p>
             In funl, a skolem is a value of the machine like the others, an unknown constant. It
@@ -232,8 +158,8 @@ export const verifier: Part = {
             and it runs beside the program without changing what the program does. Every closure
             that the program's own run makes of a declared function is verified. A function made{" "}
             <em>inside</em> a verification is not verified there (same as the authors), its calls
-            are simply run. And a declared function that the run never makes has no verdict from
-            running.
+            are simply run. And a declared function that the run never makes is not verified this
+            way (we'll come back to it).
           </Aside>
         </>
       ),
@@ -292,10 +218,20 @@ export const verifier: Part = {
             Part II, untouched.
           </p>
           <p>
-            The third tab of the figure is our function <code>h</code> from the section on the 2
-            checkers. Each alternative of its <code>one</code> may fail, but not in the same world.
-            A split on <code>x &gt; 5</code> is all it takes, and then each world has exactly one
-            result. This is the case split that the analysis couldn't make.
+            A split is also what a proof by cases is made of. Let's consider the following function
+            (it's the third tab of the figure too)
+          </p>
+          <Run id="verifyCover">
+            Each alternative may fail, but one of the 2 always succeeds, since an integer is either
+            above 5 or it isn't. So the <code>one</code> always has a first result, the claim holds,
+            and verify reports nothing.
+          </Run>
+          <p>
+            How does running see that? No single run could tell that one of the 2 alternatives
+            always succeeds. But the first test, <code>x &gt; 5</code>, splits the world, and each
+            case is a run of its own. Where <code>5 &lt; x</code>, the first alternative gives 1.
+            Where <code>x ≤ 5</code>, the first one fails, and the second test is already settled by
+            what the world assumes, so the second one gives 2. Each world has exactly one result.
           </p>
         </>
       ),
@@ -362,10 +298,10 @@ export const verifier: Part = {
             that reads a var
           </p>
           <Run id="verifyFallback">
-            <code>c</code> is a var, so the verification of <code>f</code> stops at the read. The
-            finding is marked "by analysis". Now change <code>&lt;succeeds&gt;</code> to{" "}
-            <code>&lt;decides&gt;</code>. The finding goes away, and a muted line says "by analysis:
-            no finding".
+            <code>c</code> is a var, so the verification of <code>f</code> stops at the read. There
+            is a finding anyway, and it's marked "by analysis" (we'll see right below what that
+            means). Now change <code>&lt;succeeds&gt;</code> to <code>&lt;decides&gt;</code>. The
+            finding goes away, and a muted line says "by analysis: no finding".
           </Run>
           <p>
             Worlds don't model references (the authors' rewriter has no state at all, so here funl
@@ -375,11 +311,19 @@ export const verifier: Part = {
             of this guide, you'll see it only when there's no finding to print.
           </p>
           <p>
-            When running says <em>unknown</em>, it didn't guess. What is shown then comes from the
-            analysis. In our example the analysis doesn't know what <code>c</code> holds when{" "}
-            <code>f</code> is called (reading a var gives a value known only by its shape), so it
-            says "may fail", and <code>f</code> is violated, by analysis. With{" "}
-            <code>&lt;decides&gt;</code> the analysis has nothing to object to.
+            So where does the finding come from? When running says <em>unknown</em>, it didn't
+            guess. funl then falls back on a second checker, which we'll call <em>the analysis</em>.
+            The analysis doesn't run anything. It walks over the program and describes each
+            expression (how many results it can give, and what kind of values), and it doesn't give
+            up on a reference or on a recursion. But it is coarser than running (we'll see why when
+            we look inside it, later in this part), so it has less to say. It can add a finding,
+            like "may fail", but it can never say "proved".
+          </p>
+          <p>
+            In our example the analysis doesn't know what <code>c</code> holds when <code>f</code>{" "}
+            is called (for it, <code>c</code> is some integer and nothing more), so it says "may
+            fail", and <code>f</code> is violated, by analysis. With <code>&lt;decides&gt;</code>{" "}
+            the analysis has nothing to object to.
           </p>
           <p>
             Does "no finding" mean proved? No, and funl is careful not to say so. Only the machine
@@ -723,8 +667,10 @@ export const verifier: Part = {
             <code>f</code> is proved as declared, because its worlds are <code>i = 0</code>,{" "}
             <code>i = 1</code> and the rest, and each one has at most one result. The call{" "}
             <code>f[i]</code> passes a logic variable. Indexing binds it, once per position, so the
-            call gives 2 results, and it is reported at the call. This report is the analysis's,
-            since the call is outside any verified function.
+            call gives 2 results, and it is reported at the call. This report is the analysis's.
+            Besides being our fallback, it looks at the calls that are outside any verified
+            function. Note that it isn't marked "by analysis", since that mark is only for a
+            function on which running said <em>unknown</em>.
           </Run>
         </>
       ),
@@ -806,11 +752,11 @@ export const verifier: Part = {
           <p>
             But wait, <code>n + f[n - 1]</code> needs the result to be an integer, and{" "}
             <code>f</code> declares no range. Where does that come from? This is the one thing that
-            funl adds to the authors' design. The analysis has already inferred a <T k="summary" />{" "}
-            of <code>f</code>, here "returns an integer", and the unknown result is given that kind.
-            The analysis computes it on its own, without the verifier, so nothing assumes what it is
-            proving. Put another way, the analysis supplies what a missing range would have said,
-            and the machine checks with it.
+            funl adds to the authors' design. The analysis (the one we met as our fallback) has
+            already inferred a <T k="summary" /> of <code>f</code>, here "returns an integer", and
+            the unknown result is given that kind. The analysis computes it on its own, without the
+            verifier, so nothing assumes what it is proving. Put another way, the analysis supplies
+            what a missing range would have said, and the machine checks with it.
           </p>
           <Run id="verifyInduction">
             The domain of a recursive call runs for real too. In the else, <code>n ≥ 1</code>, so{" "}
@@ -956,32 +902,92 @@ export const verifier: Part = {
       body: (
         <>
           <p>
-            It's time to look inside the older checker. It is an{" "}
-            <T k="abstractInterpretation">abstract interpreter</T>, and we've already seen it at
-            work several times. Here are its jobs today:
+            It's time to look inside the analysis. But first, a question you may have had for a
+            while. The analysis doesn't give up where running does, on a reference or on a recursion
+            it can't unfold. So why not just analyse everything?
+          </p>
+          <p>
+            In fact that's how funl started. Its first verifier was the analysis alone, which is not
+            how the authors do it. But it wasn't precise enough, and the real issue is what it does
+            at a choice. The analysis is an <T k="abstractInterpretation">abstract interpreter</T>,
+            i.e. it evaluates the program on descriptions of values instead of values. At a choice
+            it follows every alternative, then it merges what they gave into one description and
+            goes on with it. This merge is called a <T k="join" />. Let's see what it costs on 2
+            programs.
+          </p>
+          <Fig
+            caption={
+              <>
+                Here is the analysis alone. On the left a program you can edit, on the right its
+                core (the form we saw in Part II). Hover a node to see what the analysis computed
+                for it, click to keep it selected. The line under the panes is its finding, if it
+                has one. The second tab is our function <code>h</code>, the one that running proved
+                by cases.
+              </>
+            }
+          >
+            <XRay ids={["forgets", "cover"]} />
+          </Fig>
+          <p>
+            Take the first tab. After <code>x := (1 | 2)</code> the program has exactly 2
+            alternatives, and the machine gives exactly 2 answers, 10 and 20. But the analysis has a
+            single <code>x</code> after the choice, and all it knows is <code>1 ≤ x ≤ 2</code>. It
+            can't say "<code>x</code> is 1, or <code>x</code> is 2", so each test on <code>x</code>{" "}
+            only decides, and the program comes out as <code>0..2</code>.
+          </p>
+          <p>
+            The second tab is worse, because there the analysis flags a function that keeps its
+            claim. It says that <code>h</code> may fail. Here's how it gets there:
+          </p>
+          <ul>
+            <li>
+              <code>x &gt; 5</code> may fail, so the first alternative is <code>0..1</code>
+            </li>
+            <li>
+              <code>x &lt;= 5</code> may fail too, so the second one is <code>0..1</code> as well
+            </li>
+            <li>
+              A choice adds the counts of its alternatives, which gives <code>0..2</code>. And{" "}
+              <code>one</code> of <code>0..2</code> is <code>decides</code>
+            </li>
+          </ul>
+          <p>
+            What's lost is the "either/or". Inside each alternative the analysis knows which test
+            passed. But the counts are added as if the 2 tests had nothing to do with each other,
+            and when the join merges what the alternatives know, nothing records that one of the 2
+            always passes. Proving <code>&lt;succeeds&gt;</code> for <code>h</code> takes a case
+            split on <code>x &gt; 5</code>, which is precisely what a join throws away, and what
+            running does with its worlds.
+          </p>
+          <p>
+            So funl moved to the method of the authors, running the function on a skolem, and that's
+            what decides a declared count now. The analysis was kept, as the fallback and for what
+            running can't do. Here are its jobs today:
           </p>
           <ol>
+            <li>
+              It looks for findings where running says <em>unknown</em>. As we saw, this is less
+              than a verdict
+            </li>
+            <li>It supplies the summary of a recursive function, as we saw with calls</li>
+            <li>
+              It checks the heap effects (we'll see them below), and the checks and calls that are
+              outside any verified function
+            </li>
             <li>
               It computes a shape and a count for every expression, and a signature for every
               function, with nothing declared. That's what the Core view of the debugger shows for
               each node
             </li>
-            <li>It supplies the summary of a recursive function, as we saw with calls</li>
-            <li>
-              It checks the heap effects, and the checks and calls that are outside any verified
-              function
-            </li>
-            <li>
-              It looks for findings where running says <em>unknown</em>. As we saw, this is less
-              than a verdict
-            </li>
           </ol>
-          <p>Let's start from the first job, with a few small programs.</p>
+          <p>
+            The last job is the one the others are built on, so let's look at it closer, with a few
+            more programs.
+          </p>
           <Fig
             caption={
               <>
-                Here is the analysis running live. On the left a program you can edit, on the right
-                its core. Hover any core node to see its shape and count, click to keep it selected.
+                The same figure, on other programs. Hover any core node to see its shape and count.
               </>
             }
           >
@@ -991,16 +997,16 @@ export const verifier: Part = {
             For every node of the core, the analysis computes 2 things. The first is its{" "}
             <em>shape</em>, which is a set of values: <code>int</code>, <code>(int, int)</code>,{" "}
             <code>[]int</code> for tuples of any length, a function, a reference, a union of these,{" "}
-            <code>any</code>, or the empty set. The second is its count, the range of the first
-            section.
+            <code>any</code>, or the empty set. The second is its count, the range we defined at the
+            start of this part.
           </p>
           <p>
             Shapes form a <T k="lattice" /> in the usual way, with one twist that comes from the
             language. A choice joins shapes, like branches do in any analysis. But an equation{" "}
             <T k="meet">meets</T> them: after <code>a = b</code> succeeds, both sides are in the
             intersection, and an empty intersection means the equation can't hold (the first tab of
-            the figure shows both). Narrowing by equations is the logic programming half of the
-            lattice.
+            the figure just above shows both). Narrowing by equations is the logic programming half
+            of the lattice.
           </p>
           <p>
             Counts have their own arithmetic. There's nothing fancy here, it's just the semantics of
@@ -1101,8 +1107,8 @@ export const verifier: Part = {
             <ForkJoin />
           </Fig>
           <p>
-            The figure above is the join of the second section again, this time with what it merges.
-            Now let's look at the 2 last rows of the table, calls and references.
+            The figure above is the join of the previous section again, this time with what it
+            merges. Now let's look at the 2 last rows of the table, calls and references.
           </p>
           <Fig
             caption={
@@ -1133,16 +1139,18 @@ export const verifier: Part = {
             distinct argument shape and capture state, and we cache the result under that key.
           </Aside>
           <p>
-            The analysis has a verify of its own too. It analyzes the body of a declared function
-            once on an argument known only as "some ground value", and it keeps facts along the way,
-            like the worlds do. The difference is, once more, the join. Where 2 paths meet, only
-            what <em>both</em> imply survives.
+            The analysis still has a verify of its own, and it's what's left of funl's first
+            verifier. It analyzes the body of a declared function once on an argument known only as
+            "some ground value", and it keeps facts along the way, like the worlds do. The
+            difference is, once more, the join. Where 2 paths meet, only what <em>both</em> imply
+            survives.
           </p>
           <Fig
             caption={
               <>
                 What the analysis knows along a path, and what a join keeps of it. Neither function
-                has a finding here. What a join can't keep is the "either/or" of the second section.
+                has a finding here. What a join can't keep is the "either/or" of the previous
+                section.
               </>
             }
           >
@@ -1467,9 +1475,9 @@ export const verifier: Part = {
               checking a count
             </li>
             <li>
-              Verify runs the function on the real machine, with a skolem as argument. A test that
-              the skolem would decide splits the world in 2, and every world left must keep the
-              effect
+              The method is to run the function on the real machine, with a skolem as argument. A
+              test that the skolem would decide splits the world in 2, and every world left must
+              keep the effect
             </li>
             <li>
               Running says proved, violated or stuck. When it says <em>unknown</em>, what is shown
@@ -1491,9 +1499,9 @@ export const verifier: Part = {
               call that was really run
             </li>
             <li>
-              The analysis joins where verify splits, so it loses the "either/or". It still gives
-              signatures, shapes and counts, heap effects, and its findings where running says{" "}
-              <em>unknown</em>
+              The analysis is the fallback, for what running can't answer. It is coarser, because it
+              joins where running splits, so it loses the "either/or". It still gives signatures,
+              shapes and counts, heap effects, and its findings where running says <em>unknown</em>
             </li>
             <li>The soundness of all this is not proved, it's tested against the machine</li>
           </ol>
