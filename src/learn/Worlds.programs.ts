@@ -43,7 +43,7 @@ h[1]`,
 f[2]`,
     verdicts: ["stuck"],
     watch:
-      '`x` has no annotation, so nothing rejects a tuple before the body runs. In the world where `x` is not an integer, `x + 1` waits for an integer that never comes. This is what a run of `f[()]` does too. Write `(x: int)` and the same world becomes "not a call".',
+      '`x` has no annotation, so nothing rejects a tuple before the body runs. In the world where `x` is not an integer, `x + 1` has no rule for it (`+` only accepts integers), so the world is stuck. This is what a run of `f[()]` does too. Write `(x: int)` and the same world becomes "not a call".',
   },
   declared: {
     title: "Taken by declaration",

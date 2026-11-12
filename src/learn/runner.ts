@@ -31,6 +31,7 @@ const timedOut: RunOutcome = {
   diagnostics: [],
   unchecked: [],
   verified: false,
+  stuckOn: null,
   rejection: null,
 };
 

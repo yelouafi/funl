@@ -124,7 +124,10 @@ function Answers({ outcome }: { readonly outcome: RunOutcome }) {
         <>
           {answers}
           <span className={styles.warn}>
-            {none ? "" : " then "}stuck: work is waiting on an unknown that nothing binds
+            {none ? "" : " then "}stuck:{" "}
+            {outcome.stuckOn === null
+              ? "work is waiting on an unknown that nothing binds"
+              : outcome.stuckOn.replace(/\.$/, "")}
           </span>
         </>
       );

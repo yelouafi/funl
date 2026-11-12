@@ -15,15 +15,20 @@ Parts I and II are the accepted reference: read a few sections before writing.
   checked by running it when it is about behaviour. Where the implementation is
   conservative or only argued, say so plainly.
 - **Nothing invented.** No biography, anecdote, opinion or sentiment the author
-  has not stated. "I" is for design choices that are real in funl (recorded in
-  `docs/`, `AGENTS.md`, `README.md`) and for honest caveats.
+  has not stated. "I" is for honest caveats and for walking the reader through
+  an explanation, not for owning design choices.
+- **The guide teaches Verse.** Where funl departs from Verse or from the
+  authors' implementation, say so plainly and name it as funl's ("Here funl
+  departs from the authors, who …"), never as a personal choice ("which is
+  mine", "a choice of mine"). Project history belongs in `docs/`, except where
+  it explains why something works the way it does.
 
 ## Who speaks
 
 - "we" carries the walk-through: "we'll build", "we saw", "Let's see", "we
   need". This is the default, and the guide should use it often.
-- "I" for opinions, choices and admissions: "I think", "To be honest", "I
-  choose", "I'm not going to discuss".
+- "I" for opinions and admissions: "I think", "To be honest", "I'm not going
+  to discuss". Not for funl's design choices (see the rule above).
 - "you" talks to the reader: "you may wonder", "You should be used to it now".
 
 ## How an explanation moves

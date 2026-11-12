@@ -134,10 +134,10 @@ export const verifier: Part = {
           </p>
           <p>
             So the check has a fixed layout. The matches of the domain run first, <em>outside</em>{" "}
-            the check of the effect, and the body runs inside it. This layout isn't ours. The
-            authors define <T k="essentialVerse" /> by a rewriter (a Haskell program that rewrites
-            terms until a value is left), and their verifier is that same rewriter, run on skolems.
-            Here is the term it builds for a function definition:
+            the check of the effect, and the body runs inside it. This layout comes from the
+            authors. They define <T k="essentialVerse" /> by a rewriter (a Haskell program that
+            rewrites terms until a value is left), and their verifier is that same rewriter, run on
+            skolems. Here is the term it builds for a function definition:
           </p>
           <Fig
             caption={
@@ -333,8 +333,9 @@ export const verifier: Part = {
           </p>
           <Run id="verifyStuck">
             <code>x</code> has no annotation. Where it is an integer, <code>f</code> returns. Where
-            it isn't, <code>x + 1</code> waits for an integer that never comes, as a run of{" "}
-            <code>f[()]</code> does. Write <code>(x: int)</code> and it's proved.
+            it isn't, <code>x + 1</code> has no rule for it (<code>+</code> only accepts integers),
+            so it can't take a step, as a run of <code>f[()]</code> shows. Write{" "}
+            <code>(x: int)</code> and it's proved.
           </Run>
           <p>
             A run that is <T k="stuck" /> gives neither a result nor a failure, so it has a verdict
@@ -343,17 +344,28 @@ export const verifier: Part = {
             names the reason.
           </p>
           <p>
+            There's one exception to that, and it's a place where funl departs from the authors.
+            Look at this program
+          </p>
+          <Run id="verifyTypeStuck">
+            The run is stuck, and yet nothing is printed against <code>f</code>, so it's proved.
+            Why? <code>n &gt;= 0</code> has no rule for a tuple, but it's in <code>nat</code>, which
+            the parameter's match runs, not in the body of <code>f</code>. Now write{" "}
+            <code>nat := (n: int) =&gt; …</code>. The tuple is then rejected by the match, the call
+            simply fails, and the run is no longer stuck.
+          </Run>
+          <p>
+            Remember that the claim of <code>f</code> is about the arguments its parameter accepts.
+            A tuple is neither accepted nor rejected here, the match itself is stuck. The authors
+            would reject <code>f</code> for it, but funl puts the blame on the type. <code>f</code>{" "}
+            can still be proved, and the debugger adds a note on its row ("The parameter's matches
+            may get stuck"). The fix belongs to the type too, as the example shows.
+          </p>
+          <p>
             So running has 3 words for a function: proved, violated and stuck. In the examples of
             this guide a proved function prints nothing, and the other 2 come as findings under the
             code.
           </p>
-          <Aside label="stuck in the parameter">
-            There's one exception, which is mine. A world that is stuck while the parameter's match
-            still waits (think of <code>x: nat</code> with an untyped{" "}
-            <code>nat := (n =&gt; {"{ n >= 0; n }"})</code>, called on a tuple) is not counted
-            against the function. It's the type's doing, and it shows as a note. In the same way, a
-            check that ends while the parameter's match still waits is not a call.
-          </Aside>
         </>
       ),
     },
@@ -960,8 +972,8 @@ export const verifier: Part = {
             The type is assumed only for the verified function's own typed parameter. The result of
             the unknown function is taken for a known value only where the type's range leaves it an
             integer. And for a recursive function with a function-typed parameter running says{" "}
-            <em>unknown</em>, because verify gives up at the recursive call. These 3 are choices of
-            mine, on the cautious side.
+            <em>unknown</em>, because verify gives up at the recursive call. These 3 are funl's own
+            choices, on the cautious side.
           </Aside>
         </>
       ),
@@ -1431,7 +1443,7 @@ export const verifier: Part = {
             Do the 2 agree on verdicts? On most functions of our table they do. Where verify accepts
             a function that the authors reject, we ran the function on the ordinary machine on
             concrete arguments, and each time it gives exactly one result. So these are limits of
-            their solver and not mistakes of ours. It draws nothing from a <code>+</code>, it
+            their solver and not mistakes of funl's. It draws nothing from a <code>+</code>, it
             doesn't sharpen a bound with a disequality, and it has no bound on a sum or a product.
             We found no function in that table where verify is wrong on the merits.
           </p>
@@ -1439,7 +1451,7 @@ export const verifier: Part = {
             Now the other side of the story, because this makes the agreement look a bit better than
             it is. For a recursive function that declares no range, the authors' verdict was
             measured with an <code>:int</code> range <em>added</em> on the Verse side. As written in
-            funl, these functions time out there. Their design asks for the range, ours fills it in
+            funl, these functions time out there. Their design asks for the range, funl fills it in
             from the analysis. It's a decision of funl, not a disagreement on the facts. Also, the
             authors say "rejected" where funl says "stuck". Both refuse the function, we just name
             the reason. The comparison, row by row, is in <code>docs/verify-machine.md</code>.
@@ -1479,7 +1491,7 @@ export const verifier: Part = {
             the closest thing we have). So trusting "proved" means trusting all the machinery of
             this part, not a small kernel. Note that the type checker of most languages is in the
             same situation, it doesn't give a proof either. But its rules are fewer and much older
-            than ours.
+            than funl's.
           </p>
           <p>
             If you know refinement types, this is the same territory, but reached from the other

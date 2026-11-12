@@ -291,6 +291,11 @@ f[2]`,
   verifyFallback: snippet(`var c := 5;\nf := (x: int)<succeeds> => { c > 3; x };\nf[1]`, ["1"], {
     diagnostics: 1,
   }),
+  verifyTypeStuck: snippet(
+    `nat := (n => { n >= 0; n });\nf := (x: nat)<succeeds> => x + 1;\nf[(1, 2)]`,
+    [],
+    { status: "stuck" },
+  ),
   verifyCapture: snippet(`k := 3;\nf := (x: int)<succeeds> => { k > 0; x };\nf[5]`, ["5"]),
   verifyNeverMade: snippet(
     `if (0 > 1) then {

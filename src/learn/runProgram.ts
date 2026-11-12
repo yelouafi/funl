@@ -32,6 +32,12 @@ export interface RunOutcome {
   }[];
   /** False when verify stopped on a budget: no finding then means "not checked". */
   readonly verified: boolean;
+  /**
+   * For a stuck run, the message of an operation that has no rule for the
+   * value it was given (`>=` on a tuple), which no binding can unblock; null
+   * when the run is only waiting on unknowns.
+   */
+  readonly stuckOn: string | null;
   /** Why the source was rejected, and where. */
   readonly rejection: { readonly message: string; readonly range: SourceRange | null } | null;
 }
@@ -66,6 +72,7 @@ export function runProgram(source: string, budget = RUN_BUDGET): RunOutcome {
           : [],
       ),
       verified: found.complete,
+      stuckOn: result.status === "stuck" ? unsupportedBlocker(result.snapshot.branches) : null,
       rejection: null,
     };
   } catch (error) {
@@ -77,10 +84,29 @@ export function runProgram(source: string, budget = RUN_BUDGET): RunOutcome {
       diagnostics: [],
       unchecked: [],
       verified: true,
+      stuckOn: null,
       rejection: {
         message: error instanceof Error ? error.message : "The program could not run.",
         range: error instanceof ParseError ? error.range : null,
       },
     };
   }
+}
+
+/** The first operation of a stuck branch that waits on no unknown but on a value it can't take. */
+function unsupportedBlocker(
+  branches: readonly {
+    readonly status: string;
+    readonly work: readonly {
+      readonly waiting: { readonly reason: string; readonly message: string } | null;
+    }[];
+  }[],
+): string | null {
+  for (const branch of branches) {
+    if (branch.status !== "stuck") continue;
+    for (const task of branch.work) {
+      if (task.waiting?.reason === "unsupported") return task.waiting.message;
+    }
+  }
+  return null;
 }

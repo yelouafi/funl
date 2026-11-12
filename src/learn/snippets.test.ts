@@ -36,6 +36,13 @@ describe("guide snippets", () => {
     expect(nested.unchecked).toMatchObject([{ name: "h", analysed: false }]);
   });
 
+  test("a stuck example says whether it waits on an unknown or has no rule for a value", () => {
+    // Part I's stuck program waits on an unknown nothing binds.
+    expect(runProgram(snippets.stuck.source).stuckOn).toBeNull();
+    // A tuple given to >= is not waiting for anything.
+    expect(runProgram(snippets.verifyTypeStuck.source).stuckOn).toBe(">= only accepts integers.");
+  });
+
   test("each line fits the example box without scrolling", () => {
     for (const snippet of Object.values(snippets)) {
       for (const line of snippet.source.split("\n")) expect(line.length).toBeLessThanOrEqual(66);
