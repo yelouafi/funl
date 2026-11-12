@@ -22,6 +22,7 @@ funl is an exploratory programming language project inspired by Verse. The goal 
 - Test observable language behavior with small manual AST programs, especially interactions between features. Run `npm run check`, `npm test`, and `npm run build` after semantic changes.
 - Build the UI with React and CSS Modules, using shared CSS variables and Base UI for interactive primitives. Keep machine execution in the worker and UI selections in React. Verify affected browser flows and responsive layouts after UI changes.
 - Keep the UI compact and tool-like: prioritize code, state, and trace; use short labels and contextual diagnostics. Avoid marketing headlines, decorative cards, and persistent explanatory prose.
+- The guide (`src/learn/`) is the exception: it is prose for reading, written in the author's voice. Follow `docs/guide-voice.md` for any text there, and check every claim against the implementation.
 
 # verification
 
