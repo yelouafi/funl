@@ -146,20 +146,22 @@ export const verifier: Part = {
                 <code>u ⇝ t</code> reads "match <code>u</code> against <code>t</code>"). funl's
                 machine, when it runs in verify mode, does the same for a function term that
                 declares <code>&lt;succeeds&gt;</code>, <code>&lt;decides&gt;</code> or{" "}
-                <code>&lt;fails&gt;</code>: besides making the closure, it starts a search of a new
-                kind, <code>verify</code>, for it.
+                <code>&lt;fails&gt;</code>: besides making the function value, it starts a search of
+                a new kind, <code>verify</code>, for it.
               </>
             }
           >
             <VerifyAnatomy />
           </Fig>
           <Aside label="when it runs">
-            A verification starts where the machine makes the closure, with whatever it captures,
-            and it runs beside the program without changing what the program does. Every closure
-            that the program's own run makes of a declared function is verified. A function made{" "}
-            <em>inside</em> a verification is not verified there (same as the authors), its calls
-            are simply run. And a declared function that the run never makes is not verified this
-            way (we'll come back to it).
+            When the run reaches a function like <code>f := (x: int) =&gt; …</code>, the machine
+            makes a function value out of it, i.e. the code of the function together with the
+            variables it uses from around it (a <T k="closure" />, in the usual jargon). That's
+            where a verification starts, with those variables as they are, and it runs beside the
+            program without changing what the program does. Every closure that the program's own run
+            makes of a declared function is verified. A function made <em>inside</em> a verification
+            is not verified there (same as the authors), its calls are simply run. And a declared
+            function that the run never makes is not verified this way (we'll come back to it).
           </Aside>
         </>
       ),
