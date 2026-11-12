@@ -291,10 +291,26 @@ f[2]`,
   verifyFallback: snippet(`var c := 5;\nf := (x: int)<succeeds> => { c > 3; x };\nf[1]`, ["1"], {
     diagnostics: 1,
   }),
+  verifyNested: snippet(
+    `g := (u: int)<succeeds> => {
+  h := (v: int)<succeeds> => v;
+  h[u]
+};
+0`,
+    ["0"],
+  ),
   verifyRigid: snippet(`f := (x: int)<succeeds> => { x = 3 };\nf[3]`, ["3"], { diagnostics: 1 }),
   verifyDomain: snippet(
     `three := n => { n = 3; n };\nf := (x: three)<succeeds> => { x = 3 };\nf[3]`,
     ["3"],
+  ),
+  verifyContext: snippet(
+    `safe := (n: int)<succeeds> =>
+  if (n > 0) then { n } else { 0 };
+first := (n: int)<succeeds> => one { n > 0; n };
+safe[3] | first[3]`,
+    ["3", "3"],
+    { diagnostics: 1 },
   ),
   verifyGround: snippet(`f := (i: int)<decides> => (3, 7)[i];\nexists i { f[i] }`, ["3", "7"], {
     diagnostics: 1,
@@ -304,15 +320,6 @@ f[2]`,
 f := (n: nat)<succeeds> =>
   if (n < 1) then { 0 } else { f(n - 1) };
 f(4)`,
-    ["0"],
-  ),
-  verifyRanges: snippet(
-    `nat := (n: int) => { n >= 0; n };
-down := (n: nat)<succeeds>: nat =>
-  if (n = 0) then { 0 } else { down(n - 1) };
-g := (n: int)<succeeds>: (r => { r > n; r }) => n + 1;
-f := (x: nat)<succeeds> => { y := down(x); y >= 0; g(y) > y; y };
-f(2)`,
     ["0"],
   ),
   verifyHigherOrder: snippet(

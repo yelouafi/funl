@@ -115,12 +115,12 @@ const anatomy = [
   },
   {
     code: "  check<succeeds> {",
-    note: "The declared effect. Everything inside must give exactly one result, in every world.",
+    note: "The declared effect. Everything inside must give exactly one result, whatever u is.",
     tone: "check",
   },
   {
     code: "    body ⇝ :nat",
-    note: "The body, then the range match. Checked here, and assumed by a caller that takes the call by its declaration.",
+    note: "The body, then the range match. The range is checked here, and the callers may then rely on it.",
     tone: "body",
   },
   { code: "  }", note: "", tone: "check" },
