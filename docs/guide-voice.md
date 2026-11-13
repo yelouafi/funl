@@ -17,11 +17,28 @@ Parts I and II are the accepted reference: read a few sections before writing.
 - **Nothing invented.** No biography, anecdote, opinion or sentiment the author
   has not stated. "I" is for honest caveats and for walking the reader through
   an explanation, not for owning design choices.
-- **The guide teaches Verse.** Where funl departs from Verse or from the
-  authors' implementation, say so plainly and name it as funl's ("Here funl
-  departs from the authors, who …"), never as a personal choice ("which is
-  mine", "a choice of mine"). Project history belongs in `docs/`, except where
-  it explains why something works the way it does.
+- **The guide teaches Verse.** Where funl departs from Verse, say so plainly
+  and name it as funl's ("Here funl departs from Verse, which …"), never as a
+  personal choice ("which is mine", "a choice of mine"). Project history
+  belongs in `docs/`, except where it explains why something works the way it
+  does.
+
+## Naming
+
+One name per referent, everywhere in the guide:
+
+- **Verse** is Essential Verse, the authors' latest version, defined on
+  GitHub. Part I says so once; after that, bare "Verse" means only this.
+- **The VC paper** (short: **VC**) is the ICFP 2023 calculus (Augustsson et
+  al.). Name it only where a point really comes from the paper.
+- **Shipped Verse** is Epic's released language (in UEFN), always written in
+  full.
+- **The reference rewriter** is the Haskell program that defines Verse. Use it
+  only for the program's own behaviour ("the reference rewriter never ends on
+  this function"); a claim about the language says Verse ("Verse rejects …").
+
+"The authors" means the people only ("the authors' tests"), never a language
+or a program.
 
 ## Who speaks
 

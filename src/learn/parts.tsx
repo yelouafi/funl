@@ -63,7 +63,7 @@ function metaMarks(code: string): readonly Mark[] {
 }
 
 /**
- * Code that is read, not run: core forms, rules, the authors' notation. A
+ * Code that is read, not run: core forms, rules, Verse's notation. A
  * grammar writes one form per line, so that its bars can be set apart from
  * the choice operator.
  */

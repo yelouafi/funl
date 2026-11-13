@@ -10,12 +10,12 @@ export const runner: Part = {
   title: "The machine",
   lede: (
     <>
-      The paper defines Verse through rewrite rules that may fire anywhere, in any order. That is a
-      fine way to specify a language, but it doesn't help much when we want to step through a
-      program and see what happens. So funl runs programs on an abstract machine instead, with
-      explicit branches, each one having a store and an ordered list of pending tasks. In this part
-      we'll take a short tour of its 4 ideas. All the figures are the real machine, recorded step by
-      step.
+      The VC paper defines its calculus through rewrite rules that may fire anywhere, in any order.
+      That is a fine way to specify a language, but it doesn't help much when we want to step
+      through a program and see what happens. So funl runs programs on an abstract machine instead,
+      with explicit branches, each one having a store and an ordered list of pending tasks. In this
+      part we'll take a short tour of its 4 ideas. All the figures are the real machine, recorded
+      step by step.
     </>
   ),
   sections: [
@@ -26,7 +26,7 @@ export const runner: Part = {
         <>
           <p>
             First, the parser gets rid of everything that is just notation. What reaches the machine
-            is the <T k="core" />, which is close to the calculus of the paper
+            is the <T k="core" />, which is close to the calculus of the VC paper
           </p>
           <Listing
             grammar
@@ -88,10 +88,10 @@ expression ::= atom
             highlighting as the source.
           </Aside>
           <p>
-            The unifying idea here is matching, and it's taken from Essential Verse. A parameter,
-            the left of <code>:=</code> and a type annotation are all terms matched against a value,
-            and the parser compiles each match into equations at the start of the body. In fact, the
-            machine never learns that types exist.
+            The unifying idea here is matching, and it's taken from Verse. A parameter, the left of{" "}
+            <code>:=</code> and a type annotation are all terms matched against a value, and the
+            parser compiles each match into equations at the start of the body. In fact, the machine
+            never learns that types exist.
           </p>
         </>
       ),
@@ -142,7 +142,7 @@ expression ::= atom
             immutable, so they are shared. From then on, no child can see a sibling.
           </p>
           <Aside label="theory">
-            In the calculus, a choice floats outward through its context by rewrite rules, until it
+            In the VC paper, a choice floats outward through its context by rewrite rules, until it
             reaches a <code>one</code> or an <code>all</code>. Copying the pending work into each
             child is the same rule, done in one step.
           </Aside>
@@ -296,7 +296,7 @@ fail            // never reached: the run ends at its step budget, not in failur
             ]}
           />
           <p>
-            The paper actually defines <code>if</code> and <code>for</code> by translation into{" "}
+            The VC paper actually defines <code>if</code> and <code>for</code> by translation into{" "}
             <code>one</code>, <code>all</code> and lambdas. We keep them as constructs here, so that
             the debugger shows a condition holding or failing and not the plumbing of the encoding.
             The results are the same.
@@ -340,14 +340,15 @@ fail            // never reached: the run ends at its step budget, not in failur
             <code>LogicT (State s)</code> it's the other way around. There is one state{" "}
             <em>under</em> the whole search, threaded through the alternatives in order, so each one
             sees what the previous one wrote. But backtracking doesn't undo anything there, so the
-            writes of a failed alternative stay. Verse takes one half from each:
+            writes of a failed alternative stay. The VC paper takes one half from each, and so does
+            funl:
           </p>
           <Table
             head={["Model", "An alternative starts from", "A failed alternative's writes"]}
             rows={[
               [<code key="1">StateT s []</code>, "the state at the fork", "dropped"],
               [<code key="2">LogicT (State s)</code>, "the state the previous one left", "kept"],
-              ["Verse, funl", "the state the previous success left", "dropped"],
+              ["VC, funl", "the state the previous success left", "dropped"],
             ]}
           />
           <p>

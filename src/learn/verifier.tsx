@@ -98,9 +98,8 @@ export const verifier: Part = {
           <p>
             A declared effect is a claim about <em>every</em> call of a function, and we can't run
             them all. So how can we check it? We do what a proof of a universal statement does: we
-            pick an arbitrary argument and run the body on it. This is the method of the authors of
-            Verse, and it's what "verify" (or just "running") means in this part. Take a simple
-            function
+            pick an arbitrary argument and run the body on it. This is how Verse checks a function,
+            and it's what "verify" (or just "running") means in this part. Take a simple function
           </p>
           <Run id="verifyRigid">
             The call <code>f[3]</code> is fine, the claim isn't. Observe that the finding says on
@@ -132,15 +131,15 @@ export const verifier: Part = {
           </p>
           <p>
             So the check has a fixed layout. The matches of the domain run first, <em>outside</em>{" "}
-            the check of the effect, and the body runs inside it. This layout comes from the
-            authors. They define <T k="essentialVerse" /> by a rewriter (a Haskell program that
-            rewrites terms until a value is left), and their verifier is that same rewriter, run on
-            skolems. Here is the term it builds for a function definition:
+            the check of the effect, and the body runs inside it. This layout comes from Verse. Its
+            authors define it by a rewriter, which we'll call the <em>reference rewriter</em> (a
+            Haskell program that rewrites terms until a value is left), and Verse's verifier is that
+            same rewriter, run on skolems. Here is the term it builds for a function definition:
           </p>
           <Fig
             caption={
               <>
-                What the authors' rewriter generates for each function definition (
+                What the reference rewriter generates for each function definition (
                 <code>u ⇝ t</code> reads "match <code>u</code> against <code>t</code>"). funl's
                 machine, when it runs in verify mode, does the same for a function term that
                 declares <code>&lt;succeeds&gt;</code>, <code>&lt;decides&gt;</code> or{" "}
@@ -192,8 +191,8 @@ export const verifier: Part = {
             to treat <code>k</code> as some unknown integer, and the best it could say about{" "}
             <code>k &gt; 0</code> is "may fail". Starting where the verifying run makes{" "}
             <code>f</code> means the verification sees what <code>f</code> captures, as the program
-            binds it. It's also what the authors do, their rewriter puts the check at each function
-            definition (the figure above).
+            binds it. It's also what Verse does, the check sits at each function definition (the
+            figure above).
           </p>
           <p>
             But there's a flip side. A function that the verifying run never makes is not verified
@@ -224,9 +223,8 @@ export const verifier: Part = {
             There's one real gap though. A function defined inside another one is made each time the
             outer one is called. If the program never calls the outer function, the inner one is
             only made inside the outer one's verification, on a skolem. And a function made inside a
-            verification is not verified there (same as the authors), its calls are simply run. So
-            it falls between the 2 kinds of run, and we'll see in a moment what verify says about
-            it.
+            verification is not verified there (same as in Verse), its calls are simply run. So it
+            falls between the 2 kinds of run, and we'll see in a moment what verify says about it.
           </p>
         </>
       ),
@@ -338,7 +336,7 @@ export const verifier: Part = {
           <p>
             A run that is <T k="stuck" /> gives neither a result nor a failure, so it has a verdict
             of its own, <em>stuck</em>. This means that "doesn't get stuck" is part of what "proved"
-            claims. The authors reject a function on a stuck copy, like on any other violation. funl
+            claims. Verse rejects a function on a stuck copy, like on any other violation. funl
             names the reason.
           </p>
           <p>A run can also be stuck in the parameter's type. Look at this program</p>
@@ -353,8 +351,8 @@ export const verifier: Part = {
             Why is <code>f</code> flagged, when the comparison is written in <code>nat</code>?
             Because the parameter's match runs <code>nat</code> where the call is, like the body
             runs a function that it calls. So a call of <code>f</code> on a tuple is stuck, and it
-            doesn't matter where the stuck step is written. The authors reject <code>f</code> here
-            too. The fix belongs to the type though, as the example shows. (A type that declares its
+            doesn't matter where the stuck step is written. Verse rejects <code>f</code> here too.
+            The fix belongs to the type though, as the example shows. (A type that declares its
             effect and its range is another story. It is verified on its own and answers for itself,
             like any callee with a declaration. We'll see what that means with calls.)
           </p>
@@ -382,22 +380,22 @@ export const verifier: Part = {
             still there. Now delete <code>c &gt; 3;</code> and <code>f</code> is proved.
           </Run>
           <p>
-            Worlds don't model references (the authors' rewriter has no state at all, so there's no
-            method of theirs to follow here). When the body touches one, the world gives up. A world
-            that gives up can't be part of a proof, so if no other world breaks the claim, verify
-            says <em>unknown</em> for the function. This is the 4th verdict, and it claims nothing,
-            i.e. neither that the function keeps its effect nor that it breaks it. All it says is
-            that running couldn't conclude, and why. The authors have no such word. In their design
-            a verification that doesn't reduce to a value simply rejects the function. funl keeps it
-            apart from a violation, since nothing was found.
+            Worlds don't model references (Verse has no state at all, so there's nothing of Verse's
+            to follow here). When the body touches one, the world gives up. A world that gives up
+            can't be part of a proof, so if no other world breaks the claim, verify says{" "}
+            <em>unknown</em> for the function. This is the 4th verdict, and it claims nothing, i.e.
+            neither that the function keeps its effect nor that it breaks it. All it says is that
+            running couldn't conclude, and why. Verse has no such word. There, a verification that
+            doesn't reduce to a value simply rejects the function. funl keeps it apart from a
+            violation, since nothing was found.
           </p>
           <p>
             What about the effects about state that we met in Part I, <code>&lt;reads&gt;</code>,{" "}
             <code>&lt;writes&gt;</code> and <code>&lt;allocates&gt;</code>? funl parses them, and
-            nothing checks them. The core of the authors has only the count effects, and running
-            gives up at the first reference anyway. So <code>count</code> and <code>add</code> in
-            Part I, which declare heap effects and touch a var, are unknown. (Running could follow
-            state too, with a heap per world, but funl doesn't do it.)
+            nothing checks them. Verse's core has only the count effects, and running gives up at
+            the first reference anyway. So <code>count</code> and <code>add</code> in Part I, which
+            declare heap effects and touch a var, are unknown. (Running could follow state too, with
+            a heap per world, but funl doesn't do it.)
           </p>
           <p>
             A reference is not the only reason for an unknown. Here's another one, a function that
@@ -491,8 +489,8 @@ export const verifier: Part = {
           </Run>
           <p>
             We saw in Part I that an <code>if</code>, a <code>one</code> or an <code>all</code>{" "}
-            consumes the failures of what it runs. Verse, the language as it is shipped, makes a
-            rule of this on its surface. It says that a failable expression may only appear in a{" "}
+            consumes the failures of what it runs. Shipped Verse makes a rule of this on its
+            surface. It says that a failable expression may only appear in a{" "}
             <T k="failureContext" />. We didn't implement that rule though, we got it back as a
             by-product. A failure that is consumed this way never reaches the check of the function,
             so no world breaks because of it. There's one caveat, a context can itself fail, like{" "}
@@ -669,11 +667,11 @@ export const verifier: Part = {
           >
             <ZoneLab />
           </Fig>
-          <Aside label="beyond the authors">
+          <Aside label="beyond Verse">
             Our solver sharpens a bound with a disequality (<code>n ≥ 0</code> and{" "}
             <code>n ≠ 0</code> give <code>n ≥ 1</code>), which is what <code>fact</code>-shaped
-            recursion needs, and it keeps bounds on sums and products. The authors' Bellman–Ford
-            solver does neither, and rejects those functions.
+            recursion needs, and it keeps bounds on sums and products. The Bellman–Ford solver of
+            the reference rewriter does neither, so Verse rejects those functions.
           </Aside>
         </>
       ),
@@ -759,7 +757,7 @@ export const verifier: Part = {
           <p>
             <strong>The callee is already running.</strong> In other words, the call is recursive.
             Here inlining would never end, because the argument is unknown, so nothing tells the
-            unfolding when to stop. This is exactly what happens to the authors' rewriter on a
+            unfolding when to stop. This is exactly what happens to the reference rewriter on a
             recursive function with no declared range, it never ends. So funl doesn't unfold. A
             recursive call is taken by the function's <em>own</em> declaration, its effect and its
             range, before anything is proved.
@@ -786,8 +784,8 @@ export const verifier: Part = {
             verify doesn't try: the world that makes the recursive call gives up. So a function that
             a run calls back while it's still running can't be proved without a range. (In a mutual
             recursion, that's the function the cycle comes back to; the others on the way are
-            inlined.) If no other world breaks the claim, it is unknown, and the reason says so. The
-            authors' rewriter, which never ends on such a function, doesn't accept it either.
+            inlined.) If no other world breaks the claim, it is unknown, and the reason says so.
+            Verse doesn't accept it either, the reference rewriter never ends on such a function.
           </p>
           <p>And the range has to say enough. Look at this one</p>
           <Run id="verifyNoRange">
@@ -811,8 +809,8 @@ export const verifier: Part = {
           </Run>
           <Aside label="termination">
             <code>f := (n: int)&lt;succeeds&gt;: int =&gt; f(n)</code> is proved. No run of it ends,
-            so no run gives a wrong number of results. The authors make the same choice for a
-            function with a range.
+            so no run gives a wrong number of results. Verse makes the same choice for a function
+            with a range.
           </Aside>
           <Fig
             caption={
@@ -1001,7 +999,7 @@ export const verifier: Part = {
             If the parameter's match itself makes a choice, as with a type{" "}
             <code>t := (n =&gt; (n | n))</code>, each alternative is a world and the effect is
             checked for each one on its own. So a call gives the body's results once per
-            alternative. It's the same for the authors.
+            alternative. It's the same in Verse.
           </Aside>
           <p>
             Now, what is the status of all this? The verifier is <T k="sound" /> by intent. A split
@@ -1017,23 +1015,23 @@ export const verifier: Part = {
             its assumptions, and the ordinary machine, run on each, must end as the world says. A
             function reported proved is run on a grid of arguments, where every run that ends must
             keep the effect and none may be stuck. And a table of small functions, many translated
-            from the authors' tests, records the verdict of verify and the one of the authors' own
-            tester. The other tests, and the numbers, are in <code>docs/verify-machine.md</code>.
+            from the authors' tests, records the verdict of verify and the one of the reference
+            rewriter. The other tests, and the numbers, are in <code>docs/verify-machine.md</code>.
           </p>
         </>
       ),
     },
     {
-      id: "authors",
-      title: "How it compares with the authors",
+      id: "verse",
+      title: "How it compares with Verse",
       body: (
         <>
           <p>
-            The authors' verifier is their rewriter, run on skolems. Ours is the machine, run on
-            skolems. The design is theirs, and here is where funl departs from it:
+            Verse's verifier is the reference rewriter, run on skolems. Ours is the machine, run on
+            skolems. The design is Verse's, and here is where funl departs from it:
           </p>
           <Table
-            head={["", "The authors' verify", "funl's verify"]}
+            head={["", "Verse's verify", "funl's verify"]}
             rows={[
               [
                 "Mechanism",
@@ -1068,18 +1066,19 @@ export const verifier: Part = {
           />
           <p>
             Do the 2 agree on verdicts? On most functions of our table they do. Where verify accepts
-            a function that the authors reject, we ran the function on the ordinary machine on
-            concrete arguments, and each time it gives exactly one result. So these are limits of
-            their solver and not mistakes of funl's. It draws nothing from a <code>+</code>, it
-            doesn't sharpen a bound with a disequality, and it has no bound on a sum or a product.
-            We found no function in that table where verify is wrong on the merits.
+            a function that Verse rejects, we ran the function on the ordinary machine on concrete
+            arguments, and each time it gives exactly one result. So these are limits of the
+            reference rewriter's solver and not mistakes of funl's. It draws nothing from a{" "}
+            <code>+</code>, it doesn't sharpen a bound with a disequality, and it has no bound on a
+            sum or a product. We found no function in that table where verify is wrong on the
+            merits.
           </p>
           <p>
             Now the other side of the story, because this makes the agreement look a bit better than
             it is. Our table has recursive functions that declare no range. As written, funl says
-            unknown on them and the authors' rewriter never ends, so neither says anything. Their
+            unknown on them and the reference rewriter never ends, so neither says anything. Its
             verdict in the table was measured with an <code>:int</code> range <em>added</em> on the
-            Verse side. Also, the authors say "rejected" where funl says "stuck". Both refuse the
+            Verse side. Also, Verse says "rejected" where funl says "stuck". Both refuse the
             function, we just name the reason. The comparison, row by row, is in{" "}
             <code>docs/verify-machine.md</code>.
           </p>

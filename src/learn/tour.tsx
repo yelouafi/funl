@@ -9,11 +9,13 @@ export const tour: Part = {
   title: "The language",
   lede: (
     <>
-      In this part we're going to learn funl, a small language built on the ideas of Verse (the
-      calculus of the ICFP 2023 paper, and the authors' later Essential Verse). There are 3 things
-      that set it apart from the functional languages you may know. An expression can give zero, one
-      or many values. Variables are bound by equations, in any order. And there are no booleans: an
-      expression either succeeds or fails, and that is the control flow. We'll go through small
+      In this part we're going to learn funl, a small language built on the ideas of Verse. In this
+      guide, Verse means <T k="essentialVerse" />, the latest version of the language by its
+      authors, defined on GitHub. It grew out of the calculus of <T k="vc">the VC paper</T> (ICFP
+      2023), and it is not shipped Verse, the language Epic released in UEFN. There are 3 things
+      that set funl apart from the functional languages you may know. An expression can give zero,
+      one or many values. Variables are bound by equations, in any order. And there are no booleans:
+      an expression either succeeds or fails, and that is the control flow. We'll go through small
       programs, one feature at a time. All the programs below are live: you can edit them and they
       run again on the real machine.
     </>
@@ -93,7 +95,7 @@ export const tour: Part = {
             <code>(x, x)</code>: we get 2 answers, not 4. A variable is one value per branch.
           </Run>
           <Aside label="theory">
-            In the paper's denotational reading, an expression is a function from environments to
+            In the VC paper's denotational reading, an expression is a function from environments to
             sequences of values. <code>|</code> is append, <code>;</code> is the list monad's bind,
             and <code>fail</code> is its zero.
           </Aside>
@@ -448,8 +450,8 @@ export const tour: Part = {
             A var is sugar over a reference, which comes with 3 operations: <code>alloc</code>,{" "}
             <code>read</code> and <code>write</code>. A logic variable still never changes (a
             reference is a value whose <em>content</em> can). Now, a language with failure has to
-            answer a question: what happens to a write when the code that made it fails? Verse's
-            answer is that effects are <T k="transactional" />.
+            answer a question: what happens to a write when the code that made it fails? The answer
+            of the VC paper, and of shipped Verse, is that effects are <T k="transactional" />.
           </p>
           <Run id="rollback">
             The condition writes 1, then fails. The <code>if</code> takes <code>else</code> and the
@@ -472,10 +474,10 @@ export const tour: Part = {
             <code>LogicT (State s)</code>, where the writes of a failed alternative would survive.
           </Aside>
           <p>
-            Voilà, that's the language. What you won't find here (but will find in Verse): classes,
-            strings, maps, concurrency, and <code>for (x : xs)</code>. Any of the examples above can
-            be opened in the debugger with <em>step it</em>, where you can watch the tasks and
-            branches behind each answer.
+            Voilà, that's the language. What you won't find here (but will find in shipped Verse):
+            classes, strings, maps, concurrency, and <code>for (x : xs)</code>. Any of the examples
+            above can be opened in the debugger with <em>step it</em>, where you can watch the tasks
+            and branches behind each answer.
           </p>
           <Listing
             grammar

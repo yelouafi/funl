@@ -99,12 +99,12 @@ export const glossary = {
   vc: {
     term: "Verse calculus (VC)",
     means:
-      "The core calculus of Verse, given by rewrite rules in Augustsson et al., ICFP 2023. Lambda calculus plus existentials, equations, choice, `one` and `all`.",
+      "The calculus of the VC paper (Augustsson et al., ICFP 2023), the earlier core of Verse, given by rewrite rules. Lambda calculus plus existentials, equations, choice, `one` and `all`.",
   },
   essentialVerse: {
     term: "Essential Verse",
     means:
-      "The authors' later, larger language: terms that are both expressions and patterns, effects on functions, two call forms, and a verifier. It is defined by their Haskell rewriter and the lecture notes.",
+      "The latest version of Verse by its authors, and what this guide means by Verse: terms that are both expressions and patterns, effects on functions, two call forms, and a verifier. It is defined by their Haskell rewriter on GitHub (the reference rewriter) and the lecture notes. Not to be confused with the VC paper's earlier calculus, or with shipped Verse, the language Epic released in UEFN.",
   },
   partialIdentity: {
     term: "partial identity",
@@ -254,7 +254,7 @@ export const glossary = {
   mfun: {
     term: "MFUN",
     means:
-      "Essential Verse's rule for matching a value against a function term `(at) => bt`: wrap the value so that each call matches its argument against `at`, calls it, and matches the result against `bt`.",
+      "Verse's rule for matching a value against a function term `(at) => bt`: wrap the value so that each call matches its argument against `at`, calls it, and matches the result against `bt`.",
   },
   normalizing: {
     term: "normalizing",
