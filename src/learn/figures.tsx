@@ -3,7 +3,7 @@ import styles from "./Guide.module.css";
 const anatomy = [
   {
     code: "verify(u) {",
-    note: "u is a skolem: an unknown constant. It's ground, and nothing can bind it.",
+    note: "u is a skolem: a constant we know nothing about. It's ground, and nothing can bind it.",
     tone: "plain",
   },
   {

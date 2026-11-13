@@ -53,7 +53,7 @@ f := (x: int)<succeeds> => { g[x] > x; 0 };
 f[4]`,
     verdicts: ["proved", "proved", "proved"],
     watch:
-      "Look at the worlds of `f`. The body of `g` didn't run: the result is a new unknown, printed as `g[x]`, and the range of `g` ran on it. The worlds where the range can't accept it are discharged. In the one left, `x < g[x]` is an assumption, so `g[x] > x` holds. (The range is a function too, so it has a row of its own, the one in the middle.)",
+      "Look at the worlds of `f`. The body of `g` didn't run: the result is a new skolem, printed as `g[x]`, and the range of `g` ran on it. The worlds where the range can't accept it are discharged. In the one left, `x < g[x]` is an assumption, so `g[x] > x` holds. (The range is a function too, so it has a row of its own, the one in the middle.)",
   },
   discharged: {
     title: "Relative to a broken callee",

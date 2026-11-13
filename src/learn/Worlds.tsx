@@ -158,7 +158,7 @@ function FunctionWorlds({ found }: { readonly found: Verified }) {
         <ul className={styles.copies}>
           <li>
             <span className={styles.copy}>
-              <em>the unknown argument</em>
+              <em>the skolem argument</em>
             </span>
             <ul>
               {tree.ends.map((world, index) => (

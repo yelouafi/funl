@@ -160,7 +160,7 @@ export const glossary = {
   ground: {
     term: "ground",
     means: "A value with no unbound logic variable anywhere inside it.",
-    also: "What verify proves holds for ground arguments. A call that passes an unbound logic variable is checked again where it is made. A skolem is ground: it's unknown to us, but it holds no logic variable.",
+    also: "What verify proves holds for ground arguments. A call that passes an unbound logic variable is checked again where it is made. A skolem is ground: we don't know its value, but it holds no logic variable.",
   },
   skolem: {
     term: "skolem",
@@ -178,25 +178,25 @@ export const glossary = {
     term: "path condition",
     means:
       "The conjunction of the assumptions one symbolic run has made so far. A run whose path condition is unsatisfiable describes no real input and is discarded.",
-    also: "In funl it's what a world assumes: facts about the unknown integers, what each unknown may still be (integer, tuple, function, reference), the items of an unknown tuple, and whether a `<decides>` call returned. A finding shows it as `when x ≤ 0`.",
+    also: "In funl it's what a world assumes: facts about the integer skolems, what each skolem may still be (integer, tuple, function, reference), the items of a skolem tuple, and whether a `<decides>` call returned. A finding shows it as `when x ≤ 0`.",
   },
   world: {
     term: "world",
     means:
-      "One copy of a verification: the whole state of the machine running the function on its unknown argument, together with what this copy assumes about the unknown.",
+      "One copy of a verification: the whole state of the machine running the function on a skolem, together with what this copy assumes about it.",
     also: "A test that the assumptions don't settle replaces the world with 2 copies, one per answer. The function is proved when every world left keeps the effect.",
   },
   discharged: {
     term: "discharged",
     means:
       "Said of a world that is thrown away because what it assumes can't hold together: no argument takes it, so it has nothing to say about the function.",
-    also: "A world is also discharged when a callee's declared range rejects the unknown result of a call. That one is relative: it stands for no run only as long as the callee keeps its declaration.",
+    also: "A world is also discharged when a callee's declared range rejects the result skolem of a call. That one is relative: it stands for no run only as long as the callee keeps its declaration.",
   },
   takenByDeclaration: {
     term: "taken by declaration",
     means:
-      "Using what a function declares in place of running its body: the call gives the count its effect says, and its result is a fresh unknown that its range accepts.",
-    also: "Verify does it for a callee with a range (unless it's `<iterates>`), for the unknown function behind a function type, and for a recursive call (by induction, on the same condition). The caller is then proved relative to that declaration.",
+      "Using what a function declares in place of running its body: the call gives the count its effect says, and its result is a fresh skolem that its range accepts.",
+    also: "Verify does it for a callee with a range (unless it's `<iterates>`), for the function skolem behind a function type, and for a recursive call (by induction, on the same condition). The caller is then proved relative to that declaration.",
   },
   differenceConstraint: {
     term: "difference constraint",

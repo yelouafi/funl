@@ -19,7 +19,7 @@ export const verifier: Part = {
       variables. What we have instead is a program, a claim about how many results a function gives,
       and a checker that runs the function on an unknown argument to see if the claim can break. In
       this part we'll see how funl does it. The machine of Part II runs the function, and splits the
-      run in two each time the unknown would decide.
+      run in two each time the argument would decide.
     </>
   ),
   sections: [
@@ -107,7 +107,7 @@ export const verifier: Part = {
     },
     {
       id: "skolem",
-      title: "Running the function on an unknown",
+      title: "Running the function on a skolem",
       body: (
         <>
           <p>
@@ -140,9 +140,9 @@ export const verifier: Part = {
             in the body.
           </Run>
           <p>
-            In funl, a skolem is a value of the machine like the others, an unknown constant. It
-            binds a logic variable like any value does, it crosses the boundary of a search with no
-            proxy, and nothing can bind it.
+            In funl, a skolem is a value of the machine like the others, a constant we know nothing
+            about. It binds a logic variable like any value does, it crosses the boundary of a
+            search with no proxy, and nothing can bind it.
           </p>
           <p>
             So the check has a fixed layout. The matches of the domain run first, <em>outside</em>{" "}
@@ -225,7 +225,7 @@ export const verifier: Part = {
     },
     {
       id: "worlds",
-      title: "A test on the unknown splits the world",
+      title: "A test on a skolem splits the world",
       body: (
         <>
           <p>
@@ -408,7 +408,7 @@ export const verifier: Part = {
           </p>
           <Run id="verifyNested">
             <code>g</code> is proved. In its verification the call to <code>h</code> was simply run,
-            on the unknown <code>u</code>. But <code>h</code> itself is inconclusive, because nobody
+            on the skolem <code>u</code>. But <code>h</code> itself is inconclusive, because nobody
             verified it on its own. Now replace the last line with <code>g[1]</code>. The verifying
             run makes <code>h</code>, so it is verified like any other function, and proved.
           </Run>
@@ -518,22 +518,22 @@ export const verifier: Part = {
             head={["The world keeps", "For example", "It comes from"]}
             rows={[
               [
-                "facts about the unknown integers",
+                "facts about the integer skolems",
                 <code key="1">x ≤ 5</code>,
                 "a comparison or an equation that had to split",
               ],
               [
-                "what each unknown may still be: an integer, a tuple, a function, a reference",
+                "what each skolem may still be: an integer, a tuple, a function, a reference",
                 <code key="2">x is an integer</code>,
                 <>
                   an annotation like <code>x: int</code>, or an operation that needs an integer
                 </>,
               ],
               [
-                "the items of an unknown that is assumed to be a tuple",
+                "the items of a skolem that is assumed to be a tuple",
                 <code key="3">argument is a tuple of 2</code>,
                 <>
-                  a match against <code>(a, b)</code>: the items are fresh unknowns
+                  a match against <code>(a, b)</code>: the items are fresh skolems
                 </>,
               ],
               [
@@ -568,9 +568,9 @@ export const verifier: Part = {
         <>
           <p>
             The first row of the table deserves a section of its own. Each fact about integers is a
-            bound between 2 unknowns, or between an unknown and a constant, like <code>x ≤ 5</code>{" "}
-            or <code>x &lt; y</code>. And every unknown integer is a symbol plus a literal offset,
-            so <code>x</code> and <code>x + 1</code> are the same unknown seen from 2 places, and{" "}
+            bound between 2 skolems, or between a skolem and a number, like <code>x ≤ 5</code> or{" "}
+            <code>x &lt; y</code>. And every integer skolem is a symbol plus a literal offset, so{" "}
+            <code>x</code> and <code>x + 1</code> are the same skolem seen from 2 places, and{" "}
             <code>x + 1 &gt; x</code> needs no assumption at all.
           </p>
           <p>
@@ -582,13 +582,13 @@ export const verifier: Part = {
           </p>
           <p>
             The other operations ask their own questions, and the table below has the main ones. An
-            operation that has no question to ask, like indexing an unknown or touching a reference,
+            operation that has no question to ask, like indexing a skolem or touching a reference,
             is <em>not modelled</em>. In that case the world is abandoned, so the function can't be
             proved, and unless another world breaks the claim it is inconclusive, as we saw with the
             var.
           </p>
           <Table
-            head={["An operation on an unknown", "What it asks the world"]}
+            head={["An operation on a skolem", "What it asks the world"]}
             rows={[
               [
                 <>
@@ -600,11 +600,11 @@ export const verifier: Part = {
                 <>
                   <code>x + 1</code>, <code>x - 1</code>
                 </>,
-                "is it an integer? the result is the same unknown with a new offset",
+                "is it an integer? the result is the same skolem with a new offset",
               ],
               [
                 "other arithmetic",
-                "is it an integer? the result is a fresh unknown integer, with the bounds that the operands give",
+                "is it an integer? the result is a fresh integer skolem, with the bounds that the operands give",
               ],
               [
                 <>
@@ -616,7 +616,7 @@ export const verifier: Part = {
                 <>
                   <code>x = (a, b)</code>
                 </>,
-                "is it a tuple of 2? if yes its items are fresh unknowns, matched as usual",
+                "is it a tuple of 2? if yes its items are fresh skolems, matched as usual",
               ],
               [
                 <>
@@ -630,14 +630,13 @@ export const verifier: Part = {
             ]}
           />
           <p>
-            The third row deserves an example. A product is outside what bounds between 2 unknowns
-            can say, so <code>x * 2</code> is a new unknown. But it's not a blank one.
+            The third row deserves an example. A product is outside what bounds between 2 skolems
+            can say, so <code>x * 2</code> is a new skolem. But it's not a blank one.
           </p>
           <Run id="verifyMult">
-            This one is proved, because <code>x ≥ 0</code> times 2 is at least 0, and the new
-            unknown starts with that bound. Change the test to <code>x * 2 &gt; x</code> and it is
-            flagged, rightly (try <code>f[0]</code>). Delete <code>: nat</code> and it's flagged
-            too.
+            This one is proved, because <code>x ≥ 0</code> times 2 is at least 0, and the new skolem
+            starts with that bound. Change the test to <code>x * 2 &gt; x</code> and it is flagged,
+            rightly (try <code>f[0]</code>). Delete <code>: nat</code> and it's flagged too.
           </Run>
           <p>
             In fact a computed integer only keeps <em>bounds</em>, and this has a price. The facts
@@ -688,11 +687,10 @@ export const verifier: Part = {
         <>
           <p>
             One more thing before we look at calls from the inside: which calls does a verdict talk
-            about? A skolem is <T k="ground" />, i.e. it's unknown to us but it holds no logic
+            about? A skolem is <T k="ground" />, i.e. we don't know its value, but it holds no logic
             variable. So what verify proves is a statement about ground arguments. A call that
-            passes an unknown (a logic variable, this time) is outside the proof, since the body
-            might bind the unknown and behave differently. So that call is outside what the verdict
-            says.
+            passes an unknown (a logic variable) is outside the proof, since the body might bind the
+            unknown and behave differently. So that call is outside what the verdict says.
           </p>
           <Run id="verifyGround">
             <code>f</code> is proved as declared, because its worlds are <code>i = 0</code>,{" "}
@@ -750,9 +748,9 @@ export const verifier: Part = {
           </p>
           <p>
             <strong>The callee declares no range.</strong> Then there's no contract to use, and the
-            call is inlined, i.e. the body of the callee runs on the unknowns, like the rest. A call
+            call is inlined, i.e. the body of the callee runs on the skolems, like the rest. A call
             to an <code>&lt;iterates&gt;</code> function is inlined too, range or not, because one
-            unknown result can't stand for any number of them.
+            result skolem can't stand for any number of them.
           </p>
           <Aside label="iterates">
             Never taking an <code>&lt;iterates&gt;</code> call by its declaration is funl's choice.
@@ -761,13 +759,13 @@ export const verifier: Part = {
           <Run id="verifyInline">
             <code>g</code> declares no range (its effect is <code>&lt;succeeds&gt;</code>, by
             default). Its body runs inside the world of <code>f</code>, so <code>g(x)</code> is{" "}
-            <code>x + 1</code>, the same unknown with an offset, and the comparison holds with no
+            <code>x + 1</code>, the same skolem with an offset, and the comparison holds with no
             split. Change the body of <code>g</code> to <code>n - 1</code> and <code>f</code> is
             flagged, with no condition on <code>x</code>, since every world fails.
           </Run>
           <p>
             <strong>The callee is already running.</strong> In other words, the call is recursive.
-            Here inlining would never end, because the argument is unknown, so nothing tells the
+            Here inlining would never end, because the argument is a skolem, so nothing tells the
             unfolding when to stop. That's why funl doesn't unfold. A recursive call is taken by the
             function's <em>own</em> declaration, its effect and its range, before anything is
             proved. (Not for an <code>&lt;iterates&gt;</code> function, whose recursive call has
@@ -886,7 +884,7 @@ export const verifier: Part = {
                 "none: the world gives up",
               ],
               [
-                "an unknown function",
+                "a function skolem",
                 "see the next section",
                 "what its function type says, if it has one",
               ],
@@ -911,9 +909,9 @@ export const verifier: Part = {
             Now let's see what happens with higher-order functions. When verify runs the body of{" "}
             <code>apply</code>, the parameter <code>f</code> is part of the skolem: it's a function
             nobody can look inside. All we know about it is its declared type, which at run time is
-            a <T k="contract" />. So verify just trusts the contract. A call to the unknown function
-            is taken by the declaration that its type gives, i.e. the type's effect, and a fresh
-            skolem that the type's range accepts.
+            a <T k="contract" />. So verify just trusts the contract. A call to this function is
+            taken by the declaration that its type gives, i.e. the type's effect, and a fresh skolem
+            that the type's range accepts.
           </p>
           <p>
             Of course this trust has to be justified somewhere, and this happens at the point where
@@ -936,13 +934,14 @@ export const verifier: Part = {
             comes from who supplies the argument.
           </p>
           <p>
-            What happens if the parameter has no type? Then a call <code>f[x]</code> on the unknown
+            What happens if the parameter has no type? Then the skolem <code>f</code> in a call{" "}
+            <code>f[x]</code>
             could be a function of any effect, a tuple, or neither. Verify doesn't guess, and the
             world gives up there.
           </p>
           <Aside label="what the trust covers">
             The type is assumed only for the verified function's own typed parameter. The result of
-            the unknown function is taken for a known value only where the type's range leaves it an
+            the function skolem is taken for a known value only where the type's range leaves it an
             integer. And verify gives up when a call re-enters a function whose parameter has a
             function type, so such a function can't be proved that way. These 3 are funl's own
             choices, on the cautious side.
@@ -982,9 +981,9 @@ export const verifier: Part = {
             the first one to 2 and the second one to 3. Both succeed, which gives our 2 answers.
           </p>
           <p>
-            Now, why can't verify just run <code>f</code> on its unknown argument and read the
-            worlds, as usual? Because a verification sees a capture as the program finally binds it.
-            With <code>c</code> bound, every world of <code>g</code> gives one known result, and the
+            Now, why can't verify just run <code>f</code> on a skolem and read the worlds, as usual?
+            Because a verification sees a capture as the program finally binds it. With{" "}
+            <code>c</code> bound, every world of <code>g</code> gives one known result, and the
             worlds of <code>f</code> would add up to "proved" too. But the call <code>f[0]</code>{" "}
             didn't see the final binding. It ran while <code>c</code> was still unknown, and it
             bound <code>c</code> itself, once in each alternative.
@@ -1137,8 +1136,8 @@ export const verifier: Part = {
             funl works the second way too, and at 2 levels. Running a program searches for values
             that make its equations hold, like Prolog does. And verify searches for a proof of a
             claim about <em>every</em> argument. In fact its moves are the usual ones of a proof on
-            paper. The unknown argument is "take any <code>n</code>", a split is a proof by cases,
-            and a call taken by its declaration plays the role of the <T k="inductionHypothesis" />.
+            paper. The skolem is "take any <code>n</code>", a split is a proof by cases, and a call
+            taken by its declaration plays the role of the <T k="inductionHypothesis" />.
           </p>
           <p>
             What does it change in practice? It changes what we have to trust. Verify doesn't write
@@ -1189,7 +1188,7 @@ export const verifier: Part = {
               [
                 "It works by",
                 "syntax-directed rules and unification of types",
-                "running the function on an unknown argument",
+                "running the function on a skolem",
               ],
               [
                 "A function's interface",
@@ -1200,7 +1199,7 @@ export const verifier: Part = {
               [
                 "Precision comes from",
                 "richer types",
-                "what each run has assumed about the unknown",
+                "what each run has assumed about the skolem",
               ],
             ]}
           />
