@@ -144,13 +144,13 @@ export const glossary = {
   count: {
     term: "count",
     means:
-      "How many results an expression can give, as a range `min..max`. `0..0` is fails, `0..1` decides, `1..1` succeeds. That's the property verify cares about.",
+      "How many results an expression can give, as a range `min..max`. `0..0` is fails, `0..1` decides, `1..1` succeeds, `0..∞` iterates. That's the property verify cares about.",
   },
   effect: {
     term: "effect",
     means:
       "What running an expression may do besides returning one value. In Verse the first effect is cardinality: may it fail, may it give several results.",
-    also: "`<succeeds>` is exactly one result, `<decides>` at most one, `<fails>` none. `<reads>`, `<writes>`, `<allocates>` are the heap effects.",
+    also: "`<succeeds>` is exactly one result, and what a function with no effect written claims. `<decides>` is at most one, `<iterates>` any number, `<fails>` none. `<reads>`, `<writes>`, `<allocates>` are the heap effects.",
   },
   failureContext: {
     term: "failure context",
@@ -196,7 +196,7 @@ export const glossary = {
     term: "taken by declaration",
     means:
       "Using what a function declares in place of running its body: the call gives the count its effect says, and its result is a fresh unknown that its range accepts.",
-    also: "Verify does it for a callee with a declared effect and range, for the unknown function behind a function type, and for a recursive call (by induction). The caller is then proved relative to that declaration.",
+    also: "Verify does it for a callee with a range (unless it's `<iterates>`), for the unknown function behind a function type, and for a recursive call (by induction, on the same condition). The caller is then proved relative to that declaration.",
   },
   differenceConstraint: {
     term: "difference constraint",

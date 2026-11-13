@@ -83,6 +83,8 @@ function allows(effect: CheckEffect, results: number): boolean {
       return results <= 1;
     case "fails":
       return results === 0;
+    case "iterates":
+      return true;
   }
 }
 

@@ -256,6 +256,7 @@ function contractAroundSkolem(site: Site): Taken | Refusal | "inapplicable" {
       : undefined;
   const wrapped = id === undefined ? null : dereference(store, { kind: "variable", id });
   if (wrapped?.kind !== "skolem") return "inapplicable";
+  if (effect === "iterates") return iteratesRefusal("an unknown function of an <iterates> type");
   const { domain } = lambda.declared;
   const gap = firstGap(site, { kind: "assumption", of: wrapped.id }, domain);
   if (gap !== null) {
@@ -274,12 +275,12 @@ function contractAroundSkolem(site: Site): Taken | Refusal | "inapplicable" {
  * checked against the declaration, and the callee's own verification
  * checks the declaration. With a hypothesis open the body is run instead,
  * which is exact. A range without a count is never taken: nothing bounds
- * the number of results.
+ * the number of results. Nor is an <iterates> one (iteratesRefusal).
  */
 function declaredRange(site: Site): Taken | null {
   const { lambda } = site;
   const effect = lambda.declared?.effect;
-  if (lambda.range === undefined || effect === undefined) return null;
+  if (lambda.range === undefined || effect === undefined || effect === "iterates") return null;
   const { input, check, domain } = lambda.range;
   if (firstGap(site, byVerification, domain) !== null) return null;
   return {
@@ -312,6 +313,7 @@ function reentrantDeclaration(site: Site): Taken | Refusal {
   if (effect === undefined) {
     return unfolds("this recursive function declares no count effect to take its call by");
   }
+  if (effect === "iterates") return iteratesRefusal("a recursive <iterates> function");
   if (lambda.range === undefined) {
     // A function type's wrapper keeps its range in its body (contractCall),
     // not in `range`: it has one, but taking a re-entered wrapper by it is
@@ -327,6 +329,21 @@ function reentrantDeclaration(site: Site): Taken | Refusal {
     lambda,
     declaration: { effect, range: { input, check }, vouched: "verification" },
     domain,
+  };
+}
+
+/**
+ * A call to an <iterates> function is not taken by its declaration. A call
+ * so taken stands for one unknown result, or none, in one world (the
+ * authors' Skolemise); <iterates> allows any number, and the caller's count
+ * is what follows the call times that number, which one result does not
+ * show. Where the body can be run instead it is (declaredRange); a
+ * recursive call or an unknown function cannot be, and is unknown.
+ */
+function iteratesRefusal(what: string): Refusal {
+  return {
+    kind: "unmodelled",
+    message: `Verify does not take a call to ${what} by its declaration: <iterates> allows any number of results, and one unknown result stands for one.`,
   };
 }
 

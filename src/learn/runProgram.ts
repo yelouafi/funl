@@ -19,7 +19,7 @@ export interface RunOutcome {
    */
   readonly diagnostics: readonly VerdictDiagnostic[];
   /**
-   * Declared functions whose verdict is unknown, with the reasons running
+   * Functions whose verdict is unknown, with the reasons running
    * gave. Not diagnostics: nothing was found.
    */
   readonly unchecked: readonly {

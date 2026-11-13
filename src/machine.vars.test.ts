@@ -119,7 +119,11 @@ describe("var and set", () => {
       ast.integer(0),
       ast.letIn(
         "f",
-        ast.lambda(ast.tuplePattern(), ast.current("x")),
+        ast.lambda(ast.tuplePattern(), ast.current("x"), {
+          effect: "succeeds",
+          defaulted: true,
+          domain: 0,
+        }),
         ast.tuple(ast.current("x"), ast.variable("f")),
       ),
     );

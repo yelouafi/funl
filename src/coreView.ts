@@ -284,13 +284,15 @@ class Writer {
           });
           return this.write(atom.items.length === 1 ? ",)" : ")");
         case "lambda":
-          if (atom.declared === undefined) {
+          // A count the parser defaulted is not written, as the source has none.
+          const effects = atom.declared === undefined ? "" : effectsText(atom.declared);
+          if (effects === "") {
             this.write(`(${patternText(atom.parameter)} => `);
           } else {
             // A name parameter takes parentheses, so the effect cannot read as `<`.
             const parameter = patternText(atom.parameter);
             const grouped = atom.parameter.kind === "name" ? `(${parameter})` : parameter;
-            this.write(`(${grouped}${effectsText(atom.declared)} => `);
+            this.write(`(${grouped}${effects} => `);
           }
           this.operand(atom.body, depth);
           return this.write(")");

@@ -1,6 +1,7 @@
 import {
   builtinNames,
   checkEffects,
+  defaultEffect,
   heapEffects,
   isTypeName,
   freeVariables,
@@ -188,6 +189,16 @@ function isAtom(expression: LocatedExpression): expression is LocatedExpression 
 }
 
 /** A parsed node always has a source; this narrows a child of a located node. */
+/**
+ * A function term's or function type's effects, with Verse's default count:
+ * none written is `<succeeds>`, marked `defaulted` (Effects). Heap effects
+ * have no default here: without one, none is checked.
+ */
+function withDefaultCount(written: Effects | null): Effects {
+  if (written?.effect !== undefined) return written;
+  return { ...written, effect: defaultEffect, defaulted: true };
+}
+
 function located(expression: Expression, fallback: SourceRange): LocatedExpression {
   // A node that has its range is kept as it is, so the parser's notes on it,
   // such as a term's contract, still find it.
@@ -564,7 +575,7 @@ class Parser {
       if (repeated !== undefined) {
         this.error(`Parameter ${repeated} appears twice in the pattern.`, parameter.source);
       }
-      const effect = this.declaredEffect();
+      const effect = withDefaultCount(this.declaredEffect());
       // A range, `(p)<fx>: t => e`, in the parameters' scope.
       const range = this.at(":") ? this.typeTerm() : null;
       this.expect("=>");
@@ -621,7 +632,7 @@ class Parser {
         parameter,
         body,
         source,
-        ...(effect === null ? {} : { declared: { ...effect, domain: match.statements.length } }),
+        declared: { ...effect, domain: match.statements.length },
         ...(rangeCheck === null || input === null
           ? {}
           : { range: { input: input.name, check: rangeCheck, domain: match.statements.length } }),
@@ -645,7 +656,7 @@ class Parser {
             callee: { ...wrapped, source },
             argument: value,
             source,
-            ...(effect === null ? {} : { assumed: effect }),
+            assumed: effect,
           },
           source,
         };
@@ -657,11 +668,7 @@ class Parser {
         return {
           kind: "lambda",
           parameter,
-          ...(effect === null
-            ? {}
-            : {
-                declared: { ...effect, domain: match.valueStatements.length, contract: true },
-              }),
+          declared: { ...effect, domain: match.valueStatements.length, contract: true },
           body: declareAll(
             [...match.declared, ...match.valueDeclared, result],
             placeBinders(steps, local, this.carried),
@@ -744,12 +751,12 @@ class Parser {
 
   /**
    * A function's effects after its parameter, each in its own brackets: at
-   * most one count, `<succeeds>`, `<decides>` or `<fails>`, and heap effects,
-   * `<reads>`, `<writes>`, `<allocates>`, or `<transacts>` (all three) or
-   * `<computes>` (none), as Verse writes them. Like Essential Verse's
-   * function(at)<fx>{bt}, they only state what verify checks. A function
-   * without a count has none checked, where Verse would assume <succeeds>;
-   * one without a heap effect may touch any state, as Verse's default allows.
+   * most one count, `<succeeds>`, `<decides>`, `<fails>` or `<iterates>`, and
+   * heap effects, `<reads>`, `<writes>`, `<allocates>`, or `<transacts>` (all
+   * three) or `<computes>` (none), as Verse writes them. Like Essential
+   * Verse's function(at)<fx>{bt}, they only state what verify checks. The
+   * count a function without one gets is withDefaultCount's; one without a
+   * heap effect may touch any state, as Verse's default allows.
    */
   private declaredEffect(): Effects | null {
     if (!this.at("<")) return null;
@@ -781,7 +788,7 @@ class Parser {
         written = true;
       } else {
         this.error(
-          "Expected an effect: succeeds, decides, fails, reads, writes, allocates, transacts or computes.",
+          "Expected an effect: succeeds, decides, fails, iterates, reads, writes, allocates, transacts or computes.",
         );
       }
       this.take();
@@ -1265,20 +1272,26 @@ class Parser {
     return callee;
   }
 
-  /** `check<fx>{ e }`, with fx one of succeeds, decides and fails. */
+  /**
+   * `check<fx>{ e }`, with fx one of succeeds, decides, fails and iterates.
+   * `check<iterates>{ e }` is its block, as the reference rewriter's
+   * `mkCheck Iterates blk = mkCrl blk`: any count is allowed, so nothing is
+   * collected, and e runs as e does, its choices and bindings included.
+   */
   private check(): LocatedExpression {
     const start = this.expect("check").range.start;
     this.expect("<");
     const token = this.current();
     const effect = checkEffects.find((name) => name === token.text);
     if (effect === undefined) {
-      this.error("Expected an effect: succeeds, decides or fails.");
+      this.error("Expected an effect: succeeds, decides, fails or iterates.");
     }
     this.take();
     this.expect(">");
     this.expect("{");
     const body = this.inBlock(() => this.sequence());
     const end = this.expect("}").range.end;
+    if (effect === "iterates") return this.regrouped(body, { start, end });
     return { kind: "check", effect, body, source: { start, end } };
   }
 

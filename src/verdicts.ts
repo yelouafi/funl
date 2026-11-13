@@ -4,7 +4,8 @@
  * splits into worlds. A function it cannot decide (a reference, a budget,
  * something it does not model, a recursive call with no declared range) is
  * unknown, with the reasons why, as a verify block that does not reduce is
- * rejected in the authors' design. Only declared functions get verdicts,
+ * rejected in the authors' design. Only functions get verdicts (every
+ * function term: one with no count written is <succeeds>, as in Verse),
  * and only their count effects are checked: heap effects (`<reads>`,
  * `<writes>`, `<allocates>`) are parsed and accepted, not checked, as the
  * authors' core has count effects alone. The analysis (src/infer.ts) is a
@@ -189,13 +190,18 @@ export function verdicts(program: Expression, options: VerdictOptions = {}): Ver
 }
 
 /**
- * Why a function of which the run made no closure has no verdict. A function
+ * Why a function of which the run verified no closure has no verdict. A function
  * made inside another one's verification is not verified there (as the
  * authors'): its calls are run, so the function around it does not depend on
  * what it declares.
  */
 function unmadeReason(nested: boolean): string {
-  const why = nested ? "made only inside another function" : "never made by the program's run";
+  // A verification starts after the step that makes the closure, in the
+  // same branch: a branch that fails first (an argument a function type
+  // rejects) ends it unstarted.
+  const why = nested
+    ? "made only inside another function"
+    : "never made by the program's run, or only where it fails first";
   return `${why}; not verified on its own`;
 }
 

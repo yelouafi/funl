@@ -839,7 +839,13 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
             transition = collectInto(search, branch.store, destination);
             break;
           case "check":
-            transition = checkInto(search, branch.store, request, destination);
+            transition = checkInto(
+              search,
+              branch.store,
+              request,
+              destination,
+              state.kind === "verify" && request.body === state.obligation,
+            );
             break;
           case "verify":
             transition = verifiedInto(search);
@@ -1709,6 +1715,8 @@ function checkNeeds(effect: CheckEffect): string {
       return "be at most one";
     case "fails":
       return "be none";
+    case "iterates":
+      return "be any number";
     default:
       return unreachable(effect);
   }
@@ -1722,6 +1730,8 @@ function countAllowed(effect: CheckEffect, count: number): boolean {
       return count <= 1;
     case "fails":
       return count === 0;
+    case "iterates":
+      return true;
     default:
       return unreachable(effect);
   }
@@ -1730,14 +1740,17 @@ function countAllowed(effect: CheckEffect, count: number): boolean {
 /**
  * Essential Verse's check<fx>{e}: e's results are collected as all collects
  * them, and the count must suit fx. No result is a failure (allowed by
- * decides and fails); one result is the check's value, with its writes; any
- * other count is an error, as a stuck check is in the authors' rewriter.
+ * decides, fails and iterates); one result is the check's value, with its
+ * writes; any other count is an error, as a stuck check is in the authors'
+ * rewriter. Several results suit only <iterates>, which only a
+ * verification's own check has (severalResults).
  */
 function checkInto(
   state: SearchState,
   store: Store,
   request: Extract<SearchRequest, { kind: "check" }>,
   destination: Value,
+  obligation: boolean,
 ): Extract<Transition, { kind: "progress" | "blocked" | "failure" | "error" }> {
   if (state.branches.some((branch) => branch.status === "stuck")) {
     return {
@@ -1767,6 +1780,9 @@ function checkInto(
   if (winner === undefined) {
     return { kind: "failure", message: `${checked} has no result, so it fails.` };
   }
+  if (successes.length > 1) {
+    return severalResults(winner, successes, store, { checked, destination, obligation });
+  }
   const importer = answerImporter(winner.store, store);
   const value = importer.importValue(winner.output);
   if (winner.store.written.size > 0) importer.commitHeap();
@@ -1774,6 +1790,44 @@ function checkInto(
     kind: "progress",
     message: `${checked} gives its one result, ${formatValue(winner.store, winner.output)}${keptWrites(winner)}.`,
     operations: [{ kind: "unify", left: destination, right: value }],
+  };
+}
+
+/**
+ * A `check<iterates>` node with several results. The parser writes
+ * `check<iterates>{e}` as e's block, so the only such node is a
+ * verification's own check around an <iterates> body (checkedBody): it is
+ * the end of its world, which has counted the results already, so it gives
+ * the first and stops there. A hand-built one anywhere else would turn e's
+ * results into one, which is not what the check means.
+ */
+function severalResults(
+  first: Branch,
+  successes: readonly Branch[],
+  store: Store,
+  {
+    checked,
+    destination,
+    obligation,
+  }: { readonly checked: string; readonly destination: Value; readonly obligation: boolean },
+): Extract<Transition, { kind: "progress" | "error" }> {
+  if (!obligation) {
+    return {
+      kind: "error",
+      message: `${checked} is not run as a search: write its body, as check<iterates>{e} is e.`,
+    };
+  }
+  const values = successes.map((branch) => formatValue(branch.store, branch.output)).join(", ");
+  return {
+    kind: "progress",
+    message: `${checked} gives ${successes.length} results (${values}), as <iterates> allows.`,
+    operations: [
+      {
+        kind: "unify",
+        left: destination,
+        right: answerImporter(first.store, store).importValue(first.output),
+      },
+    ],
   };
 }
 

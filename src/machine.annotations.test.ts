@@ -82,13 +82,15 @@ describe("type annotations", () => {
     ["i: int; i", ast.declare("i", ast.builtin("int"), ast.variable("i"))],
     [
       "(x: int, y) => y",
+      // No count written: <succeeds>, as in Verse, marked as the parser's default.
       ast.lambda(
         ast.tuplePattern(ast.typedName("x"), "y"),
         ast.exists("x", ast.sequence(ast.typed("x", ast.builtin("int")), ast.variable("y"))),
+        { effect: "succeeds", defaulted: true, domain: 1 },
       ),
     ],
     [
-      "(0, :int, z := 1 | 2) => z",
+      "(0, :int, z := 1 | 2)<iterates> => z",
       ast.lambda(
         ast.tuplePattern("'1", "'2", "z"),
         ast.sequence(
@@ -97,6 +99,7 @@ describe("type annotations", () => {
           ast.equal(ast.variable("z"), ast.choice(ast.integer(1), ast.integer(2))),
           ast.variable("z"),
         ),
+        { effect: "iterates", domain: 3 },
       ),
     ],
   ])("desugars %s", (source, expected) => {

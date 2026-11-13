@@ -184,7 +184,7 @@ semantics is unchanged, so the verifier only rejects programs. Two exceptions:
    allocation sites holding every write, calls are analyzed per call site
    with a fixpoint for recursion, and a line under the Core view shows the
    highlighted or clicked node.
-4. ✅ **Opt-in checking:** `<succeeds>`, `<decides>` and `<fails>` on
+4. ✅ **Checking:** `<succeeds>`, `<decides>` and `<fails>` on
    functions, checked by a verify pass built on step 3's inference (since
    step 7 no longer part of verify), as diagnostics that do not
    stop a run. As in the authors' rewriter the effect
@@ -193,8 +193,9 @@ semantics is unchanged, so the verifier only rejects programs. Two exceptions:
    pointing at the culprits outside failure contexts; calls with arguments
    that are not ground are checked where they are made. Effects on function
    types are assumed for functions from outside (tracked in shapes) and
-   checked where known ones meet them. Unannotated functions are not
-   checked, a documented departure from Verse's default of `<succeeds>`.
+   checked where known ones meet them. Unannotated functions were not
+   checked then; since step 7 a function with no count is `<succeeds>`, as
+   in Verse, and `<iterates>` (any number of results) exists too.
 5. ✅ **Side effects** (layer c) on top of references. The authors' implementation
    ignores them, so here funl goes beyond it, with shipped Verse's heap
    effects: `<reads>`, `<writes>`, `<allocates>`, `<transacts>` (all three) and

@@ -111,34 +111,73 @@ count(2)`;
     expect(cut.functions.every((verdict) => verdict.budget)).toBe(true);
   });
 
-  it("lists nothing outside a declared function: only declared functions get verdicts", () => {
-    const source = "positive := n => { n > 0; n }; positive[5] | positive(-1)";
+  it("verifies a function with no effect as <succeeds>, as Verse does, and says so", () => {
+    const source = "positive := (n: int) => { n > 0; n }; positive[5] | positive(-1)";
     const result = found(source);
-    expect(result.functions).toEqual([]);
-    expect(result.diagnostics).toEqual([]);
+    expect(rows(result)).toEqual(["positive: violated"]);
+    expect(result.diagnostics).toMatchObject([
+      {
+        message: "a function with no effect is <succeeds>, but this one may fail",
+        witness: "positive[0]",
+      },
+    ]);
     expect(result.complete).toBe(true);
+    // The reference rewriter's verdicts on the same two functions.
+    expect(rows(found("three := (n: int) => { n = 3; n }; 0"))).toEqual(["three: violated"]);
+    expect(rows(found("id := (n: int) => n; 0"))).toEqual(["id: proved"]);
+    // So does a function with heap effects and no count.
+    expect(rows(found("f := (n: int)<computes> => { n > 0; n }; 0"))).toEqual(["f: violated"]);
+  });
+
+  it("checks no count against <iterates>, but a stuck run or a broken check inside it", () => {
+    const proved = found(
+      "range := (lo: int, hi: int)<iterates> => { exists i { i = (0 | 1 | 2); lo + i <= hi; lo + i } }; 0",
+    );
+    expect(rows(proved)).toEqual(["range: proved"]);
+    const stuck = found("f := (x)<iterates> => (x + 1 | x); 0");
+    expect(rows(stuck)).toEqual(["f: stuck"]);
+    expect(messages(stuck)).toEqual([
+      "declared <iterates>, but this function may get stuck: + only accepts integers.",
+    ]);
+    expect(new Machine(parse("f := (x)<iterates> => (x + 1 | x); f[()]")).run().status).toBe(
+      "stuck",
+    );
+    const broken = found(
+      "f := (x: int)<iterates> => { y := (x | 0); check<succeeds>{ y > 0 } }; 0",
+    );
+    expect(rows(broken)).toEqual(["f: violated"]);
+    expect(messages(broken)).toEqual([
+      "declared <iterates>, but this function may error: check<succeeds> { y > 0 } gave no result, but its results must be exactly one.",
+    ]);
+    expect(broken.diagnostics[0]?.witness).toBe("f[1]");
+    expect(
+      new Machine(
+        parse("f := (x: int)<iterates> => { y := (x | 0); check<succeeds>{ y > 0 } }; f[1]"),
+      ).run().status,
+    ).toBe("error");
   });
 
   it("takes mutual recursion by the declared ranges", () => {
-    const source = `nat := (n: int) => { n >= 0; n };
+    const source = `nat := (n: int)<decides> => { n >= 0; n };
 even := (n: nat)<succeeds>: int => if (n = 0) then { 1 } else { odd(n - 1) };
 odd := (n: nat)<succeeds>: int => if (n = 0) then { 0 } else { even(n - 1) };
 even(2)`;
     const result = found(source);
-    expect(rows(result)).toEqual(["even: proved", "odd: proved"]);
+    expect(rows(result)).toEqual(["nat: proved", "even: proved", "odd: proved"]);
     expect(result.diagnostics).toEqual([]);
     // Without the ranges nothing stands for the recursive calls.
     const bare = found(source.replaceAll("<succeeds>: int", "<succeeds>"));
-    expect(rows(bare)).toEqual(["even: unknown", "odd: unknown"]);
+    expect(rows(bare)).toEqual(["nat: proved", "even: unknown", "odd: unknown"]);
   });
 
   it("says prominently when a proof rests on a callee that breaks its declaration", () => {
-    const source = `g := (n: int)<succeeds>: (r => { n > 0; r }) => n;
+    const source = `g := (n: int)<succeeds>: ((r)<decides> => { n > 0; r }) => n;
 f := (x: int)<succeeds> => g[x];
 f[1]`;
     const result = found(source);
-    expect(rows(result)).toEqual(["g: violated", "f: proved"]);
-    const [g, f] = result.functions;
+    // The range is a function term too: verified, and proved.
+    expect(rows(result)).toEqual(["g: violated", "function at line 1: proved", "f: proved"]);
+    const [g, , f] = result.functions;
     expect(g?.relative).toBeNull();
     expect(f?.relative).toBe("relative to g, which may fail");
     expect(f?.reliedOn).toEqual([{ name: "g", verdict: "violated", self: false }]);
@@ -149,25 +188,28 @@ f[1]`;
   it("says a proof is relative to a broken callee of its callee (round 2, 4)", () => {
     // t is stuck on a tuple; u is proved relative to t, and f through u:
     // f[()] is stuck in t.
-    const source = `t := (n)<decides>: (r => r) => { n >= 0; n };
-u := (n)<decides>: (r => r) => t[n];
+    const source = `any := (r => r);
+t := (n)<decides>: any => { n >= 0; n };
+u := (n)<decides>: any => t[n];
 f := (x: u)<succeeds> => 1;
 0`;
     expect(new Machine(parse(source.replace(/0$/, "f[()]"))).run().status).toBe("stuck");
     const result = found(source);
-    expect(rows(result)).toEqual(["t: stuck", "u: proved", "f: proved"]);
-    const [t, u, f] = result.functions;
+    expect(rows(result)).toEqual(["any: proved", "t: stuck", "u: proved", "f: proved"]);
+    const [, t, u, f] = result.functions;
     expect(t?.relative).toBeNull();
     expect(u?.relative).toBe("relative to t, which may get stuck");
     expect(f?.relative).toBe("relative to t (through u), which may get stuck");
     // What f took by declaration itself is still u alone.
     expect(f?.reliedOn).toEqual([{ name: "u", verdict: "proved", self: false }]);
     // A callee broken itself and reached again through another is named once, as the direct one.
-    const both = found(`g := (n: int)<succeeds>: (r => { n > 0; r }) => n;
-u := (n: int)<succeeds>: (r => { n > 0; r }) => g[n];
+    const both = found(`g := (n: int)<succeeds>: ((r)<decides> => { n > 0; r }) => n;
+u := (n: int)<succeeds>: ((r)<decides> => { n > 0; r }) => g[n];
 f := (x: int)<succeeds> => g[x] + u[x];
 0`);
-    expect(both.functions[2]?.relative).toBe("relative to g, which may fail");
+    expect(both.functions.find((verdict) => verdict.name === "f")?.relative).toBe(
+      "relative to g, which may fail",
+    );
     // Mutual recursion ends, and names neither function relative to itself.
     const mutual =
       found(`even := (n: int)<succeeds>: int => if (n < 1) then { 1 } else { odd[n - 1] };
@@ -187,11 +229,16 @@ odd := (n: int)<succeeds>: int => if (n < 1) then { 0 } else { even[n - 1] };
 
   it("names a function type by its text, and a proof relative to it as such", () => {
     const source = `apply := (f: type{(:int)<succeeds> => :int}, x: int)<succeeds> => f[f[x]];
-nat := (n: int) => { n >= 0; n };
+nat := (n: int)<decides> => { n >= 0; n };
 gg := (x: nat) => 1;
 apply[gg, 2]`;
     const result = found(source);
-    expect(rows(result)).toEqual(["apply: proved", "(:int)<succeeds> => :int: violated"]);
+    expect(rows(result)).toEqual([
+      "apply: proved",
+      "(:int)<succeeds> => :int: violated",
+      "nat: proved",
+      "gg: proved",
+    ]);
     expect(result.functions[0]?.relative).toBe(
       "relative to the type (:int)<succeeds> => :int, a function of which may fail",
     );
@@ -206,12 +253,12 @@ apply[gg, 2]`;
   it("is plain data, in source order", () => {
     const source = `safe := (n: int)<succeeds> => { n > 0; n };
 f := (x)<succeeds> => x + 1;
-positive := n => { n > 0; n };
+positive := (n: int)<decides> => { n > 0; n };
 positive(-1)`;
     const result = found(source);
     expect(structuredClone(result)).toEqual(result);
     expect(() => JSON.stringify(result)).not.toThrow();
-    expect(result.functions.map((verdict) => verdict.id)).toEqual([0, 1]);
+    expect(result.functions.map((verdict) => verdict.id)).toEqual([0, 1, 2]);
     const starts = result.diagnostics.map((diagnostic) => diagnostic.range?.start ?? 0);
     expect(starts).toEqual([...starts].sort((left, right) => left - right));
     expect(result.diagnostics.map((diagnostic) => diagnostic.kind)).toEqual(["violation", "stuck"]);
@@ -289,18 +336,18 @@ apply[gg, 2]`;
     const reached = found(
       "g := (u) => { h := (v: int)<succeeds> => { v > 0; v }; h }; exists q { q[g]; 0 }",
     );
-    expect(rows(reached)).toEqual(["h: unknown"]);
-    expect(reached.functions[0]?.unknown).toEqual([
+    expect(rows(reached)).toEqual(["g: proved", "h: unknown"]);
+    expect(reached.functions[1]?.unknown).toEqual([
       "made only inside another function; not verified on its own",
     ]);
     // Once the program itself calls g, its run makes h, and the mode verifies it.
     const made = found("g := (u) => { h := (v: int)<succeeds> => { v > 0; v }; h }; g[1]");
-    expect(rows(made)).toEqual(["h: violated"]);
-    expect(made.functions[0]?.unmade).toBe(false);
+    expect(rows(made)).toEqual(["g: proved", "h: violated"]);
+    expect(made.functions[1]?.unmade).toBe(false);
     // Not inside a function, but on a path the run does not take.
     const untaken = found("if (1 = 2) then { k := (v: int)<succeeds> => v; 1 } else { 2 }");
     expect(untaken.functions[0]?.unknown).toEqual([
-      "never made by the program's run; not verified on its own",
+      "never made by the program's run, or only where it fails first; not verified on its own",
     ]);
     // A run cut by its budget says so instead: the function may only not have been reached.
     const cut = found("f := (x: int)<succeeds> => x; f[1]", { steps: 3 });
@@ -351,12 +398,12 @@ f := (h, x: int)<succeeds> => g(h, x);
   it("lists nothing of a check inside a function running cannot decide (F4)", () => {
     // f reads a reference, so the mode has no verdict of it: f's check
     // positive(x) is not reported on its own.
-    const source = `positive := n => { n > 0; n };
+    const source = `positive := (n: int)<decides> => { n > 0; n };
 f := (x: int)<decides> => { var c := 0; positive(x) };
 g := (x: int)<decides> => positive(x);
 0`;
     const result = found(source);
-    expect(rows(result)).toEqual(["f: unknown", "g: violated"]);
+    expect(rows(result)).toEqual(["positive: proved", "f: unknown", "g: violated"]);
     expect(result.diagnostics.map((item) => item.subject)).toEqual(["g"]);
   });
 
@@ -419,11 +466,11 @@ f := (x: int)<succeeds> => g[x];
     const recursive =
       "f := (n: int)<succeeds>: int => if (n < 1) then { 0 } else { n + f[n - 1] }; f[2]";
     expect(rows(found(recursive))).toEqual(["f: proved"]);
-    const mutual = `nat := (n: int) => { n >= 0; n };
+    const mutual = `nat := (n: int)<decides> => { n >= 0; n };
 even := (n: nat)<succeeds>: int => if (n = 0) then { 1 } else { odd(n - 1) };
 odd := (n: nat)<succeeds>: int => if (n = 0) then { 0 } else { even(n - 1) };
 even(2)`;
-    expect(rows(found(mutual))).toEqual(["even: proved", "odd: proved"]);
+    expect(rows(found(mutual))).toEqual(["nat: proved", "even: proved", "odd: proved"]);
     // Called early through a caller that reaches it: the caller is called early too.
     const through = `exists c {
   g := (u: int)<succeeds> => { c = u; 1 };
@@ -543,9 +590,9 @@ all{f[1]}`;
 
   it("never throws or runs away looking for an example (C)", () => {
     // Each call doubles its argument: a step that prints it would need gigabytes.
-    const source = "f := (x)<decides>: (r => r) => ((1 | 2) | f[(x, x)]); 0";
+    const source = "any := (r => r); f := (x)<decides>: any => ((1 | 2) | f[(x, x)]); 0";
     const result = found(source);
-    expect(rows(result)).toEqual(["f: violated"]);
+    expect(rows(result)).toEqual(["any: proved", "f: violated"]);
     expect(result.diagnostics).toMatchObject([
       {
         message:

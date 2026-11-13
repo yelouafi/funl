@@ -153,7 +153,8 @@ the integer the facts fix it to, as row Dec8a needs).
 **A verify is a search.** In verify mode (`new Machine(program, { verify:
 limits })`, the budgets of a verification; `verifyingMachine` in
 `src/verify.ts` builds it, and a normal run is unchanged), evaluating a function term with a
-declared count effect also starts a search of a new kind, `verify`, for the
+count effect (every one the parser reads: with none written it is `<succeeds>`,
+as in Verse) also starts a search of a new kind, `verify`, for the
 closure just made, as MFUN sequences `verify{}` before the lambda. Its body
 is the authors': the parameter matched against a fresh skolem, the domain
 statements, then `check<fx>` over the rest of the body (which ends with the
@@ -326,7 +327,7 @@ calls `f` inside `all{ … }`, where `c` is rigid as in the check.
 
 | Callee                                                          | Inside a verify                                                                                      |
 | --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| declared range and count effect                                 | taken by declaration ("opaque"), as the authors' Skolemise                                           |
+| declared range and a count other than `<iterates>`              | taken by declaration ("opaque"), as the authors' Skolemise                                           |
 | contract wrapper around a skolem function                       | taken by declaration: the type's count and range                                                     |
 | anything else, not already being run on this work's call chain  | inlined, as the authors'                                                                             |
 | already being run (re-entrant), with a declared count and range | taken by declaration: the declared count (induction), the result a skolem the declared range accepts |
@@ -632,10 +633,13 @@ verification: an ordinary run never sets `evaluate.call`.
 
 Decisions made while building, to review:
 
-- **A range without a count effect is not taken by declaration.** Nothing
-  bounds the number of results of `g := (a: int): t => …`, so the call is
-  inlined (rows range-captured, range-dispatch, which stay "fail" by the
-  body). Authors: untested.
+- **An `<iterates>` function is not taken by declaration.** Nothing bounds
+  the number of results of `g := (a: int)<iterates>: t => …`, and a call
+  taken by declaration stands for one unknown result, or none: the call is
+  inlined, and a recursive one, or a function type's, is unknown. (Before
+  the default count, this was "a range without a count effect"; with the
+  default, `g := (a: int): t => …` is `<succeeds>` and taken by its
+  declaration.) Authors: untested.
 - **A declaration is used only where a verification stands behind it**
   (from the stage 2 review; each was a wrong "proved"). A declaration is
   verified for the closures the program's own run makes, on a known
@@ -1180,9 +1184,10 @@ does not reduce is rejected; here that is the verdict `unknown`.
   its declared range only, as the authors' Skolemise; with no range the
   verdict is unknown (`reentrantDeclaration` in `src/declaration.ts`).
   (Before: the kinds of the analysis's summary stood for a missing range.)
-- **No notes outside declared functions.** Only declared functions get
-  verdicts; a call such as `f[i]` with `i` a logic variable, or a check
-  `f(x)` outside any declared function, is not reported. (Before: the
+- **No notes outside functions.** Only functions get verdicts (every
+  function term, a function with no count being `<succeeds>`); a call such
+  as `f[i]` with `i` a logic variable, or a check `f(x)` outside any
+  function, is not reported. (Before: the
   analysis listed them at the call.)
 - **No heap effects.** `<reads>`, `<writes>`, `<allocates>` (and
   `<transacts>`, `<computes>`) are parsed and accepted, and not checked, as
@@ -1199,8 +1204,9 @@ does not reduce is rejected; here that is the verdict `unknown`.
 
 - Ask before forking: an entailed comparison does not fork, so a discharged
   copy is a message, not a branch. Verdicts are the same.
-- Verify is opt-in (a mode), and only for functions with a declared count
-  effect; theirs runs with the program.
+- Verify is a mode, run beside the program; theirs runs with the program.
+  As theirs, it verifies every function term, a function with no count
+  written being `<succeeds>`; but only closures the program's run makes.
 - Rangeless recursion is unknown instead of diverging.
 - Offsets and disequality sharpening come from our solver (rows offset, nat,
   down-equal, which their rewriter rejects).
@@ -1209,7 +1215,7 @@ does not reduce is rejected; here that is the verdict `unknown`.
   made, only if its argument and captures hold no unknown when it is
   reached, and only if its parameter's matches make no contract; theirs
   fires where the rewriter reaches it.
-- A range with no count effect is inlined, not taken by declaration.
+- An `<iterates>` callee is inlined, not taken by declaration.
 - A computed integer keeps the bounds its operands give (sums, differences,
   products); theirs is a fresh unknown.
 - Budgets and "unknown"; theirs times out.
@@ -1304,7 +1310,7 @@ recorded operations are checked against `<reads>`, `<writes>`,
   function whose parameter has a function type is always unconfirmed where
   its world has no witness, since no argument on the grid keeps a function
   type. Generate functions of the type?
-- A range without a count effect is inlined; a call holding an unknown is
+- An `<iterates>` callee is inlined; a call holding an unknown is
   inlined or given up; a caller of a function with open results or no
   verdict is unknown. Each is a choice of ours (see "As built (stage 2)").
   Keep?

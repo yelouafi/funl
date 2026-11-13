@@ -227,8 +227,8 @@ describe("debugger session", () => {
   it("steps one function's verification beside the program, and replays it", () => {
     const session = new DebuggerSession();
     const plain = new Machine(parse(findExample("verifyDischarged").source)).run();
-    const initial = session.execute({ kind: "reset", exampleId: "verifyDischarged", verifying: 1 });
-    expect(initial.verifying).toBe(1);
+    const initial = session.execute({ kind: "reset", exampleId: "verifyDischarged", verifying: 2 });
+    expect(initial.verifying).toBe(2);
     const states = [initial];
     for (let count = 0; count < 200 && states.at(-1)?.status !== "complete"; count++) {
       states.push(session.execute({ kind: "step", granularity: "key" }));
@@ -261,7 +261,7 @@ describe("debugger session", () => {
     for (const state of states) {
       const past = session.inspect(state.snapshot.steps);
       expect(past.snapshot).toEqual(state.snapshot);
-      expect(past.verifying).toBe(1);
+      expect(past.verifying).toBe(2);
     }
     expect(structuredClone(last)).toEqual(last);
     expect(() =>

@@ -1,4 +1,4 @@
-import { effectsText, freeVariables, heapEffects, unreachable } from "./ast.ts";
+import { countFindingText, effectsText, freeVariables, heapEffects, unreachable } from "./ast.ts";
 import type {
   Atom,
   BuiltinName,
@@ -1405,7 +1405,7 @@ class Analysis {
     const { result: inner } = this.nested(() => this.analyze(body, environment), true);
     // A body with no result yet, as a recursive call's first round, decides nothing.
     if (inner.count === null) return { term: inner.term, count: null };
-    const allowed = effect === "succeeds" ? once : effect === "decides" ? maybe : never;
+    const allowed = effectCount(effect);
     const counted = inner.count;
     const low = Math.max(counted.min, allowed.min);
     const high = Math.min(counted.max, allowed.max);
@@ -2363,8 +2363,10 @@ class Analysis {
     const reason = groundArgument
       ? "before what the function captures is known"
       : "with this argument";
-    const notes = problems.map(
-      (problem) => `declared <${effect}>, but this call ${problem} ${reason}`,
+    const notes = problems.map((problem) =>
+      declared?.defaulted === true
+        ? `${CALL_DEFAULTED} ${declared.heap === undefined ? "effect" : "count effect"} is <${effect}>, but this call ${problem} ${reason}`
+        : `declared <${effect}>, but this call ${problem} ${reason}`,
     );
     return { ...result, notes: [...(result.notes ?? []), ...notes] };
   }
@@ -3225,6 +3227,9 @@ interface Verification {
   readonly partial: boolean;
 }
 
+/** How a call's note begins where the function wrote no count (countFindingText). */
+const CALL_DEFAULTED = "a function with no";
+
 /** The notes in records that are diagnostics: checks that may error, calls that may break an effect. */
 function reported(records: ReadonlyMap<Expression, NodeInfo>): Map<Expression, string[]> {
   const found = new Map<Expression, string[]>();
@@ -3232,7 +3237,8 @@ function reported(records: ReadonlyMap<Expression, NodeInfo>): Map<Expression, s
     const notes = info.notes.filter(
       (note) =>
         (node.kind === "check" && note.includes("error")) ||
-        (node.kind === "apply" && note.startsWith("declared <")),
+        (node.kind === "apply" &&
+          (note.startsWith("declared <") || note.startsWith(CALL_DEFAULTED))),
     );
     if (notes.length > 0) found.set(node, notes);
   }
@@ -3255,7 +3261,18 @@ function hasTuples(shape: Extract<Shape, { kind: "union" }>): boolean {
 }
 
 function effectCount(effect: CheckEffect): Count {
-  return effect === "succeeds" ? once : effect === "decides" ? maybe : never;
+  switch (effect) {
+    case "succeeds":
+      return once;
+    case "decides":
+      return maybe;
+    case "fails":
+      return never;
+    case "iterates":
+      return many;
+    default:
+      return unreachable(effect);
+  }
 }
 
 /**
@@ -3372,7 +3389,9 @@ function effectProblems(effect: CheckEffect, count: Count): string[] {
   if (effect === "succeeds" && count.min === 0) {
     problems.push(count.max === 0 ? "fails" : "may fail");
   }
-  if (effect !== "fails" && count.max > 1) problems.push("may give several results");
+  if ((effect === "succeeds" || effect === "decides") && count.max > 1) {
+    problems.push("may give several results");
+  }
   if (effect === "fails" && count.max > 0)
     problems.push(count.min > 0 ? "succeeds" : "may succeed");
   return problems;
@@ -3404,7 +3423,7 @@ function effectDiagnostics(lambda: Expression, verified: Verification): Diagnost
     effectProblems(effect, count).map((problem): Diagnostic => ({
       node: lambda,
       effect: "count",
-      message: `declared <${effect}>, but ${subject} ${problem}`,
+      message: countFindingText(declared, problem),
       culprits:
         problem === "may give several results"
           ? unique(verified.several)

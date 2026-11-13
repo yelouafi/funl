@@ -96,7 +96,8 @@ interface Row {
  * asking is stuck on a tuple, and a run stuck in a parameter's type is the
  * function's (rows nat-loose and nat-declared).
  */
-const prelude = "nat := (n: int) => { n >= 0; n }; three := (n => { n = 3; n }); ";
+const prelude =
+  "nat := (n: int)<decides> => { n >= 0; n }; three := ((n)<decides> => { n = 3; n }); ";
 const pairs = ["(1, 2)", "(0, 0)", "(-1, 5)"];
 
 const rows: readonly Row[] = [
@@ -514,7 +515,7 @@ const rows: readonly Row[] = [
   // named `<closed><decides>` type (fail, and the type is rejected too).
   {
     id: "nat-loose",
-    source: "loose := (n => { n >= 0; n }); f := (x: loose)<succeeds> => { x >= 0; x }",
+    source: "loose := (n)<decides> => { n >= 0; n }; f := (x: loose)<succeeds> => { x >= 0; x }",
     effect: "succeeds",
     expected: "stuck",
     today: "pass",
@@ -809,21 +810,30 @@ const rows: readonly Row[] = [
       "down := (n: nat)<succeeds>: nat => if (n = 0) then { 0 } else { down(n - 1) }; f := (x: nat)<succeeds> => { y := down(x); y >= 0; y }",
     effect: "succeeds",
     expected: "pass",
-    today: "pass",
+    // The analysis does not carry what nat's declaration says across the
+    // call: nat is <decides>, as a type must be now that a function with no
+    // effect is <succeeds>, and a declared range type is one it reads less.
+    today: "fail",
     machine: "pass",
-    needs: "none",
+    because: "this function may fail",
+    needs: "range",
     authors: "fail",
     args: ["0", "1", "5"],
   },
   {
     id: "call-range",
     source:
-      "g := (n: int)<succeeds>: (r => { r > n; r }) => n + 1; f := (x: int)<succeeds> => { g(x) > x; 0 }",
+      "g := (n: int)<succeeds>: ((r: int)<decides> => { r > n; r }) => n + 1; f := (x: int)<succeeds> => { g(x) > x; 0 }",
+    // The range is a function term, so it is verified too; the run makes it
+    // only inside g, so g is called for its closure to be verified.
+    use: "f(1)",
     effect: "succeeds",
     expected: "pass",
-    today: "pass",
+    // As range-down: the analysis does not read a range declared <decides>.
+    today: "fail",
     machine: "pass",
-    needs: "none",
+    because: "this function may fail",
+    needs: "range",
     authors: "fail",
   },
   {
@@ -1059,7 +1069,9 @@ describe("verdict table", () => {
     // The grid: 44 fixed arguments (8 of them far from zero) and the
     // boundaries each program writes. A run that does not finish is one cut
     // short by its step budget or the nesting limit (recursion from far out).
-    expect(held).toEqual({ functions: 50, runs: 2170, finished: 2161 });
+    // The prelude's nat and three are declared (<decides>) in every row, so
+    // the grid holds them to runs once per row as well.
+    expect(held).toEqual({ functions: 186, runs: 8184, finished: 8175 });
   });
 
   it("the machine mode differs from the analysis only on the rows listed", () => {
@@ -1080,6 +1092,10 @@ describe("verdict table", () => {
       "exclusive: fail today, pass in machine mode",
       "unbound: fail today, pass in machine mode",
       "call-result: fail today, pass in machine mode",
+      // Ranges declared <decides> (nat, and the range of call-range), which
+      // the analysis does not carry across the call.
+      "range-down: fail today, pass in machine mode",
+      "call-range: fail today, pass in machine mode",
       // Bounds on a sum and a product from their operands' bounds, which the
       // analysis's numbers do not carry.
       "range-sum: fail today, pass in machine mode",

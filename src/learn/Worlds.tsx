@@ -16,7 +16,7 @@ import { worlds } from "./Worlds.programs.ts";
 import type { WorldsId } from "./Worlds.programs.ts";
 import styles from "./Guide.module.css";
 
-/** One declared function: the verdict the product shows, and the worlds of its verification. */
+/** One function: the verdict the product shows, and the worlds of its verification. */
 interface Verified {
   readonly verdict: FunctionVerdict;
   readonly worlds: readonly WorldOutcome[];
@@ -197,7 +197,7 @@ function FunctionWorlds({ found }: { readonly found: Verified }) {
 }
 
 /**
- * A program's declared functions as verify sees them: for each one, the
+ * A program's functions as verify sees them: for each one, the
  * worlds its run on an unknown argument split into, what each assumes, and
  * how it ended. Computed on the page by the real verifier; the source can
  * be edited.
@@ -239,7 +239,7 @@ export function Worlds({ ids }: { readonly ids: readonly WorldsId[] }) {
         {"error" in found ? (
           <p className={styles.bad}>{found.error}</p>
         ) : found.length === 0 ? (
-          <p className={styles.quiet}>No function here declares an effect, so verify has no job.</p>
+          <p className={styles.quiet}>No function here, so verify has no job.</p>
         ) : (
           found.map((item) => <FunctionWorlds key={item.verdict.id} found={item} />)
         )}

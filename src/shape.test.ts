@@ -60,7 +60,8 @@ describe("shapes", () => {
 describe("counts", () => {
   it("adds for choices and multiplies for sequences", () => {
     expect(countText(plus(once, once))).toBe("2..2");
-    expect(countText(times(maybe, many))).toBe("0..∞");
+    expect(countText(times(maybe, many))).toBe("iterates");
+    expect(countText(plus(once, many))).toBe("1..∞");
     expect(countText(times(never, many))).toBe("fails");
     expect(countText(maybe)).toBe("decides");
     expect(power(2, Infinity)).toBe(Infinity);

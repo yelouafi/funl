@@ -346,7 +346,35 @@ describe("declared effects", () => {
       effect: "succeeds",
       domain: 2,
     });
-    expect(lambdaOf("f := (n) => n; f").declared).toBeUndefined();
+    expect(lambdaOf("f := (n)<iterates> => n; f").declared).toEqual({
+      effect: "iterates",
+      domain: 0,
+    });
+  });
+
+  it("gives a function with no count written <succeeds>, as Verse does, and marks it", () => {
+    expect(lambdaOf("f := (n) => n; f").declared).toEqual({
+      effect: "succeeds",
+      defaulted: true,
+      domain: 0,
+    });
+    expect(lambdaOf("f := (n: int)<reads> => n; f").declared).toEqual({
+      effect: "succeeds",
+      defaulted: true,
+      heap: ["reads"],
+      domain: 1,
+    });
+    // The core shows the function as written.
+    expect(printCore(parse("f := (n) => n; f")).text).toContain("(n => n)");
+  });
+
+  it("reads check<iterates>{e} as e's block, which allows any count", () => {
+    expect(printCore(parse("check<iterates>{ 1 | 2 }")).text).not.toContain("check");
+    const run = new Machine(parse("check<iterates>{ 1 | 2 } + 10")).run();
+    expect(run.answers.map((answer) => answer.text)).toEqual(["11", "12"]);
+    expect(
+      new Machine(parse("check<iterates>{ fail } | 3")).run().answers.map((a) => a.text),
+    ).toEqual(["3"]);
   });
 
   it("prints the effect in the core and leaves the run unchanged", () => {
@@ -376,7 +404,12 @@ describe("declared effects", () => {
       heap: ["reads", "writes"],
       domain: 0,
     });
-    expect(lambdaOf("f := (n)<computes> => n; f").declared).toEqual({ heap: [], domain: 0 });
+    expect(lambdaOf("f := (n)<computes> => n; f").declared).toEqual({
+      effect: "succeeds",
+      defaulted: true,
+      heap: [],
+      domain: 0,
+    });
     expect(lambdaOf("f := (n)<transacts><fails> => n; f").declared).toEqual({
       effect: "fails",
       heap: ["reads", "writes", "allocates"],

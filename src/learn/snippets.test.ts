@@ -70,7 +70,7 @@ describe("guide snippets", () => {
     }
   });
 
-  // The worlds figure states a verdict per declared function, in source order.
+  // The worlds figure states a verdict per function, in source order.
   for (const program of worldsPrograms) {
     test(`the worlds figure's "${program.title}" has the verdicts it says`, () => {
       const found = verdicts(parse(program.source), { source: program.source });

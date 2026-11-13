@@ -13,7 +13,7 @@ const anatomy = [
   },
   {
     code: "  check<succeeds> {",
-    note: "The declared effect. Everything inside must give exactly one result, whatever u is.",
+    note: "The effect (with none written, it would be this one too). Everything inside must give exactly one result, whatever u is.",
     tone: "check",
   },
   {

@@ -324,13 +324,13 @@ function factsBody(random: Random, depth: number, names: readonly string[]): str
 
 /** The helpers factsBody calls: a type, and declared functions verify proves. */
 const factsPrelude =
-  "nat := (n => { n >= 0; n }); h := (m: nat)<succeeds> => m + 1; " +
+  "nat := ((n: int)<decides> => { n >= 0; n }); h := (m: nat)<succeeds> => m + 1; " +
   "r := (k: nat)<succeeds> => if (k < 1) then { 0 } else { r(k - 1) }; " +
   "q := (k: nat)<decides> => if (k = 0) then { 0 } else { q[k - 2] }; " +
   "g := (a: int)<decides> => { a > 2; a }; " +
-  "rn := (k: int)<decides>: nat => k; dn := (k: nat)<succeeds>: nat => if (k = 0) then { 0 } else { dn(k - 1) }; " +
-  "up := (k: int)<succeeds>: (u => { u > k; u }) => k + 1; " +
-  "sh := (k: int)<succeeds>: (u => { u > 2; u - 3 }) => if (k > 2) then { k } else { 3 }; ";
+  "rn := (k: int)<decides>: nat => k; dn := (k: nat)<succeeds>: int => if (k = 0) then { 0 } else { dn(k - 1) }; " +
+  "up := (k: int)<succeeds>: ((u: int)<decides> => { u > k; u }) => k + 1; " +
+  "sh := (k: int)<succeeds>: ((u: int)<decides> => { u > 2; u - 3 }) => if (k > 2) then { k } else { 3 }; ";
 
 describe("verify soundness on facts against the Machine", () => {
   const grid = [-2, -1, 0, 1, 2, 3, 4, 5, 6];
@@ -414,10 +414,14 @@ function heapBody(random: Random, depth: number, names: readonly string[]): stri
   return pick(forms)();
 }
 
-/** Helpers heapBody calls: one with local state, one that writes g, one that reads it, one that allocates. */
+/**
+ * f is <iterates>: its count is not what this test checks (without a count
+ * it would be <succeeds>, which most bodies here break).
+ *
+ * Helpers heapBody calls: one with local state, one that writes g, one that reads it, one that allocates. */
 const heapPrelude =
   "loc := (z: int) => { var t := z; set t = t + 1; t }; k := (z) => write(g, z); " +
-  "rd := (z: int) => read(g) + z; mk := (z) => alloc(z); ";
+  "rd := (z: int)<decides> => read(g) + z; mk := (z) => alloc(z); ";
 
 describe("verify soundness on heap effects against the Machine", () => {
   const heaps = [
@@ -440,7 +444,7 @@ describe("verify soundness on heap effects against the Machine", () => {
     let checked = 0;
     for (let i = 0; i < 150; i++) {
       const heap = random.pick(heaps);
-      const definition = `${heapPrelude}q := alloc(mk(9)); f := (x: int)${written(heap)} => ${heapBody(random, 3, ["x"])}; `;
+      const definition = `${heapPrelude}q := alloc(mk(9)); f := (x: int)<iterates>${written(heap)} => ${heapBody(random, 3, ["x"])}; `;
       const program = (start: number, rest: string) =>
         `p := alloc(0); g := alloc(${start}); var gv := ${start}; ${definition}${rest}`;
       const alone = parsed(program(0, "0"));

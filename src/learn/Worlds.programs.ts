@@ -4,7 +4,7 @@ import type { Verdict } from "../verdicts.ts";
 export interface WorldsProgram {
   readonly title: string;
   readonly source: string;
-  /** The verdict of each declared function, in source order; checked by snippets.test.ts. */
+  /** The verdict of each function, in source order; checked by snippets.test.ts. */
   readonly verdicts: readonly Verdict[];
   readonly watch: string;
 }
@@ -47,19 +47,20 @@ f[2]`,
   },
   declared: {
     title: "Taken by declaration",
-    source: `g := (n: int)<succeeds>: (r => { r > n; r }) => n + 1;
+    source: `g := (n: int)<succeeds>: ((r: int)<decides> => { r > n; r }) =>
+  n + 1;
 f := (x: int)<succeeds> => { g[x] > x; 0 };
 f[4]`,
-    verdicts: ["proved", "proved"],
+    verdicts: ["proved", "proved", "proved"],
     watch:
-      "Look at the worlds of `f`. The body of `g` didn't run: the result is a new unknown, printed as `g[x]`, and the range of `g` ran on it. The worlds where the range can't accept it are discharged. In the one left, `x < g[x]` is an assumption, so `g[x] > x` holds.",
+      "Look at the worlds of `f`. The body of `g` didn't run: the result is a new unknown, printed as `g[x]`, and the range of `g` ran on it. The worlds where the range can't accept it are discharged. In the one left, `x < g[x]` is an assumption, so `g[x] > x` holds. (The range is a function too, so it has a row of its own, the one in the middle.)",
   },
   discharged: {
     title: "Relative to a broken callee",
-    source: `g := (n: int)<succeeds>: (r => { n > 0; r }) => n;
+    source: `g := (n: int)<succeeds>: ((r)<decides> => { n > 0; r }) => n;
 f := (x: int)<succeeds> => g[x];
 f[1]`,
-    verdicts: ["violated", "proved"],
+    verdicts: ["violated", "proved", "proved"],
     watch:
       "The range of `g` fails whenever `n ≤ 0`, whatever the result is, so `g` breaks its own `<succeeds>`. Now look at `f`: the world of `x ≤ 0` is discharged by that same range, and `f` is proved. But it's proved relative to `g`, and the row says so, because `f[0]` does fail in a run.",
   },
@@ -74,11 +75,11 @@ f[2]`,
   },
   noRange: {
     title: "What a missing range can't say",
-    source: `nat := (n: int) => { n >= 0; n };
+    source: `nat := (n: int)<decides> => { n >= 0; n };
 f := (n: int)<succeeds> =>
   if (n < 1) then { 0 } else { f[n - 1] >= 0; 1 };
 f[2]`,
-    verdicts: ["unknown"],
+    verdicts: ["proved", "unknown"],
     watch:
       "Every run of this `f` keeps its effect, and yet verify can't say so. The recursive call can only be taken by the declaration of `f`, and without a range that declaration says nothing of the result, so the verdict is unknown. Now write `<succeeds>: nat =>`: the result is an unknown that is at least 0, `f[n - 1] >= 0` holds, and `f` is proved.",
   },

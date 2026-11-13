@@ -1,7 +1,7 @@
 /*
  * Verify as a mode of the machine (docs/verify-machine.md): the program runs
- * on the real machine, and each function with a declared count effect is
- * also run, where it is made, on a skolem argument, splitting into worlds
+ * on the real machine, and each function with a count effect (every function
+ * term the parser reads: none written is <succeeds>) is also run, where it is made, on a skolem argument, splitting into worlds
  * where the body asks something of it. This module starts that run and
  * reads its worlds as verdicts.
  *
@@ -11,7 +11,7 @@
  * is a separate tool and feeds no verdict; src/verify.table.test.ts compares
  * the two.
  */
-import { bodySpine, effectsText, freeVariables, subexpressions, unreachable } from "./ast.ts";
+import { bodySpine, countFindingText, freeVariables, subexpressions, unreachable } from "./ast.ts";
 import type { CheckEffect, Expression, Pattern } from "./ast.ts";
 import { holdsContract } from "./declaration.ts";
 import { DEFAULT_VERIFY_LIMITS, Machine } from "./machine.ts";
@@ -755,6 +755,8 @@ function evidenceIn(
       break;
     }
     case "decides":
+    // Any count: only a broken check or a stuck run is a finding.
+    case "iterates":
       break;
     case "fails": {
       const some = miscounted.filter((world) => results(world) > 0);
@@ -770,7 +772,7 @@ function evidenceIn(
     default:
       unreachable(effect);
   }
-  if (effect !== "fails") {
+  if (effect === "succeeds" || effect === "decides") {
     const several = miscounted.filter((world) => results(world) > 1);
     found.push({
       kind: "violation",
@@ -870,17 +872,21 @@ function finding(
   };
 }
 
-/** "declared <succeeds>, but this function may fail (no example found)", or with a detail after a colon. */
+/**
+ * "declared <decides>, but this function may give several results", or
+ * with a detail after a colon; for a function with no effect written,
+ * "a function with no effect is <succeeds>, but this one may fail (no
+ * example found)" (countFindingText).
+ */
 function findingMessage(
   lambda: Lambda,
   effect: CheckEffect,
   problem: Problem,
   confirmed: boolean,
 ): string {
-  const subject = lambda.declared?.contract === true ? "a function of this type" : "this function";
   const claim = `${claimText(problem)}${confirmed ? "" : " (no example found)"}`;
   const detail = problem.kind === "errors" || problem.kind === "stuck" ? `: ${problem.detail}` : "";
-  return `declared ${effectsText({ effect })}, but ${subject} ${claim}${detail}`;
+  return countFindingText(lambda.declared ?? { effect, domain: 0 }, `${claim}${detail}`);
 }
 
 /**
@@ -970,7 +976,11 @@ function distinct(ranges: readonly (SourceRange | null)[]): SourceRange[] {
   return [...found.values()];
 }
 
-/** Every function term with a declared count effect, in source order. */
+/**
+ * Every function term with a count effect, in source order: every one the
+ * parser reads, since a function with none written is <succeeds>. Only a
+ * term built by hand without `declared` (a type's predicate) is left out.
+ */
 export function declaredFunctions(program: Expression): Lambda[] {
   const found: Lambda[] = [];
   const visit = (node: Expression): void => {

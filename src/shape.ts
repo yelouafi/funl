@@ -438,5 +438,6 @@ export function countText(count: Count): string {
   if (count.max === 0) return "fails";
   if (count.min === 0 && count.max === 1) return "decides";
   if (count.min === 1 && count.max === 1) return "succeeds";
+  if (count.min === 0 && count.max === Infinity) return "iterates";
   return `${bound(count.min)}..${bound(count.max)}`;
 }

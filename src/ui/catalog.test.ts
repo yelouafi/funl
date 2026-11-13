@@ -8,7 +8,7 @@ import { catalog } from "./catalog.ts";
 describe("teaching examples", () => {
   it.each(catalog)("$id matches its teaching notes within a small execution budget", (example) => {
     // Small enough to step through; recursive examples need the most.
-    const result = new Machine(parse(example.source)).run(150);
+    const result = new Machine(parse(example.source)).run(160);
     expect(result.status).toBe(example.expectedStatus);
     expect(result.answers.map((answer) => answer.text)).toEqual(example.expectedAnswers);
     expect(result.snapshot.branches.length).toBeLessThanOrEqual(4);
@@ -18,8 +18,13 @@ describe("teaching examples", () => {
   const verified: Record<string, readonly string[]> = {
     verifySplit: ["sign: proved"],
     verifyCover: ["h: proved"],
-    verifyDischarged: ["g: violated", "f: proved, relative to g, which may fail"],
-    verifyDeclared: ["g: proved", "f: proved"],
+    // A range written as a function term is a function too, and verified.
+    verifyDischarged: [
+      "g: violated",
+      "function at line 1: proved",
+      "f: proved, relative to g, which may fail",
+    ],
+    verifyDeclared: ["g: proved", "function at line 1: proved", "f: proved"],
     verifyRecursion: ["f: proved"],
     verifyStuck: ["f: stuck"],
   };

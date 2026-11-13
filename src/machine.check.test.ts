@@ -100,6 +100,29 @@ describe("check<fx>", () => {
     const call = ast.call(ast.builtin("int"), ast.tuple());
     expect(new Machine(call).run().status).toBe("error");
   });
+
+  it("builds an iterates check as its body, as the parser does", () => {
+    const texts = (program: ast.Expression) =>
+      new Machine(program).run().answers.map((answer) => answer.text);
+    // Both results come back, in order, with nothing collected.
+    const two = ast.check("iterates", ast.choice(ast.integer(1), ast.integer(2)));
+    expect(two).toEqual(ast.choice(ast.integer(1), ast.integer(2)));
+    expect(texts(two)).toEqual(["1", "2"]);
+    // An outer unknown is bound through it: no search boundary.
+    const binds = ast.exists(
+      "x",
+      ast.sequence(
+        ast.check("iterates", ast.equal(ast.variable("x"), ast.integer(1))),
+        ast.variable("x"),
+      ),
+    );
+    expect(texts(binds)).toEqual(["1"]);
+    // one commits to the first result before a later one errors.
+    const first = ast.one(
+      ast.check("iterates", ast.choice(ast.integer(1), ast.check("succeeds", ast.fail))),
+    );
+    expect(texts(first)).toEqual(["1"]);
+  });
 });
 
 describe("errors", () => {
@@ -191,7 +214,7 @@ describe("call syntax", () => {
   });
 
   it.each([
-    ["check<maybe> { 1 }", "Expected an effect: succeeds, decides or fails."],
+    ["check<maybe> { 1 }", "Expected an effect: succeeds, decides, fails or iterates."],
     ["check := 1; check", "Expected '<'."],
     ["check { 1 }", "Expected '<'."],
   ])("rejects %s", (source, message) => {

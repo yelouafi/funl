@@ -91,7 +91,9 @@ expression ::= atom
             The unifying idea here is matching, and it's taken from Verse. A parameter, the left of{" "}
             <code>:=</code> and a type annotation are all terms matched against a value, and the
             parser compiles each match into equations at the start of the body. In fact, the machine
-            never learns that types exist.
+            never learns that types exist. (The parser does keep one boundary: the parameter's
+            matches stay outside the function's claim, so verify doesn't count an argument they
+            reject as a call. Part III comes back to it.)
           </p>
         </>
       ),
@@ -169,7 +171,7 @@ expression ::= atom
             code={`exists f, a, b {
   a = f[0];              // f unknown: this call might fork
   b = (10 | 20);         // so this choice may not overtake it
-  f = (ignored => (1 | 2));
+  f = ((ignored)<iterates> => (1 | 2));
   (a, b)
 }
 // (1, 10) | (1, 20) | (2, 10) | (2, 20), f's choice outermost`}

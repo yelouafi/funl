@@ -160,13 +160,25 @@ export const tour: Part = {
       body: (
         <>
           <p>
-            A function is written <code>parameter =&gt; body</code>. Like any other expression, its
-            body may fail or give several results, which means a call may too. Verse makes us say,
-            at the call, which one we expect.
+            A function is written <code>parameter =&gt; body</code>, and <code>f[x]</code> calls it.
+            Let's start with a simple one:
+          </p>
+          <Run id="dup">
+            The call binds the parameter <code>x</code> to 3, and gives the value of the body.
+          </Run>
+          <p>
+            Like any other expression, a body may fail or give several results, which means a call
+            may too. So a function says how many results a call gives. This is its <T k="effect" />,
+            written after the parameter. With no effect written, a function claims exactly one
+            result (it's <code>&lt;succeeds&gt;</code>), like <code>dup</code>.{" "}
+            <code>&lt;decides&gt;</code> says at most one, i.e. the call may fail, and{" "}
+            <code>&lt;iterates&gt;</code> says any number. Here's a function that may fail:
           </p>
           <Run id="calls">
-            <code>f[x]</code> is the plain call: whatever the body does, the call does.{" "}
-            <code>f(x)</code> insists on exactly one result. The third call breaks that promise.
+            <code>n: int</code> means the parameter only accepts integers (we'll see what it really
+            is in the section on types). Now the calls. <code>f[x]</code> is the plain call:
+            whatever the body does, the call does. <code>f(x)</code> insists on exactly one result.
+            The third call breaks that promise.
           </Run>
           <p>
             Notice that the third call gives an <em>error</em> and not a failure. It's important to
@@ -176,8 +188,23 @@ export const tour: Part = {
             <code>check&lt;succeeds&gt; {"{ f[x] }"}</code>: run the call as a nested search, count
             the results, and insist on one.
           </p>
+          <p>
+            Note that the error doesn't come from the effect of <code>positive</code>. An effect
+            doesn't change what a call does, the run doesn't even look at it. It is a claim about
+            every call, and funl checks it with <em>verify</em>, which runs beside every example of
+            this guide. When a function breaks its claim, the finding shows up under the code.{" "}
+            <code>positive</code> keeps its claim, so there's nothing to show here. We'll see
+            findings in the section on effects, and how verify works in Part III.
+          </p>
+          <p>
+            This is also how the 2 calls fit with effects. <code>f(x)</code> on a{" "}
+            <code>&lt;succeeds&gt;</code> function insists on what the function already claims. A{" "}
+            <code>&lt;decides&gt;</code> or <code>&lt;iterates&gt;</code> function we call with{" "}
+            <code>f[x]</code>, as we did with <code>positive[5]</code>.
+          </p>
           <Aside label="in Verse">
-            In Verse this claim is discharged before the program runs. We'll see how in Part III.
+            In Verse these claims are checked before the program runs, and a program that breaks one
+            is rejected. We'll see how in Part III.
           </Aside>
           <p>
             Parameters are logic variables like any other. So nothing prevents us from giving a call
@@ -185,7 +212,8 @@ export const tour: Part = {
             backwards.
           </p>
           <Run id="backwards">
-            The equation <code>x = 7</code> in the body binds the caller's <code>y</code>.
+            The equation <code>x = 7</code> in the body binds the caller's <code>y</code>. Since{" "}
+            <code>f</code> fails on any other argument, it is <code>&lt;decides&gt;</code>.
           </Run>
           <Run id="backwardsChecked">
             Hmm... the same program with <code>f(y)</code> is stuck. A check is a search, and a
@@ -283,7 +311,10 @@ export const tour: Part = {
           <p>Recursion works as you'd expect:</p>
           <Run id="fact">
             A function calls itself through the name it's bound to. The recursive call is{" "}
-            <code>fact(n - 1)</code>, i.e. we expect exactly one result.
+            <code>fact(n - 1)</code>, i.e. we expect exactly one result. The <code>: int</code>{" "}
+            after the parameter is the <em>range</em> of <code>fact</code>, what its calls return.
+            Verify needs it to check a recursive function (we'll see why in Part III). Delete it and
+            verify says it can't conclude.
           </Run>
           <p>
             The interesting stuff happens when we mix recursion with choice. We get generators:
@@ -291,7 +322,11 @@ export const tour: Part = {
           </p>
           <Run id="range">
             <code>range</code> offers <code>lo</code>, or the rest of the range. Its guard ends the
-            recursion by failing. We call it with <code>[ ]</code>, since it has many results.
+            recursion by failing. It gives any number of results, so it's{" "}
+            <code>&lt;iterates&gt;</code>, and we call it with <code>[ ]</code>. Under the code,
+            verify says it can't conclude about <code>range</code>. The recursive call of an{" "}
+            <code>&lt;iterates&gt;</code> function can't be checked by its claim, so verify can't
+            prove such a function, it can only find what's wrong with it (Part III explains why).
           </Run>
           <Run id="from">
             An endless generator is fine under <code>one</code>, which stops at the first success.
@@ -333,8 +368,10 @@ export const tour: Part = {
             take one as an argument.
           </p>
           <Run id="keep">
-            <code>nat</code> checks its argument and returns it. <code>keep</code> filters a tuple
-            by whatever type we hand it.
+            <code>nat</code> checks its argument and returns it, or fails, so like every type it is{" "}
+            <code>&lt;decides&gt;</code>. <code>keep</code> filters a tuple by whatever type we hand
+            it. Verify can't conclude about <code>keep</code>, because it knows nothing of the{" "}
+            <code>t</code> it's given (we'll see how a function type helps in Part III).
           </Run>
           <p>
             What about the usual annotation syntax? It's just sugar over the same thing.{" "}
@@ -348,6 +385,13 @@ export const tour: Part = {
               code: "succ := x' => exists x {\n  x = int[x'];\n  x + 1\n}",
             }}
           />
+          <p>
+            The right side shows how the call runs. There's one thing it doesn't show, though: the
+            matches of the parameter stay outside the function's claim. An argument that{" "}
+            <code>int</code> rejects is not a call of <code>succ</code>, so <code>succ</code> still
+            claims exactly one result (written as the right side, it would fail on{" "}
+            <code>succ[()]</code>, and verify would object).
+          </p>
           <Run id="annotation">A declaration with a type and no value: an unknown integer.</Run>
           <Run id="userType">
             The annotation of a parameter is its domain. Outside the domain, the call fails (with{" "}
@@ -361,34 +405,41 @@ export const tour: Part = {
           </p>
           <Run id="contract">
             <code>type{"{ … }"}</code> turns a term into a type. The second call fails at the very
-            moment the wrapped <code>n =&gt; (n, n)</code> returns a pair.
+            moment the wrapped function returns a pair. Verify finds it too. A function type with no
+            effect is <code>&lt;succeeds&gt;</code>, like a function, so the type claims that a call
+            gives exactly one integer, and a function of this type may fail. (It also says unknown
+            about the pair function itself, since the run makes it only on a path that fails.)
           </Run>
           <Aside label="departure">
             Verse checks all of this statically as well. In funl the run-time checks <em>are</em>{" "}
-            the semantics, and the static half is the opt-in verifier of the next section.
+            the semantics, and the static half is verify, which reports and never rejects.
           </Aside>
         </>
       ),
     },
     {
       id: "effects",
-      title: "Declared effects, checked by verify",
+      title: "Effects, checked by verify",
       body: (
         <>
           <p>
-            A function can declare how many results its calls give: <code>&lt;succeeds&gt;</code>{" "}
-            for exactly one, <code>&lt;decides&gt;</code> for at most one,{" "}
-            <code>&lt;fails&gt;</code> for none. The declaration doesn't change anything in a run.
-            It is a claim, and <em>verify</em> checks the claim for every call on a known argument,
-            not only the ones the program makes (it runs the function on an unknown argument, we'll
-            see how in Part III). Its findings show up under the code, and the code it blames is
-            underlined.
+            We've written effects since the section on functions, and we said that they are claims
+            that verify checks. Now let's see it at work. Verify checks the claim for every call on
+            a known argument, not only the ones the program makes (it runs the function on an
+            unknown argument, we'll see how in Part III). Its findings show up under the code, and
+            the code it blames is underlined.
           </p>
           <Run id="effects">
             <code>n &gt; 0</code> may fail. <code>&lt;decides&gt;</code> allows that,{" "}
             <code>&lt;succeeds&gt;</code> does not. Remember the program still runs, verify only
-            reports.
+            reports. Now delete <code>&lt;succeeds&gt;</code>: no effect means{" "}
+            <code>&lt;succeeds&gt;</code>, so the finding stays, and its message says so.
           </Run>
+          <p>
+            And <code>&lt;iterates&gt;</code> allows any number of results, so verify finds nothing
+            to count against it. It still reports a run that gets stuck, or a check inside the body
+            that breaks.
+          </p>
           <p>
             Verify is conservative: it reports what <em>may</em> break the claim. But if every
             comparison counted as "may fail", verify would flag almost every function. So it also
@@ -399,9 +450,9 @@ export const tour: Part = {
             holds, so <code>x &gt; 3</code> can't fail. Now change the 3 to a 7.
           </Run>
           <p>
-            A function can also declare its range, after the effects. The result of the body is
-            checked against it at run time, and the callers (including the function itself) may then
-            rely on it.
+            We met a range on <code>fact</code>. It comes after the effects, the result of the body
+            is checked against it at run time, and the callers (including the function itself) may
+            then rely on it.
           </p>
           <Run id="ranges">
             <code>down(n - 1)</code> needs <code>n - 1</code> to be a <code>nat</code>. In the else,{" "}
@@ -422,8 +473,9 @@ export const tour: Part = {
           <Table
             head={["Effect", "Claims that a call"]}
             rows={[
-              [<code key="1">&lt;succeeds&gt;</code>, "gives exactly one result"],
+              [<code key="1">&lt;succeeds&gt;</code>, "gives exactly one result (the default)"],
               [<code key="2">&lt;decides&gt;</code>, "gives at most one"],
+              [<code key="6">&lt;iterates&gt;</code>, "gives any number"],
               [<code key="3">&lt;fails&gt;</code>, "gives none"],
               [
                 <code key="4">&lt;reads&gt; &lt;writes&gt; &lt;allocates&gt;</code>,

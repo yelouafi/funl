@@ -9,6 +9,23 @@ const f = ast.variable("f");
 const a = ast.variable("a");
 const b = ast.variable("b");
 
+/**
+ * `(x: int, y: int) => body`, or `(x: int) => body` for one name, as the
+ * parser builds it: each argument part, named x', is matched against int.
+ */
+function intParameters(names: readonly string[], body: Expression): Atom {
+  const [only] = names;
+  const pattern =
+    names.length === 1 && only !== undefined
+      ? ast.typedName(only)
+      : ast.tuplePattern(...names.map(ast.typedName));
+  const checked = names.reduceRight(
+    (rest, name) => ast.sequence(ast.typed(name, ast.builtin("int")), rest),
+    body,
+  );
+  return ast.lambda(pattern, ast.exists(names, checked));
+}
+
 export const value: Expression = ast.integer(42);
 
 export const binding: Expression = ast.letIn(
@@ -62,15 +79,15 @@ export const missingInput: Expression = ast.exists("x", ast.arithmetic("+", x, a
 
 export const functionCall: Expression = ast.letIn(
   "increment",
-  ast.lambda("n", ast.arithmetic("+", ast.variable("n"), ast.integer(1))),
+  intParameters(["n"], ast.arithmetic("+", ast.variable("n"), ast.integer(1))),
   ast.call(ast.variable("increment"), ast.integer(4)),
 );
 
 const positive = ast.variable("positive");
 export const checkedCall: Expression = ast.letIn(
   "positive",
-  ast.lambda(
-    "n",
+  intParameters(
+    ["n"],
     ast.sequence(ast.compare(">", ast.variable("n"), ast.integer(0)), ast.variable("n")),
   ),
   ast.choice(
@@ -199,24 +216,18 @@ export const collectOuterChoices: Expression = ast.exists(
 export const collectMapTuple: Expression = ast.letIn(
   "map",
   ast.lambda(
-    "pair",
-    ast.exists(
-      ["f", "xs"],
-      ast.sequence(
-        ast.equal(ast.variable("pair"), ast.tuple(f, ast.variable("xs"))),
-        ast.all(
-          ast.exists(
-            "i",
-            ast.letIn("item", ast.apply(ast.variable("xs"), i), ast.call(f, ast.variable("item"))),
-          ),
-        ),
+    ast.tuplePattern("f", "xs"),
+    ast.all(
+      ast.exists(
+        "i",
+        ast.letIn("item", ast.apply(ast.variable("xs"), i), ast.call(f, ast.variable("item"))),
       ),
     ),
   ),
   ast.call(
     ast.variable("map"),
     ast.tuple(
-      ast.lambda("n", ast.arithmetic("*", ast.variable("n"), ast.integer(10))),
+      intParameters(["n"], ast.arithmetic("*", ast.variable("n"), ast.integer(10))),
       ast.tuple(ast.integer(2), ast.integer(4)),
     ),
   ),
@@ -304,7 +315,7 @@ const hi = ast.variable("hi");
 const next = ast.variable("next");
 export const patternMismatch: Expression = ast.letIn(
   "add",
-  ast.lambda(ast.tuplePattern("a", "b"), ast.arithmetic("+", a, b)),
+  intParameters(["a", "b"], ast.arithmetic("+", a, b)),
   ast.letIn(
     "p",
     ast.choice(
@@ -314,10 +325,22 @@ export const patternMismatch: Expression = ast.letIn(
     ast.apply(ast.variable("add"), ast.variable("p")),
   ),
 );
+/** `(n: int): range => result`: the result, named `'u1`, is matched against the range. */
+const rangedInt = (result: Expression, range: Atom): Atom =>
+  ast.lambda(
+    ast.typedName("n"),
+    ast.exists(
+      ["n", "'u1"],
+      ast.sequence(
+        ast.typed("n", ast.builtin("int")),
+        ast.equal(ast.variable("'u1"), result),
+        ast.typeCheck(range, ast.variable("'u1")),
+      ),
+    ),
+  );
 export const recursiveFactorial: Expression = ast.letIn(
   "fact",
-  ast.lambda(
-    "n",
+  rangedInt(
     ast.conditional(
       ast.equal(n, ast.integer(0)),
       ast.integer(1),
@@ -331,11 +354,12 @@ export const recursiveFactorial: Expression = ast.letIn(
         ),
       ),
     ),
+    ast.builtin("int"),
   ),
   ast.call(ast.variable("fact"), ast.integer(3)),
 );
-const range = ast.lambda(
-  ast.tuplePattern("lo", "hi"),
+const range = intParameters(
+  ["lo", "hi"],
   ast.sequence(
     ast.compare("<=", lo, hi),
     ast.letIn(
@@ -350,8 +374,8 @@ export const recursiveRange: Expression = ast.letIn(
   range,
   ast.all(ast.apply(ast.variable("range"), ast.tuple(ast.integer(1), ast.integer(3)))),
 );
-const from = ast.lambda(
-  "n",
+const from = intParameters(
+  ["n"],
   ast.letIn(
     "next",
     ast.arithmetic("+", n, ast.integer(1)),
@@ -720,8 +744,8 @@ export const annotFunction: Expression = ast.letIn(
     ),
   ),
   ast.choice(
-    ast.apply(twice, ast.tuple(ast.lambda("n", ast.arithmetic("+", n, int(1n))), int(3n))),
-    ast.apply(twice, ast.tuple(ast.lambda("n", ast.tuple(n, n)), int(3n))),
+    ast.apply(twice, ast.tuple(intParameters(["n"], ast.arithmetic("+", n, int(1n))), int(3n))),
+    ast.apply(twice, ast.tuple(intParameters(["n"], ast.tuple(n, n)), int(3n))),
   ),
 );
 
@@ -810,9 +834,9 @@ export const effectFunctionType: Expression = ast.letIn(
   ast.choice(
     ast.apply(
       applyFn,
-      ast.tuple(ast.lambda("n", ast.sequence(ast.compare(">", n, int(0n)), n)), int(3n)),
+      ast.tuple(intParameters(["n"], ast.sequence(ast.compare(">", n, int(0n)), n)), int(3n)),
     ),
-    ast.apply(applyFn, ast.tuple(ast.lambda("n", ast.choice(n, int(0n))), int(3n))),
+    ast.apply(applyFn, ast.tuple(intParameters(["n"], ast.choice(n, int(0n))), int(3n))),
   ),
 );
 
@@ -846,7 +870,8 @@ export const effectHeap: Expression = ast.declareVar(
 );
 
 // Verification examples run as any program: the declared effects and ranges
-// are only read by verify, so these manual terms leave the declarations out.
+// are only read by verify, so these manual terms leave the declarations out
+// (a range's match is part of the body, and stays).
 const intArgument = (name: string, body: Expression): Atom =>
   ast.lambda(ast.typedName(name), ast.exists(name, ast.sequence(ast.typed(name, intType), body)));
 const g = ast.variable("g");
@@ -891,7 +916,10 @@ export const verifyDischarged: Expression = ast.letIn(
 );
 export const verifyDeclared: Expression = ast.letIn(
   "g",
-  ranged(ast.arithmetic("+", n, int(1n)), ast.lambda("r", ast.sequence(ast.compare(">", r, n), r))),
+  ranged(
+    ast.arithmetic("+", n, int(1n)),
+    intParameters(["r"], ast.sequence(ast.compare(">", r, n), r)),
+  ),
   ast.letIn(
     "f",
     intArgument(

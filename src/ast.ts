@@ -40,12 +40,21 @@ export function isTypeName(name: BuiltinName): name is TypeName {
 
 /**
  * How many results `check<effect>{e}` requires of e, as in Essential Verse:
- * succeeds exactly one, decides at most one, and fails none. A count outside
- * that is an error, not a failure. Verse's `f(x)` is `check<succeeds>{f[x]}`.
+ * succeeds exactly one, decides at most one, fails none, and iterates any
+ * number (the reference rewriter's Effect: Fails, Succeeds, Decides,
+ * Iterates). A count outside that is an error, not a failure. Verse's
+ * `f(x)` is `check<succeeds>{f[x]}`.
  */
-export type CheckEffect = "succeeds" | "decides" | "fails";
+export type CheckEffect = "succeeds" | "decides" | "fails" | "iterates";
 
-export const checkEffects: readonly CheckEffect[] = ["succeeds", "decides", "fails"];
+export const checkEffects: readonly CheckEffect[] = ["succeeds", "decides", "fails", "iterates"];
+
+/**
+ * The count a function has when none is written. As in Verse, a function
+ * with no count effect is `<succeeds>`: the reference rewriter makes `x => e`
+ * a function with effSucceeds, and verifies it.
+ */
+export const defaultEffect: CheckEffect = "succeeds";
 
 /**
  * Shipped Verse's heap effects: what state outside the call a function may
@@ -58,14 +67,19 @@ export type HeapEffect = "reads" | "writes" | "allocates";
 export const heapEffects: readonly HeapEffect[] = ["reads", "writes", "allocates"];
 
 /**
- * The effects written on a function or a function type, `(p)<decides><reads>`.
- * Each part is checked only when written: without a count no count is
- * checked, and without a heap effect the function may touch any state, as
- * Verse's default allows. heap lists the effects in heapEffects' order; it is
- * empty for `<computes>`.
+ * The effects of a function or a function type, `(p)<decides><reads>`.
+ * Without a count written the parser sets `defaultEffect`, <succeeds>, as
+ * Verse does, and marks it `defaulted`, so a message can say the function
+ * wrote none. Without a heap effect the function may touch any state, as
+ * Verse's default allows, and none is checked. heap lists the effects in
+ * heapEffects' order; it is empty for `<computes>`. A function term built by
+ * hand without `declared` (a type's predicate, `type{t}`) has no count and
+ * is not verified.
  */
 export interface Effects {
   readonly effect?: CheckEffect;
+  /** No count was written: effect is defaultEffect. */
+  readonly defaulted?: true;
   readonly heap?: readonly HeapEffect[];
 }
 
@@ -191,10 +205,13 @@ export interface CheckedBody {
 
 const checkedBodies = new WeakMap<Expression, CheckedBody>();
 
-/** Effects as written: `<decides><reads>`, `<computes>` for no heap effect, `<transacts>` for all. */
+/**
+ * Effects as written: `<decides><reads>`, `<computes>` for no heap effect,
+ * `<transacts>` for all. A defaulted count is not written, so not shown.
+ */
 export function effectsText(effects: Effects): string {
   const parts: string[] = [];
-  if (effects.effect !== undefined) parts.push(effects.effect);
+  if (effects.effect !== undefined && effects.defaulted !== true) parts.push(effects.effect);
   const heap = effects.heap;
   if (heap !== undefined) {
     if (heap.length === 0) parts.push("computes");
@@ -202,6 +219,26 @@ export function effectsText(effects: Effects): string {
     else parts.push(...heap);
   }
   return parts.map((part) => `<${part}>`).join("");
+}
+
+/**
+ * A finding against a function's count, worded for how the count came:
+ * "declared <decides>, but this function may give several results", or,
+ * where none was written, "a function with no effect is <succeeds>, but
+ * this one may fail" ("no count effect" where a heap effect is written).
+ * claim completes "this function …".
+ */
+export function countFindingText(declared: DeclaredEffect, claim: string): string {
+  const effect = declared.effect ?? defaultEffect;
+  const type = declared.contract === true;
+  if (declared.defaulted === true) {
+    // `(x)<reads> => e` has an effect, but no count.
+    const none = declared.heap === undefined ? "no effect" : "no count effect";
+    return type
+      ? `a function type with ${none} is <${effect}>, but a function of this type ${claim}`
+      : `a function with ${none} is <${effect}>, but this one ${claim}`;
+  }
+  return `declared <${effect}>, but ${type ? "a function of this type" : "this function"} ${claim}`;
 }
 
 export type ArithmeticOperator = "+" | "-" | "*";
@@ -310,11 +347,20 @@ export function tuple(...items: Atom[]): Atom {
   return { kind: "tuple", items };
 }
 
-export function lambda(parameter: string | Pattern, body: Expression): Atom {
+/**
+ * A function term. Without `declared` it has no count and is not verified,
+ * unlike one the parser reads, which has <succeeds> where none is written.
+ */
+export function lambda(
+  parameter: string | Pattern,
+  body: Expression,
+  declared?: DeclaredEffect,
+): Atom {
   return {
     kind: "lambda",
     parameter: typeof parameter === "string" ? { kind: "name", name: parameter } : parameter,
     body,
+    ...(declared === undefined ? {} : { declared }),
   };
 }
 
@@ -426,8 +472,14 @@ export function apply(callee: Atom, argument: Atom): Expression {
   return { kind: "apply", callee, argument };
 }
 
+/**
+ * `check<fx>{body}`. An iterates check claims nothing about the count, so,
+ * as the reference rewriter's `mkCheck Iterates blk = mkCrl blk`, it is the
+ * body itself: no search, nothing collected. (A function's own verification
+ * check is built apart, in `checkedBody`.)
+ */
 export function check(effect: CheckEffect, body: Expression): Expression {
-  return { kind: "check", effect, body };
+  return effect === "iterates" ? body : { kind: "check", effect, body };
 }
 
 /** Verse's `f(x)`: `check<succeeds>{f[x]}`, a call that must give exactly one result. */

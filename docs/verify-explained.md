@@ -52,7 +52,9 @@ verify(u) { u matches (x:int); check<fx>{ body } }
 copy where `u` is not an int is not a call of `f`, so it is not a violation.
 The body runs inside `check<fx>`, so in each copy the body must give what
 `fx` allows. With no effect written, Verse means `<succeeds>`: exactly one
-result (`FrontEnd/Expr.hs` 376-377).
+result (`FrontEnd/Expr.hs` 376-377). funl does the same: every function term
+with no count written is `<succeeds>`, and verified. The fourth effect,
+`<iterates>`, allows any number of results.
 
 The copies come from two rules:
 
@@ -342,9 +344,9 @@ What the traces showed for step 6, and what became of it:
 - **Recursion is not the hard part for counts.** funl's fixpoint already
   handled it. For the authors, a range also hides the body from callers and
   makes verify terminate on recursion. The machine mode does both: a call
-  to a function with a declared range and effect is taken by its
-  declaration, and a recursive call with no range makes the verdict
-  unknown instead of looping.
+  to a function with a declared range (and a count other than
+  `<iterates>`) is taken by its declaration, and a recursive call with no
+  range makes the verdict unknown instead of looping.
 - **A stuck run is a violation for the authors.** When this page was
   written funl was silent on T44, Rec2 and T47. The machine mode reports
   them as "may get stuck", a verdict apart from "may violate", for both of

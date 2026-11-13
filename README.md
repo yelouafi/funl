@@ -312,13 +312,18 @@ answer `5`. The branch shows **Error**, `one`, `if`, `for`, `all` and `check`
 stop when they reach it, and the run's status is **Error**. Answers before the
 erroring branch are kept, as they are before a stuck one.
 
-`check<fx> { e }` can also be written directly, with three effects:
+`check<fx> { e }` can also be written directly, with four effects:
 
-| Effect     | Results of `e` | Value                             |
-| ---------- | -------------- | --------------------------------- |
-| `succeeds` | exactly one    | that result                       |
-| `decides`  | at most one    | that result, or failure when none |
-| `fails`    | none           | failure                           |
+| Effect     | Results of `e` | Value                                     |
+| ---------- | -------------- | ----------------------------------------- |
+| `succeeds` | exactly one    | that result                               |
+| `decides`  | at most one    | that result, or failure when none         |
+| `fails`    | none           | failure                                   |
+| `iterates` | any number     | `e`'s results, as `e` gives them: `{ e }` |
+
+`check<iterates> { e }` collects nothing: it is `e`'s block, as the
+reference rewriter makes it (`mkCheck Iterates blk = mkCrl blk`), so `one`
+still stops at its first result and `e` binds what is outside it.
 
 Any other count is an error, as a stuck `check` is in the authors' rewriter.
 Several arguments go in a tuple either way: `f(a, b)`, `f[a, b]`, and `f[]` or
@@ -645,9 +650,10 @@ expression, an unknown of type `t` (`∃u. u ⇝ :t`), so `(:int) => :int` is a
 function that returns an unknown integer.
 
 Departures: outside its verifier, Essential Verse ignores a contract's effect
-(`<succeeds>` for `=>`), and so does funl; the static `verify{}` that MFUN also
-produces is not implemented. Effects (`<decides>`) and `->` notation are not
-written yet.
+(`<succeeds>` for `=>`, when none is written), and so does funl. The
+`verify{}` that MFUN also produces is run by the verifying run (see "Declared
+effects, checked by verify"): a function of the type is checked where a known
+one meets it. `->` notation is not written yet.
 
 Departures: Essential Verse treats `:=` and `:` inside any term; funl supports
 them wherever an operand of a choice can start, including tuple items and call
@@ -726,20 +732,27 @@ positive[-1] | safe[3]
 
 A function may declare its effect after its parameter, as Essential Verse's
 `function(at)<fx>{bt}` does: `<succeeds>` (exactly one result), `<decides>`
-(at most one) or `<fails>` (none). The declaration does not change a run, as
-in the authors' rewriter, which ignores `<fx>` outside verify. This program
-gives `3`.
+(at most one), `<fails>` (none) or `<iterates>` (any number), the reference
+rewriter's four. **A function with no count effect is `<succeeds>`**, as in
+Verse: the reference rewriter makes `x => e` a function with effSucceeds and
+verifies it, so `three := (n: int) => { n = 3; n }` is rejected (it may
+fail) and `id := (n: int) => n` accepted. The same holds of a function type,
+`type{(:int) => :int}`. A type or a filter is therefore written
+`<decides>`, a generator or a relation that gives any number of results
+`<iterates>`. The declaration does not change a run, as in the authors'
+rewriter, which ignores `<fx>` outside verify. This program gives `3`.
 
 Verify checks it, and its findings are diagnostics; the program runs
 regardless. Verify is a mode of the machine, the authors' design
 ([verify-machine.md](docs/verify-machine.md)): as their
 `verify(u){ u ⇝ at; check<fx>{…} }`, where the machine makes a function with
-a declared count effect it also runs it on an unknown argument `u`, a
+a count effect (every function term, written or not) it also runs it on an unknown argument `u`, a
 skolem: an unknown constant, ground, which nothing binds. The parameter's
 matches are outside the check, so `(n: int)` failing on a non-integer is not
 a violation. Here `safe` gets
 `declared <succeeds>, but this function may fail` at `n > 0`, when `n ≤ 0`,
-e.g. `safe[0]`.
+e.g. `safe[0]`. Without `<succeeds>` written the finding reads
+`a function with no effect is <succeeds>, but this one may fail`.
 
 - **Worlds.** A test the unknown would decide (`n > 0`) splits the
   verification in two, one copy per answer; a copy is a world, and what it
@@ -748,7 +761,9 @@ e.g. `safe[0]`.
   together is discharged. It is the world that splits, not the search the
   test sits in, so `if`, `one`, `all` and `for` see a definite answer.
 - **Verdicts.** Proved: every world keeps the effect. Violated: some world
-  gives a count the effect does not allow, or breaks a check. Stuck: some
+  gives a count the effect does not allow, or breaks a check. `<iterates>`
+  allows every count, so only a broken check or a stuck world is found
+  against it. Stuck: some
   world cannot finish, as a run on those arguments cannot
   (`f := (x)<succeeds> => x + 1` on `()`), be it stuck in the body or in
   the parameter's type, which is run where the call is (a type that
@@ -772,8 +787,8 @@ e.g. `safe[0]`.
   `check` consumes never reaches the function's check, so
   `if (n > 0) then { n } else { 0 }` succeeds while `n > 0` alone may fail.
 - **Ground arguments, and calls with others.** What is proved holds for
-  ground arguments, as the skolem is. Only declared functions get verdicts:
-  a call outside them is not checked. So
+  ground arguments, as the skolem is. Only functions get verdicts: a call
+  outside any function is not checked. So
   `f := (i: int)<decides> => (3, 7)[i]; exists i { f[i] }` gives two
   results, `f` is proved, and nothing is listed.
 - **Effects on function types.** `f: type{(:int)<decides> => :int}` wraps f in
@@ -786,12 +801,18 @@ e.g. `safe[0]`.
 - **`f(x)` is checked too**: it is `check<succeeds>{f[x]}`. Inside a verified
   function a world where it breaks is a violation; outside one it is only
   run.
-- **Opt-in, a departure from Verse:** a function without an effect is not
-  checked, where Verse assumes `<succeeds>`, and any expression may still fail
-  anywhere. Verse also rejects such programs before running them; funl only
-  lists the diagnostics.
+- **Every function is verified, as in Verse**, but only where the program's
+  run makes it: a function made only inside another function's body, or
+  only on a path that fails first, is unknown ("not verified on its own").
+  Code outside any function may still fail anywhere. Verse also rejects
+  programs with findings before running them; funl only lists the
+  diagnostics.
+- **`check<iterates>{e}`** allows any count, and is `e`'s block: nothing is
+  collected, as in the reference rewriter. An `<iterates>` function's own
+  verification still collects its body's results, so every alternative is
+  run and a stuck or broken one is found.
 
-In the debugger each declared function has a row under the program with its
+In the debugger each function has a row under the program with its
 verdict, its findings, the callees it relies on and a **step** button, which
 runs that verification in the machine beside the program: the `verify`
 search's branches are the worlds, and an edge is an assumption. The examples
@@ -857,20 +878,21 @@ check is part of the body, so `(n: int)<succeeds>: nat => n - 5` may fail.
 
 Inside a verification a call is handled in one of three ways:
 
-- **Taken by its declaration**, when the callee declares a count effect and
-  a range, as the authors' verify does. The parameter's matches run, the
+- **Taken by its declaration**, when the callee has a range and a count
+  other than `<iterates>`, as the authors' verify does. The parameter's matches run, the
   body does not: the call has the declared count, and its result is a new
   unknown on which the range is run. A world where the range rejects it is
   discharged. So `f` is proved: `y >= 0` holds by `down`'s range, and
   `g(y) > y` by `g`'s. The caller is proved relative to the callee, which
   is verified on its own; where the callee is itself violated the caller's
   row says `relative to g, which may fail`.
-- **Inlined**, when the callee declares no range (or no count effect): its
-  body runs on the unknowns.
+- **Inlined**, when the callee declares no range, or is `<iterates>`: one
+  unknown result cannot stand for any number of them. Its body runs on the
+  unknowns.
 - **By induction**, when the call re-enters a function being run. The
   recursive call has the count the function declares, and its result is an
   unknown its declared range accepts, as the authors' Skolemise does. With
-  no range nothing stands for the call, and the verdict is unknown: so
+  no range, or with `<iterates>`, nothing stands for the call, and the verdict is unknown: so
   `f := (n: nat)<succeeds>: int => if (n < 1) then { 0 } else { f(n - 1) }`
   is proved, and the same `f` without `: int` is unknown. This is partial
   correctness: a call that never returns is not a violation.

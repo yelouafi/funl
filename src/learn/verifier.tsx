@@ -65,8 +65,8 @@ export const verifier: Part = {
             the number of results they can give. We call it their <T k="count" />.
           </p>
           <p>
-            More precisely, a count is a range, from the fewest results to the most. The 3 effect
-            names of Verse are just the 3 smallest ranges:
+            More precisely, a count is a range, from the fewest results to the most. The 4 effects
+            of Part I name 4 of these ranges:
           </p>
           <Table
             head={["Count", "Effect", "A call gives"]}
@@ -74,11 +74,22 @@ export const verifier: Part = {
               [<code key="1">0..0</code>, <code key="2">&lt;fails&gt;</code>, "no result"],
               [<code key="1">0..1</code>, <code key="2">&lt;decides&gt;</code>, "at most one"],
               [<code key="1">1..1</code>, <code key="2">&lt;succeeds&gt;</code>, "exactly one"],
+              [<code key="1">0..∞</code>, <code key="2">&lt;iterates&gt;</code>, "any number"],
             ]}
           />
           <p>
             In our example the body of <code>safe</code> is <code>0..1</code>, because of the
             comparison, and the claim is <code>1..1</code>.
+          </p>
+          <p>
+            Remember that <strong>every function makes such a claim</strong>. One with no effect
+            written is <code>&lt;succeeds&gt;</code>, and it is checked like the others (the finding
+            then reads "a function with no effect is &lt;succeeds&gt;, but this one may fail"). So a
+            type or a filter, which may fail, has to say <code>&lt;decides&gt;</code>, and a
+            generator <code>&lt;iterates&gt;</code>. Since <code>0..∞</code> allows every count, an{" "}
+            <code>&lt;iterates&gt;</code> function can't break its count. What verify may still find
+            in one is the rest of what we'll see in this part, a run that gets stuck or a check
+            inside the body that breaks.
           </p>
           <p>
             Before going further, remember that everything in this part is{" "}
@@ -99,10 +110,10 @@ export const verifier: Part = {
       body: (
         <>
           <p>
-            A declared effect is a claim about <em>every</em> call of a function, and we can't run
-            them all. So how can we check it? We do what a proof of a universal statement does: we
-            pick an arbitrary argument and run the body on it. This is how Verse checks a function,
-            and it's what "verify" (or just "running") means in this part. Take a simple function
+            An effect is a claim about <em>every</em> call of a function, and we can't run them all.
+            So how can we check it? We do what a proof of a universal statement does: we pick an
+            arbitrary argument and run the body on it. This is how Verse checks a function, and it's
+            what "verify" (or just "running") means in this part. Take a simple function
           </p>
           <Run id="verifyRigid">
             The call <code>f[3]</code> is fine, the claim isn't. Observe that the finding says on
@@ -144,10 +155,9 @@ export const verifier: Part = {
               <>
                 What the reference rewriter generates for each function definition (
                 <code>u ⇝ t</code> reads "match <code>u</code> against <code>t</code>"). funl's
-                machine, when it runs in verify mode, does the same for a function term that
-                declares <code>&lt;succeeds&gt;</code>, <code>&lt;decides&gt;</code> or{" "}
-                <code>&lt;fails&gt;</code>: besides making the function value, it starts a search of
-                a new kind, <code>verify</code>, for it.
+                machine, when it runs in verify mode, does the same for every function term (with{" "}
+                <code>check&lt;succeeds&gt;</code> when no effect is written): besides making the
+                function value, it starts a search of a new kind, <code>verify</code>, for it.
               </>
             }
           >
@@ -172,15 +182,17 @@ export const verifier: Part = {
             <em>verifying run</em>. You don't start it (the debugger and this guide do it for you),
             and it is not the run you step through (unless you open a verification with its{" "}
             <code>step it</code> link), but it does what an ordinary run does, on the same machine.
-            There's nothing unknown in it, since a program has no inputs. What it adds happens at
-            function definitions. When it reaches one like <code>f := (x: int) =&gt; …</code>, the
-            machine builds a function value out of it, i.e. the code of the function together with
-            the variables it uses from around it (a <T k="closure" />, in the usual jargon). If the
-            function declares an effect, the verifying run also starts the <em>verification</em> of{" "}
-            <code>f</code> right there. That one is the other kind of run, the one of the previous
-            section. It runs the body of <code>f</code> on a skolem, so it is symbolic, and it goes
-            beside the program without changing what the program does (the answers are the same with
-            or without it).
+            There's nothing unknown in it, since a program has no inputs (though a program that
+            reads from outside, like a file or what the user types, would be considered to have
+            one). What it adds happens at function definitions. When it reaches one like{" "}
+            <code>f := (x: int) =&gt; …</code>, the machine builds a function value out of it, i.e.
+            the code of the function together with the variables it uses from around it (a{" "}
+            <T k="closure" />, in the usual jargon). And the verifying run also starts the{" "}
+            <em>verification</em> of <code>f</code> right there (a function with no declared effect
+            defaults to <code>&lt;succeeds&gt;</code>). That one is the other kind of run, the one
+            of the previous section. It runs the body of <code>f</code> on a skolem, so it is
+            symbolic, and it goes beside the program without changing what the program does (the
+            answers are the same with or without it).
           </p>
           <Run id="verifyCapture">
             <code>f</code> is proved. Its body tests <code>k &gt; 0</code>, and <code>k</code> isn't
@@ -272,9 +284,9 @@ export const verifier: Part = {
           <Fig
             caption={
               <>
-                Here is the verifier running live. For each function that declares an effect, we see
-                the worlds its run split into, with what each one assumes (read it from the root
-                down) and how it ended. You can edit the source.
+                Here is the verifier running live. For each function, we see the worlds its run
+                split into, with what each one assumes (read it from the root down) and how it
+                ended. You can edit the source.
               </>
             }
           >
@@ -348,19 +360,19 @@ export const verifier: Part = {
           <p>A run can also be stuck in the parameter's type. Look at this program</p>
           <Run id="verifyTypeStuck">
             The run is stuck in <code>nat</code>, because <code>n &gt;= 0</code> has no rule for a
-            tuple. And <code>f</code> is the one flagged for it, "may get stuck", with{" "}
-            <code>f[()]</code> as the example and <code>n &gt;= 0</code> among the culprits. Now
-            write <code>nat := (n: int) =&gt; …</code>. The tuple is then rejected by the match, the
-            call simply fails, and the finding is gone.
+            tuple. <code>nat</code> is flagged for it, of course, but so is <code>f</code>, "may get
+            stuck", with <code>f[()]</code> as the example and <code>n &gt;= 0</code> among the
+            culprits. Now write <code>nat := (n: int)&lt;decides&gt; =&gt; …</code>. The tuple is
+            then rejected by the match, the call simply fails, and both findings are gone.
           </Run>
           <p>
             Why is <code>f</code> flagged, when the comparison is written in <code>nat</code>?
             Because the parameter's match runs <code>nat</code> where the call is, like the body
             runs a function that it calls. So a call of <code>f</code> on a tuple is stuck, and it
             doesn't matter where the stuck step is written. The fix belongs to the type though, as
-            the example shows. (A type that declares its effect and its range is another story. It
-            is verified on its own and answers for itself, like any callee with a declaration. We'll
-            see what that means with calls.)
+            the example shows. (A type that declares a range is another story. It is verified on its
+            own and answers for itself, like any callee with a range. We'll see what that means with
+            calls.)
           </p>
           <Aside label="stuck in Verse">
             Verse rejects a function on a stuck copy, like on any other violation, and it rejects{" "}
@@ -712,8 +724,8 @@ export const verifier: Part = {
             <code>f</code> is proved as declared, because its worlds are <code>i = 0</code>,{" "}
             <code>i = 1</code> and the rest, and each one has at most one result. But the call{" "}
             <code>f[i]</code> passes a logic variable. Indexing binds it, once per position, so the
-            call gives 2 results, and verify says nothing about it. A verdict is about a declared
-            function on ground arguments, and this call is outside it.
+            call gives 2 results, and verify says nothing about it. A verdict is about a function on
+            ground arguments, and this call is outside it.
           </Run>
         </>
       ),
@@ -728,31 +740,33 @@ export const verifier: Part = {
             another function? We'll answer in 3 steps, one per kind of callee.
           </p>
           <p>
-            <strong>The callee declares an effect and a range.</strong> We saw in Part I that a
-            range comes after the effects, like <code>: nat</code>, and that the result of the body
-            is checked against it. Now a range is a type, and a type is just a function, so we can
-            also write it in place, as a lambda. And since it's written inside the function, it can
-            mention the parameter. For example <code>: (r =&gt; {"{ r > n; r }"})</code> takes the
-            result <code>r</code>, checks that it's above the parameter <code>n</code>, and returns
-            it. We'll use this form in the examples below, because it relates the result to the
+            <strong>The callee declares a range.</strong> We saw in Part I that a range comes after
+            the effects, like <code>: nat</code>, and that the result of the body is checked against
+            it. Now a range is a type, and a type is just a function, so we can also write it in
+            place, as a lambda (a <code>&lt;decides&gt;</code> one, like any type). And since it's
+            written inside the function, it can mention the parameter. For example{" "}
+            <code>: ((r: int)&lt;decides&gt; =&gt; {"{ r > n; r }"})</code> takes the result{" "}
+            <code>r</code>, checks that it's above the parameter <code>n</code>, and returns it.
+            We'll use this form in the examples below, because it relates the result to the
             argument.
           </p>
           <p>
-            With an effect and a range we have a contract, and we can use it without looking inside.
-            The call is <T k="takenByDeclaration">taken by its declaration</T>. This means the
-            parameter's match and the domain run for real (so a call outside the domain is still
-            found), but the body doesn't run. Instead the call gives what the effect says, namely
-            one result for <code>&lt;succeeds&gt;</code>, a failure for <code>&lt;fails&gt;</code>,
-            and for <code>&lt;decides&gt;</code> the world splits on whether the call returns. And
-            the result? It's a fresh unknown, on which we run the range. A world where the range
-            rejects the unknown is discharged, since no call that returns comes back with such a
-            result.
+            Every function has an effect, so with a range we have a contract, and we can use it
+            without looking inside. The call is{" "}
+            <T k="takenByDeclaration">taken by its declaration</T>. This means the parameter's match
+            and the domain run for real (so a call outside the domain is still found), but the body
+            doesn't run. Instead the call gives what the effect says, namely one result for{" "}
+            <code>&lt;succeeds&gt;</code>, a failure for <code>&lt;fails&gt;</code>, and for{" "}
+            <code>&lt;decides&gt;</code> the world splits on whether the call returns. And the
+            result? It's a fresh unknown, on which we run the range. A world where the range rejects
+            the unknown is discharged, since no call that returns comes back with such a result.
           </p>
           <Run id="verifyDeclared">
             <code>f</code> is proved without looking at the body of <code>g</code>.{" "}
             <code>g[x] &gt; x</code> holds because the range of <code>g</code> says so.{" "}
-            <code>g</code> is verified on its own. Now weaken the range to <code>r &gt;= n</code>.{" "}
-            <code>g</code> is still fine, and <code>f</code> isn't.
+            <code>g</code> is verified on its own, and so is its range (it's a function too). Now
+            weaken the range to <code>r &gt;= n</code>. <code>g</code> is still fine, and{" "}
+            <code>f</code> isn't.
           </Run>
           <p>
             Observe that we <em>run</em> the range on the unknown, we don't just assume its checks.
@@ -762,23 +776,30 @@ export const verifier: Part = {
           </p>
           <p>
             <strong>The callee declares no range.</strong> Then there's no contract to use, and the
-            call is inlined, i.e. the body of the callee runs on the unknowns, like the rest. (A
-            range with no effect next to it is inlined too, because nothing would bound the number
-            of results.)
+            call is inlined, i.e. the body of the callee runs on the unknowns, like the rest. A call
+            to an <code>&lt;iterates&gt;</code> function is inlined too, range or not, because one
+            unknown result can't stand for any number of them.
           </p>
+          <Aside label="iterates">
+            Never taking an <code>&lt;iterates&gt;</code> call by its declaration is funl's choice.
+            We haven't checked what the reference rewriter does with such a call.
+          </Aside>
           <Run id="verifyInline">
-            <code>g</code> declares nothing. Its body runs inside the world of <code>f</code>, so{" "}
-            <code>g(x)</code> is <code>x + 1</code>, the same unknown with an offset, and the
-            comparison holds with no split. Change the body of <code>g</code> to <code>n - 1</code>{" "}
-            and <code>f</code> is flagged, with no condition on <code>x</code>, since every world
-            fails.
+            <code>g</code> declares no range (its effect is <code>&lt;succeeds&gt;</code>, by
+            default). Its body runs inside the world of <code>f</code>, so <code>g(x)</code> is{" "}
+            <code>x + 1</code>, the same unknown with an offset, and the comparison holds with no
+            split. Change the body of <code>g</code> to <code>n - 1</code> and <code>f</code> is
+            flagged, with no condition on <code>x</code>, since every world fails.
           </Run>
           <p>
             <strong>The callee is already running.</strong> In other words, the call is recursive.
             Here inlining would never end, because the argument is unknown, so nothing tells the
             unfolding when to stop. That's why funl doesn't unfold. A recursive call is taken by the
             function's <em>own</em> declaration, its effect and its range, before anything is
-            proved.
+            proved. (Not for an <code>&lt;iterates&gt;</code> function, whose recursive call has
+            nothing to stand for it, so the world that makes it gives up and the function can't be
+            proved. It's unknown, as the generators of Part I are, unless another world gives a
+            finding.)
           </p>
           <Run id="verifyRecursion">
             In the world of <code>1 ≤ n</code> the body calls <code>f</code> again. The call gives
@@ -866,18 +887,26 @@ export const verifier: Part = {
             head={["A call to", "Is", "The result is"]}
             rows={[
               [
-                "a function with an effect and a range",
+                "a function with a range",
                 "taken by its declaration",
                 "a fresh unknown that the range accepts",
               ],
-              ["a function with no range", "inlined", "whatever its body gives"],
               [
-                "a function already running, with an effect and a range",
+                <>
+                  a function with no range, or an <code>&lt;iterates&gt;</code> one
+                </>,
+                "inlined",
+                "whatever its body gives",
+              ],
+              [
+                "a function already running, with a range",
                 "taken by its declaration (induction)",
                 "a fresh unknown that the range accepts",
               ],
               [
-                "a function already running, with no effect or no range",
+                <>
+                  a function already running, with no range or <code>&lt;iterates&gt;</code>
+                </>,
                 "not modelled",
                 "none: the world gives up",
               ],
@@ -1018,8 +1047,8 @@ export const verifier: Part = {
           </blockquote>
           <Aside label="once per alternative">
             If the parameter's match itself makes a choice, as with a type{" "}
-            <code>t := (n =&gt; (n | n))</code>, each alternative is a world and the effect is
-            checked for each one on its own. So a call gives the body's results once per
+            <code>t := (n)&lt;iterates&gt; =&gt; (n | n)</code>, each alternative is a world and the
+            effect is checked for each one on its own. So a call gives the body's results once per
             alternative. It's the same in Verse.
           </Aside>
           <p>
@@ -1072,7 +1101,10 @@ export const verifier: Part = {
               [
                 "A call",
                 "by its range if it has one, inlined otherwise",
-                "the same, when the callee also declares an effect",
+                <>
+                  the same, but an <code>&lt;iterates&gt;</code> callee is always inlined (not
+                  checked against Verse)
+                </>,
               ],
               ["Recursion with no range", "never ends", "unknown"],
               ["Stuck runs", "rejected", "a verdict of their own"],
@@ -1218,9 +1250,10 @@ export const verifier: Part = {
               whose assumptions can't hold is discharged
             </li>
             <li>
-              A call is taken by its declaration when it has an effect and a range, inlined
-              otherwise. A call back into a function that is running is taken by induction, so that
-              function has to declare its range to be proved
+              Every function is verified, <code>&lt;succeeds&gt;</code> when no effect is written. A
+              call is taken by its declaration when the callee has a range (and isn't{" "}
+              <code>&lt;iterates&gt;</code>), inlined otherwise. A call back into a function that is
+              running is taken by induction, so that function has to declare its range to be proved
             </li>
             <li>
               "Proved" is relative to the declarations it relied on, it covers stuck runs, and it's
