@@ -93,11 +93,11 @@ export const verifier: Part = {
             inside the body that breaks.
           </p>
           <p>
-            Before going further, remember that everything in this part is{" "}
-            <em>shown, not enforced</em>. A funl program runs the same whatever the verifier thinks
-            of it, the findings are just diagnostics. So we can still run the programs that the
-            verifier flags, which is handy to experiment with it (we'll do that in the examples
-            below).
+            One thing before we go on: in funl, verify only reports. A program it flags still runs,
+            just as if verify weren't there. That's handy for the examples of this part. Under each
+            one, what the program gives (and the branches that fail) comes from running it as usual,
+            and the lines marked <em>verify</em> come from the verifier. So you can see a finding
+            next to what the program really does.
           </p>
           <Aside label="shown, not enforced">
             Here funl departs from Verse, which rejects the program.
