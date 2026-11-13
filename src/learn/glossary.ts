@@ -249,7 +249,8 @@ export const glossary = {
   },
   closure: {
     term: "closure",
-    means: "A function value: its code together with the variables it captured where it was made.",
+    means:
+      "A function value, created when a run evaluates a function definition: its code together with the variables it captured there. One definition may create many closures, or none.",
   },
   mfun: {
     term: "MFUN",

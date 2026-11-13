@@ -34,7 +34,12 @@ describe("guide snippets", () => {
       "g := (u: int)<succeeds> => { h := (v: int)<succeeds> => v; h[u] }; 0",
     );
     expect(nested.inconclusive).toEqual([
-      { name: "h", reasons: ["made only inside another function; not verified on its own"] },
+      {
+        name: "h",
+        reasons: [
+          "defined inside another function, and the run created no closure of it; not verified on its own",
+        ],
+      },
     ]);
   });
 

@@ -153,7 +153,7 @@ function FunctionWorlds({ found }: { readonly found: Verified }) {
         {verdict.reliedOn.some((relied) => relied.self) && <em>relies on itself</em>}
       </h4>
       {found.worlds.length === 0 ? (
-        <p className={styles.quiet}>The run made no closure of this function: no worlds.</p>
+        <p className={styles.quiet}>The run created no closure of this function: no worlds.</p>
       ) : (
         <ul className={styles.copies}>
           <li>

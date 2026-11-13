@@ -93,8 +93,8 @@ export interface FunctionVerdict {
   /** Why the verdict is inconclusive; empty when it is not. */
   readonly inconclusive: readonly string[];
   /**
-   * The program's run makes no closure of the function (it is made only
-   * inside another function's body, or never), so no verification of it
+   * The program's run creates no closure of the function (its definition is
+   * evaluated only inside another function's body, or never), so no verification of it
    * exists to report or to step.
    */
   readonly unmade: boolean;
@@ -209,8 +209,8 @@ function unmadeReason(nested: boolean): string {
   // same branch: a branch that fails first (an argument a function type
   // rejects) ends it unstarted.
   const why = nested
-    ? "made only inside another function"
-    : "never made by the program's run, or only where it fails first";
+    ? "defined inside another function, and the run created no closure of it"
+    : "the run never evaluated its definition, or only where it fails first";
   return `${why}; not verified on its own`;
 }
 

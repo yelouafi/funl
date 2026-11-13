@@ -157,8 +157,8 @@ export const verifier: Part = {
                 What the reference rewriter generates for each function definition (
                 <code>u ⇝ t</code> reads "match <code>u</code> against <code>t</code>"). funl's
                 machine, when it runs in verify mode, does the same for every function term (with{" "}
-                <code>check&lt;succeeds&gt;</code> when no effect is written): besides making the
-                function value, it starts a search of a new kind, <code>verify</code>, for it.
+                <code>check&lt;succeeds&gt;</code> when no effect is written): besides creating the
+                closure, it starts a search of a new kind, <code>verify</code>, for it.
               </>
             }
           >
@@ -173,52 +173,57 @@ export const verifier: Part = {
       body: (
         <>
           <p>
-            When does all this happen? A typechecker reads the source once, before anything runs.
-            Verify doesn't. It rides along with a run of the program.
+            When does all this happen? A typechecker works on <em>function definitions</em>, the{" "}
+            <code>f := (x: int) =&gt; …</code> in the source: it checks each one once, before
+            anything runs. Verify works on <T k="closure">closures</T>, the values a run creates
+            when it evaluates a definition. One definition may create many closures, or none.
           </p>
           <p>
             To verify a program, funl runs it once more with verify switched on: the{" "}
             <em>verifying run</em>. It's an ordinary run, with nothing unknown in it, since a
             program has no inputs (though a program that reads from outside, like a file or what the
-            user types, would be considered to have one). The difference is at function definitions.
-            Each time the run makes a function (its code plus the variables it uses from around it,
-            a <T k="closure" />
-            ), it also starts the <em>verification</em> of that function right there: the run on a
-            skolem of the previous section. The program's answers don't change.
+            user types, would be considered to have one). The one difference: each time it creates a
+            closure, it also starts the <em>verification</em> of that closure right there, the run
+            on a skolem of the previous section. The program's answers don't change.
           </p>
           <Run id="verifyCapture">
-            <code>f</code> is proved: its verification sees that <code>k</code> is 3, so{" "}
+            <code>f</code> is proved: when its closure is created, <code>k</code> is already 3, so{" "}
             <code>k &gt; 0</code> always holds. Now change <code>k := 3</code> to{" "}
             <code>k := 0</code>, and <code>f</code> is flagged on every argument (<code>f[5]</code>{" "}
             fails too).
           </Run>
           <p>
-            That's the point of doing it this way: the verification sees what <code>f</code>{" "}
-            captures, as the program binds it. A checker that only reads the source would only know
-            that <code>k</code> is some integer, and <code>k &gt; 0</code> "may fail".
+            That's the point of doing it this way: the verification sees what the closure captures,
+            as the program binds it. A checker that only reads the definition would only know that{" "}
+            <code>k</code> is some integer, and <code>k &gt; 0</code> "may fail".
           </p>
-          <p>The flip side: a function the run never makes isn't verified.</p>
+          <p>
+            The flip side: a definition the run never evaluates creates no closure, so nothing gets
+            verified.
+          </p>
           <Run id="verifyNeverMade">
-            <code>0 &gt; 1</code> fails, so the run never reaches <code>f</code>, and <code>f</code>{" "}
-            is inconclusive, not proved. Change the test to <code>0 &lt; 1</code>: <code>f</code> is
-            verified, and flagged (it may fail when <code>x ≤ 0</code>).
+            <code>0 &gt; 1</code> fails, so the run never evaluates the definition of <code>f</code>
+            , and <code>f</code> is inconclusive, not proved. Change the test to{" "}
+            <code>0 &lt; 1</code>: a closure is created, verified, and flagged (it may fail when{" "}
+            <code>x ≤ 0</code>).
           </Run>
           <p>
             That's less of a problem than it sounds. The run follows every choice the program makes,
-            so it <em>is</em> what the program does (within its budget). A function it never makes
-            never runs in this program, so nothing here can break it. And a function passed inline,
-            like a callback, is made when the call runs, so it's verified too.
+            so it <em>is</em> what the program does (within its budget). A definition it never
+            evaluates never runs in this program, so nothing here can break it. And a function
+            passed inline, like a callback, gets its closure when the call runs, so it's verified
+            too.
           </p>
           <p>
-            The real gap is a function defined inside another one. It's made each time the outer one
-            is called. If the program never calls the outer one, the inner one is only made inside
-            the outer one's verification, and a function made there isn't verified. We'll see in a
-            moment what verify says about it.
+            The real gap is a definition inside another function. It creates a closure each time the
+            outer function is called. If the program never calls the outer function, the inner
+            closure is only created inside the outer one's verification, and a closure created there
+            isn't verified. We'll see in a moment what verify says about it.
           </p>
           <Aside label="in Verse">
-            Verse does the same on both counts. Its check sits at each function definition (the
-            figure of the previous section), and a function made inside a verification is not
-            verified there.
+            Verse does the same on both counts. Its check is placed at each function definition (the
+            figure of the previous section), so it runs when the definition is evaluated, and a
+            closure created inside a verification is not verified there.
           </Aside>
         </>
       ),
@@ -404,19 +409,20 @@ export const verifier: Part = {
           </Aside>
           <p>
             A reference is not the only reason for an inconclusive verdict. Here's another one, a
-            function that is made inside another one
+            definition inside another function
           </p>
           <Run id="verifyNested">
             <code>g</code> is proved. In its verification the call to <code>h</code> was simply run,
             on the skolem <code>u</code>. But <code>h</code> itself is inconclusive, because nobody
             verified it on its own. Now replace the last line with <code>g[1]</code>. The verifying
-            run makes <code>h</code>, so it is verified like any other function, and proved.
+            run calls <code>g</code>, which creates a closure of <code>h</code>, and that closure is
+            verified like any other, and proved.
           </Run>
           <p>
-            We saw that a function made inside a verification is not verified there, and here the
-            verifying run never makes <code>h</code> anywhere else. Note that <code>g</code> doesn't
-            depend on what <code>h</code> declares, since the call was run. Like the function that
-            the verifying run never makes at all, <code>h</code> is inconclusive because nobody
+            We saw that a closure created inside a verification is not verified there, and here the
+            verifying run creates no closure of <code>h</code> anywhere else. Note that{" "}
+            <code>g</code> doesn't depend on what <code>h</code> declares, since the call was run.
+            Like a definition the run never evaluates, <code>h</code> is inconclusive because nobody
             looked. We'll meet the other reasons on the way: a recursive call with no declared
             range, a call to a parameter that has no function type, and a function called before
             what it captures is known.
@@ -449,9 +455,9 @@ export const verifier: Part = {
             of steps, of worlds, and of assumptions on one path. There's also a budget for the
             verifying run as a whole (20,000 steps on this page), and it is stricter. If that run is
             cut, <em>every</em> function is inconclusive, even the ones whose worlds all ended well.
-            Why? Because a branch of the program is still running, and it may make the function
-            again with other captures. So a run that is cut proves nothing, and the row in the
-            debugger says "budget".
+            Why? Because a branch of the program is still running, and it may create another closure
+            of the function, with other captures. So a run that is cut proves nothing, and the row
+            in the debugger says "budget".
           </Aside>
         </>
       ),
@@ -894,8 +900,8 @@ export const verifier: Part = {
             There are cases where we can't use a declaration. If the argument of the call (or what
             the callee captures) still holds a logic variable, the body might bind it, so the call
             is inlined instead. A recursive call can't be inlined, so in that case the world gives
-            up, and the function can't be proved. A closure made inside the verification is inlined
-            too, because nobody verified it.
+            up, and the function can't be proved. A closure created inside the verification is
+            inlined too, because nobody verified it.
           </Aside>
         </>
       ),
@@ -975,10 +981,11 @@ export const verifier: Part = {
             <code>f</code> declares <code>&lt;succeeds&gt;</code>.
           </Run>
           <p>
-            Let's go step by step. When <code>g</code> is made, <code>c</code> is still an unknown
-            (a logic variable, not a skolem). The call <code>f[0]</code> runs <code>g</code>, which
-            returns <code>(1, c)</code>. Then each alternative of the choice binds <code>c</code>,
-            the first one to 2 and the second one to 3. Both succeed, which gives our 2 answers.
+            Let's go step by step. When the closure of <code>g</code> is created, <code>c</code> is
+            still an unknown (a logic variable, not a skolem). The call <code>f[0]</code> runs{" "}
+            <code>g</code>, which returns <code>(1, c)</code>. Then each alternative of the choice
+            binds <code>c</code>, the first one to 2 and the second one to 3. Both succeed, which
+            gives our 2 answers.
           </p>
           <p>
             Now, why can't verify just run <code>f</code> on a skolem and read the worlds, as usual?

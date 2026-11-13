@@ -704,7 +704,7 @@ Decisions made while building, to review:
   mode; calls to them are run, so the caller's verdict does not depend on
   what they declare. Such a function has a report all the same, since a
   report is per function term: where the program's own run makes no
-  closure of it either, its verdict is inconclusive ("The run made no closure of
+  closure of it either, its verdict is inconclusive ("The run created no closure of
   this function"), and the row says it is "not verified on its own".
 - **Bounds on arithmetic.** A computed skolem gets the bounds its operands'
   bounds imply, as facts, when it is made and again each time a comparison

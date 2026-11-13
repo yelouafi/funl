@@ -403,7 +403,7 @@ describe("verify, machine mode: inconclusive is not a finding", () => {
     expect(report?.verdict).toBe("inconclusive");
   });
 
-  it("gives inconclusive at a reference, and for a function the run never makes", () => {
+  it("gives inconclusive at a reference, and for a function the run creates no closure of", () => {
     const program = parse(
       "f := (x: int)<succeeds> => { var c := x; c }; g := (u: int)<succeeds> => { h := (v: int)<succeeds> => v; 0 }; 0",
     );
@@ -415,7 +415,7 @@ describe("verify, machine mode: inconclusive is not a finding", () => {
     expect(g?.verdict).toBe("proved");
     // As in the authors' rewriter, a function made inside a verify is not verified there.
     expect(h?.inconclusive.map(inconclusiveText)).toEqual([
-      "The run made no closure of this function.",
+      "The run created no closure of this function.",
     ]);
   });
 });

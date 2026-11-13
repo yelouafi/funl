@@ -318,7 +318,7 @@ apply[gg, 2]`;
     expect(whole?.worlds.at(-2)?.assumptions).toContain("argument.0 is not an integer");
   });
 
-  it("says why a function the run makes no closure of is inconclusive, and keeps it apart from a failure", () => {
+  it("says why a function the run creates no closure of is inconclusive, and keeps it apart from a failure", () => {
     // h is made only when g runs, inside g's verification, where nothing is
     // verified: running has no verdict of its own for it.
     const nested = found(
@@ -326,7 +326,9 @@ apply[gg, 2]`;
     );
     expect(rows(nested)).toEqual(["g: violated", "h: inconclusive"]);
     const h = nested.functions[1];
-    expect(h?.inconclusive).toEqual(["made only inside another function; not verified on its own"]);
+    expect(h?.inconclusive).toEqual([
+      "defined inside another function, and the run created no closure of it; not verified on its own",
+    ]);
     expect([h?.unmade, h?.budget, h?.findings]).toEqual([true, false, []]);
     // Its call is run in g's verification, so g's finding does not rest on h's declaration.
     expect(nested.functions[0]?.reliedOn).toEqual([]);
@@ -338,7 +340,7 @@ apply[gg, 2]`;
     );
     expect(rows(reached)).toEqual(["g: proved", "h: inconclusive"]);
     expect(reached.functions[1]?.inconclusive).toEqual([
-      "made only inside another function; not verified on its own",
+      "defined inside another function, and the run created no closure of it; not verified on its own",
     ]);
     // Once the program itself calls g, its run makes h, and the mode verifies it.
     const made = found("g := (u) => { h := (v: int)<succeeds> => { v > 0; v }; h }; g[1]");
@@ -347,7 +349,7 @@ apply[gg, 2]`;
     // Not inside a function, but on a path the run does not take.
     const untaken = found("if (1 = 2) then { k := (v: int)<succeeds> => v; 1 } else { 2 }");
     expect(untaken.functions[0]?.inconclusive).toEqual([
-      "never made by the program's run, or only where it fails first; not verified on its own",
+      "the run never evaluated its definition, or only where it fails first; not verified on its own",
     ]);
     // A run cut by its budget says so instead: the function may only not have been reached.
     const cut = found("f := (x: int)<succeeds> => x; f[1]", { steps: 3 });

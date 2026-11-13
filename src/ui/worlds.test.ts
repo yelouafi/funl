@@ -220,7 +220,7 @@ f := (x: int)<succeeds> => { y := x * x; if (y < 0) then { () + 1 } else { 1 } }
     expect(markup).toContain('data-verdict="inconclusive"');
     const text = markup.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
     expect(text).toContain(
-      "h inconclusive made only inside another function; not verified on its own",
+      "h inconclusive defined inside another function, and the run created no closure of it; not verified on its own",
     );
     // A finding no argument was found for says so, and is marked.
     expect(text).toContain(

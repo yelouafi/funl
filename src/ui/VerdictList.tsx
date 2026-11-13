@@ -148,7 +148,7 @@ function FunctionRow({
               line {source.slice(0, range.start).split("\n").length}
             </button>
           )}
-          {/* A function the run makes no closure of has no verification to step. */}
+          {/* A function the run creates no closure of has no verification to step. */}
           {!verdict.unmade && (
             <button
               type="button"

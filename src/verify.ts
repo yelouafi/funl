@@ -113,9 +113,9 @@ export type InconclusiveReason =
    */
   | { readonly kind: "run-cut" }
   /**
-   * The run made no closure of the function: it is made only inside another
-   * function's body, where nothing is verified (as the authors'), or the
-   * run never reached it.
+   * The run created no closure of the function: its definition is evaluated
+   * only inside another function's verification, where nothing is verified
+   * (as the authors'), or the run never reached it.
    */
   | { readonly kind: "no-closure" }
   /** The run calls it before its captures are known values (proviso 2: noteEarlyCall in src/machine.ts). */
@@ -144,7 +144,7 @@ export function inconclusiveText(reason: InconclusiveReason): string {
     case "run-cut":
       return "The run's step budget ended it: a run that is cut proves nothing.";
     case "no-closure":
-      return "The run made no closure of this function.";
+      return "The run created no closure of this function.";
     case "early-call":
       return "It captures an unknown that is bound later, if at all: the run calls it before then, and that call may bind the unknown itself.";
     case "unverified-callee":
