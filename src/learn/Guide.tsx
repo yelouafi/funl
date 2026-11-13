@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Part } from "./parts.tsx";
+import { ShowsUnknownContext } from "./Runnable.tsx";
 import { runner } from "./runner.tsx";
 import { tour } from "./tour.tsx";
 import { verifier } from "./verifier.tsx";
@@ -112,17 +113,19 @@ export function Guide() {
             <h1>{part.title}</h1>
             <p className={styles.lede}>{part.lede}</p>
           </header>
-          {part.sections.map((section, index) => (
-            <section key={section.id} id={section.id} className={styles.section}>
-              <h2>
-                <a href={`#/${part.id}/${section.id}`} className={styles.num}>
-                  {index + 1}
-                </a>
-                {section.title}
-              </h2>
-              {section.body}
-            </section>
-          ))}
+          <ShowsUnknownContext value={part.showsUnknown === true}>
+            {part.sections.map((section, index) => (
+              <section key={section.id} id={section.id} className={styles.section}>
+                <h2>
+                  <a href={`#/${part.id}/${section.id}`} className={styles.num}>
+                    {index + 1}
+                  </a>
+                  {section.title}
+                </h2>
+                {section.body}
+              </section>
+            ))}
+          </ShowsUnknownContext>
           <footer className={styles.next}>
             {next ? (
               <a href={`#/${next.id}`}>

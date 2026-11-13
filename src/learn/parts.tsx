@@ -16,6 +16,12 @@ export interface Part {
   /** What the part is for, in the rail and under its title. */
   readonly lede: ReactNode;
   readonly sections: readonly Section[];
+  /**
+   * Whether its examples list the functions verify couldn't conclude about.
+   * What "unknown" means takes Part III to explain, so earlier parts show
+   * findings only.
+   */
+  readonly showsUnknown?: boolean;
 }
 
 /** A note in the margin: a pointer to the theory, a caveat, or a departure from Verse. */

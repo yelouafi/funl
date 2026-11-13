@@ -10,6 +10,7 @@ import { ZoneLab } from "./ZoneLab.tsx";
 export const verifier: Part = {
   id: "verifier",
   kicker: "Part III",
+  showsUnknown: true,
   title: "The verifier",
   lede: (
     <>

@@ -313,8 +313,7 @@ export const tour: Part = {
             A function calls itself through the name it's bound to. The recursive call is{" "}
             <code>fact(n - 1)</code>, i.e. we expect exactly one result. The <code>: int</code>{" "}
             after the parameter is the <em>range</em> of <code>fact</code>, what its calls return.
-            Verify needs it to check a recursive function (we'll see why in Part III). Delete it and
-            verify says it can't conclude.
+            Verify needs it to check a recursive function (we'll see why in Part III).
           </Run>
           <p>
             The interesting stuff happens when we mix recursion with choice. We get generators:
@@ -323,10 +322,7 @@ export const tour: Part = {
           <Run id="range">
             <code>range</code> offers <code>lo</code>, or the rest of the range. Its guard ends the
             recursion by failing. It gives any number of results, so it's{" "}
-            <code>&lt;iterates&gt;</code>, and we call it with <code>[ ]</code>. Under the code,
-            verify says it can't conclude about <code>range</code>. The recursive call of an{" "}
-            <code>&lt;iterates&gt;</code> function can't be checked by its claim, so verify can't
-            prove such a function, it can only find what's wrong with it (Part III explains why).
+            <code>&lt;iterates&gt;</code>, and we call it with <code>[ ]</code>.
           </Run>
           <Run id="from">
             An endless generator is fine under <code>one</code>, which stops at the first success.
@@ -370,8 +366,7 @@ export const tour: Part = {
           <Run id="keep">
             <code>nat</code> checks its argument and returns it, or fails, so like every type it is{" "}
             <code>&lt;decides&gt;</code>. <code>keep</code> filters a tuple by whatever type we hand
-            it. Verify can't conclude about <code>keep</code>, because it knows nothing of the{" "}
-            <code>t</code> it's given (we'll see how a function type helps in Part III).
+            it.
           </Run>
           <p>
             What about the usual annotation syntax? It's just sugar over the same thing.{" "}
@@ -407,8 +402,7 @@ export const tour: Part = {
             <code>type{"{ … }"}</code> turns a term into a type. The second call fails at the very
             moment the wrapped function returns a pair. Verify finds it too. A function type with no
             effect is <code>&lt;succeeds&gt;</code>, like a function, so the type claims that a call
-            gives exactly one integer, and a function of this type may fail. (It also says unknown
-            about the pair function itself, since the run makes it only on a path that fails.)
+            gives exactly one integer, and a function of this type may fail.
           </Run>
           <Aside label="departure">
             Verse checks all of this statically as well. In funl the run-time checks <em>are</em>{" "}
@@ -466,9 +460,7 @@ export const tour: Part = {
             <code>count</code> uses a var that lives and dies inside the call, and declares{" "}
             <code>&lt;computes&gt;</code>, i.e. no effect on state outside it. <code>add</code>{" "}
             declares that it writes outside state, and it also reads it, which it didn't declare.
-            Nothing objects, because funl parses these effects and doesn't check them. And verify
-            says unknown for both functions, even about <code>&lt;succeeds&gt;</code>, because
-            running gives up at a var (more about it in Part III).
+            Nothing objects, because funl parses these effects and doesn't check them.
           </Run>
           <Table
             head={["Effect", "Claims that a call"]}

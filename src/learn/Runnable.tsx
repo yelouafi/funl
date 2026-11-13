@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { createContext, use, useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { AmbiguousNamesContext, ambiguousNamesIn } from "../ui/variableNames.ts";
 import { Code } from "./Code.tsx";
@@ -11,6 +11,12 @@ import { whenText } from "../verdicts.ts";
 import { snippets } from "./snippets.ts";
 import type { Snippet, SnippetId } from "./snippets.ts";
 import styles from "./Guide.module.css";
+
+/**
+ * Whether examples list verify's unknown functions, and say when it stopped
+ * early. Set by the part (Part.showsUnknown); findings always show.
+ */
+export const ShowsUnknownContext = createContext(false);
 
 /** Runs settle this long after the last keystroke. */
 const EDIT_DELAY_MS = 250;
@@ -168,6 +174,7 @@ export function Outcome({
       </div>
     );
   }
+  const showsUnknown = use(ShowsUnknownContext);
   // Answers and reasons of one run share the top search's ids.
   const ambiguous = ambiguousNamesIn([
     ...outcome.answers,
@@ -199,7 +206,7 @@ export function Outcome({
             </ul>
           </div>
         )}
-        {!outcome.verified && outcome.status !== "rejected" && (
+        {showsUnknown && !outcome.verified && outcome.status !== "rejected" && (
           <div className={styles.outcomeRow}>
             <span className={styles.outcomeLabel} data-kind="verify">
               verify
@@ -207,7 +214,7 @@ export function Outcome({
             <span className={styles.warn}>stopped early: some functions are unchecked</span>
           </div>
         )}
-        {outcome.unchecked.length > 0 && (
+        {showsUnknown && outcome.unchecked.length > 0 && (
           <div className={styles.outcomeRow}>
             <span className={styles.outcomeLabel} data-kind="verify">
               verify
