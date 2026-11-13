@@ -18,10 +18,10 @@ export interface Part {
   readonly sections: readonly Section[];
   /**
    * Whether its examples list the functions verify couldn't conclude about.
-   * What "unknown" means takes Part III to explain, so earlier parts show
+   * What "inconclusive" means takes Part III to explain, so earlier parts show
    * findings only.
    */
-  readonly showsUnknown?: boolean;
+  readonly showsInconclusive?: boolean;
 }
 
 /** A note in the margin: a pointer to the theory, a caveat, or a departure from Verse. */

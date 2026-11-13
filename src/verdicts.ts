@@ -3,7 +3,7 @@
  * (src/verify.ts) runs each declared function on an unknown argument and
  * splits into worlds. A function it cannot decide (a reference, a budget,
  * something it does not model, a recursive call with no declared range) is
- * unknown, with the reasons why, as a verify block that does not reduce is
+ * inconclusive, with the reasons why, as a verify block that does not reduce is
  * rejected in the authors' design. Only functions get verdicts (every
  * function term: one with no count written is <succeeds>, as in Verse),
  * and only their count effects are checked: heap effects (`<reads>`,
@@ -22,7 +22,14 @@ import { codeSnippet } from "./describe.ts";
 import type { VerifyLimits } from "./machine.ts";
 import type { Lambda } from "./runtime.ts";
 import type { SourceRange } from "./source.ts";
-import { claimText, declaredFunctions, isBudget, restsOn, unknownText, verify } from "./verify.ts";
+import {
+  claimText,
+  declaredFunctions,
+  isBudget,
+  restsOn,
+  inconclusiveText,
+  verify,
+} from "./verify.ts";
 import type { FunctionReport, Verdict } from "./verify.ts";
 
 export type { Verdict } from "./verify.ts";
@@ -83,8 +90,8 @@ export interface FunctionVerdict {
    * though that callee does not keep it: "relative to g, which may fail".
    */
   readonly relative: string | null;
-  /** Why the verdict is unknown; empty when it is not. */
-  readonly unknown: readonly string[];
+  /** Why the verdict is inconclusive; empty when it is not. */
+  readonly inconclusive: readonly string[];
   /**
    * The program's run makes no closure of the function (it is made only
    * inside another function's body, or never), so no verification of it
@@ -104,8 +111,8 @@ export interface Verdicts {
   readonly diagnostics: readonly VerdictDiagnostic[];
   /**
    * False when a budget left something unchecked: the run's (a cut run
-   * proves nothing, so every row is then unknown), or a verification's that
-   * left a function unknown. No finding then means "not checked".
+   * proves nothing, so every row is then inconclusive), or a verification's that
+   * left a function inconclusive. No finding then means "not checked".
    */
   readonly complete: boolean;
 }
@@ -137,7 +144,7 @@ export function verdicts(program: Expression, options: VerdictOptions = {}): Ver
   const functions = report.functions.map((found): FunctionVerdict => {
     const { lambda } = found;
     const name = nameOf(lambda);
-    const decided = found.verdict !== "unknown";
+    const decided = found.verdict !== "inconclusive";
     return {
       id: declared.indexOf(lambda),
       name,
@@ -160,13 +167,15 @@ export function verdicts(program: Expression, options: VerdictOptions = {}): Ver
         self: callee === lambda,
       })),
       relative: decided ? relativeTo(found, report.functions, nameOf) : null,
-      unknown: decided
+      inconclusive: decided
         ? []
-        : found.unknown.map((reason) =>
-            reason.kind === "no-closure" ? unmadeReason(owners.has(lambda)) : unknownText(reason),
+        : found.inconclusive.map((reason) =>
+            reason.kind === "no-closure"
+              ? unmadeReason(owners.has(lambda))
+              : inconclusiveText(reason),
           ),
-      unmade: !decided && found.unknown.some((reason) => reason.kind === "no-closure"),
-      budget: !decided && found.unknown.some(isBudget),
+      unmade: !decided && found.inconclusive.some((reason) => reason.kind === "no-closure"),
+      budget: !decided && found.inconclusive.some(isBudget),
       notes: found.notes,
     };
   });

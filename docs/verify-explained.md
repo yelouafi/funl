@@ -257,12 +257,12 @@ what was promised. Termination is not checked.
 
 **funl today:** Rec1 is proved with its range: the recursive call is taken
 by the declaration as traced above. Without one, where the authors'
-rewriter inlines the call and never ends, the verdict is unknown: a
+rewriter inlines the call and never ends, the verdict is inconclusive: a
 recursive call is taken by its declared count and range only, and nothing
 else stands for it. (For a while the analysis supplied the kind of the
 result, an integer, from its fixpoint; that was funl's own addition, and
 verify no longer uses the analysis.) Rec0a is the same: proved with `: int`,
-unknown without.
+inconclusive without.
 
 ## 7. Opaque or transparent (Guard10, Guard11 fail; Guard11b pass)
 
@@ -321,19 +321,19 @@ not run on its own.)
 
 ## Summary
 
-| Test                 | Authors                 | funl today                     | funl when this was written |
-| -------------------- | ----------------------- | ------------------------------ | -------------------------- |
-| T16, T39             | pass                    | proved                         | pass                       |
-| ours (example 2)     | pass                    | proved                         | false diagnostic           |
-| Rec2, T47            | fail                    | stuck                          | silent, run stuck          |
-| T43                  | pass                    | proved                         | pass                       |
-| T44                  | fail                    | stuck                          | silent, run stuck          |
-| T49                  | fail                    | violated                       | fail                       |
-| T50 (as a user type) | pass                    | proved                         | false diagnostic           |
-| Rec1                 | pass                    | proved with `:t`, else unknown | pass                       |
-| Rec0a                | pass                    | proved with `:t`, else unknown | pass                       |
-| Guard10/11/11b       | f/f/p (rewriter: f/p/p) | no diagnostic (see above)      | no ranges                  |
-| HO13                 | fail (rewriter: pass)   | violated, at the type          | fail                       |
+| Test                 | Authors                 | funl today                          | funl when this was written |
+| -------------------- | ----------------------- | ----------------------------------- | -------------------------- |
+| T16, T39             | pass                    | proved                              | pass                       |
+| ours (example 2)     | pass                    | proved                              | false diagnostic           |
+| Rec2, T47            | fail                    | stuck                               | silent, run stuck          |
+| T43                  | pass                    | proved                              | pass                       |
+| T44                  | fail                    | stuck                               | silent, run stuck          |
+| T49                  | fail                    | violated                            | fail                       |
+| T50 (as a user type) | pass                    | proved                              | false diagnostic           |
+| Rec1                 | pass                    | proved with `:t`, else inconclusive | pass                       |
+| Rec0a                | pass                    | proved with `:t`, else inconclusive | pass                       |
+| Guard10/11/11b       | f/f/p (rewriter: f/p/p) | no diagnostic (see above)           | no ranges                  |
+| HO13                 | fail (rewriter: pass)   | violated, at the type               | fail                       |
 
 What the traces showed for step 6, and what became of it:
 
@@ -346,7 +346,7 @@ What the traces showed for step 6, and what became of it:
   makes verify terminate on recursion. The machine mode does both: a call
   to a function with a declared range (and a count other than
   `<iterates>`) is taken by its declaration, and a recursive call with no
-  range makes the verdict unknown instead of looping.
+  range makes the verdict inconclusive instead of looping.
 - **A stuck run is a violation for the authors.** When this page was
   written funl was silent on T44, Rec2 and T47. The machine mode reports
   them as "may get stuck", a verdict apart from "may violate", for both of

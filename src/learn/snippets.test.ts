@@ -16,7 +16,7 @@ describe("guide snippets", () => {
       expect(outcome.status).toBe(snippet.status);
       expect(outcome.answers).toEqual(snippet.answers);
       expect(outcome.diagnostics).toHaveLength(snippet.diagnostics);
-      expect(outcome.unchecked.map((unknown) => unknown.name)).toEqual(snippet.unknown);
+      expect(outcome.inconclusive.map((function_) => function_.name)).toEqual(snippet.inconclusive);
     });
   }
 
@@ -25,7 +25,7 @@ describe("guide snippets", () => {
     // proved (f[()] waits for good).
     const outcome = runProgram("f := (x)<decides> => { var c := 0; x > 0; 1 }; f[1]");
     expect(outcome.diagnostics).toEqual([]);
-    expect(outcome.unchecked).toEqual([
+    expect(outcome.inconclusive).toEqual([
       { name: "f", reasons: ["Verify does not model references yet."] },
     ]);
     expect(outcome.verified).toBe(true);
@@ -33,7 +33,7 @@ describe("guide snippets", () => {
     const nested = runProgram(
       "g := (u: int)<succeeds> => { h := (v: int)<succeeds> => v; h[u] }; 0",
     );
-    expect(nested.unchecked).toEqual([
+    expect(nested.inconclusive).toEqual([
       { name: "h", reasons: ["made only inside another function; not verified on its own"] },
     ]);
   });

@@ -11,7 +11,7 @@ six rounds (the log); stage 3 is done: the three-way
 comparison is measured ("Three-way comparison"), the UI is built ("As built
 (stage 3, UI)") and the guide's Part III teaches the mode. Stage 4 is a
 plan. Every verdict the product shows is the mode's (`src/verdicts.ts`):
-a function it cannot decide is unknown, and the analysis (`infer`) feeds
+a function it cannot decide is inconclusive, and the analysis (`infer`) feeds
 no verdict any more: see "Decision". This note builds design C of
 [domains.md](domains.md) ("verify as a Machine mode"), which that plan kept
 as a reference. "As built" below says where the code is and where it left
@@ -71,7 +71,7 @@ provided
 2. captures are as the program finally binds them, and the run calls the
    function only once they are so bound: a function called while something
    it captures, directly or through a captured function, is still unknown
-   is unknown, never proved,
+   is inconclusive, never proved,
 3. every callee in `relies` keeps its declaration,
 4. the run is not cut by divergence or the nesting limit.
 
@@ -80,12 +80,12 @@ verifying run of the whole program, and only from one that ended. When the
 run's step budget cuts it (`VerifyReport.cut`), a branch of the program is
 still running, and it may yet make another closure of any function, with
 other captures and so other worlds; call a function while a capture is
-unknown, which takes back every world of it (proviso 2); or bind what a
+inconclusive, which takes back every world of it (proviso 2); or bind what a
 stuck world waits on. No function's closures are then known to be all
-made, so every function is unknown, with the reason `run-cut`, no finding
+made, so every function is inconclusive, with the reason `run-cut`, no finding
 of the mode is read either, and `Verdicts.complete` is false. The cost is
 known and kept: a correct function in a program whose own run is longer
-than the page's budget (`VERDICT_RUN_STEPS`) is unknown, marked "budget",
+than the page's budget (`VERDICT_RUN_STEPS`) is inconclusive, marked "budget",
 where the mode would have proved it. Telling which functions no running branch can still affect needs to
 know what that branch can reach and call; nothing cheap does that soundly. One place says so, `report` in `src/verify.ts`, before it
 reads anything (sixth review round, A: `c := (1 | 0)`, a long loop, then
@@ -106,8 +106,8 @@ that is violated or stuck leaves the caller proved relative to its
 declaration, and is reported itself. So "proved" must be read with
 `FunctionReport.reliedOn`, which gives each callee in `relies` with the
 verdict of its own report ("assumed" for a function type, which is proviso
-1). Only a callee of which nothing is reported (its verdict is unknown, or
-its results may hold unknowns) makes the caller unknown. A finding is
+1). Only a callee of which nothing is reported (its verdict is inconclusive, or
+its results may hold unknowns) makes the caller inconclusive. A finding is
 relative in the same way, and a definite one ("this function fails",
 "succeeds": every call does) is only made where every callee relied on is
 proved: otherwise a world its range discharged may be a real run, and the
@@ -124,7 +124,7 @@ A finding for which no argument was found says so, "may fail (no example
 found)": see "An example for every finding".
 Provisos 1, 2 and the "once per alternative" count are decided below; 4 is
 partial correctness ("Why taking a recursive call by its own declaration is
-not circular"). The verdicts are proved, violated, stuck, or unknown, and
+not circular"). The verdicts are proved, violated, stuck, or inconclusive, and
 the product shows exactly these: see "Decision".
 
 **A skolem is a value, not a variable.** `Value` gains
@@ -189,7 +189,7 @@ Where an operation asks:
 | `t[sk]`, t a known tuple                              | kind int (else a choice over the positions, as for any index that is not an integer); then `sk = 0`, `sk = 1`, …; none holds: out of bounds, it fails |
 | a call to a `<decides>` function taken by declaration | "it returns": yes gives its result, no fails                                                                                                          |
 | a skolem callee at a contract's call                  | none: assumed a function with the type's effect, where the contract is of the verified function's own parameter; otherwise not modelled               |
-| anything else on a skolem (`sk[i]`, ref)              | not modelled: the verification is unknown                                                                                                             |
+| anything else on a skolem (`sk[i]`, ref)              | not modelled: the verification is inconclusive                                                                                                        |
 
 A comparison on an unbound variable still waits; binding it to a skolem wakes
 it (row `unbound`).
@@ -242,7 +242,7 @@ decided in review round 6):
   else the run does, and the matches never finish. The run is stuck in the
   type: a stuck finding, with that run as its example;
 - the body gave no result, or broke a check: **no verdict from running**.
-  The world is unknown, reason `held-ending`. Until round 6 these were read as the run "would" end: a call
+  The world is inconclusive, reason `held-ending`. Until round 6 these were read as the run "would" end: a call
   with no result ("may fail" under `<succeeds>`, fine under `<decides>`),
   and a broken check ("may error").
 
@@ -273,7 +273,7 @@ above. With `t := (n => { (n >= 0; n) | fail })`, every call of `f := (x:
 t)<decides> => { check<succeeds>{ fail }; fail }` ends with no result,
 while the world forks and breaks the inner check. So a "may error" that
 only worlds past such a choice show stands only with a call that breaks
-that check; without one it is unknown, reason `behind-fork` (`behindFork`
+that check; without one it is inconclusive, reason `behind-fork` (`behindFork`
 in `src/verify.ts`). Preserving the try-ahead across the check was not
 taken: it would have the machine run a search's body before starting the
 search.
@@ -291,7 +291,7 @@ inside this search", where no call does. Such a world is recognised
 (`WorldOutcome.bindsAcrossCheck`): a branch of the function's own check
 has waited, with a "rigid" blocker, on a variable that belongs to the world
 itself, which only the parameter's matches can have made, and which the
-world never bound. It is read as unknown, with the reason
+world never bound. It is read as inconclusive, with the reason
 `binds-across-check`.
 
 The wait is what is asked, not how the world ended (review round 5, 1):
@@ -317,7 +317,7 @@ Why not let the body bind it. The authors' layout is ours, `verify(u){ p =
 measured. Letting the check's branches bind what the matches made would be
 a new rule of our machine with nothing to hold it to, and it is wrong as
 soon as the check has two alternatives that bind the unknown differently.
-Unknown costs a verdict on a rare shape; with the type called in the body
+Inconclusive costs a verdict on a rare shape; with the type called in the body
 (`y := t[x]; y = 0; 1`) the function is proved. A capture is another
 matter: `exists c { f := (x: int)<succeeds> => { c = 0; 1 }; 0 }` reads
 "may get stuck" with `f[0]`, and the example's run is stuck too, since it
@@ -331,8 +331,8 @@ calls `f` inside `all{ … }`, where `c` is rigid as in the check.
 | contract wrapper around a skolem function                       | taken by declaration: the type's count and range                                                     |
 | anything else, not already being run on this work's call chain  | inlined, as the authors'                                                                             |
 | already being run (re-entrant), with a declared count and range | taken by declaration: the declared count (induction), the result a skolem the declared range accepts |
-| re-entrant, with no declared count or no declared range         | not modelled: unknown, never proved                                                                  |
-| a skolem called with no function type                           | not modelled: unknown                                                                                |
+| re-entrant, with no declared count or no declared range         | not modelled: inconclusive, never proved                                                             |
+| a skolem called with no function type                           | not modelled: inconclusive                                                                           |
 
 Each of the three "taken by declaration" rows holds only with the
 hypotheses of the declaration established at the call ("The hypotheses of a
@@ -349,14 +349,14 @@ range applied to a fresh skolem, run in an `assume` search: a world where the
 range rejects the skolem is discharged, not failed. Running the range, rather
 than assuming "the result is in t", keeps the traps closed with no identity
 probe (range-shift). A range with several results, one that breaks a check,
-or a heap effect: unknown.
+or a heap effect: inconclusive.
 
 Recursion is detected as it happens: work carries the chain of calls it runs
 inside, and a call to a function term on the chain is re-entrant.
 
 **No summaries.** A recursive call is taken by its declared count with its
 declared range only, as the authors' Skolemise. Without a range nothing
-stands for it, and the verdict is unknown ("Verify does not unfold
+stands for it, and the verdict is inconclusive ("Verify does not unfold
 recursion, and this recursive function declares no range to take its call
 by"), where the authors' rewriter does not end. Until the analysis was
 taken out of verify, `infer.ts` supplied the kinds of such a call's result
@@ -379,12 +379,12 @@ Once they are done the world ends with the error, and is a call; where they
 never finish (`x: nat` on a tuple, with an untyped `nat`) the world stays
 stuck in them, and is a call all the same. Results counted, the run is
 stuck behind them, and that is read; a check broken inside the body, or no
-result, and nothing is read: the world is unknown, since the check changes
+result, and nothing is read: the world is inconclusive, since the check changes
 how such a run ends ("What is a call"). An error inside the matches themselves is
 a call's error, as in a run, where a call is known to reach it: the body
 is a value as written, or had already given a result (`WorldOutcome.errorIn`).
 Where the body may fail first, a run ends on whichever it reaches first,
-which the world cannot say, and the world is unknown, reason
+which the world cannot say, and the world is inconclusive, reason
 `error-beside-body` (`WorldOutcome.errorBesideBody`; see "Open questions").
 
 The proof is an induction on the number of machine steps of a run that
@@ -413,7 +413,7 @@ happens to it:
   behind earlier work of the caller. The matches are run for real in the
   world, and the step taken for the call waits wherever a fork waits, so
   the world is stuck with that step waiting. Such a world makes the
-  verdict unknown (`stuckBy`, which asks this first, whatever else waits),
+  verdict inconclusive (`stuckBy`, which asks this first, whatever else waits),
   not proved.
 - It is cut: other work fails its branch, or breaks a check. That work
   fails or breaks the world too, whether the call's step was taken or
@@ -423,7 +423,7 @@ So, up to its recursive calls, ρ takes the steps of one world: the worlds
 split on every question the body asks of the argument and of each result,
 and one of them has ρ's answers. If the function is proved, that world
 passed its check or failed in the parameter's matches, and is not stuck
-(a world stuck with its check held is a finding or an unknown, never
+(a world stuck with its check held is a finding or an inconclusive, never
 proved, and so is one its check failed before the matches were done); so ρ
 has a count the effect allows, broke no check, and is not stuck. That is P
 of ρ.
@@ -450,9 +450,9 @@ What the argument takes from elsewhere, so that it is not more than it is:
 
 **Budgets.** Per verification: machine steps, worlds, and the assumptions on
 one path. Per program: the steps of the verifying run, the program's own
-included (`VERIFY_RUN_STEPS`). Running out gives unknown for that function,
+included (`VERIFY_RUN_STEPS`). Running out gives inconclusive for that function,
 never a verdict, and `Verdicts.complete` is false where a budget left a
-function unknown.
+function inconclusive.
 
 **Selection.** `src/verify.ts` runs the mode and returns one report per
 declared function, and the product shows its verdicts alone ("Decision").
@@ -467,7 +467,7 @@ the callee is the one reported.
 authors'. Each closure the program's own run makes of a declared function is
 verified, and a function's report joins them. A declared function the run
 makes no closure of (one made only inside another function's body, or on a
-path the run does not take) still has a report: its verdict is unknown, with
+path the run does not take) still has a report: its verdict is inconclusive, with
 the reason `no-closure` (a cut run has the reason `run-cut` for every
 function: "A cut run proves nothing").
 
@@ -551,7 +551,7 @@ and without the mode and compares status, answers and branches.
 | `src/unification.ts`           | `unifySkolem`                                                                                                                                                                                                                                                       |
 | `src/evaluator.ts`             | `executeOnSkolems`, `selectBySkolem`, the type checks, `withVerifications` (a declared function made outside a verify starts one), references as `unmodelled`                                                                                                       |
 | `src/machine.ts`               | the `verify` search, `actOnRequest` (the world split), `abandon`, `enforceLimits`, `Machine.verifications()`; `new Machine(program, { verify: limits })` turns the mode on (the end of a verify search, `verifiedInto`, is in `src/verify.worlds.ts` since stage 2) |
-| `src/verify.ts`                | `verify(program)`: runs the mode and reads worlds as `proved`, `violated`, `stuck` or `unknown`, with findings worded as `infer`'s diagnostics, each with a path condition and a witness                                                                            |
+| `src/verify.ts`                | `verify(program)`: runs the mode and reads worlds as `proved`, `violated`, `stuck` or `inconclusive`, with findings worded as `infer`'s diagnostics, each with a path condition and a witness                                                                       |
 | `src/testing/replay.oracle.ts` | the replay oracle (a test oracle: nothing in the product imports it)                                                                                                                                                                                                |
 | `src/verify.machine.test.ts`   | the mode's own tests                                                                                                                                                                                                                                                |
 | `src/verify.table.test.ts`     | a `machine` column, replay of every row, and the list of rows where the two verifiers differ                                                                                                                                                                        |
@@ -565,12 +565,12 @@ is left untouched and runs again.
 Where the code left the design:
 
 - Every operation outside the table above is `unmodelled`, including every
-  reference operation: the world is abandoned and the verdict is unknown.
+  reference operation: the world is abandoned and the verdict is inconclusive.
 - In stage 1 all calls were inlined, declared range or not. A call that does
   not re-enter its function is still inlined in stage 2, and a function
   proved through one is proved soundly (row call-result); only recursion
-  ran to the budget of assumptions (32 on a path), as unknown. The
-  machine's own nesting limit, met inside a world, is unknown too, not a
+  ran to the budget of assumptions (32 on a path), as inconclusive. The
+  machine's own nesting limit, met inside a world, is inconclusive too, not a
   broken check.
 - A fork of the program copies its verifications; a copy that found the same
   is reported once.
@@ -579,7 +579,7 @@ Where the code left the design:
 
 Table, stage 1: 7 rows differ from the analysis, all as planned (T4, T44,
 Rec2 stuck; one-cover, exclusive, unbound, call-result pass). 11 rows are
-unknown: recursion (Rec1, Rec3, down, down-equal, down-gt, range-down,
+inconclusive: recursion (Rec1, Rec3, down, down-equal, down-gt, range-down,
 range-sum), a function argument (HO1, HO14-arg), references (ref-write,
 ref-read). The other 47 agree. No replay mismatch.
 
@@ -636,7 +636,7 @@ Decisions made while building, to review:
 - **An `<iterates>` function is not taken by declaration.** Nothing bounds
   the number of results of `g := (a: int)<iterates>: t => …`, and a call
   taken by declaration stands for one unknown result, or none: the call is
-  inlined, and a recursive one, or a function type's, is unknown. (Before
+  inlined, and a recursive one, or a function type's, is inconclusive. (Before
   the default count, this was "a range without a count effect"; with the
   default, `g := (a: int): t => …` is `<succeeds>` and taken by its
   declaration.) Authors: untested.
@@ -647,7 +647,7 @@ Decisions made while building, to review:
   So:
   - a closure made inside the verification (`closure.inside`) is never
     taken by its term's declaration: it is inlined, which is exact, or, if
-    it re-enters a function, unknown. A factory `mk[6]` called in a body
+    it re-enters a function, inconclusive. A factory `mk[6]` called in a body
     makes a closure no verification saw, and an inner function's
     declaration may simply be false;
   - a call whose argument, or whose function's captures, hold an unknown
@@ -660,8 +660,8 @@ Decisions made while building, to review:
   - a function whose results may hold unknowns (`exists y { y }`) keeps its
     count, and its report says `knownResults: false`. A caller that took a
     call to it by declaration took the result for a known value, so its
-    "proved" becomes unknown (`relative` in `src/verify.ts`). The same
-    when the relied-on function's own verdict is unknown: nothing is
+    "proved" becomes inconclusive (`relative` in `src/verify.ts`). The same
+    when the relied-on function's own verdict is inconclusive: nothing is
     reported of it, so nothing stands behind the caller's proof. A callee
     that is violated or stuck is reported itself, and the caller stays
     proved relative to it, as decided.
@@ -669,17 +669,17 @@ Decisions made while building, to review:
     the caller's: part of "keeps the type". Its result is taken for a known
     value only where the type's range leaves it an integer; a world whose
     result may be a tuple or a function, which a real argument can return
-    holding an unknown (`q => exists y { (1, y) }`), makes the verdict unknown
+    holding an unknown (`q => exists y { (1, y) }`), makes the verdict inconclusive
     (`trustsOpenResult` in `src/world.ts`; second review round).
 - **A stuck world is one of three things** (`stuckBy` in `src/verify.ts`),
   asked in this order. Stuck with a call taken by declaration, its range,
   or a late call among the waiting work, wherever that is, a parameter's
-  type that declares effect and range included (unknown: the step taken
+  type that declares effect and range included (inconclusive: the step taken
   for the call is not the body's, which starts whatever the parameter's
   matches do and may fail the run, wait to fork, or not wait at all, so
   the run may be stuck, fail or go on). Otherwise stuck in the parameter's
   matches: a stuck finding, the type being run where the call is, or,
-  where the check is held, stuck behind the body's results, or unknown
+  where the check is held, stuck behind the body's results, or inconclusive
   ("What is a call"; in stage 1 always a note). Otherwise stuck as a run would be (the
   finding). Until the second review round a world with a declared step
   waiting was a finding where something else waited for good; a body that
@@ -693,18 +693,18 @@ Decisions made while building, to review:
   closure of a term on the chain, made by the program's run, is taken by the
   term's declaration, which that closure's own verification checks (a
   report joins a term's closures); it is recorded in `relies`. One made
-  inside the verification is unknown, as above. Re-entrant is not always
+  inside the verification is inconclusive, as above. Re-entrant is not always
   recursive in the usual sense (`map` inside a function passed to `map`):
-  such a call is taken by declaration or is unknown, never unfolded.
+  such a call is taken by declaration or is inconclusive, never unfolded.
 - **A contract wrapper no value was matched against is not reported.** A
   function type used only for a parameter makes its wrapper inside
   verifications, where nothing is verified; reporting "no closure" for it
-  made every such program unknown (HO1).
+  made every such program inconclusive (HO1).
 - **Functions made inside a verification** are still not verified by the
   mode; calls to them are run, so the caller's verdict does not depend on
   what they declare. Such a function has a report all the same, since a
   report is per function term: where the program's own run makes no
-  closure of it either, its verdict is unknown ("The run made no closure of
+  closure of it either, its verdict is inconclusive ("The run made no closure of
   this function"), and the row says it is "not verified on its own".
 - **Bounds on arithmetic.** A computed skolem gets the bounds its operands'
   bounds imply, as facts, when it is made and again each time a comparison
@@ -724,39 +724,39 @@ Decisions made while building, to review:
 Scoped out of stage 2, with the reason:
 
 - Recursion through a function with no declared count, or no declared
-  range: unknown.
+  range: inconclusive.
 - References (stage 4).
 
 ## As built (stage 3, UI)
 
 Decided: the verdict shown is the machine mode's, and only that; where it
-says unknown, the row says why. (Until the analysis was taken out of
+says inconclusive, the row says why. (Until the analysis was taken out of
 verify, the row showed what the analysis found instead: "via analysis", or
 "no finding". See "Decision".) `infer` keeps inferred signatures and the
 shape and count view of the Core.
 
-| File                                         | What                                                                                                                                                                                                                                         |
-| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/verdicts.ts`                            | `verdicts(program)`: per declared function the verdict, findings in the diagnostics' shape with path condition and witness, relied-on callees, "relative to g, which may fail", the unknown reasons; plain data                              |
-| `src/verify.ts`                              | `verifyingMachine` (the machine `verify` runs, also the one the debugger steps), `declaredFunctions`; the reasons for no verdict as data (`Unknown`, worded by `unknownText`; `isBudget`), and a finding's `Problem` (worded by `claimText`) |
-| `src/machine.ts`                             | `VerifyLimits.only`: verify one function term, for stepping it; `BranchSnapshot.dropped`                                                                                                                                                     |
-| `src/world.ts`, `src/store.ts`               | a printed skolem value is marked `⟨x⟩` (`markedSkolemText`), so the debugger can draw it; names, path conditions and findings stay plain (`unmarked`)                                                                                        |
-| `src/ui/worker/*`, `src/ui/useMachine.ts`    | every state carries the program's verdicts; `reset` takes `verifying`, a declared function's index, and history replays the same verifying machine                                                                                           |
-| `src/ui/VerdictList.tsx`, `src/ui/worlds.ts` | the rows under the program; how a world is worded (Returns, Fails, Violates, Stuck, Discharged, Abandoned), a discharge relative to a declaration ("ruled out by g's declared range"), an open world, "no assumptions"                       |
-| `src/verify.examples.ts`                     | runs of a function on concrete arguments, as written and in its checked form: the grid's arguments, and the search for an example of a finding (round 4, C)                                                                                  |
-| `src/ui/SearchTree.tsx`, `panels.tsx`        | a verify search's branches as worlds: edges are assumptions, a split is not a fork, the inspector shows what the world assumes                                                                                                               |
-| `src/learn/runProgram.ts`                    | the guide's examples list the same diagnostics                                                                                                                                                                                               |
+| File                                         | What                                                                                                                                                                                                                                                         |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `src/verdicts.ts`                            | `verdicts(program)`: per declared function the verdict, findings in the diagnostics' shape with path condition and witness, relied-on callees, "relative to g, which may fail", the inconclusive reasons; plain data                                         |
+| `src/verify.ts`                              | `verifyingMachine` (the machine `verify` runs, also the one the debugger steps), `declaredFunctions`; the reasons for no verdict as data (`InconclusiveReason`, worded by `inconclusiveText`; `isBudget`), and a finding's `Problem` (worded by `claimText`) |
+| `src/machine.ts`                             | `VerifyLimits.only`: verify one function term, for stepping it; `BranchSnapshot.dropped`                                                                                                                                                                     |
+| `src/world.ts`, `src/store.ts`               | a printed skolem value is marked `⟨x⟩` (`markedSkolemText`), so the debugger can draw it; names, path conditions and findings stay plain (`unmarked`)                                                                                                        |
+| `src/ui/worker/*`, `src/ui/useMachine.ts`    | every state carries the program's verdicts; `reset` takes `verifying`, a declared function's index, and history replays the same verifying machine                                                                                                           |
+| `src/ui/VerdictList.tsx`, `src/ui/worlds.ts` | the rows under the program; how a world is worded (Returns, Fails, Violates, Stuck, Discharged, Abandoned), a discharge relative to a declaration ("ruled out by g's declared range"), an open world, "no assumptions"                                       |
+| `src/verify.examples.ts`                     | runs of a function on concrete arguments, as written and in its checked form: the grid's arguments, and the search for an example of a finding (round 4, C)                                                                                                  |
+| `src/ui/SearchTree.tsx`, `panels.tsx`        | a verify search's branches as worlds: edges are assumptions, a split is not a fork, the inspector shows what the world assumes                                                                                                                               |
+| `src/learn/runProgram.ts`                    | the guide's examples list the same diagnostics                                                                                                                                                                                                               |
 
 Since the sixth review round the machine's state types are in
 `src/machine.state.ts` (`Branch`, `SearchState`, `Task`, `StepEvent`,
 `VerifyLimits`, and `AbandonCause`, why a world was abandoned), which
 `src/machine.ts` owns and `src/verify.worlds.ts` reads: neither of those
 two imports the other's code both ways. `verdicts` reads kinds, not text:
-`Unknown` and `Problem` from `src/verify.ts`.
+`InconclusiveReason` and `Problem` from `src/verify.ts`.
 
 Choices made here, to review: the UI's budgets are smaller than `verify`'s
 defaults (`VERDICT_LIMITS`, `VERDICT_RUN_STEPS`), and a row whose verdict a
-budget made unknown says "budget".
+budget made inconclusive says "budget".
 
 ## The audit of skolem steps
 
@@ -804,20 +804,20 @@ value.
 Taking a call by a declaration is a proof step. Its hypotheses are listed
 once (`hypotheses` in `src/declaration.ts`) and each is established where
 the call is made, in `discharge`, or the call is not taken: it is inlined
-where that is exact (not re-entrant), and unknown otherwise.
+where that is exact (not re-entrant), and inconclusive otherwise.
 
 | Hypothesis   | Says                                                                      | Established by                                                                                                                                                                                                                                                                                                                                                                                                     |
 | ------------ | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | count        | a finished call has the count the effect allows                           | a verification of the callee: the closure is one the program's run made (`closure.inside` unset), and the report holds the world to that verification's verdict (`World.relies`, `relative`). For a function type: the wrapper was made by the verified function's own parameter matches (`closure.inside === "matches"`) around a part of its argument (`isArgumentPart`), which is what the verification assumes |
 | step         | the call does to the caller's branch only what the step taken for it does | the argument and the callee's captures hold no unknown (`reachesUnknown`), so the body binds nothing of the caller's; the `opaque` step waits as a choice does (R2)                                                                                                                                                                                                                                                |
 | domain       | the argument is in the callee's domain, function types included           | the parameter's matches are run for real (integers, tuples). A function type's match only wraps, so the hypothesis is open whenever the matches may make a contract (`mayWrapArgument`: a contract's function term in the matches, in a function they can reach, or in the argument)                                                                                                                               |
-| known-result | a result holds no unknown                                                 | recorded at the call (`World.results`), settled in the report: a callee with `knownResults: false` makes the world say nothing (`relative`), and a function type that allows more than an integer makes the verdict unknown (`trustsOpenResult`)                                                                                                                                                                   |
+| known-result | a result holds no unknown                                                 | recorded at the call (`World.results`), settled in the report: a callee with `knownResults: false` makes the world say nothing (`relative`), and a function type that allows more than an integer makes the verdict inconclusive (`trustsOpenResult`)                                                                                                                                                              |
 
 Which declaration a call could be taken by is one of three policies, tried
 in this order: `contractAroundSkolem` (the type's count and range, vouched
 by the verification's assumption), then, for a function on the call chain,
 `reentrantDeclaration` (the declared count by induction and the declared
-range; an open hypothesis, or no range, is unknown), otherwise
+range; an open hypothesis, or no range, is inconclusive), otherwise
 `declaredRange` (an open hypothesis inlines).
 
 Where a closure was made is recorded on it (`closure.inside`): `"matches"`
@@ -969,16 +969,16 @@ T44, Rec2, nat-loose (stuck, a verdict of its own); one-cover, exclusive, unboun
 (pass by a case split, a woken comparison, an inlined call); range-sum, mult
 (pass by bounds on a sum and a product); mutual (pass: the analysis reports
 a false "may error"). All eleven are improvements or the stuck decision; no row
-regresses. Two rows are unknown, both references. Every target row of the
+regresses. Two rows are inconclusive, both references. Every target row of the
 plan has its expected verdict: Rec1, Rec3, down, down-equal, down-gt,
 range-down, call-range, HO1, HO14-arg pass; down-not, range-shift,
 range-captured, range-dispatch, HO2, HO13-arg, HO15-arg fail.
 
 Since the analysis was taken out of verify ("Decision"), the seven
 recursive rows with no declared range (Rec1, Rec3, down, down-equal,
-down-not, down-gt, mutual) are unknown: nothing stands for their recursive
+down-not, down-gt, mutual) are inconclusive: nothing stands for their recursive
 calls. Rec2 is still stuck, on a tuple, before its recursive call. So the
-mode differs from the analysis on 10 rows, and 9 rows are unknown. The
+mode differs from the analysis on 10 rows, and 9 rows are inconclusive. The
 authors' rewriter does not end on the same rows as written (note 1 below).
 
 Coverage, asserted by "the two oracles cover the table as counted": replay
@@ -1006,79 +1006,79 @@ classing, `stuck` counts as a rejection (the authors have no such verdict).
 The machine column is as measured then, with the analysis's summaries
 standing for rangeless recursion. Without them, which is the rule now
 ("Decision"), Rec1, Rec3, down, down-equal, down-not, down-gt and mutual
-are unknown in the machine column, as they do not end in the authors'
+are inconclusive in the machine column, as they do not end in the authors'
 rewriter as written (note 1).
 
-| Row            | About                                    | Analysis | Machine | Authors   | Class          |
-| -------------- | ---------------------------------------- | -------- | ------- | --------- | -------------- |
-| T3             | x + 1                                    | pass     | pass    | pass      | agree          |
-| T4             | int + tuple gets stuck                   | fail     | stuck   | fail      | agree          |
-| T15            | decides on x > 0                         | pass     | pass    | pass      | agree          |
-| T16            | if/else both succeed                     | pass     | pass    | pass      | agree          |
-| T39            | if 0 <= x                                | pass     | pass    | pass      | agree          |
-| T43            | exists bound in both branches            | pass     | pass    | pass      | agree          |
-| T44            | comparison on unbound exists             | pass     | stuck   | fail      | with authors   |
-| T49            | x = 3 on any int                         | fail     | fail    | fail      | agree          |
-| T50            | x = 3 on domain three                    | pass     | pass    | pass ⁴    | agree          |
-| Rec1           | recursive sum, base n < 1                | pass     | pass    | pass ¹    | agree          |
-| Rec2           | recursive sum, untyped parameter         | pass     | stuck   | fail ¹    | with authors   |
-| Rec3           | recursive sum, base returns n            | pass     | pass    | pass ¹    | agree          |
-| Dec11          | decides callee always succeeds           | pass     | pass    | pass      | agree          |
-| FO20-suc       | call with tuple outside domain, succeeds | fail     | fail    | fail      | agree          |
-| FO20-dec       | same, decides                            | pass     | pass    | pass      | agree          |
-| Dec8a          | domain fixes z = 666, arithmetic         | pass     | pass    | pass      | agree          |
-| Fin2b          | if on fact from domain                   | pass     | pass    | pass ⁴    | agree          |
-| HO1            | call function-typed parameter            | pass     | pass    | pass      | agree          |
-| HO2            | call it on a tuple                       | fail     | fail    | fail      | agree          |
-| HO13-arg       | pass nat->int where int->int wanted      | fail     | fail    | fail      | agree          |
-| HO14-arg       | pass any->int                            | pass     | pass    | pass      | agree          |
-| HO15-arg       | pass int->tuple                          | fail     | fail    | fail      | agree          |
-| implied        | x > 5 implies x > 3                      | pass     | pass    | pass      | agree          |
-| not-implied    | x > 5 does not imply x > 6               | fail     | fail    | fail      | agree          |
-| else           | else of x > 5                            | pass     | pass    | pass      | agree          |
-| offset         | x + 1 > x                                | pass     | pass    | fail      | with analysis  |
-| equal          | x = 3 implies x > 2                      | pass     | pass    | pass      | agree          |
-| join           | fact kept across join                    | pass     | pass    | pass      | agree          |
-| nat            | nat x: x + 1 > 0                         | pass     | pass    | fail      | with analysis  |
-| nat-not        | nat x: x > 0                             | fail     | fail    | fail      | agree          |
-| call           | guarded call into nat domain             | pass     | pass    | pass      | agree          |
-| call-not       | unguarded call into nat domain           | fail     | fail    | fail      | agree          |
-| down           | nat countdown, base n < 1                | pass     | pass    | pass ¹    | agree          |
-| down-equal     | nat countdown, base n = 0                | pass     | pass    | fail ¹    | with analysis  |
-| down-not       | nat countdown, wrong base                | fail     | fail    | fail ¹    | agree          |
-| nat-loose      | untyped type, stuck on a tuple           | pass     | stuck   | fail ⁵    | with authors   |
-| nat-declared   | type declaring effect and range          | pass     | pass    | fail ⁵    | with analysis  |
-| nat-ge         | nat x: x >= 0                            | pass     | pass    | pass      | agree          |
-| minus          | x - 1 < x                                | pass     | pass    | pass      | agree          |
-| sequence       | check<succeeds> after a guard            | pass     | pass    | pass      | agree          |
-| two-vars       | x < y implies y > x                      | pass     | pass    | pass      | agree          |
-| alias          | fact through alias                       | pass     | pass    | pass      | agree          |
-| disequal       | else of x = 3 twice                      | pass     | pass    | pass      | agree          |
-| tuple          | fact through tuple projection            | pass     | pass    | pass      | agree          |
-| down-gt        | nat countdown, test n > 0                | pass     | pass    | pass ¹    | agree          |
-| choice-in      | one{} with a covering alternative        | pass     | pass    | pass      | agree          |
-| compound-else  | else of a conjunction                    | fail     | fail    | fail      | agree          |
-| all-escape     | fact inside all{} escaping               | fail     | fail    | fail      | agree          |
-| ref-write      | fact after cell write                    | fail     | unknown | n/e ³     | not comparable |
-| unbound-bad    | comparison waiting on binding, false     | fail     | fail    | fail      | agree          |
-| else-equal     | else of x = 3 then x = 3                 | fail     | fail    | fail      | agree          |
-| join-identity  | joined value is not x                    | fail     | fail    | fail      | agree          |
-| unproved       | callee with unproved effect              | fail     | fail    | fail      | agree          |
-| not-exclusive  | overlapping alternatives, decides        | fail     | fail    | fail      | agree          |
-| one-cover      | one{} over covering alternatives         | fail     | pass    | pass      | with authors   |
-| exclusive      | disjoint alternatives, decides           | fail     | pass    | pass      | with authors   |
-| unbound        | comparison woken by binding, true        | fail     | pass    | pass      | with authors   |
-| ref-read       | fact through cell read                   | fail     | unknown | n/e ³     | not comparable |
-| call-result    | g(x) > x via body n + 1                  | fail     | pass    | fail      | alone          |
-| range-down     | declared nat range on recursion          | pass     | pass    | fail      | with analysis  |
-| call-range     | dependent range r > n                    | pass     | pass    | fail      | with analysis  |
-| range-bad      | range not met                            | fail     | fail    | fail      | agree          |
-| range-shift    | range that changes the value             | fail     | fail    | fail      | agree          |
-| range-captured | range returning captured value           | fail     | fail    | fail ²    | not comparable |
-| range-dispatch | range dispatching on shape               | fail     | fail    | fail ²    | not comparable |
-| range-sum      | nat range on n + f(n-1)                  | fail     | pass    | fail      | alone          |
-| mult           | nat x: x * 2 >= x                        | fail     | pass    | fail      | alone          |
-| mutual         | even/odd mutual recursion                | fail     | pass    | timeout ¹ | alone          |
+| Row            | About                                    | Analysis | Machine      | Authors   | Class          |
+| -------------- | ---------------------------------------- | -------- | ------------ | --------- | -------------- |
+| T3             | x + 1                                    | pass     | pass         | pass      | agree          |
+| T4             | int + tuple gets stuck                   | fail     | stuck        | fail      | agree          |
+| T15            | decides on x > 0                         | pass     | pass         | pass      | agree          |
+| T16            | if/else both succeed                     | pass     | pass         | pass      | agree          |
+| T39            | if 0 <= x                                | pass     | pass         | pass      | agree          |
+| T43            | exists bound in both branches            | pass     | pass         | pass      | agree          |
+| T44            | comparison on unbound exists             | pass     | stuck        | fail      | with authors   |
+| T49            | x = 3 on any int                         | fail     | fail         | fail      | agree          |
+| T50            | x = 3 on domain three                    | pass     | pass         | pass ⁴    | agree          |
+| Rec1           | recursive sum, base n < 1                | pass     | pass         | pass ¹    | agree          |
+| Rec2           | recursive sum, untyped parameter         | pass     | stuck        | fail ¹    | with authors   |
+| Rec3           | recursive sum, base returns n            | pass     | pass         | pass ¹    | agree          |
+| Dec11          | decides callee always succeeds           | pass     | pass         | pass      | agree          |
+| FO20-suc       | call with tuple outside domain, succeeds | fail     | fail         | fail      | agree          |
+| FO20-dec       | same, decides                            | pass     | pass         | pass      | agree          |
+| Dec8a          | domain fixes z = 666, arithmetic         | pass     | pass         | pass      | agree          |
+| Fin2b          | if on fact from domain                   | pass     | pass         | pass ⁴    | agree          |
+| HO1            | call function-typed parameter            | pass     | pass         | pass      | agree          |
+| HO2            | call it on a tuple                       | fail     | fail         | fail      | agree          |
+| HO13-arg       | pass nat->int where int->int wanted      | fail     | fail         | fail      | agree          |
+| HO14-arg       | pass any->int                            | pass     | pass         | pass      | agree          |
+| HO15-arg       | pass int->tuple                          | fail     | fail         | fail      | agree          |
+| implied        | x > 5 implies x > 3                      | pass     | pass         | pass      | agree          |
+| not-implied    | x > 5 does not imply x > 6               | fail     | fail         | fail      | agree          |
+| else           | else of x > 5                            | pass     | pass         | pass      | agree          |
+| offset         | x + 1 > x                                | pass     | pass         | fail      | with analysis  |
+| equal          | x = 3 implies x > 2                      | pass     | pass         | pass      | agree          |
+| join           | fact kept across join                    | pass     | pass         | pass      | agree          |
+| nat            | nat x: x + 1 > 0                         | pass     | pass         | fail      | with analysis  |
+| nat-not        | nat x: x > 0                             | fail     | fail         | fail      | agree          |
+| call           | guarded call into nat domain             | pass     | pass         | pass      | agree          |
+| call-not       | unguarded call into nat domain           | fail     | fail         | fail      | agree          |
+| down           | nat countdown, base n < 1                | pass     | pass         | pass ¹    | agree          |
+| down-equal     | nat countdown, base n = 0                | pass     | pass         | fail ¹    | with analysis  |
+| down-not       | nat countdown, wrong base                | fail     | fail         | fail ¹    | agree          |
+| nat-loose      | untyped type, stuck on a tuple           | pass     | stuck        | fail ⁵    | with authors   |
+| nat-declared   | type declaring effect and range          | pass     | pass         | fail ⁵    | with analysis  |
+| nat-ge         | nat x: x >= 0                            | pass     | pass         | pass      | agree          |
+| minus          | x - 1 < x                                | pass     | pass         | pass      | agree          |
+| sequence       | check<succeeds> after a guard            | pass     | pass         | pass      | agree          |
+| two-vars       | x < y implies y > x                      | pass     | pass         | pass      | agree          |
+| alias          | fact through alias                       | pass     | pass         | pass      | agree          |
+| disequal       | else of x = 3 twice                      | pass     | pass         | pass      | agree          |
+| tuple          | fact through tuple projection            | pass     | pass         | pass      | agree          |
+| down-gt        | nat countdown, test n > 0                | pass     | pass         | pass ¹    | agree          |
+| choice-in      | one{} with a covering alternative        | pass     | pass         | pass      | agree          |
+| compound-else  | else of a conjunction                    | fail     | fail         | fail      | agree          |
+| all-escape     | fact inside all{} escaping               | fail     | fail         | fail      | agree          |
+| ref-write      | fact after cell write                    | fail     | inconclusive | n/e ³     | not comparable |
+| unbound-bad    | comparison waiting on binding, false     | fail     | fail         | fail      | agree          |
+| else-equal     | else of x = 3 then x = 3                 | fail     | fail         | fail      | agree          |
+| join-identity  | joined value is not x                    | fail     | fail         | fail      | agree          |
+| unproved       | callee with unproved effect              | fail     | fail         | fail      | agree          |
+| not-exclusive  | overlapping alternatives, decides        | fail     | fail         | fail      | agree          |
+| one-cover      | one{} over covering alternatives         | fail     | pass         | pass      | with authors   |
+| exclusive      | disjoint alternatives, decides           | fail     | pass         | pass      | with authors   |
+| unbound        | comparison woken by binding, true        | fail     | pass         | pass      | with authors   |
+| ref-read       | fact through cell read                   | fail     | inconclusive | n/e ³     | not comparable |
+| call-result    | g(x) > x via body n + 1                  | fail     | pass         | fail      | alone          |
+| range-down     | declared nat range on recursion          | pass     | pass         | fail      | with analysis  |
+| call-range     | dependent range r > n                    | pass     | pass         | fail      | with analysis  |
+| range-bad      | range not met                            | fail     | fail         | fail      | agree          |
+| range-shift    | range that changes the value             | fail     | fail         | fail      | agree          |
+| range-captured | range returning captured value           | fail     | fail         | fail ²    | not comparable |
+| range-dispatch | range dispatching on shape               | fail     | fail         | fail ²    | not comparable |
+| range-sum      | nat range on n + f(n-1)                  | fail     | pass         | fail      | alone          |
+| mult           | nat x: x * 2 >= x                        | fail     | pass         | fail      | alone          |
+| mutual         | even/odd mutual recursion                | fail     | pass         | timeout ¹ | alone          |
 
 1. Measured with an `:int` range added on the Verse side. As written in
    funl, with no range, the seven recursive rows (Rec1, Rec2, Rec3, down,
@@ -1154,11 +1154,11 @@ recursion with `even(n - 2)`: all violated with a witness). Two verdicts
 that are right but worth knowing:
 
 - `f := (n: int)<succeeds> => f(n)` was proved (by the analysis too): no
-  run ends, so the claim holds of none. It is unknown now, with no range;
+  run ends, so the claim holds of none. It is inconclusive now, with no range;
   `f := (n: int)<succeeds>: int => f(n)` is proved.
 - `f := (n: int)<succeeds> => if (n < 1) then { 0 } else { f(n - 1) >= 0; 1 }`
   was violated though every run keeps the effect: the recursive result had
-  a kind and no bound. It is unknown now; with `: nat` it is proved.
+  a kind and no bound. It is inconclusive now; with `: nat` it is proved.
 
 The table's recorded `authors` column (`src/verify.table.test.ts`) now holds the measured values on the three rows where it differed: mult (was pass, measured fail), range-shift (was n/a, measured fail, with a control that passes) and mutual (was n/a, measured timeout as written). For the recursive rows it records the verdict with a range added (note 1).
 
@@ -1166,23 +1166,23 @@ The table's recorded `authors` column (`src/verify.table.test.ts`) now holds the
 
 The machine mode's verdict is the product's (decided after the comparison:
 no row regresses against the analysis, ten (now eleven) improve or name a
-stuck run, and the two unknown rows are references).
+stuck run, and the two inconclusive rows are references).
 
 Then, later: verdicts come from running only. The analysis had four jobs
 in verify, all removed, because it is funl's own addition, not Essential
 Verse, and it doubled the outcomes the guide must teach ("via analysis",
 "no finding", "not checked"). In the authors' design a verify block that
-does not reduce is rejected; here that is the verdict `unknown`.
+does not reduce is rejected; here that is the verdict `inconclusive`.
 
 - **No fallback.** A function running cannot decide (a reference, something
-  not modelled, a budget, a call before a capture is bound) is unknown,
+  not modelled, a budget, a call before a capture is bound) is inconclusive,
   with the reasons why. `verdicts()` (`src/verdicts.ts`) shows proved,
-  violated, stuck or unknown, and nothing else; it no longer takes or runs
+  violated, stuck or inconclusive, and nothing else; it no longer takes or runs
   the analysis. (Before: the analysis's finding, marked "via analysis", or
   "unrefuted", shown as "no finding".)
 - **No summaries.** A recursive call is taken by its declared count with
   its declared range only, as the authors' Skolemise; with no range the
-  verdict is unknown (`reentrantDeclaration` in `src/declaration.ts`).
+  verdict is inconclusive (`reentrantDeclaration` in `src/declaration.ts`).
   (Before: the kinds of the analysis's summary stood for a missing range.)
 - **No notes outside functions.** Only functions get verdicts (every
   function term, a function with no count being `<succeeds>`); a call such
@@ -1195,7 +1195,7 @@ does not reduce is rejected; here that is the verdict `unknown`.
   effects only. (Before: the analysis checked them, and a broken one made a
   proved function violated.)
 - `Verdicts.complete` is false when a budget, the run's or a
-  verification's, left a function unknown.
+  verification's, left a function inconclusive.
 - The analysis (`src/infer.ts`) stays, with its own tests, for the
   debugger's view of the Core: inferred signatures, and the shape and count
   of each node.
@@ -1207,7 +1207,7 @@ does not reduce is rejected; here that is the verdict `unknown`.
 - Verify is a mode, run beside the program; theirs runs with the program.
   As theirs, it verifies every function term, a function with no count
   written being `<succeeds>`; but only closures the program's run makes.
-- Rangeless recursion is unknown instead of diverging.
+- Rangeless recursion is inconclusive instead of diverging.
 - Offsets and disequality sharpening come from our solver (rows offset, nat,
   down-equal, which their rewriter rejects).
 - A call is taken by declaration only once its parameter's matches are done
@@ -1218,7 +1218,7 @@ does not reduce is rejected; here that is the verdict `unknown`.
 - An `<iterates>` callee is inlined, not taken by declaration.
 - A computed integer keeps the bounds its operands give (sums, differences,
   products); theirs is a fresh unknown.
-- Budgets and "unknown"; theirs times out.
+- Budgets and "inconclusive"; theirs times out.
 - A stuck world is its own verdict, not a rejection like any other. (A
   world stuck in the parameter's matches was a note until "What is a
   call"; it is the function's now, as theirs.)
@@ -1226,7 +1226,7 @@ does not reduce is rejected; here that is the verdict `unknown`.
 
 ## Heap effects
 
-Stage 1 and 2: any reference operation inside a verify makes it unknown
+Stage 1 and 2: any reference operation inside a verify makes it inconclusive
 (rows ref-write, ref-read). Heap effects are not checked at all
 ("Decision"). Proposed later, if wanted: references allocated in the world are exact (its
 heap is the branch's); a read of an older reference gives a fresh skolem; a
@@ -1287,11 +1287,11 @@ recorded operations are checked against `<reads>`, `<writes>`,
 - No join inside a body, no SMT, no invariant inference beyond the analysis's
   shapes.
 - Functions made inside a verify are not verified there (as the authors');
-  they are unknown where the program's own run does not make them.
+  they are inconclusive where the program's own run does not make them.
 - Each closure made outside a verify is verified; nothing bounds how many but
   the run's steps.
 - Unknown-length tuples, skolem references and function equality on skolems
-  are unknown, not modelled.
+  are inconclusive, not modelled.
 
 ## Open questions
 
@@ -1312,13 +1312,13 @@ recorded operations are checked against `<reads>`, `<writes>`,
   type. Generate functions of the type?
 - An `<iterates>` callee is inlined; a call holding an unknown is
   inlined or given up; a caller of a function with open results or no
-  verdict is unknown. Each is a choice of ours (see "As built (stage 2)").
+  verdict is inconclusive. Each is a choice of ours (see "As built (stage 2)").
   Keep?
 - (Decided in the fifth review round, F3.) A capture unbound when its
   function is verified is taken as the program ends up binding it; a call
   the run makes before then saw an unknown, and may bind it itself (`g`
   returning `(1, c)`, `f` matching it against two tuples: every world has
-  one result, the run has two answers). Such a function is now unknown,
+  one result, the run has two answers). Such a function is now inconclusive,
   never proved: proviso 2, and the fifth round in the log.
 - From the second review round: a function type is established of an
   argument in no way but "it is the verified function's own typed
@@ -1326,16 +1326,16 @@ recorded operations are checked against `<reads>`, `<writes>`,
   declaration, since a wrapper around a function that keeps a type keeps
   it only for types that are idempotent (`t := (k => { k > 0; k - 10 })`
   as a range is not). So recursion with a function-typed parameter is
-  unknown. Establish the hypothesis instead: verify the wrapper on a skolem
+  inconclusive. Establish the hypothesis instead: verify the wrapper on a skolem
   inside the caller's world (a nested verification), or compare types?
 - From the second review round: a stuck world in which a call taken by
-  declaration waits is unknown, though the run is often stuck too (R2's
+  declaration waits is inconclusive, though the run is often stuck too (R2's
   first example). A declaration does not say whether the body forks; a
   declared "may fork" would let the step wait only where the body does,
   and make these worlds findings again.
 - `trustsOpenResult` flags a world as soon as the result's skolem exists,
   also where the call then fails (`<decides>`) and no result was used: an
-  unknown reason more than needed, never a wrong verdict.
+  inconclusive reason more than needed, never a wrong verdict.
 - A caller stays proved relative to a violated callee: the UI must show
   "relative to g, violated" prominently. (It does, through callees too:
   "relative to t (through u), which may get stuck".)
@@ -1348,11 +1348,11 @@ recorded operations are checked against `<reads>`, `<writes>`,
   result. The world cannot say which comes first: its body starts later
   than a call's, inside the check, and had not started when the error
   came. So it is read as the error only where the body cannot fail (it is
-  a value as written) or had already given a result; otherwise as unknown,
+  a value as written) or had already given a result; otherwise as inconclusive,
   reason `error-beside-body`, never as "may error"
   (`WorldOutcome.errorBesideBody`). Reading it as the call with no result
   it is here would take a guess about the order of steps. The cost: that
-  `f` is unknown, where a run-faithful reading would
+  `f` is inconclusive, where a run-faithful reading would
   prove it; under `<succeeds>` it is "may fail" with `f[0]`, from the
   other worlds.
 - Not fixed, from review round 2: a capture the program never binds. `exists
@@ -1361,9 +1361,9 @@ recorded operations are checked against `<reads>`, `<writes>`,
   … }`, where `c` is rigid as in the check; a call at top level, outside
   any search, binds `c` and returns. Proviso 2 reads captures as the
   program finally binds them, and a body that binds one itself is outside
-  it. Unknown instead, as for an unknown the matches made?
+  it. Inconclusive instead, as for an unknown the matches made?
 - From the stage 2 review, not fixed: `x = (x,)` on a skolem splits "tuple
-  of 1" to the budget (unknown) where the Machine fails at once by the
+  of 1" to the budget (inconclusive) where the Machine fails at once by the
   occurs check; and the grid can run a proved function that does not end
   into huge integers (`f[x * x]` recursion) before its step budget stops it.
 - `finishByDeclaration` and arithmetic write the world holder in place

@@ -13,10 +13,10 @@ import type { Snippet, SnippetId } from "./snippets.ts";
 import styles from "./Guide.module.css";
 
 /**
- * Whether examples list verify's unknown functions, and say when it stopped
- * early. Set by the part (Part.showsUnknown); findings always show.
+ * Whether examples list verify's inconclusive functions, and say when it stopped
+ * early. Set by the part (Part.showsInconclusive); findings always show.
  */
-export const ShowsUnknownContext = createContext(false);
+export const ShowsInconclusiveContext = createContext(false);
 
 /** Runs settle this long after the last keystroke. */
 const EDIT_DELAY_MS = 250;
@@ -174,7 +174,7 @@ export function Outcome({
       </div>
     );
   }
-  const showsUnknown = use(ShowsUnknownContext);
+  const showsInconclusive = use(ShowsInconclusiveContext);
   // Answers and reasons of one run share the top search's ids.
   const ambiguous = ambiguousNamesIn([
     ...outcome.answers,
@@ -206,7 +206,7 @@ export function Outcome({
             </ul>
           </div>
         )}
-        {showsUnknown && !outcome.verified && outcome.status !== "rejected" && (
+        {showsInconclusive && !outcome.verified && outcome.status !== "rejected" && (
           <div className={styles.outcomeRow}>
             <span className={styles.outcomeLabel} data-kind="verify">
               verify
@@ -214,20 +214,20 @@ export function Outcome({
             <span className={styles.warn}>stopped early: some functions are unchecked</span>
           </div>
         )}
-        {showsUnknown && outcome.unchecked.length > 0 && (
+        {showsInconclusive && outcome.inconclusive.length > 0 && (
           <div className={styles.outcomeRow}>
             <span className={styles.outcomeLabel} data-kind="verify">
               verify
             </span>
             <ul className={styles.reasons}>
-              {outcome.unchecked.map((unchecked) => (
+              {outcome.inconclusive.map((function_) => (
                 <li
-                  key={unchecked.name}
-                  data-status="unchecked"
-                  title={unchecked.reasons.join(" ")}
+                  key={function_.name}
+                  data-status="inconclusive"
+                  title={function_.reasons.join(" ")}
                 >
-                  <code>{unchecked.name}</code> unknown
-                  {unchecked.reasons[0] !== undefined && `: ${unchecked.reasons[0]}`}
+                  <code>{function_.name}</code> inconclusive
+                  {function_.reasons[0] !== undefined && `: ${function_.reasons[0]}`}
                 </li>
               ))}
             </ul>

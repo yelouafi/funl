@@ -10,7 +10,7 @@ import { ZoneLab } from "./ZoneLab.tsx";
 export const verifier: Part = {
   id: "verifier",
   kicker: "Part III",
-  showsUnknown: true,
+  showsInconclusive: true,
   title: "The verifier",
   lede: (
     <>
@@ -173,73 +173,47 @@ export const verifier: Part = {
       body: (
         <>
           <p>
-            Before we go on, you may wonder <em>when</em> all this happens. A typechecker reads the
-            source text once, before anything runs, and checks every function in it, whether the
-            program uses it or not. Verify works differently, and the line between static and
-            dynamic is a bit blurred here, so let's be precise.
+            When does all this happen? A typechecker reads the source once, before anything runs.
+            Verify doesn't. It rides along with a run of the program.
           </p>
           <p>
-            To verify a program, funl runs it once with verify switched on. We'll call this the{" "}
-            <em>verifying run</em>. You don't start it (the debugger and this guide do it for you),
-            and it is not the run you step through (unless you open a verification with its{" "}
-            <code>step it</code> link), but it does what an ordinary run does, on the same machine.
-            There's nothing unknown in it, since a program has no inputs (though a program that
-            reads from outside, like a file or what the user types, would be considered to have
-            one). What it adds happens at function definitions. When it reaches one like{" "}
-            <code>f := (x: int) =&gt; …</code>, the machine builds a function value out of it, i.e.
-            the code of the function together with the variables it uses from around it (a{" "}
-            <T k="closure" />, in the usual jargon). And the verifying run also starts the{" "}
-            <em>verification</em> of <code>f</code> right there (a function with no declared effect
-            defaults to <code>&lt;succeeds&gt;</code>). That one is the other kind of run, the one
-            of the previous section. It runs the body of <code>f</code> on a skolem, so it is
-            symbolic, and it goes beside the program without changing what the program does (the
-            answers are the same with or without it).
+            To verify a program, funl runs it once more with verify switched on: the{" "}
+            <em>verifying run</em>. It's an ordinary run, with nothing unknown in it, since a
+            program has no inputs (though a program that reads from outside, like a file or what the
+            user types, would be considered to have one). The difference is at function definitions.
+            Each time the run makes a function (its code plus the variables it uses from around it,
+            a <T k="closure" />
+            ), it also starts the <em>verification</em> of that function right there: the run on a
+            skolem of the previous section. The program's answers don't change.
           </p>
           <Run id="verifyCapture">
-            <code>f</code> is proved. Its body tests <code>k &gt; 0</code>, and <code>k</code> isn't
-            a parameter, it comes from around <code>f</code>. The verification knows that{" "}
-            <code>k</code> is 3, so the test always passes. Now change <code>k := 3</code> to{" "}
-            <code>k := 0</code>. Now <code>f</code> is flagged, and the finding has no condition on{" "}
-            <code>x</code>, since every world fails (and <code>f[5]</code> fails too).
+            <code>f</code> is proved: its verification sees that <code>k</code> is 3, so{" "}
+            <code>k &gt; 0</code> always holds. Now change <code>k := 3</code> to{" "}
+            <code>k := 0</code>, and <code>f</code> is flagged on every argument (<code>f[5]</code>{" "}
+            fails too).
           </Run>
           <p>
-            That's the reason for doing it this way. A checker that only reads the source would have
-            to treat <code>k</code> as some unknown integer, and the best it could say about{" "}
-            <code>k &gt; 0</code> is "may fail". Starting where the verifying run makes{" "}
-            <code>f</code> means the verification sees what <code>f</code> captures, as the program
-            binds it.
+            That's the point of doing it this way: the verification sees what <code>f</code>{" "}
+            captures, as the program binds it. A checker that only reads the source would only know
+            that <code>k</code> is some integer, and <code>k &gt; 0</code> "may fail".
           </p>
-          <p>
-            But there's a flip side. A function that the verifying run never makes is not verified
-            this way
-          </p>
+          <p>The flip side: a function the run never makes isn't verified.</p>
           <Run id="verifyNeverMade">
-            The test <code>0 &gt; 1</code> fails, so the verifying run never reaches the definition
-            of <code>f</code>, and nobody verifies it. Note that the example doesn't say{" "}
-            <code>f</code> is fine, it says that <code>f</code> is unknown. Change the test to{" "}
-            <code>0 &lt; 1</code> and <code>f</code> is verified, and flagged (it may fail where{" "}
-            <code>x ≤ 0</code>; with no example, since <code>f</code> isn't defined at the top of
-            the program).
+            <code>0 &gt; 1</code> fails, so the run never reaches <code>f</code>, and <code>f</code>{" "}
+            is inconclusive, not proved. Change the test to <code>0 &lt; 1</code>: <code>f</code> is
+            verified, and flagged (it may fail when <code>x ≤ 0</code>).
           </Run>
           <p>
-            Is that a weakness? Less than it looks. A function is made wherever its definition is
-            evaluated, and that includes a function passed inline as an argument, like a callback
-            given to a map function (it is made when the call runs). And the verifying run is not a
-            sample of what the program does. The program has no inputs, and the run follows every
-            alternative of every choice (it only drops what <code>one</code> or <code>if</code>{" "}
-            commit away), so it <em>is</em> what the program does (as long as it ends within its
-            budget, we'll come to that). In the example above, the branch isn't skipped by chance,
-            no run of this program will ever take it. So a function that the verifying run never
-            makes never runs in this program, and nothing in this program can break it. Its verdict
-            would only matter if you reused it in another program, and there it would be verified
-            where that program makes it.
+            That's less of a problem than it sounds. The run follows every choice the program makes,
+            so it <em>is</em> what the program does (within its budget). A function it never makes
+            never runs in this program, so nothing here can break it. And a function passed inline,
+            like a callback, is made when the call runs, so it's verified too.
           </p>
           <p>
-            There's one real gap though. A function defined inside another one is made each time the
-            outer one is called. If the program never calls the outer function, the inner one is
-            only made inside the outer one's verification, on a skolem. And a function made inside a
-            verification is not verified there, its calls are simply run. So it falls between the 2
-            kinds of run, and we'll see in a moment what verify says about it.
+            The real gap is a function defined inside another one. It's made each time the outer one
+            is called. If the program never calls the outer one, the inner one is only made inside
+            the outer one's verification, and a function made there isn't verified. We'll see in a
+            moment what verify says about it.
           </p>
           <Aside label="in Verse">
             Verse does the same on both counts. Its check sits at each function definition (the
@@ -388,7 +362,7 @@ export const verifier: Part = {
       ),
     },
     {
-      id: "unknown",
+      id: "inconclusive",
       title: "When running can't decide",
       body: (
         <>
@@ -398,42 +372,43 @@ export const verifier: Part = {
           </p>
           <Run id="verifyReference">
             <code>c</code> is a var, so the verification of <code>f</code> stops at the read, and{" "}
-            <code>f</code> is unknown (the line under the code says why). Changing{" "}
+            <code>f</code> is inconclusive (the line under the code says why). Changing{" "}
             <code>&lt;succeeds&gt;</code> to <code>&lt;decides&gt;</code> doesn't help, the read is
             still there. Now delete <code>c &gt; 3;</code> and <code>f</code> is proved.
           </Run>
           <p>
             Worlds don't model references. When the body touches one, the world gives up. A world
             that gives up can't be part of a proof, so if no other world breaks the claim, verify
-            says <em>unknown</em> for the function. This is the 4th verdict, and it claims nothing,
-            i.e. neither that the function keeps its effect nor that it breaks it. All it says is
-            that running couldn't conclude, and why. It's not a violation, since nothing was found.
+            says <em>inconclusive</em> for the function. This is the 4th verdict, and it claims
+            nothing, i.e. neither that the function keeps its effect nor that it breaks it. All it
+            says is that running couldn't conclude, and why. It's not a violation, since nothing was
+            found.
           </p>
           <p>
             What about the effects about state that we met in Part I, <code>&lt;reads&gt;</code>,{" "}
             <code>&lt;writes&gt;</code> and <code>&lt;allocates&gt;</code>? funl parses them, and
             nothing checks them (running gives up at the first reference anyway). So{" "}
             <code>count</code> and <code>add</code> in Part I, which declare heap effects and touch
-            a var, are unknown. (Running could follow state too, with a heap per world, but funl
-            doesn't do it.)
+            a var, are inconclusive. (Running could follow state too, with a heap per world, but
+            funl doesn't do it.)
           </p>
           <Aside label="in Verse">
-            Verse has no such word as unknown. There, a verification that doesn't reduce to a value
-            simply rejects the function. And that's what happens to a function that reads a var.
-            Verse's source syntax has <code>var</code> and <code>set</code>, and its prelude names
-            store primitives, but the reference rewriter doesn't implement state yet. A var doesn't
-            get through its front end, and its core has no store primitives. So where funl gives up
-            at the reference and says unknown, the function never reduces in the reference rewriter,
-            and it is rejected. Its core effects are only the count ones, and the heap effect names
-            are parsed by its front end and not checked.
+            Verse has no such word as inconclusive. There, a verification that doesn't reduce to a
+            value simply rejects the function. And that's what happens to a function that reads a
+            var. Verse's source syntax has <code>var</code> and <code>set</code>, and its prelude
+            names store primitives, but the reference rewriter doesn't implement state yet. A var
+            doesn't get through its front end, and its core has no store primitives. So where funl
+            gives up at the reference and says inconclusive, the function never reduces in the
+            reference rewriter, and it is rejected. Its core effects are only the count ones, and
+            the heap effect names are parsed by its front end and not checked.
           </Aside>
           <p>
-            A reference is not the only reason for an unknown. Here's another one, a function that
-            is made inside another one
+            A reference is not the only reason for an inconclusive verdict. Here's another one, a
+            function that is made inside another one
           </p>
           <Run id="verifyNested">
             <code>g</code> is proved. In its verification the call to <code>h</code> was simply run,
-            on the unknown <code>u</code>. But <code>h</code> itself is unknown, because nobody
+            on the unknown <code>u</code>. But <code>h</code> itself is inconclusive, because nobody
             verified it on its own. Now replace the last line with <code>g[1]</code>. The verifying
             run makes <code>h</code>, so it is verified like any other function, and proved.
           </Run>
@@ -441,10 +416,10 @@ export const verifier: Part = {
             We saw that a function made inside a verification is not verified there, and here the
             verifying run never makes <code>h</code> anywhere else. Note that <code>g</code> doesn't
             depend on what <code>h</code> declares, since the call was run. Like the function that
-            the verifying run never makes at all, <code>h</code> is unknown because nobody looked.
-            We'll meet the other reasons on the way: a recursive call with no declared range, a call
-            to a parameter that has no function type, and a function called before what it captures
-            is known.
+            the verifying run never makes at all, <code>h</code> is inconclusive because nobody
+            looked. We'll meet the other reasons on the way: a recursive call with no declared
+            range, a call to a parameter that has no function type, and a function called before
+            what it captures is known.
           </p>
           <p>We now have 4 words for a verdict, so let's put them in one place:</p>
           <Table
@@ -462,24 +437,21 @@ export const verifier: Part = {
               ],
               ["stuck", "some call may wait for good", <>a finding, "may get stuck"</>],
               [
-                "unknown",
+                "inconclusive",
                 "nothing: running couldn't conclude",
-                <>a line with the reason, "f unknown: …"</>,
+                <>a line with the reason, "f inconclusive: …"</>,
               ],
             ]}
           />
-          <p>
-            Don't confuse the verdict unknown with "an unknown", which is still a skolem or a logic
-            variable. (There's one more word, "relative to", which we'll meet with calls.)
-          </p>
+          <p>(There's one more word, "relative to", which we'll meet with calls.)</p>
           <Aside label="budgets">
-            Running also says unknown when it runs out of budget. A verification has a budget of
-            steps, of worlds, and of assumptions on one path. There's also a budget for the
+            Running also says inconclusive when it runs out of budget. A verification has a budget
+            of steps, of worlds, and of assumptions on one path. There's also a budget for the
             verifying run as a whole (20,000 steps on this page), and it is stricter. If that run is
-            cut, <em>every</em> function is unknown, even the ones whose worlds all ended well. Why?
-            Because a branch of the program is still running, and it may make the function again
-            with other captures. So a run that is cut proves nothing, and the row in the debugger
-            says "budget".
+            cut, <em>every</em> function is inconclusive, even the ones whose worlds all ended well.
+            Why? Because a branch of the program is still running, and it may make the function
+            again with other captures. So a run that is cut proves nothing, and the row in the
+            debugger says "budget".
           </Aside>
         </>
       ),
@@ -612,7 +584,8 @@ export const verifier: Part = {
             The other operations ask their own questions, and the table below has the main ones. An
             operation that has no question to ask, like indexing an unknown or touching a reference,
             is <em>not modelled</em>. In that case the world is abandoned, so the function can't be
-            proved, and unless another world breaks the claim it is unknown, as we saw with the var.
+            proved, and unless another world breaks the claim it is inconclusive, as we saw with the
+            var.
           </p>
           <Table
             head={["An operation on an unknown", "What it asks the world"]}
@@ -759,8 +732,8 @@ export const verifier: Part = {
             doesn't run. Instead the call gives what the effect says, namely one result for{" "}
             <code>&lt;succeeds&gt;</code>, a failure for <code>&lt;fails&gt;</code>, and for{" "}
             <code>&lt;decides&gt;</code> the world splits on whether the call returns. And the
-            result? It's a fresh unknown, on which we run the range. A world where the range rejects
-            the unknown is discharged, since no call that returns comes back with such a result.
+            result? It's a fresh skolem, on which we run the range. A world where the range rejects
+            the skolem is discharged, since no call that returns comes back with such a result.
           </p>
           <Run id="verifyDeclared">
             <code>f</code> is proved without looking at the body of <code>g</code>.{" "}
@@ -770,10 +743,10 @@ export const verifier: Part = {
             <code>f</code> isn't.
           </Run>
           <p>
-            Observe that we <em>run</em> the range on the unknown, we don't just assume its checks.
-            A range is a function, so it could return something other than what it checked. Since
-            the result of the call is whatever the range returns, a range that changes its value
-            can't fool the caller.
+            Observe that we <em>run</em> the range on the skolem, we don't just assume its checks. A
+            range is a function, so it could return something other than what it checked. Since the
+            result of the call is whatever the range returns, a range that changes its value can't
+            fool the caller.
           </p>
           <p>
             <strong>The callee declares no range.</strong> Then there's no contract to use, and the
@@ -799,12 +772,12 @@ export const verifier: Part = {
             function's <em>own</em> declaration, its effect and its range, before anything is
             proved. (Not for an <code>&lt;iterates&gt;</code> function, whose recursive call has
             nothing to stand for it, so the world that makes it gives up and the function can't be
-            proved. It's unknown, as the generators of Part I are, unless another world gives a
+            proved. It's inconclusive, as the generators of Part I are, unless another world gives a
             finding.)
           </p>
           <Run id="verifyRecursion">
             In the world of <code>1 ≤ n</code> the body calls <code>f</code> again. The call gives
-            one result, as declared, and the result is an unknown that the range <code>int</code>{" "}
+            one result, as declared, and the result is a skolem that the range <code>int</code>{" "}
             accepts, so <code>n + f[n - 1]</code> has an integer to add. The world returns once.
             Proved.
           </Run>
@@ -818,13 +791,14 @@ export const verifier: Part = {
           </p>
           <p>
             But why do we need the range? Delete <code>: int</code> in the example above, and{" "}
-            <code>f</code> is unknown. The result of a recursive call comes from the declaration and
-            from nowhere else. Without a range the declaration says nothing about it, it may be an
-            integer, a tuple, anything, and <code>n + f[n - 1]</code> has nothing to go on. So
-            verify doesn't try: the world that makes the recursive call gives up. So a function that
-            a run calls back while it's still running can't be proved without a range. (In a mutual
-            recursion, that's the function the cycle comes back to; the others on the way are
-            inlined.) If no other world breaks the claim, it is unknown, and the reason says so.
+            <code>f</code> is inconclusive. The result of a recursive call comes from the
+            declaration and from nowhere else. Without a range the declaration says nothing about
+            it, it may be an integer, a tuple, anything, and <code>n + f[n - 1]</code> has nothing
+            to go on. So verify doesn't try: the world that makes the recursive call gives up. So a
+            function that a run calls back while it's still running can't be proved without a range.
+            (In a mutual recursion, that's the function the cycle comes back to; the others on the
+            way are inlined.) If no other world breaks the claim, it is inconclusive, and the reason
+            says so.
           </p>
           <Aside label="recursion in Verse">
             The reference rewriter does unfold such a call. On a recursive function with no declared
@@ -832,7 +806,7 @@ export const verifier: Part = {
           </Aside>
           <p>And the range has to say enough. Look at this one</p>
           <Run id="verifyNoRange">
-            Every run of this <code>f</code> keeps its effect, and it's unknown, because{" "}
+            Every run of this <code>f</code> keeps its effect, and it's inconclusive, because{" "}
             <code>f</code> declares no range. Write <code>&lt;succeeds&gt;: int =&gt;</code> and
             it's flagged, because now the result is an integer, but nothing says that{" "}
             <code>f[n - 1]</code> is at least 0 (it's conservative, not wrong, and the message
@@ -858,8 +832,8 @@ export const verifier: Part = {
           <Fig
             caption={
               <>
-                The same figure as before, on functions that call. An unknown result is printed as
-                the call it comes from, like <code>g[x]</code>.
+                The same figure as before, on functions that call. A result skolem is printed as the
+                call it comes from, like <code>g[x]</code>.
               </>
             }
           >
@@ -890,7 +864,7 @@ export const verifier: Part = {
               [
                 "a function with a range",
                 "taken by its declaration",
-                "a fresh unknown that the range accepts",
+                "a fresh skolem that the range accepts",
               ],
               [
                 <>
@@ -902,7 +876,7 @@ export const verifier: Part = {
               [
                 "a function already running, with a range",
                 "taken by its declaration (induction)",
-                "a fresh unknown that the range accepts",
+                "a fresh skolem that the range accepts",
               ],
               [
                 <>
@@ -939,7 +913,7 @@ export const verifier: Part = {
             nobody can look inside. All we know about it is its declared type, which at run time is
             a <T k="contract" />. So verify just trusts the contract. A call to the unknown function
             is taken by the declaration that its type gives, i.e. the type's effect, and a fresh
-            unknown that the type's range accepts.
+            skolem that the type's range accepts.
           </p>
           <p>
             Of course this trust has to be justified somewhere, and this happens at the point where
@@ -1018,9 +992,10 @@ export const verifier: Part = {
           <p>
             So funl has a rule for this. A function that the verifying run calls while something it
             captures (directly or through a captured function) is still unknown is never proved. It
-            is unknown, with that reason. Here both <code>g</code> and <code>f</code> are unknown,{" "}
-            <code>g</code> because <code>c</code> is still unknown when <code>f[0]</code> calls it,
-            and <code>f</code> because it captures <code>g</code>, which captures <code>c</code>.
+            is inconclusive, with that reason. Here both <code>g</code> and <code>f</code> are
+            inconclusive, <code>g</code> because <code>c</code> is still unknown when{" "}
+            <code>f[0]</code> calls it, and <code>f</code> because it captures <code>g</code>, which
+            captures <code>c</code>.
           </p>
           <p>
             <strong>Every callee we relied on keeps its declaration.</strong> This is "relative to",
@@ -1107,9 +1082,9 @@ export const verifier: Part = {
                   checked against Verse)
                 </>,
               ],
-              ["Recursion with no range", "never ends", "unknown"],
+              ["Recursion with no range", "never ends", "inconclusive"],
               ["Stuck runs", "rejected", "a verdict of their own"],
-              ["Out of budget", "times out", "unknown"],
+              ["Out of budget", "times out", "inconclusive"],
               [
                 "State",
                 "not implemented yet; a function that reads a var is rejected",
@@ -1130,9 +1105,9 @@ export const verifier: Part = {
           <p>
             Now the other side of the story, because this makes the agreement look a bit better than
             it is. Our table has recursive functions that declare no range. As written, funl says
-            unknown on them and the reference rewriter never ends, so neither says anything. Its
-            verdict in the table was measured with an <code>:int</code> range <em>added</em> on the
-            Verse side. Also, Verse says "rejected" where funl says "stuck". Both refuse the
+            inconclusive on them and the reference rewriter never ends, so neither says anything.
+            Its verdict in the table was measured with an <code>:int</code> range <em>added</em> on
+            the Verse side. Also, Verse says "rejected" where funl says "stuck". Both refuse the
             function, we just name the reason. The comparison, row by row, is in{" "}
             <code>docs/verify-machine.md</code>.
           </p>
@@ -1242,8 +1217,8 @@ export const verifier: Part = {
               keep the effect
             </li>
             <li>
-              Running says proved, violated or stuck, and unknown when it can't conclude (a
-              reference, a function nobody verified, a budget). Unknown claims nothing, and it
+              Running says proved, violated or stuck, and inconclusive when it can't conclude (a
+              reference, a function nobody verified, a budget). Inconclusive claims nothing, and it
               always says why
             </li>
             <li>

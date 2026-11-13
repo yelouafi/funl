@@ -212,7 +212,7 @@ Each of 4–7 gets a design discussion and its own verdict rows.
    recursive result where no range is declared. The table has 68 rows and
    three measured columns. See [verify-machine.md](verify-machine.md).
    Since then the analysis supplies nothing to verify: a recursive call
-   with no declared range makes the verdict unknown, and heap effects are
+   with no declared range makes the verdict inconclusive, and heap effects are
    parsed, not checked.
 
 **Open for 6b** (from the 6a review). A callee sees no number from outside

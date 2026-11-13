@@ -19,14 +19,14 @@ export interface RunOutcome {
    */
   readonly diagnostics: readonly VerdictDiagnostic[];
   /**
-   * Functions whose verdict is unknown, with the reasons running
+   * Functions whose verdict is inconclusive, with the reasons running
    * gave. Not diagnostics: nothing was found.
    */
-  readonly unchecked: readonly {
+  readonly inconclusive: readonly {
     readonly name: string;
     readonly reasons: readonly string[];
   }[];
-  /** False when a budget left a function unknown: no finding then proves nothing. */
+  /** False when a budget left a function inconclusive: no finding then proves nothing. */
   readonly verified: boolean;
   /**
    * For a stuck run, the message of an operation that has no rule for the
@@ -56,8 +56,10 @@ export function runProgram(source: string, budget = RUN_BUDGET): RunOutcome {
           : [{ status: branch.status, reason: branch.diagnostic }],
       ),
       diagnostics: found.diagnostics,
-      unchecked: found.functions.flatMap((verdict) =>
-        verdict.verdict === "unknown" ? [{ name: verdict.name, reasons: verdict.unknown }] : [],
+      inconclusive: found.functions.flatMap((verdict) =>
+        verdict.verdict === "inconclusive"
+          ? [{ name: verdict.name, reasons: verdict.inconclusive }]
+          : [],
       ),
       verified: found.complete,
       stuckOn: result.status === "stuck" ? unsupportedBlocker(result.snapshot.branches) : null,
@@ -70,7 +72,7 @@ export function runProgram(source: string, budget = RUN_BUDGET): RunOutcome {
       steps: 0,
       branches: [],
       diagnostics: [],
-      unchecked: [],
+      inconclusive: [],
       verified: true,
       stuckOn: null,
       rejection: {

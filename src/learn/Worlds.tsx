@@ -82,7 +82,7 @@ function fate(world: WorldOutcome): Fate {
       return { text: "returns", tone: "good" };
     case "failed":
       // A world that stopped in the parameter's matches never reached the check.
-      if (heldEnding(world) === "unknown") return UNREAD;
+      if (heldEnding(world) === "inconclusive") return UNREAD;
       return world.check === null
         ? { text: "not a call: the parameter rejects it", tone: "plain" }
         : { text: "fails, which the effect allows", tone: "good" };
@@ -92,7 +92,7 @@ function fate(world: WorldOutcome): Fate {
       if (world.matched) return { text: "stuck", tone: "warn" };
       // The type is run where the call is: stuck there is stuck, unless the
       // check ended meanwhile with nothing to wait on it (heldEnding).
-      return heldEnding(world) === "unknown"
+      return heldEnding(world) === "inconclusive"
         ? UNREAD
         : { text: "stuck in the parameter's match", tone: "warn" };
     case "pruned": {
@@ -171,7 +171,9 @@ function FunctionWorlds({ found }: { readonly found: Verified }) {
           </li>
         </ul>
       )}
-      {(verdict.findings.length > 0 || verdict.unknown.length > 0 || verdict.notes.length > 0) && (
+      {(verdict.findings.length > 0 ||
+        verdict.inconclusive.length > 0 ||
+        verdict.notes.length > 0) && (
         <ul className={styles.worldsFindings}>
           {verdict.findings.map((finding, index) => (
             <li key={index}>
@@ -184,8 +186,8 @@ function FunctionWorlds({ found }: { readonly found: Verified }) {
               )}
             </li>
           ))}
-          {verdict.unknown.map((reason) => (
-            <li key={reason}>unknown: {reason}</li>
+          {verdict.inconclusive.map((reason) => (
+            <li key={reason}>inconclusive: {reason}</li>
           ))}
           {verdict.notes.map((note) => (
             <li key={note}>note: {note}</li>

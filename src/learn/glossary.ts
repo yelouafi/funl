@@ -165,7 +165,7 @@ export const glossary = {
   skolem: {
     term: "skolem",
     means:
-      "An unknown constant: some fixed value you know nothing about, and that you can't choose. To prove `∀x. P(x)`, prove `P(c)` for a fresh `c`. It's the opposite of a logic variable, which stands for `∃x` and may be bound.",
+      "A constant: some fixed value you know nothing about, and that you can't choose. To prove `∀x. P(x)`, prove `P(c)` for a fresh `c`. It's the opposite of a logic variable, which stands for `∃x` and may be bound.",
     also: "Verify runs a function on a skolem argument. It's a value of the machine: nothing can bind it, so an equation `u = 3` on it is a test, and what is known about it is kept in the world, not in the value. The debugger draws it as `⟨x⟩`.",
   },
   symbolicExecution: {

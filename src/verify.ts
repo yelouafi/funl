@@ -6,7 +6,7 @@
  * reads its worlds as verdicts.
  *
  * Every verdict the product shows comes from here (src/verdicts.ts): a
- * function this run cannot decide is unknown, as a verify block that does
+ * function this run cannot decide is inconclusive, as a verify block that does
  * not reduce is rejected in the authors' design. The analysis (src/infer.ts)
  * is a separate tool and feeds no verdict; src/verify.table.test.ts compares
  * the two.
@@ -29,11 +29,11 @@ import type { ParameterFacts } from "./world.ts";
  * ranges of the functions it treats as opaque, with captures as the program
  * finally binds them; and the run calls the function only once they are so
  * bound (proviso 2, the "early-call" reason). violated: some world breaks
- * it. stuck: none breaks it, but some world cannot finish. unknown: a budget
+ * it. stuck: none breaks it, but some world cannot finish. inconclusive: a budget
  * ran out, the body does something verify does not model, or the run calls
  * the function while a capture is still unknown; never a guess.
  */
-export type Verdict = "proved" | "violated" | "stuck" | "unknown";
+export type Verdict = "proved" | "violated" | "stuck" | "inconclusive";
 
 /**
  * How a function breaks its declared effect, as data: the wording is made
@@ -104,9 +104,9 @@ export interface Finding {
 /**
  * Why the machine mode has no verdict of a function, as data: what kind of
  * reason it is decides how it is shown (a budget is not a limit of the
- * mode), and `unknownText` words it.
+ * mode), and `inconclusiveText` words it.
  */
-export type Unknown =
+export type InconclusiveReason =
   /**
    * The run's step budget cut the run. A cut run proves nothing, of any
    * function (see `report`).
@@ -139,7 +139,7 @@ export type Unknown =
   /** A world past a choice of the parameter's matches breaks a check, and no call shows it (behindFork). */
   | { readonly kind: "behind-fork"; readonly message: string };
 
-export function unknownText(reason: Unknown): string {
+export function inconclusiveText(reason: InconclusiveReason): string {
   switch (reason.kind) {
     case "run-cut":
       return "The run's step budget ended it: a run that is cut proves nothing.";
@@ -169,7 +169,7 @@ export function unknownText(reason: Unknown): string {
 }
 
 /** Whether more budget could still give a verdict: the run's own ran out, or a verification's. */
-export function isBudget(reason: Unknown): boolean {
+export function isBudget(reason: InconclusiveReason): boolean {
   return reason.kind === "run-cut" || (reason.kind === "abandoned" && reason.cause === "budget");
 }
 
@@ -178,7 +178,7 @@ export interface FunctionReport {
   readonly verdict: Verdict;
   readonly findings: readonly Finding[];
   /** Why the verdict is not definite, when a world was abandoned or never ended. */
-  readonly unknown: readonly Unknown[];
+  readonly inconclusive: readonly InconclusiveReason[];
   /**
    * What does not count against the effect but is worth saying: a choice
    * made by the parameter's matches.
@@ -215,7 +215,7 @@ export interface VerifyReport {
   readonly functions: readonly FunctionReport[];
   /**
    * The run's step budget ended it before the program did. Every function
-   * is then unknown ("run-cut"): a cut run proves nothing.
+   * is then inconclusive ("run-cut"): a cut run proves nothing.
    */
   readonly cut: boolean;
   of(lambda: Expression): FunctionReport | undefined;
@@ -296,7 +296,7 @@ interface Run {
 /** What a report needs of the reports of the functions its worlds relied on. */
 interface Standing {
   /** Why a world of `caller` that relied on `callee` rests on nothing; null when it stands. */
-  baseless(callee: Lambda, caller: Lambda): Unknown | null;
+  baseless(callee: Lambda, caller: Lambda): InconclusiveReason | null;
   /** The callee's own verdict; "assumed" for a function type nothing was matched against. */
   verdictOf(callee: Lambda): Verdict | "assumed";
   /** The functions the callee's own worlds relied on (FunctionReport.relies). */
@@ -342,13 +342,13 @@ export function restsOn(
  * A world that took a call by a declaration holds only as far as the
  * declaration does. A callee that breaks its declaration is reported itself,
  * and what the caller's world found stands relative to it. But where nothing
- * is reported of the callee, because its own verdict is unknown, or its
+ * is reported of the callee, because its own verdict is inconclusive, or its
  * results may hold unknowns (which its count effect does not forbid, and the
  * caller's world took for known), the world rests on nothing: it shows
  * neither that the caller keeps its effect nor that it breaks it, and the
- * caller's verdict is unknown as far as it depends on that world.
+ * caller's verdict is inconclusive as far as it depends on that world.
  *
- * Repeated until stable, since that makes more verdicts unknown. Worlds are
+ * Repeated until stable, since that makes more verdicts inconclusive. Worlds are
  * only ever taken away, so findings shrink and it ends.
  */
 function relative(made: readonly Made[], run: Run): FunctionReport[] {
@@ -364,14 +364,14 @@ function relative(made: readonly Made[], run: Run): FunctionReport[] {
         }
         if (!relied.knownResults) return { kind: "open-callee-results" };
         // Its own recursive calls it takes by induction, whatever else is unknown of it.
-        return relied.verdict === "unknown" && callee !== caller
+        return relied.verdict === "inconclusive" && callee !== caller
           ? { kind: "unverified-callee" }
           : null;
       },
       verdictOf: (callee) => {
         const relied = known.find((found) => found.lambda === callee);
         if (relied !== undefined) return relied.verdict;
-        return callee.declared?.contract === true ? "assumed" : "unknown";
+        return callee.declared?.contract === true ? "assumed" : "inconclusive";
       },
       reliesOf: (callee) => known.find((found) => found.lambda === callee)?.relies ?? [],
     };
@@ -414,19 +414,19 @@ export function stuckBy(world: WorldOutcome): "matches" | "declaration" | "run" 
  *
  * - "stuck": the body counted results. Each waits on the matches in a run,
  *   whatever else the run does, and the matches never finish: stuck.
- * - "unknown": the body gave no result, or broke a check. The verification
+ * - "inconclusive": the body gave no result, or broke a check. The verification
  *   does not say how a call then ends (`t := (n => if (n >= 0) then { (1 |
  *   2) } else { 0 })`, `f := (x: t)<decides> => (fail | fail)`: the world
  *   fails, and `f[()]` is stuck before the body's choice).
  *
  * Null for any other world.
  */
-export function heldEnding(world: WorldOutcome): "stuck" | "unknown" | null {
+export function heldEnding(world: WorldOutcome): "stuck" | "inconclusive" | null {
   if (world.matched || world.check === null) return null;
   const held = world.status === "stuck" && world.checkHeld;
   const failedByCheck = world.status === "failed" && world.failedIn === "check";
   if (!held && !failedByCheck) return null;
-  return held && world.check.finished && world.check.results > 0 ? "stuck" : "unknown";
+  return held && world.check.finished && world.check.results > 0 ? "stuck" : "inconclusive";
 }
 
 /**
@@ -442,7 +442,7 @@ export function heldEnding(world: WorldOutcome): "stuck" | "unknown" | null {
  * That takes a fork in the matches, which the world records. So a world
  * past such a choice that breaks a check is doubtful: a finding from such
  * worlds alone stands only with a call that breaks the check, and is
- * otherwise unknown (`report`). A count is not doubtful: a body with
+ * otherwise inconclusive (`report`). A count is not doubtful: a body with
  * results has no failure to try ahead, and one with none gives the call
  * none either way. Nor is a stuck world: a failure after the work that
  * waits fails the body inside the check as it does in a call (`{ () + 1;
@@ -476,9 +476,9 @@ function report(made: Made, run: Run, standing: Standing): FunctionReport {
   if (run.cut) {
     return {
       lambda,
-      verdict: "unknown",
+      verdict: "inconclusive",
       findings: [],
-      unknown: [{ kind: "run-cut" }],
+      inconclusive: [{ kind: "run-cut" }],
       notes: [],
       worlds,
       relies: [],
@@ -505,7 +505,7 @@ function report(made: Made, run: Run, standing: Standing): FunctionReport {
     return verdict !== "proved" && verdict !== "assumed";
   });
   // What only doubtful worlds show, and no run: not known to be a call's.
-  const unshown = new Map<string, Unknown>();
+  const unshown = new Map<string, InconclusiveReason>();
   const findings = evidenceIn(effect, reading, mayClaimEvery(reading, conditional)).flatMap(
     (evidence) => {
       const found = finding(evidence, subject, run.examples);
@@ -515,19 +515,19 @@ function report(made: Made, run: Run, standing: Standing): FunctionReport {
         found.unconfirmed &&
         evidence.shown.every((world) => reading.doubtful.has(world))
       ) {
-        const reason: Unknown = { kind: "behind-fork", message: found.problem.detail };
-        unshown.set(unknownText(reason), reason);
+        const reason: InconclusiveReason = { kind: "behind-fork", message: found.problem.detail };
+        unshown.set(inconclusiveText(reason), reason);
         return [];
       }
       return [found];
     },
   );
-  const unknown = [...reading.unknown, ...unshown.values()];
+  const inconclusive = [...reading.inconclusive, ...unshown.values()];
   return {
     lambda,
-    verdict: verdictOf(findings, unknown),
+    verdict: verdictOf(findings, inconclusive),
     findings,
-    unknown,
+    inconclusive,
     notes: reading.notes,
     worlds,
     relies,
@@ -536,10 +536,13 @@ function report(made: Made, run: Run, standing: Standing): FunctionReport {
   };
 }
 
-function verdictOf(findings: readonly Finding[], unknown: readonly Unknown[]): Verdict {
+function verdictOf(
+  findings: readonly Finding[],
+  inconclusive: readonly InconclusiveReason[],
+): Verdict {
   if (findings.some((finding) => finding.kind === "violation")) return "violated";
   if (findings.length > 0) return "stuck";
-  return unknown.length > 0 ? "unknown" : "proved";
+  return inconclusive.length > 0 ? "inconclusive" : "proved";
 }
 
 /** A function's worlds, sorted by what each says of it. */
@@ -558,7 +561,7 @@ interface Reading {
   readonly doubtful: ReadonlySet<WorldOutcome>;
   /** Calls stuck as a run on such an argument would be. */
   readonly stuck: readonly WorldOutcome[];
-  readonly unknown: readonly Unknown[];
+  readonly inconclusive: readonly InconclusiveReason[];
   readonly notes: readonly string[];
 }
 
@@ -572,9 +575,9 @@ function readWorlds(made: Made, worlds: readonly WorldOutcome[], standing: Stand
   const doubtful = new Set<WorldOutcome>();
   const stuck: WorldOutcome[] = [];
   // One reason is listed once, however many worlds give it.
-  const unknown = new Map<string, Unknown>();
-  const unknownFor = (reason: Unknown): void => {
-    unknown.set(unknownText(reason), reason);
+  const inconclusive = new Map<string, InconclusiveReason>();
+  const inconclusiveFor = (reason: InconclusiveReason): void => {
+    inconclusive.set(inconclusiveText(reason), reason);
   };
   const notes = new Set<string>();
   // A parameter's type is run where the call is, like a callee with no
@@ -586,22 +589,22 @@ function readWorlds(made: Made, worlds: readonly WorldOutcome[], standing: Stand
   // Where the check ended meanwhile, only results that wait on the matches
   // are read from the world (heldEnding).
   const matchesStuck = (world: WorldOutcome): void => {
-    if (heldEnding(world) === "unknown") unknownFor({ kind: "held-ending" });
+    if (heldEnding(world) === "inconclusive") inconclusiveFor({ kind: "held-ending" });
     else stuck.push(world);
   };
-  if (made.verifications.length === 0) unknownFor({ kind: "no-closure" });
+  if (made.verifications.length === 0) inconclusiveFor({ kind: "no-closure" });
   // No world is the early call's: a world holds the unknown rigid and waits
   // for the program to bind it, where that call may bind it itself. So the
   // worlds neither add up to "proved" nor show what the function does (a
   // world stuck on the unknown is a call that went on), and none is read.
-  if (made.early) unknownFor({ kind: "early-call" });
+  if (made.early) inconclusiveFor({ kind: "early-call" });
 
   for (const world of made.early ? [] : worlds) {
     const baseless = world.relies.flatMap((callee) => standing.baseless(callee, made.lambda) ?? []);
     if (baseless.length > 0) {
       // Whatever this world found, or was discharged for, rests on a callee
       // that is not as the world took it.
-      for (const reason of baseless) unknownFor(reason);
+      for (const reason of baseless) inconclusiveFor(reason);
       continue;
     }
     // The world ran without a binding every call makes: the wait is the
@@ -609,15 +612,15 @@ function readWorlds(made: Made, worlds: readonly WorldOutcome[], standing: Stand
     // a broken check) is not known to be a call's. Discharged or abandoned
     // worlds say what they say all the same.
     if (world.bindsAcrossCheck && world.status !== "pruned") {
-      unknownFor({ kind: "binds-across-check" });
+      inconclusiveFor({ kind: "binds-across-check" });
       continue;
     }
-    if (world.trustsOpenResult) unknownFor({ kind: "open-argument-result" });
+    if (world.trustsOpenResult) inconclusiveFor({ kind: "open-argument-result" });
     switch (world.status) {
       case "pruned":
         // A discharged world stands for no argument; an abandoned one for unknown ones.
         if (world.dropped !== "discharged") {
-          unknownFor({
+          inconclusiveFor({
             kind: "abandoned",
             cause: world.abandonedFor ?? "unmodelled",
             message: readerText(world.diagnostic ?? "A world was dropped."),
@@ -626,7 +629,7 @@ function readWorlds(made: Made, worlds: readonly WorldOutcome[], standing: Stand
         break;
       case "running":
         // Only a cut run leaves a world running, and `report` reads none of those.
-        unknownFor({ kind: "run-cut" });
+        inconclusiveFor({ kind: "run-cut" });
         break;
       case "stuck":
         switch (stuckBy(world)) {
@@ -634,7 +637,7 @@ function readWorlds(made: Made, worlds: readonly WorldOutcome[], standing: Stand
             matchesStuck(world);
             break;
           case "declaration":
-            unknownFor({ kind: "declaration-waits", message: waits(world) });
+            inconclusiveFor({ kind: "declaration-waits", message: waits(world) });
             break;
           case "run":
             stuck.push(world);
@@ -654,7 +657,7 @@ function readWorlds(made: Made, worlds: readonly WorldOutcome[], standing: Stand
           // first: this error, or a failure of the body, which is then a
           // call with no result. The world does not know which, so it is
           // neither a broken check nor a count.
-          unknownFor({
+          inconclusiveFor({
             kind: "error-beside-body",
             message: readerText(world.broken?.message ?? world.diagnostic ?? "a check broke"),
           });
@@ -668,7 +671,7 @@ function readWorlds(made: Made, worlds: readonly WorldOutcome[], standing: Stand
         // Failing in the parameter's matches is not a call; past them, the
         // check passed. A check that failed the world before the matches
         // were done says nothing of a call (heldEnding).
-        if (heldEnding(world) === "unknown") unknownFor({ kind: "held-ending" });
+        if (heldEnding(world) === "inconclusive") inconclusiveFor({ kind: "held-ending" });
         else if (world.check?.finished === true) calls.push(world);
         break;
       default:
@@ -682,7 +685,7 @@ function readWorlds(made: Made, worlds: readonly WorldOutcome[], standing: Stand
     broken,
     doubtful,
     stuck,
-    unknown: [...unknown.values()],
+    inconclusive: [...inconclusive.values()],
     notes: [...notes],
   };
 }
@@ -716,7 +719,7 @@ function mayClaimEvery(
 ): (wrong: readonly WorldOutcome[]) => boolean {
   return (wrong) =>
     !conditional &&
-    reading.unknown.length === 0 &&
+    reading.inconclusive.length === 0 &&
     reading.stuck.length === 0 &&
     reading.broken.length === 0 &&
     wrong.length === reading.calls.length;

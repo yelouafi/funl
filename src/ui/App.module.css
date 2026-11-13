@@ -435,7 +435,7 @@
 }
 /*
  * A verdict is a small tag in its colour, as a branch's status is in the
- * guide: only a broken effect is filled. unknown keeps the muted default: it
+ * guide: only a broken effect is filled. inconclusive keeps the muted default: it
  * is neither a proof nor a finding.
  */
 .verdictTag {

@@ -80,12 +80,12 @@ function Finding({
   );
 }
 
-/** What a row shows when opened: findings, what the verdict rests on, and why it is unknown. */
+/** What a row shows when opened: findings, what the verdict rests on, and why it is inconclusive. */
 function hasDetails(verdict: FunctionVerdict): boolean {
   return (
     verdict.findings.length > 0 ||
     verdict.reliedOn.length > 0 ||
-    verdict.unknown.length > 0 ||
+    verdict.inconclusive.length > 0 ||
     verdict.notes.length > 0
   );
 }
@@ -129,9 +129,9 @@ function FunctionRow({
         ) : (
           <span className={styles.verdictTrigger}>{heading}</span>
         )}
-        {verdict.verdict === "unknown" && verdict.unknown[0] !== undefined && (
-          <span className={styles.verdictVia} title={verdict.unknown.join(" ")}>
-            {verdict.budget ? "budget" : verdict.unknown[0]}
+        {verdict.verdict === "inconclusive" && verdict.inconclusive[0] !== undefined && (
+          <span className={styles.verdictVia} title={verdict.inconclusive.join(" ")}>
+            {verdict.budget ? "budget" : verdict.inconclusive[0]}
           </span>
         )}
         {verdict.relative !== null && (
@@ -173,7 +173,7 @@ function FunctionRow({
             {verdict.findings.map((finding, index) => (
               <Finding key={index} finding={finding} source={source} onPoint={onPoint} />
             ))}
-            {verdict.unknown.map((reason) => (
+            {verdict.inconclusive.map((reason) => (
               <li key={reason} className={styles.inferenceMuted}>
                 {reason}
               </li>

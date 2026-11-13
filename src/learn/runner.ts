@@ -29,7 +29,7 @@ const timedOut: RunOutcome = {
   steps: 0,
   branches: [],
   diagnostics: [],
-  unchecked: [],
+  inconclusive: [],
   verified: false,
   stuckOn: null,
   rejection: null,

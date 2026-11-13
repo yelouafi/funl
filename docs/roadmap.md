@@ -215,8 +215,8 @@ semantics is unchanged, so the verifier only rejects programs. Two exceptions:
    kept as a reference: each function with a declared count effect is run on
    a skolem argument, an undecided test splits the world, a call to a
    function with a declared range and effect is taken by its declaration,
-   and a recursive call with no range makes the verdict unknown. Its
-   verdict (proved, violated, stuck, unknown) is the only one shown: the
+   and a recursive call with no range makes the verdict inconclusive. Its
+   verdict (proved, violated, stuck, inconclusive) is the only one shown: the
    analysis of steps 3 to 6 feeds no verdict, and keeps signatures, shapes
    and counts for the Core view. Design,
    decisions, the three-way comparison with the authors' rewriter and the
@@ -242,7 +242,7 @@ small, independent steps.
   result runs through the rest of the body on its own (state already gives
   the world up). With a count in the way, it stays refused. Keep the rule
   that recursion needs a range: `range` and `from` declare `: int` and are
-  proved; `append` has no list type, so it stays unknown unless the range
+  proved; `append` has no list type, so it stays inconclusive unless the range
   requirement is dropped for `<iterates>` (an unconstrained result, on which
   any computation waits). Then update Part I's captions and snippets, Part
   III's recursion section, and add an aside that the rule is funl's.

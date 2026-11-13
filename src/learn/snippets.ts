@@ -12,7 +12,7 @@ export interface Snippet {
   /** How many diagnostics verify lists for it. */
   readonly diagnostics: number;
   /** The functions whose verdict is unknown, in source order. */
-  readonly unknown: readonly string[];
+  readonly inconclusive: readonly string[];
   /** The debugger example closest to it, to step through there. */
   readonly debug?: ExampleId;
 }
@@ -26,7 +26,7 @@ const snippet = (
   answers,
   status: "complete",
   diagnostics: 0,
-  unknown: [],
+  inconclusive: [],
   ...extra,
 });
 
@@ -123,13 +123,13 @@ fact(5)`,
   (lo <= hi; lo | range[lo + 1, hi]);
 all { range[1, 3] }`,
     ["(1, 2, 3)"],
-    { unknown: ["range"], debug: "recursiveRange" },
+    { inconclusive: ["range"], debug: "recursiveRange" },
   ),
   from: snippet(
     `from := (n: int)<iterates> => (n | from[n + 1]);
 one { x := from[1]; x * x > 50; x }`,
     ["8"],
-    { unknown: ["from"], debug: "infiniteFirst" },
+    { inconclusive: ["from"], debug: "infiniteFirst" },
   ),
   append: snippet(
     `append := (xs, ys)<iterates> =>
@@ -138,7 +138,7 @@ one { x := from[1]; x * x > 50; x }`,
 w := (1, (2, ()));
 exists a, b { w = append[a, b]; (a, b) }`,
     ["((), (1, (2, ())))", "((1, ()), (2, ()))", "((1, (2, ())), ())"],
-    { unknown: ["append"], debug: "appendBackwards" },
+    { inconclusive: ["append"], debug: "appendBackwards" },
   ),
 
   // 7. Types
@@ -152,7 +152,7 @@ keep := (t, xs) => for (exists i, x { x = xs[i]; t[x] }) { x };
 mixed := (3, (1, 2), -1, 5);
 keep(int, mixed) | keep(nat, mixed)`,
     ["(3, -1, 5)", "(3, 5)"],
-    { unknown: ["keep"], debug: "typeAsArgument" },
+    { inconclusive: ["keep"], debug: "typeAsArgument" },
   ),
   annotation: snippet(`xs := (3, 7, 4);\ni: int;\ni > 0;\nxs[i]`, ["7", "4"], {
     debug: "annotDeclare",
@@ -168,7 +168,7 @@ double[4] | double[-1] | double[(1, 2)]`,
     `twice := (f: type{(:int) => :int}, x: int) => f[f[x]];
 twice[((n: int) => n + 1), 3] | twice[((n: int) => (n, n)), 3]`,
     ["5"],
-    { diagnostics: 1, unknown: ["function at line 2"], debug: "annotFunction" },
+    { diagnostics: 1, inconclusive: ["function at line 2"], debug: "annotFunction" },
   ),
 
   // 8. Effects and verify
@@ -199,7 +199,7 @@ a := count(2);
 b := add(3);
 a + b`,
     ["5"],
-    { unknown: ["count", "add"], debug: "effectHeap" },
+    { inconclusive: ["count", "add"], debug: "effectHeap" },
   ),
 
   // 9. State
@@ -284,7 +284,7 @@ f := (n: int)<succeeds> =>
   if (n < 1) then { 0 } else { f[n - 1] >= 0; 1 };
 f[2]`,
     ["1"],
-    { unknown: ["f"] },
+    { inconclusive: ["f"] },
   ),
   verifyNoExample: snippet(
     `f := (x: int)<succeeds> => {
@@ -306,10 +306,10 @@ f[2]`,
   f[0]
 }`,
     ["1", "1"],
-    { unknown: ["g", "f"] },
+    { inconclusive: ["g", "f"] },
   ),
   verifyReference: snippet(`var c := 5;\nf := (x: int)<succeeds> => { c > 3; x };\nf[1]`, ["1"], {
-    unknown: ["f"],
+    inconclusive: ["f"],
   }),
   verifyTypeStuck: snippet(
     `nat := (n)<decides> => { n >= 0; n };\nf := (x: nat)<succeeds> => x + 1;\nf[(1, 2)]`,
@@ -323,7 +323,7 @@ f[2]`,
   0
 } else { 1 }`,
     ["1"],
-    { unknown: ["f"] },
+    { inconclusive: ["f"] },
   ),
   verifyNested: snippet(
     `g := (u: int)<succeeds> => {
@@ -332,7 +332,7 @@ f[2]`,
 };
 0`,
     ["0"],
-    { unknown: ["h"] },
+    { inconclusive: ["h"] },
   ),
   verifyRigid: snippet(`f := (x: int)<succeeds> => { x = 3 };\nf[3]`, ["3"], { diagnostics: 1 }),
   verifyDomain: snippet(

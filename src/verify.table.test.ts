@@ -69,7 +69,7 @@ interface Row {
    * verdict there. unknown is the mode giving up, as it does on a reference
    * or a recursive call with no declared range: the function has no verdict.
    */
-  readonly machine: "pass" | "fail" | "stuck" | "unknown";
+  readonly machine: "pass" | "fail" | "stuck" | "inconclusive";
   readonly needs: Needs;
   /**
    * The authors' verifier on the original test, or on this row written in
@@ -207,7 +207,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
-    machine: "unknown",
+    machine: "inconclusive",
     needs: "none",
     authors: "pass",
   },
@@ -228,7 +228,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
-    machine: "unknown",
+    machine: "inconclusive",
     needs: "none",
     authors: "pass",
   },
@@ -477,7 +477,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
-    machine: "unknown",
+    machine: "inconclusive",
     needs: "none",
     authors: "pass",
     args: ["0", "1", "4"],
@@ -491,7 +491,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
-    machine: "unknown",
+    machine: "inconclusive",
     needs: "none",
     authors: "fail",
     args: ["0", "1", "4"],
@@ -502,7 +502,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "fail",
     today: "fail",
-    machine: "unknown",
+    machine: "inconclusive",
     because: "this function fails",
     needs: "none",
     authors: "fail",
@@ -623,7 +623,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
-    machine: "unknown",
+    machine: "inconclusive",
     needs: "none",
     authors: "pass",
     args: ["0", "1", "4"],
@@ -674,7 +674,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "fail",
     today: "fail",
-    machine: "unknown",
+    machine: "inconclusive",
     because: "this function may fail",
     needs: "none",
     authors: "n/a",
@@ -785,7 +785,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "fail",
-    machine: "unknown",
+    machine: "inconclusive",
     because: "this function may fail",
     needs: "beyond",
     authors: "n/a",
@@ -923,7 +923,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "fail",
-    machine: "unknown",
+    machine: "inconclusive",
     because: "may error",
     needs: "beyond",
     authors: "timeout",
@@ -984,7 +984,7 @@ function machineVerdict(row: Row): Row["machine"] {
   );
   if (verdicts.includes("violated")) return "fail";
   if (verdicts.includes("stuck")) return "stuck";
-  return verdicts.includes("unknown") ? "unknown" : "pass";
+  return verdicts.includes("inconclusive") ? "inconclusive" : "pass";
 }
 
 describe("verdict table", () => {
@@ -1021,9 +1021,9 @@ describe("verdict table", () => {
     (_, row) => {
       expect(machineVerdict(row)).toBe(row.machine);
       // A function that breaks its effect is never accepted; unknown accepts nothing.
-      if (row.expected === "fail") expect(["fail", "unknown"]).toContain(row.machine);
+      if (row.expected === "fail") expect(["fail", "inconclusive"]).toContain(row.machine);
       // A function that keeps its effect is never called stuck or rejected.
-      if (row.expected === "pass") expect(["pass", "unknown"]).toContain(row.machine);
+      if (row.expected === "pass") expect(["pass", "inconclusive"]).toContain(row.machine);
       const replayed = replay(`${prelude}${row.source}`, "f");
       expect(replayed.mismatches).toEqual([]);
       // Every finished world is replayed, but those listed, for the reason given.
@@ -1076,7 +1076,7 @@ describe("verdict table", () => {
 
   it("the machine mode differs from the analysis only on the rows listed", () => {
     const differing = rows
-      .filter((row) => row.machine !== "unknown" && row.machine !== row.today)
+      .filter((row) => row.machine !== "inconclusive" && row.machine !== row.today)
       .map((row) => `${row.id}: ${row.today} today, ${row.machine} in machine mode`);
     expect(differing).toEqual([
       // A stuck run is a verdict of its own in machine mode. Today T4 is
@@ -1104,7 +1104,7 @@ describe("verdict table", () => {
     // Where running has no verdict: references (stage 4, if wanted), and
     // recursion without a declared range, which nothing else stands for (as
     // the authors', whose recursive rows need a range added).
-    const unknown = rows.filter((row) => row.machine === "unknown").map((row) => row.id);
+    const unknown = rows.filter((row) => row.machine === "inconclusive").map((row) => row.id);
     expect(unknown).toEqual([
       "Rec1",
       "Rec3",

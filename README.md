@@ -768,12 +768,12 @@ e.g. `safe[0]`. Without `<succeeds>` written the finding reads
   (`f := (x)<succeeds> => x + 1` on `()`), be it stuck in the body or in
   the parameter's type, which is run where the call is (a type that
   declares its effect and range answers for itself, like a callee taken
-  by its declaration). Unknown: a budget ran out (a verification's, or
+  by its declaration). Inconclusive: a budget ran out (a verification's, or
   the run's own: a run cut by its step budget proves nothing, of any
   function), the body does something the mode does not model (references, a call to an unknown value
   with no function type), or the run calls the function while something it
   captures is still unknown. The row says why. Running is the only
-  verifier: a function it cannot decide stays unknown, as a verify block
+  verifier: a function it cannot decide stays inconclusive, as a verify block
   that does not reduce is rejected in the authors' design.
 - **Findings.** A finding names the step that failed, the arguments it
   happens on and a call that shows it. The call is always one the ordinary
@@ -792,7 +792,7 @@ e.g. `safe[0]`. Without `<succeeds>` written the finding reads
   `f := (i: int)<decides> => (3, 7)[i]; exists i { f[i] }` gives two
   results, `f` is proved, and nothing is listed.
 - **Effects on function types.** `f: type{(:int)<decides> => :int}` wraps f in
-  a contract as before. Verifying a function that takes f, f is unknown, and
+  a contract as before. Verifying a function that takes f, f is inconclusive, and
   verify assumes it keeps its type, as the authors' verify does for a skolem
   function: a call to it has the type's effect, and its result is an unknown
   the type's range accepts. So `f[f[x]]` is proved. The type is checked
@@ -803,7 +803,7 @@ e.g. `safe[0]`. Without `<succeeds>` written the finding reads
   run.
 - **Every function is verified, as in Verse**, but only where the program's
   run makes it: a function made only inside another function's body, or
-  only on a path that fails first, is unknown ("not verified on its own").
+  only on a path that fails first, is inconclusive ("not verified on its own").
   Code outside any function may still fail anywhere. Verse also rejects
   programs with findings before running them; funl only lists the
   diagnostics.
@@ -856,7 +856,7 @@ against the machine on concrete arguments, with the verdict of the analysis,
 of the machine mode and of the authors' rewriter (recorded there as measured; what each row needed on the Verse side is in the comparison). The three are compared row
 by row in [verify-machine.md](docs/verify-machine.md): 48 agreed when
 measured, and no machine verdict was found wrong. Since recursion without a
-declared range is unknown, seven recursive rows are unknown in the machine
+declared range is inconclusive, seven recursive rows are inconclusive in the machine
 column, as they do not end in the authors' rewriter either. What each review of the mode found is in
 [verify-machine-log.md](docs/verify-machine-log.md).
 
@@ -892,14 +892,14 @@ Inside a verification a call is handled in one of three ways:
 - **By induction**, when the call re-enters a function being run. The
   recursive call has the count the function declares, and its result is an
   unknown its declared range accepts, as the authors' Skolemise does. With
-  no range, or with `<iterates>`, nothing stands for the call, and the verdict is unknown: so
+  no range, or with `<iterates>`, nothing stands for the call, and the verdict is inconclusive: so
   `f := (n: nat)<succeeds>: int => if (n < 1) then { 0 } else { f(n - 1) }`
-  is proved, and the same `f` without `: int` is unknown. This is partial
+  is proved, and the same `f` without `: int` is inconclusive. This is partial
   correctness: a call that never returns is not a violation.
 
 A declaration is used only for a closure the program's own run made, called
 on an argument that holds no unknown logic variable; otherwise the call is
-inlined, or the verdict is unknown. A function made inside another is
+inlined, or the verdict is inconclusive. A function made inside another is
 verified where a run makes it, not inside the other's verification.
 
 ### Heap effects
@@ -922,7 +922,7 @@ effects, so this goes beyond the reference. Like counts, they do not change a
 run (this program gives `5`). Verify does not check them: they are parsed and
 accepted, as in the authors' front end, whose core `Effect` has count effects
 only. So `add` reads `total`, which `<writes>` does not allow, and nothing is
-listed. Both functions here are unknown anyway, since the machine mode does
+listed. Both functions here are inconclusive anyway, since the machine mode does
 not model references. The analysis (`src/infer.ts`) still computes heap
 effects, over allocation sites, and is tested on its own; nothing shows them
 and no verdict uses them.

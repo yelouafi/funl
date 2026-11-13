@@ -199,7 +199,7 @@ describe("a verification's worlds in the debugger", () => {
     expect(tree(snapshot.branches)).not.toContain("no assumptions");
   });
 
-  it("gives a verdict row's controls names, and keeps an unchecked function apart from a failure", () => {
+  it("gives a verdict row's controls names, and keeps an inconclusive function apart from a failure", () => {
     const source = `g := (u: int)<succeeds> => { h := (v: int)<succeeds> => { v > 0; v }; u };
 f := (x: int)<succeeds> => { y := x * x; if (y < 0) then { () + 1 } else { 1 } };
 0`;
@@ -217,9 +217,11 @@ f := (x: int)<succeeds> => { y := x * x; if (y < 0) then { () + 1 } else { 1 } }
     expect(markup).toContain('aria-label="Stop stepping the verification of f"');
     // h is made only inside g: no verification to step, and no verdict to show as broken.
     expect(markup).not.toContain("verification of h");
-    expect(markup).toContain('data-verdict="unknown"');
+    expect(markup).toContain('data-verdict="inconclusive"');
     const text = markup.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
-    expect(text).toContain("h unknown made only inside another function; not verified on its own");
+    expect(text).toContain(
+      "h inconclusive made only inside another function; not verified on its own",
+    );
     // A finding no argument was found for says so, and is marked.
     expect(text).toContain(
       "this function may get stuck (no example found): + only accepts integers.",
@@ -228,7 +230,7 @@ f := (x: int)<succeeds> => { y := x * x; if (y < 0) then { () + 1 } else { 1 } }
     expect(text).toContain("when (x * x) &lt; 0");
   });
 
-  it("shows a function running can't decide as unknown, never as proved", () => {
+  it("shows a function running can't decide as inconclusive, never as proved", () => {
     // References are not modelled by the mode: the verdict is unknown, with why.
     const source = "f := (x)<decides> => { var c := 0; x > 0; 1 }; 0";
     const markup = renderToStaticMarkup(
@@ -240,10 +242,10 @@ f := (x: int)<succeeds> => { y := x * x; if (y < 0) then { () + 1 } else { 1 } }
         onPoint: () => {},
       }),
     );
-    expect(markup).toContain('data-verdict="unknown"');
+    expect(markup).toContain('data-verdict="inconclusive"');
     expect(markup).not.toContain('data-verdict="proved"');
     const text = markup.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
-    expect(text).toContain("f unknown Verify does not model references yet.");
+    expect(text).toContain("f inconclusive Verify does not model references yet.");
     expect(text).not.toContain("proved");
   });
 

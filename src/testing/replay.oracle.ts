@@ -133,10 +133,10 @@ function claimAlone(world: WorldOutcome): Claim {
       // check that broke inside the body is the run's error.
       // A held check is verify's: only results that wait on the matches
       // are read from such a world (heldEnding).
-      if (heldEnding(world) === "unknown") return { kind: "none", reason: HELD };
+      if (heldEnding(world) === "inconclusive") return { kind: "none", reason: HELD };
       return ending("stuck");
     case "failed":
-      if (heldEnding(world) === "unknown") return { kind: "none", reason: HELD };
+      if (heldEnding(world) === "inconclusive") return { kind: "none", reason: HELD };
       // In the parameter's matches, or as a check<decides> or <fails> with no result.
       return ending(0);
     case "succeeded":
