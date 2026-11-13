@@ -22,6 +22,12 @@ Parts I and II are the accepted reference: read a few sections before writing.
   personal choice ("which is mine", "a choice of mine"). Project history
   belongs in `docs/`, except where it explains why something works the way it
   does.
+- **Simple before exact.** A short phrase that is right for the case at hand
+  teaches better than a long sentence that covers every case. Leave out the
+  qualifications the reader doesn't need yet: the exact conditions belong in
+  `docs/`, the code, or a later section. Simplify, but never say something
+  false. A review of the guide flags false statements, not missing
+  qualifications, and does not lengthen a sentence to make it exact.
 - **Comparisons go in asides.** A comparison with Verse (a departure, or
   "Verse does the same") goes in an aside, so the main text teaches funl.
   Where the main text needs the fact, it states funl's behaviour plainly and
