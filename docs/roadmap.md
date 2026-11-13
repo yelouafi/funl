@@ -225,3 +225,24 @@ semantics is unchanged, so the verifier only rejects programs. Two exceptions:
 
 Move 1's remaining sugar (`for (x : xs)`, definitions) can be added at any point as
 small, independent steps.
+
+## Later
+
+- **Recursive `<iterates>` functions can be proved.** Today a recursive call
+  to an `<iterates>` function is never taken by its declaration
+  (`iteratesRefusal` in src/declaration.ts), so Part I's generators (`range`,
+  `from`, `append`) are unknown. The authors' rewriter does not define this
+  case either: its Skolemise rule has `Iterates -> error "reduceOfType:Iterates"`
+  ("Not sure, probably impossible"), so any rule here is funl's own.
+  Proposed rule: when the caller is the `<iterates>` function itself and no
+  search counts the call's results between the call and the function's
+  results (no check or `f(x)`, `one`, `all`, `for`, `if` condition), take the
+  call as `<decides>` is taken: no result, or one unknown result its range
+  holds of. This is sound because the function claims no count and each
+  result runs through the rest of the body on its own (state already gives
+  the world up). With a count in the way, it stays refused. Keep the rule
+  that recursion needs a range: `range` and `from` declare `: int` and are
+  proved; `append` has no list type, so it stays unknown unless the range
+  requirement is dropped for `<iterates>` (an unconstrained result, on which
+  any computation waits). Then update Part I's captions and snippets, Part
+  III's recursion section, and add an aside that the rule is funl's.
