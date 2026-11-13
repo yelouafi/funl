@@ -363,6 +363,7 @@ function createSearch(
     dropped: null,
     abandonedFor: null,
     dischargedBy: null,
+    rigidWaits: [],
   });
   return state;
 }
@@ -873,14 +874,14 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
         // is a call is the match's to say, and the program may still bind
         // what the match waits on (a type defined after the function): so
         // the error waits for the matches. Where they never finish, the
-        // world stays stuck in them, which is not a call.
+        // world stays stuck in them, and only results that wait on them
+        // are read from it (heldEnding in src/verify.ts).
         transition = {
           kind: "blocked",
           blocker: {
             reason: "search",
             variables: [],
-            message:
-              "The check has ended, and waits for the parameter's matches: an argument they do not finish on is not a call.",
+            message: "The check has ended, and waits for the parameter's matches.",
           },
         };
       }
@@ -931,6 +932,11 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
     }
     if (transition.kind === "blocked") {
       current.waiting = { revision: branch.revision, blocker: transition.blocker };
+      if (transition.blocker.reason === "rigid") {
+        // Kept past the wait: a branch that goes on to fail or break a check
+        // did so with this binding held back (Branch.rigidWaits).
+        branch.rigidWaits = [...new Set([...branch.rigidWaits, ...transition.blocker.variables])];
+      }
       if (previousWait === null) {
         return recordEvent(state, branch, {
           kind: "suspend",
@@ -1045,6 +1051,7 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
           dropped: null,
           abandonedFor: null,
           dischargedBy: null,
+          rigidWaits: branch.rigidWaits,
         };
       });
       state.branches.splice(branchIndex, 1, ...children);
@@ -1212,6 +1219,7 @@ function actOnRequest(
       dropped: null,
       abandonedFor: null,
       dischargedBy: null,
+      rigidWaits: branch.rigidWaits,
     };
     if (assumed === "unsat") {
       // The authors' VUnsat: no argument takes this copy. Asking first leaves

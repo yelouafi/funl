@@ -26,7 +26,7 @@ import type { Diagnostic, Inference } from "./infer.ts";
 import type { VerifyLimits } from "./machine.ts";
 import type { Lambda } from "./runtime.ts";
 import type { SourceRange } from "./source.ts";
-import { claimText, declaredFunctions, isBudget, unknownText, verify } from "./verify.ts";
+import { claimText, declaredFunctions, isBudget, restsOn, unknownText, verify } from "./verify.ts";
 import type { FunctionReport, Verdict } from "./verify.ts";
 
 export type { Verdict } from "./verify.ts";
@@ -341,30 +341,37 @@ function distinctRanges(ranges: readonly (SourceRange | null)[]): SourceRange[] 
 
 /**
  * A verdict stands relative to the declarations it relied on (the soundness
- * statement's proviso 3). Where one of them is itself reported broken, say
- * so with the verdict: the caller's "proved" is then not a claim about runs.
+ * statement's proviso 3), and to those these relied on in turn: a callee's
+ * own "proved" is relative too. Where one of them, however far down, is
+ * itself reported broken, say so with the verdict: the caller's "proved" is
+ * then not a claim about runs. One reached only through a callee is named
+ * with that callee: "relative to t (through u), which may get stuck".
  */
 function relativeTo(
   found: FunctionReport,
   reports: readonly FunctionReport[],
   nameOf: (lambda: Lambda) => string,
 ): string | null {
-  const broken = found.reliedOn.filter(
-    ({ callee, verdict }) =>
-      callee !== found.lambda && (verdict === "violated" || verdict === "stuck"),
+  const reportOf = (lambda: Lambda): FunctionReport | undefined =>
+    reports.find((other) => other.lambda === lambda);
+  const parts = restsOn(found.relies, (callee) => reportOf(callee)?.relies ?? []).flatMap(
+    ({ callee, through }) => {
+      const relied = reportOf(callee);
+      if (callee === found.lambda || relied === undefined) return [];
+      const { verdict } = relied;
+      if (verdict !== "violated" && verdict !== "stuck") return [];
+      const fallback = verdict === "stuck" ? "may get stuck" : "breaks its declared effect";
+      // The claim alone: without its detail, or the note that no run was found to show it.
+      const [first] = relied.findings;
+      const says = first === undefined ? fallback : claimText(first.problem);
+      const via = through === callee ? "" : ` (through ${nameOf(through)})`;
+      // A function type is broken by a function matched against it, not by itself.
+      return callee.declared?.contract === true
+        ? `the type ${nameOf(callee)}${via}, a function of which ${says}`
+        : `${nameOf(callee)}${via}, which ${says}`;
+    },
   );
-  if (broken.length === 0) return null;
-  const parts = broken.map(({ callee, verdict }) => {
-    const first = reports.find((other) => other.lambda === callee)?.findings[0];
-    const fallback = verdict === "stuck" ? "may get stuck" : "breaks its declared effect";
-    // The claim alone: without its detail, or the note that no run was found to show it.
-    const says = first === undefined ? fallback : claimText(first.problem);
-    // A function type is broken by a function matched against it, not by itself.
-    return callee.declared?.contract === true
-      ? `the type ${nameOf(callee)}, a function of which ${says}`
-      : `${nameOf(callee)}, which ${says}`;
-  });
-  return `relative to ${parts.join(" and ")}`;
+  return parts.length === 0 ? null : `relative to ${parts.join(" and ")}`;
 }
 
 /** The innermost function term around each node, where there is one. */

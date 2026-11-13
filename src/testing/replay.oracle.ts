@@ -16,7 +16,7 @@ import type { WorldOutcome } from "../verify.worlds.ts";
 import { parse } from "../parser.ts";
 import type { Lambda } from "../runtime.ts";
 import { boundedRun } from "../verify.examples.ts";
-import { stuckBy, verify } from "../verify.ts";
+import { heldEnding, stuckBy, verify } from "../verify.ts";
 import type { FunctionReport, VerifyOptions } from "../verify.ts";
 import { witnesses } from "../world.ts";
 
@@ -68,9 +68,9 @@ export function replay(definitions: string, name: string, options: VerifyOptions
     for (const argument of found.arguments) {
       runs++;
       const real = run(`${definitions}; all{${name}[${argument}]}`);
-      if (real !== claimed.ending) {
+      if (!claimed.endings.includes(real)) {
         mismatches.push(
-          `${name}[${argument}] (${world.assumptions.join(", ")}): the world says ${claimed.ending}, the run ${real}`,
+          `${name}[${argument}] (${world.assumptions.join(", ")}): the world says ${claimed.endings.join(" or ")}, the run ${real}`,
         );
       }
     }
@@ -81,18 +81,43 @@ export function replay(definitions: string, name: string, options: VerifyOptions
 type Claim =
   | { readonly kind: "unfinished" }
   | { readonly kind: "none"; readonly reason: string }
-  | { readonly kind: "ending"; readonly ending: Ending };
+  /** The run ends in one of these ways. */
+  | { readonly kind: "ending"; readonly endings: readonly Ending[] };
+
+const ending = (...endings: Ending[]): Claim => ({ kind: "ending", endings });
 
 /** What a finished world says of its arguments, if it says something a run can be held to. */
 function claim(world: WorldOutcome): Claim {
   if (world.status === "pruned" || world.status === "running") return { kind: "unfinished" };
   if (world.forked) {
     // The effect is checked per alternative of the parameter's matches
-    // (the authors' `u ⇝ at` stays outside the check), but a call runs them all.
+    // (the authors' `u ⇝ at` stays outside the check), but a call runs them
+    // all: its count is the sum over them, which one world does not say.
+    // How the call ends otherwise it does say. An alternative that breaks
+    // a check is the call's error; one that is stuck leaves the call
+    // stuck, unless another breaks a check.
+    const alone = claimAlone(world);
+    const [only] = alone.kind === "ending" ? alone.endings : [];
+    if (only === "error") return alone;
+    if (only === "stuck") return ending("stuck", "error");
     return {
       kind: "none",
       reason:
         "the parameter's matches made a choice: a call's count is the sum over its alternatives",
+    };
+  }
+  return claimAlone(world);
+}
+
+const HELD =
+  "its check ended with no result or a broken check while a match never finishes: no ending is read";
+
+/** The claim of a world whose argument has no other world. */
+function claimAlone(world: WorldOutcome): Claim {
+  if (world.bindsAcrossCheck) {
+    return {
+      kind: "none",
+      reason: "its body waits to bind an unknown the matches made, which a run binds",
     };
   }
   if (world.relies.length > 0) {
@@ -100,22 +125,42 @@ function claim(world: WorldOutcome): Claim {
   }
   switch (world.status) {
     case "stuck":
-      return stuckBy(world) === "declaration"
-        ? { kind: "none", reason: "it waits on a call taken by its declaration" }
-        : { kind: "ending", ending: "stuck" };
+      if (stuckBy(world) === "declaration") {
+        return { kind: "none", reason: "it waits on a call taken by its declaration" };
+      }
+      // A held check is verify's: the run has none, and does as the body
+      // does. Results wait on the matches; no result fails the run; a
+      // check that broke inside the body is the run's error.
+      // A held check is verify's: only results that wait on the matches
+      // are read from such a world (heldEnding).
+      if (heldEnding(world) === "unknown") return { kind: "none", reason: HELD };
+      return ending("stuck");
     case "failed":
+      if (heldEnding(world) === "unknown") return { kind: "none", reason: HELD };
       // In the parameter's matches, or as a check<decides> or <fails> with no result.
-      return { kind: "ending", ending: 0 };
+      return ending(0);
     case "succeeded":
       return world.check === null
         ? { kind: "none", reason: "it has no check to count" }
-        : { kind: "ending", ending: world.check.results };
+        : ending(world.check.results);
     case "error":
-      // The function's own count breaks no check at run time; a check inside does.
-      return {
-        kind: "ending",
-        ending: world.check?.finished === true ? world.check.results : "error",
-      };
+      if (world.errorBesideBody) {
+        return {
+          kind: "none",
+          reason: "its matches end with an error that a body failing first forestalls in a run",
+        };
+      }
+      // The function's own count breaks no check at run time; a check
+      // inside the body or the parameter's matches does.
+      if (world.errorIn === "check" && world.check?.finished === true) {
+        return ending(world.check.results);
+      }
+      // A check broken in the body past a choice of the matches: a call
+      // whose body fails later skips the choice, and ends with no result.
+      return world.forked && world.errorIn !== "matches" ? ending("error", 0) : ending("error");
+    case "pruned":
+    case "running":
+      return { kind: "unfinished" };
   }
 }
 

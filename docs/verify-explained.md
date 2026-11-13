@@ -348,10 +348,12 @@ What the traces showed for step 6, and what became of it:
   written funl was silent on T44, Rec2 and T47. The machine mode reports
   them as "may get stuck", a verdict apart from "may violate", for both of
   their kinds: an operation given the wrong kind of value (Rec2, T47) and
-  a wait on a variable nothing binds (T44). A world stuck while a
-  parameter's match still waits is only a note.
+  a wait on a variable nothing binds (T44). A world stuck in the
+  parameter's type is reported the same way, against the function, as the
+  authors reject it; a type that declares its effect and range answers for
+  itself.
 
-The full comparison, 66 rows under the analysis, the machine mode and the
+The full comparison, 68 rows under the analysis, the machine mode and the
 authors' tester, is in [verify-machine.md](verify-machine.md).
 
 [repo]: https://github.com/augustss/verse-semantics

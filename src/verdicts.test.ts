@@ -152,6 +152,40 @@ f[1]`;
     expect(result.diagnostics.map((diagnostic) => diagnostic.subject)).toEqual(["g"]);
   });
 
+  it("says a proof is relative to a broken callee of its callee (round 2, 4)", () => {
+    // t is stuck on a tuple; u is proved relative to t, and f through u:
+    // f[()] is stuck in t.
+    const source = `t := (n)<decides>: (r => r) => { n >= 0; n };
+u := (n)<decides>: (r => r) => t[n];
+f := (x: u)<succeeds> => 1;
+0`;
+    expect(new Machine(parse(source.replace(/0$/, "f[()]"))).run().status).toBe("stuck");
+    const result = found(source);
+    expect(rows(result)).toEqual([
+      "t: stuck via machine",
+      "u: proved via machine",
+      "f: proved via machine",
+    ]);
+    const [t, u, f] = result.functions;
+    expect(t?.relative).toBeNull();
+    expect(u?.relative).toBe("relative to t, which may get stuck");
+    expect(f?.relative).toBe("relative to t (through u), which may get stuck");
+    // What f took by declaration itself is still u alone.
+    expect(f?.reliedOn).toEqual([{ name: "u", verdict: "proved", self: false }]);
+    // A callee broken itself and reached again through another is named once, as the direct one.
+    const both = found(`g := (n: int)<succeeds>: (r => { n > 0; r }) => n;
+u := (n: int)<succeeds>: (r => { n > 0; r }) => g[n];
+f := (x: int)<succeeds> => g[x] + u[x];
+0`);
+    expect(both.functions[2]?.relative).toBe("relative to g, which may fail");
+    // Mutual recursion ends, and names neither function relative to itself.
+    const mutual =
+      found(`even := (n: int)<succeeds>: int => if (n < 1) then { 1 } else { odd[n - 1] };
+odd := (n: int)<succeeds>: int => if (n < 1) then { 0 } else { even[n - 1] };
+0`);
+    expect(mutual.functions.map((verdict) => verdict.relative)).toEqual([null, null]);
+  });
+
   it("lists what a verdict relies on, a function's own recursion included", () => {
     const source = "f := (n: int)<succeeds> => if (n < 1) then { 0 } else { n + f[n - 1] }; f[2]";
     const [f] = found(source).functions;
@@ -457,9 +491,11 @@ even(2)`;
       },
     ]);
     // A world relative to a declaration gives no witness; running the function does.
+    // (The program ends in a value: after a last expression with no
+    // result, as the `f[1]` this test had, no call can be run. Round 9.)
     const relative = found(`g := (n: int)<succeeds>: int => n;
 f := (x: int)<succeeds> => { g[x]; fail };
-f[1]`);
+0`);
     expect(relative.diagnostics).toMatchObject([
       {
         message: "declared <succeeds>, but this function fails",

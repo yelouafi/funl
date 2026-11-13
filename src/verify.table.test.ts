@@ -87,8 +87,14 @@ interface Row {
   readonly because?: string;
 }
 
-/** Types the rows share. */
-const prelude = "nat := (n => { n >= 0; n }); three := (n => { n = 3; n }); ";
+/**
+ * Types the rows share. `nat` asks for an integer before it compares, as
+ * the authors' prelude does (`nat(x:any) := { isInt$[x]; x >= 0; x }`,
+ * which their column was measured with): a type that compares without
+ * asking is stuck on a tuple, and a run stuck in a parameter's type is the
+ * function's (rows nat-loose and nat-declared).
+ */
+const prelude = "nat := (n: int) => { n >= 0; n }; three := (n => { n = 3; n }); ";
 const pairs = ["(1, 2)", "(0, 0)", "(-1, 5)"];
 
 const rows: readonly Row[] = [
@@ -499,6 +505,39 @@ const rows: readonly Row[] = [
     authors: "fail",
     args: ["0", "1"],
   },
+  // ---- ours: a parameter's type that gets stuck. The type is run where
+  // the call is, like a callee with no declaration: on a tuple the call is
+  // stuck in `loose`, and f answers for it. The authors: measured as
+  // `f(x:any where x >= 0)<closed>` (fail; `x:int where …` passes), and as a
+  // named `<closed><decides>` type (fail, and the type is rejected too).
+  {
+    id: "nat-loose",
+    source: "loose := (n => { n >= 0; n }); f := (x: loose)<succeeds> => { x >= 0; x }",
+    effect: "succeeds",
+    expected: "stuck",
+    today: "pass",
+    machine: "stuck",
+    needs: "stuck",
+    authors: "fail",
+    args: ["0", "1", "5", "(1, 2)"],
+  },
+  {
+    // A type that declares its effect and range is taken by its declaration
+    // and verified on its own. Its range rejects what is not an integer, so
+    // no call of it is stuck (a failure ends the run while `>=` waits), and
+    // f is proved relative to it. The authors reject the type itself
+    // (`strict(n:any)<closed><decides>:nat := { n >= 0; n }`, alone).
+    id: "nat-declared",
+    source:
+      "strict := (n)<decides>: nat => { n >= 0; n }; f := (x: strict)<succeeds> => { x >= 0; x }",
+    effect: "succeeds",
+    expected: "pass",
+    today: "pass",
+    machine: "pass",
+    needs: "none",
+    authors: "fail",
+    args: ["0", "1", "5"],
+  },
   // ---- ours, from review: more facts (6a, 6b)
   {
     id: "nat-ge",
@@ -883,7 +922,7 @@ const rows: readonly Row[] = [
 /**
  * The finished worlds replay leaves out, by row, each with the reason: all
  * are worlds whose path takes a call by its declaration (a recursive call, a
- * declared range, a function type), which the grid covers instead.
+ * declared range, a function type, a parameter's type that declares its range), which the grid covers instead.
  */
 const byDeclaration = "its path takes a call by its declaration";
 const unreplayed: Readonly<Record<string, readonly string[]>> = {
@@ -897,6 +936,7 @@ const unreplayed: Readonly<Record<string, readonly string[]>> = {
   down: [byDeclaration],
   "down-equal": [byDeclaration],
   "down-gt": [byDeclaration],
+  "nat-declared": [byDeclaration, byDeclaration],
   "range-down": [byDeclaration],
   "call-range": [byDeclaration],
   "range-shift": [byDeclaration, byDeclaration],
@@ -1020,11 +1060,11 @@ describe("verdict table", () => {
         held.finished += run.finished;
       }
     }
-    expect(worlds).toEqual({ replayed: 187, runs: 695, unreplayed: 16 });
+    expect(worlds).toEqual({ replayed: 190, runs: 707, unreplayed: 18 });
     // The grid: 44 fixed arguments (8 of them far from zero) and the
     // boundaries each program writes. A run that does not finish is one cut
     // short by its step budget or the nesting limit (recursion from far out).
-    expect(held).toEqual({ functions: 56, runs: 2434, finished: 2071 });
+    expect(held).toEqual({ functions: 58, runs: 2522, finished: 2489 });
   });
 
   it("the machine mode differs from the analysis only on the rows listed", () => {
@@ -1033,10 +1073,12 @@ describe("verdict table", () => {
       .map((row) => `${row.id}: ${row.today} today, ${row.machine} in machine mode`);
     expect(differing).toEqual([
       // A stuck run is a verdict of its own in machine mode. Today T4 is
-      // reported as a failure, and the other two are not reported.
+      // reported as a failure, and the other three are not reported
+      // (nat-loose is stuck in its parameter's type).
       "T4: fail today, stuck in machine mode",
       "T44: pass today, stuck in machine mode",
       "Rec2: pass today, stuck in machine mode",
+      "nat-loose: pass today, stuck in machine mode",
       // A case split where the analysis joins, a comparison woken by a
       // binding, and a call followed into its body: false diagnostics today.
       "one-cover: fail today, pass in machine mode",

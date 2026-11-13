@@ -378,3 +378,341 @@ regression, and these.
 - **6, the cost of A** is stated in the specification ("A cut run proves
   nothing") and kept: no cheap sound way was seen to tell which functions
   a still-running branch cannot affect.
+
+## A stuck type is blamed as a stuck callee
+
+Decided by the user after the guide's Part III was written: a world stuck
+in the parameter's matches was a note, which left `f` proved while `f[(1,
+2)]` is stuck in `nat := (n => { n >= 0; n })`, a departure from the
+authors. Now the type is treated as the callee it is.
+
+- **The rule.** A type with no declaration, or no range, is run inline: the
+  world is the function's, "may get stuck", with the culprit in the type.
+  A type that declares effect and range is taken by its declaration: it is
+  verified and blamed itself, and the function is proved relative to it
+  (`readWorlds`, `stuckBy` in `src/verify.ts`). Tests: "blames the function
+  for a parameter type that gets stuck, as for a callee it runs inline",
+  "takes a parameter type that declares effect and range by its
+  declaration: the type answers for itself".
+- **`stuckBy` asks for a declared step first.** With the matches asked
+  first, `other := (n => { n >= 0; n }); nat := (n: other)<decides>: int =>
+  n; f := (x: nat)<succeeds> => 1` would read "may get stuck", where the
+  run of `f[()]` fails. Test: "says nothing of a world where a declared
+  type waits on its own parameter's matches".
+- **The held check.** A world stuck in the matches with its check held
+  (round six, B) is read by what a run does, which has no check. Results
+  counted: each waits on the matches, the run is stuck, a finding (`g :=
+  (x: nat)<decides> => ((int[x]; 1) | (tuple[x]; (1 | 2)))` was proved
+  with a note while `g[()]` is stuck; it is stuck now, and still not
+  "several results"). A check broken inside the body: the run errors, a
+  "may error" finding with that run as its example (`g := (x:
+  nat)<decides> => { tuple[x]; pos(0) }` was proved with a note while
+  `g[()]` errors). No result: the run fails, and since no match rejected
+  the argument it is a call with no result, "may fail" under `<succeeds>`
+  (`g := (x: nat)<succeeds> => { int[x]; 1 }` was proved with a note; the
+  authors reject `f(x:any where x >= 0)<closed> := { isInt$[x]; 1 }`).
+  The note "… which are then not calls" is gone: only a match that fails
+  makes "not a call", and no departure for stuck types is left
+  (`heldRun`).
+- **Examples and oracles.** A concrete run stuck in the matches now shows
+  "stuck" (`stuckInMatches` in `src/verify.examples.ts`), so the finding
+  has its example (`f[()]`), and the grid counts such a run against a
+  proved function. A checked run whose own check errors beside the
+  matches shows "stuck" where the body counted results
+  (`stuckBehindCheck`), and its count of none otherwise; any other error
+  is the run's. Replay reads a held check the same way.
+- **The table.** The shared `nat` asks for an integer, as the authors'
+  prelude `nat` does, so the rows keep testing facts from domains; the
+  fifteen rows that use it were measured again with the authors' tester,
+  with the same verdicts. Two rows are new: nat-loose (stuck; the authors
+  reject) and nat-declared (pass; the authors reject the type itself). 68
+  rows; the counts are in the specification.
+- **Other verdicts.** Over the catalog, the guide's snippets and the worlds
+  figure, one verdict changed: the guide's `verifyTypeStuck`, from proved
+  with a note to "may get stuck" with `f[()]`. A type the program never
+  binds (`exists t { f := (x: t)<fails> => 1; 0 }`) now reads stuck, as
+  every run of it is.
+- **Review of the above, 1: a check an error aborts.** `f := (x:
+  nat)<decides> => { tuple[x]; (check<succeeds>{ fail } | 1) }` read "may
+  get stuck (no example found)", while `f[()]` errors: the broken check
+  ends the function's check with its second alternative still to run, and
+  `checkHeld` asked that every alternative had ended. A check with a
+  broken alternative is held too, and read as the run's error: "may
+  error", with `f[()]`. Test: "takes a check that an error
+  aborts, with alternatives still to run, for a held one (stuck type,
+  review 1)".
+- **Review, 2: a stuck example from a run that errors.** With `nat := (n
+  => { (n >= 0; n) | check<succeeds>{ fail } })`, `f[()]` was the example
+  of "may get stuck", though the run errors in the type's other
+  alternative. `shownBy` now reads where a run's error comes from
+  (`errorFrom`): from the parameter's matches it is the run's own, and the
+  run shows a broken check, never a stuck call; only the function's own
+  check, which a run does not have, leaves a stuck branch standing. Replay
+  holds a world of a choosing match to how its call ends (an error; stuck,
+  or an error in another alternative), still not to a count. Test: "shows
+  no stuck example from a run that errors in the parameter's matches
+  (stuck type, review 2)".
+
+## Review round 2 of the above: the check is verify's, the ending is the run's
+
+Four findings of an outside review, each with a repro, all on the same
+ground: the verification puts the function's `check<fx>` where a call has
+none, and what that check does to a run was read as what the function
+does. Tests: "the check is verify's, the ending is the run's" in
+`src/verify.machine.test.ts`, and "says a proof is relative to a broken
+callee of its callee" in `src/verdicts.test.ts`.
+
+- **1. A stuck world no call has.** `t := (n: int) => exists y { y >= 0; y
+  }; f := (x: t)<succeeds> => { x = 0; 1 }` read "may get stuck" with
+  `f[0]`, while `all{f[0]}` is `(1,)`: the body binds the type's fresh `y`
+  in a call, and may not from inside the check's search. Fixed
+  conservatively: such a world is recognised (`bindsAcrossCheck` in
+  `src/verify.worlds.ts`: a branch of the function's own check waits with
+  a "rigid" blocker on a variable the world's store does not hold as a
+  proxy, so one the matches made) and read as unknown, reason
+  `binds-across-check`; replay does not hold it to a run. The faithful
+  alternative, letting the check bind what the matches made, was not
+  taken: it is a new rule of the machine, unsound for a check with two
+  alternatives that bind the unknown differently, and the authors' own
+  answer on this program is not measured. A search inside the body that
+  binds it is stuck in a call too, and stays a finding.
+- **2. The check changed how an example ends.** With `t := (n => { (n >=
+  0; n) | check<succeeds>{ fail } })`, `f := (x: t)<fails> => 1` showed
+  `f[()]` as a stuck call (every call errors in the type; the checked
+  form's own check errors first), and `=> fail` under `<succeeds>` showed
+  `f[-1]` as an error (every call ends with no result). Now how a call
+  ends is read from a plain run of `all{ f[argument] }` (`endingOf`,
+  `shownOn` in `src/verify.examples.ts`); the checked form is run only
+  where that run ends with results, for the count per alternative, and a
+  count is shown only if the plain run has that many results. The grid
+  oracle reads the ending the same way, and keeps the checked run to say
+  where a stuck call is stuck and to count. Both runs are charged to the
+  function's 100,000 steps.
+- **3. A count hid an error.** `t := (n => (0 | 1)); f := (x:
+  t)<succeeds> => if (x = 0) then { 1 } else { check<succeeds>{ fail } }`
+  read "may error (no example found)" though every call errors: the count
+  of the first alternative was returned before the second was looked at.
+  The plain run's error now comes first, by 2.
+- **4. "Relative to" stopped at the first callee.** With `t` stuck and `u`
+  proved relative to `t`, `f := (x: u)<succeeds> => 1` was proved with
+  nothing said, while `f[()]` is stuck; and a function whose callee's
+  callee breaks its declaration could say "this function fails" of a call
+  that returns. Both now read through the callees (`restsOn` in
+  `src/verify.ts`, each function visited once, so recursion ends): the row
+  says "relative to t (through u), which may get stuck", naming the broken
+  function and the direct callee that leads to it, and "every call" is
+  said only where nothing down the chain is violated, stuck or unknown.
+  `FunctionReport.reliedOn` stays the direct callees.
+- **A changed expectation.** In "counts a stuck run against a proved
+  function…", `runsOver` on `f := (x: nat)<succeeds> => (1 | 2)` with
+  `()` gave `finished: 1`, the checked run having ended with its check's
+  error. The call is stuck, and `finished` counts runs that ended: 0. The
+  violation and its wording are the same.
+- **Decided after the round: the run is the ground truth for an error
+  beside a failing body.** With the `t` of 2 and `f := (x: t)<decides> =>
+  fail`, the world of the type's second alternative ends with the type's
+  error, and read "may error (no example found)", violated, while every
+  call ends with no result: the body's `fail` ends the branch first. The
+  world itself cannot say which a run reaches first (its body runs inside
+  the check and had not started), so it is not read as the call with no
+  result either: it is unknown, reason `error-beside-body`
+  (`errorBesideBody` in `src/verify.worlds.ts`), unless the body is a
+  value as written or had already given a result, where the error is the
+  call's. Replay does not hold such a world to a run, and has no mismatch.
+  `f` under `<decides>` is unknown; under `<succeeds>`, "may fail" with
+  `f[0]`. No existing expectation changed. Test: "does not read an error
+  of the matches that a failing body forestalls as the call's".
+- **Left open** (in the specification's open questions): a capture the
+  program never binds, and a body that binds it.
+
+## Review round 3: findings as fixed
+
+No function falsely proved. Tests: the last two of "the check is verify's,
+the ending is the run's" in `src/verify.machine.test.ts`.
+
+- **1. A search of the program's own was taken for the call.** With a
+  top-level `one{ check<succeeds>{ fail } }` after `f`, the run errors
+  before `all{f[0]}` starts, and `callBranches` read the last recorded
+  search: `f[0]` confirmed a broken check inside `f`, and the grid counted
+  the error against a proved function. The injected `all` now carries a
+  mark (`CALL_SOURCE`) and only its branches are read; a run that never
+  started it shows nothing.
+- **2. An example of the wrong broken check.** Every "may error" finding
+  was confirmed by any run that errors. A broken example now says where
+  its check is written (`Shown.at`, from the plain run), and a finding
+  takes it only if one of its worlds broke that check; the other stays
+  "(no example found)".
+- **3. The specification** said an error inside the matches is the call's
+  "whatever the body counted meanwhile"; it now carries the
+  `error-beside-body` exception.
+
+## Review round 4: findings as fixed
+
+One cause again: a reading that trusted the checked form where only the
+call says. Tests: the last three of "the check is verify's, the ending is
+the run's" in `src/verify.machine.test.ts`.
+
+- **1. A body error that is the verification's alone.** `t := (n => { (n
+  > = 0; n) | fail }); f := (x: t)<decides> => { check<succeeds>{ fail };
+  > fail }` read violated, "may error (no example found)", while every call
+  > ends with no result: before the type's fork a call tries the work after
+  > it (`failureAhead`), finds the body's final `fail`, and fails without
+  > forking; the verification's body is behind its check, which is not
+  > tried ahead. Not only the held world: the integer world, whose matches
+  > are done, breaks the same check. Fixed conservatively (`behindFork`): a
+  > "may error" that only worlds past a choice of the matches show needs a
+  > call that breaks the check, and is otherwise unknown, reason
+  > `behind-fork`. With `…; 1`for the body the calls do error, and the
+  > finding stands with`f[0]`. Replay holds such a world to an error or to
+  > no result. Carrying the try-ahead across the check was not taken (the
+  > machine would run a search's body before the search starts).
+  > Looked for in the same class and left as they are: a count (a body with
+  > results has nothing to fail ahead, and one with none gives the call none
+  > either way) and a stuck world (`{ () + 1; fail }` fails inside the check
+  > too: proved, and the call has no result).
+- **2. An example of the wrong stuck place.** As for broken checks in
+  round 3: a stuck example says where its work waits (`Shown.at`, from the
+  plain run's `Ending.at`), and a finding takes it only if one of its
+  worlds waits there.
+- **3. The grid took a checked-only error for a violation.** After a call
+  that ends with results, the grid now takes from the checked run only a
+  count the effect does not allow (and any result at all under `<fails>`);
+  another error of the checked run is listed in `Grid.unestablished`,
+  present only when there is one.
+- No existing expectation changed.
+
+## Review round 5: findings as fixed
+
+Tests: the last two of "the check is verify's, the ending is the run's" in
+`src/verify.machine.test.ts`.
+
+- **1. A false "proved": the held-back binding was read only from a stuck
+  branch.** `t := (n: int) => exists y { check<succeeds>{ y >= 0 }; y }; f
+  := (x: t)<decides> => { x = -1; fail }` read proved: the body cannot
+  bind `y` inside the check, fails, and the world ends as `<decides>`
+  allows, while every call binds `y` and breaks the type's check. And with
+  `y >= 0` bare and `check<succeeds>{ fail }` for the body's end, "may
+  error" where every call has no result. The machine now keeps the wait
+  (`Branch.rigidWaits`, set where a "rigid" blocker is recorded, carried
+  by forks and copies; the check's branches stay in the world after they
+  end, so nothing is lost with a pruned one), and `bindsAcrossCheck` asks
+  it of every branch of the function's check, whatever its status: a
+  variable of the world's own that the world never bound. Such a world is
+  unknown before anything else is read of it (a discharged or abandoned
+  one keeps its own reading). A variable the matches do bind is left out,
+  so a body that reads its parameter before the match is done is as
+  before.
+- **2. The first count hid the others.** With `t := (n => (0 | 1))`, `f :=
+  (x: t)<decides> => if (x = 0) then { 1 } else { (1 | 2) }` had "several
+  results (no example found)" and the grid listed the real violation as
+  unestablished: `shownBy` returned the first alternative's count. The
+  example search and the grid now take every alternative's count
+  (`countsBy`, `shownOn` gives all a call shows), each still held to the
+  plain run's total.
+- **Other verdicts.** No row of the table changed (its machine column is
+  asserted), and over the catalog, the guide's snippets and the worlds
+  figure (152 programs, 62 declared functions, the product's limits) no
+  function has the reasons `binds-across-check`, `behind-fork` or
+  `error-beside-body`. No existing expectation changed.
+
+## Review round 6: a held world that fails or errors is not read
+
+- **1. Another false "proved", and a decision.** `t := (n => if (n >= 0)
+  then { (1 | 2) } else { 0 }); f := (x: t)<decides> => (fail | fail)` read
+  proved while `f[()]` is stuck: the pending `if` of the type may make a
+  choice, which holds the body's choice back in a call; inside the check
+  the body forks, fails twice, and the world was a call with no result.
+  Decided by the user, instead of another patch: where the check ended
+  while a match never finishes, only results that wait on the match are
+  read ("may get stuck"); no result and a broken check are unknown, reason
+  `held-ending` (`heldEnding` replaces `heldRun`; `WorldOutcome.failedIn`
+  tells a world its `check<decides>` or `<fails>` failed at once from one
+  a match rejected). Replay claims nothing of such a world. The reasons
+  `binds-across-check`, `behind-fork` and `error-beside-body` are kept:
+  each also covers worlds whose matches are done, or that errored in the
+  matches.
+- **2. A rejection confirmed "may fail".** With a type that makes an
+  unknown and a body that binds it so that the match rejects, `f[0]` was
+  the example of a call with no result: the plain run's none was a
+  rejection, and the checked run counted none with the match still
+  waiting. `countsBy` now takes a count only from an alternative whose
+  matches were done; the grid no longer counts it either.
+- **Verdicts that changed** (all in `src/verify.machine.test.ts`, each
+  marked "since review round 6"; with `nat := (n => { n >= 0; n })`):
+  - `g := (x: nat)<decides> => { tuple[x]; pos(0) }`: violated, "may
+    error" with `g[()]` → unknown (`g[()]` does error; the grid still
+    reports it).
+  - `g := (x: nat)<succeeds> => { int[x]; 1 }`: violated, "may fail" with
+    `g[()]` → unknown, and the grid has no violation for `g[()]`.
+  - the same under `<decides>`: proved → unknown.
+  - `f := (x: nat)<decides> => { tuple[x]; (check<succeeds>{ fail } | 1)
+    }`: violated, "may error" with `f[()]` → unknown.
+  - `other := (n => { n >= 0; n }); nat := (n: other)<decides>: int => n`:
+    `nat` is unknown, so `f := (x: nat)<succeeds> => 1`, unknown before
+    (`declaration-waits`), also lists `unverified-callee`.
+  - `runsOver` for `f := (x: nat)<succeeds> => fail` on `()`: one
+    violation → none.
+  - my round 2 and 4 tests list `held-ending` beside their reasons.
+    No row of the table changed, and no function of the catalog, the guide's
+    snippets or the worlds figure has any of the four reasons.
+- **Kept, against the letter of the decision:** on the grid a call that
+  errors is still a violation, matches unfinished or not. The grid holds
+  only proved functions to runs, and a proved function whose call errors
+  is wrong whatever the verification could read.
+
+## Review round 7: findings as fixed
+
+- **1. An example ran another closure.** `callAtEnd` put the lambda itself
+  at the program's end, where a later `exists k` shadowed a capture: `k :=
+  1; f := (x: (n => if (n = k) then { () + 1 } else { n }))<succeeds> =>
+  1; exists k { k = 0; f[0] }` confirmed "may get stuck" with `f[0]`,
+  which returns (it is `f[1]` that is stuck). Fixed the robust way, for
+  the plain and the checked run and so for the grid: the closure is made
+  right after the function's definition, bound to a name no source can
+  write (`'called`), and the end calls that name. Declining confirmation
+  on a shadowed free variable was the alternative; the alias needs no
+  analysis of scopes, and also covers the function's own name being
+  shadowed. Test: "calls the function's own closure for an example,
+  whatever is shadowed where the call is put (round 7, 1)".
+- **2. The specification** still listed the count of no result on an
+  argument the matches never finish on among the grid's violations; it now
+  says that only an alternative whose matches passed supplies a count.
+
+## Review round 8: findings as fixed
+
+- **1. A false "proved": the copy with the evidence was merged away.** A
+  fork copies its branch's verifications, and `verificationsIn` reported a
+  copy once where another had the same ids, statuses, counts and
+  assumptions. With a capture bound by two branches (`k = (0 | 1)`), the
+  copy for `k = 1` had `bindsAcrossCheck` and the copy for `k = 0` did
+  not; both ended "failed", the first one seen was kept, and `f` read
+  proved while the program errors. `foundTheSame` now compares the whole
+  outcome of every world (as text, the function terms relied on by
+  identity), so a field the reading rests on cannot be left out, a later
+  one included. Looked at for the same fault: nothing else drops or merges
+  worlds or copies (forks replace a branch by its children, which copy
+  `rigidWaits`; finished searches stay on their branch; `readWorlds`
+  merges only equal unknown reasons, `evidenceIn` only groups worlds of
+  one finding).
+- **2. The example's call replaced the last expression.** `exists c { f :=
+  …c…; c = 0 }` confirmed "may get stuck" with `f[0]`, which returns once
+  `c = 0` has run. The last expression is now kept and run before the
+  call. Where it has no result the call takes its place, as before (the
+  one existing expectation that needs it: "this function fails" with
+  `f[0]` in a program ending in `f[1]`). The grid's programs end in `0`.
+- Tests: the last two of "the check is verify's, the ending is the run's".
+  No existing expectation changed.
+
+## Review round 9: the fallback of round 8 is removed
+
+Round 8 put the call in place of a last expression with no result, on the
+ground that nothing it binds outlives it. Wrong: `finish := (u => { c = 0;
+all{f[0]}; fail }); finish[0]` binds `c` before it fails, and the call
+made without it confirmed "may get stuck" with `f[0]`, which returns
+there. Decided: no fallback. The last expression is always kept, and where
+it leaves no branch to call in, the finding is unconfirmed. One existing
+test changed its program, not its assertion: "marks a finding no argument
+was found for…" in `src/verdicts.test.ts` ended in `f[1]`, a call with no
+result, and now ends in `0`, so "this function fails" still has `f[0]`.
+Test: the end of "runs the program's last expression before an example's
+call (round 8, 2)".

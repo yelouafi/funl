@@ -98,6 +98,14 @@ export interface Branch {
    * ("g's declared range"); null when its own assumptions contradict each other.
    */
   dischargedBy: string | null;
+  /**
+   * The variables of this branch's store that some work here has waited to
+   * bind and could not, being those of the enclosing branch (the "rigid"
+   * blocker). Kept after the wait ends, and by the branches forked from
+   * this one: verify reads from it that its own check held a binding back
+   * (WorldOutcome.bindsAcrossCheck), whatever the branch did next.
+   */
+  rigidWaits: readonly VariableId[];
 }
 
 /** Why verify gave up on a world: one of its budgets ran out, or it does not model a step. */

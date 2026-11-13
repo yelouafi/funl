@@ -207,7 +207,7 @@ Each of 4–7 gets a design discussion and its own verdict rows.
 
 8. ✅ Design C: verify as a mode of the Machine, with skolems, worlds and
    calls taken by declaration, and this analysis supplying the kinds of a
-   recursive result where no range is declared. The table has 66 rows and
+   recursive result where no range is declared. The table has 68 rows and
    three measured columns. See [verify-machine.md](verify-machine.md).
 
 **Open for 6b** (from the 6a review). A callee sees no number from outside

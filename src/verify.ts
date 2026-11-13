@@ -129,7 +129,15 @@ export type Unknown =
   /** Verify gave up on a world: a budget of the verification, or a step it does not model. */
   | { readonly kind: "abandoned"; readonly cause: AbandonCause; readonly message: string }
   /** A call taken by its declaration waits, which says nothing of the run (stuckBy). */
-  | { readonly kind: "declaration-waits"; readonly message: string };
+  | { readonly kind: "declaration-waits"; readonly message: string }
+  /** The body waits to bind an unknown the parameter's type made, which only verify's check forbids (WorldOutcome.bindsAcrossCheck). */
+  | { readonly kind: "binds-across-check" }
+  /** A parameter's match ends with an error that a call's body may fail before (WorldOutcome.errorBesideBody). */
+  | { readonly kind: "error-beside-body"; readonly message: string }
+  /** The check ended with no result or a broken check while a parameter's match never finishes (heldEnding). */
+  | { readonly kind: "held-ending" }
+  /** A world past a choice of the parameter's matches breaks a check, and no call shows it (behindFork). */
+  | { readonly kind: "behind-fork"; readonly message: string };
 
 export function unknownText(reason: Unknown): string {
   switch (reason.kind) {
@@ -149,6 +157,14 @@ export function unknownText(reason: Unknown): string {
       return reason.message;
     case "declaration-waits":
       return `A call taken by its declaration waits: ${reason.message}`;
+    case "error-beside-body":
+      return `A check breaks in its parameter's type (${reason.message}), and a call whose body fails first ends with no result instead: verify cannot tell which a run reaches first.`;
+    case "held-ending":
+      return "Its parameter's match never finishes on some argument, and how such a call then ends cannot be read from the verification.";
+    case "behind-fork":
+      return `After its parameter's type makes a choice a check breaks (${reason.message}), and no call was found that breaks it: a call whose body fails later ends with no result before the choice is made, which verify cannot follow.`;
+    case "binds-across-check":
+      return "Its body binds an unknown that its parameter's type made. Verify runs the body inside a check, which cannot bind it, so it cannot follow such a call.";
   }
 }
 
@@ -164,8 +180,8 @@ export interface FunctionReport {
   /** Why the verdict is not definite, when a world was abandoned or never ended. */
   readonly unknown: readonly Unknown[];
   /**
-   * What does not count against the effect but is worth saying: arguments on
-   * which the parameter's own matches get stuck, so the body never decides.
+   * What does not count against the effect but is worth saying: a choice
+   * made by the parameter's matches.
    */
   readonly notes: readonly string[];
   /** The worlds of every closure the run made of the function. */
@@ -181,6 +197,7 @@ export interface FunctionReport {
    * The same functions, each with the verdict of its own report, for
    * showing next to this one: "proved" is relative to them, and stays
    * proved when one is violated or stuck (that one is reported itself).
+   * And relative to what they rely on in turn (`restsOn`).
    * "assumed" for a function type no value was matched against: nothing is
    * verified of it, the argument is assumed to keep it.
    */
@@ -291,10 +308,44 @@ interface Standing {
   baseless(callee: Lambda, caller: Lambda): Unknown | null;
   /** The callee's own verdict; "assumed" for a function type nothing was matched against. */
   verdictOf(callee: Lambda): Verdict | "assumed";
+  /** The functions the callee's own worlds relied on (FunctionReport.relies). */
+  reliesOf(callee: Lambda): readonly Lambda[];
 }
 
 /** Before any report exists: every callee is taken to keep its declaration. */
-const optimistic: Standing = { baseless: () => null, verdictOf: () => "proved" };
+const optimistic: Standing = {
+  baseless: () => null,
+  verdictOf: () => "proved",
+  reliesOf: () => [],
+};
+
+/**
+ * Every function a verdict rests on: those its worlds relied on (`direct`),
+ * and those these rely on in turn, each once, the direct ones first. A
+ * callee's "proved" is itself relative to its callees, so a verdict that
+ * rests on it rests on them too: with `t` stuck and `u` proved relative to
+ * `t`, a function proved through `u` is proved relative to `t`. `through`
+ * is the direct callee that leads to it (itself, for a direct one).
+ * Recursion makes cycles, and each function is visited once.
+ */
+export function restsOn(
+  direct: readonly Lambda[],
+  reliesOf: (callee: Lambda) => readonly Lambda[],
+): { readonly callee: Lambda; readonly through: Lambda }[] {
+  const found = new Map<Lambda, Lambda>();
+  const pending: { readonly callee: Lambda; readonly through: Lambda }[] = direct.map((callee) => ({
+    callee,
+    through: callee,
+  }));
+  // A queue, so a function reached both ways is listed as the direct one it is.
+  for (let at = 0; at < pending.length; at++) {
+    const next = pending[at];
+    if (next === undefined || found.has(next.callee)) continue;
+    found.set(next.callee, next.through);
+    for (const callee of reliesOf(next.callee)) pending.push({ callee, through: next.through });
+  }
+  return [...found].map(([callee, through]) => ({ callee, through }));
+}
 
 /**
  * A world that took a call by a declaration holds only as far as the
@@ -331,6 +382,7 @@ function relative(made: readonly Made[], run: Run): FunctionReport[] {
         if (relied !== undefined) return relied.verdict;
         return callee.declared?.contract === true ? "assumed" : "unknown";
       },
+      reliesOf: (callee) => known.find((found) => found.lambda === callee)?.relies ?? [],
     };
     const next = made.map((function_) => report(function_, run, standing));
     const stable = next.every((found, index) => found.verdict === known[index]?.verdict);
@@ -358,17 +410,74 @@ function resultKinds(summary: Summary | undefined): ReadonlySet<Kind> | null {
 }
 
 /**
- * Why a stuck world is stuck. "matches": a parameter's match still waits, so
- * no call was made. "declaration": a call taken by its declaration waits, or
- * its range does. The step taken for such a call is not the body's: it
- * waits for the parameter's matches and wherever a body may wait to fork,
- * while the body itself starts at once and may fail the run or not wait at
- * all. So the run may be stuck, fail or go on, and the world says nothing.
- * "run": as a run on such an argument would be.
+ * Why a stuck world is stuck. "declaration": a call taken by its
+ * declaration waits, or its range does, wherever that is (a parameter's
+ * type that declares its effect and range is such a call). The step taken
+ * for such a call is not the body's: it waits for the parameter's matches
+ * and wherever a body may wait to fork, while the body itself starts at
+ * once and may fail the run or not wait at all. So the run may be stuck,
+ * fail or go on, and the world says nothing. It is asked first: a world
+ * that says nothing is neither a finding nor a note, whatever else waits.
+ * "matches": a parameter's match still waits, and all that waits is the
+ * run's own work (a type with no declaration to take it by is run inline).
+ * "run": the matches are done, and the body is stuck as a run on such an
+ * argument would be.
  */
 export function stuckBy(world: WorldOutcome): "matches" | "declaration" | "run" {
-  if (!world.matched) return "matches";
-  return world.waiting.some((work) => work.declared) ? "declaration" : "run";
+  if (world.waiting.some((work) => work.declared)) return "declaration";
+  return world.matched ? "run" : "matches";
+}
+
+/**
+ * How a world is read whose check has ended while a parameter's match is
+ * not done: stuck with the check held (checkHeld), or failed by the check
+ * itself (a `check<decides>` or `<fails>` with no result fails the world at
+ * once). No match rejected the argument, so the world is a call. But its
+ * check is not the run's, which has none, and the check changes how such a
+ * run ends: the body's choices run freely inside it where a pending match
+ * holds them back in a call, a failure after a fork is not tried ahead
+ * across it, and it may not bind what the matches made. So only one ending
+ * is read from such a world:
+ *
+ * - "stuck": the body counted results. Each waits on the matches in a run,
+ *   whatever else the run does, and the matches never finish: stuck.
+ * - "unknown": the body gave no result, or broke a check. The verification
+ *   does not say how a call then ends (`t := (n => if (n >= 0) then { (1 |
+ *   2) } else { 0 })`, `f := (x: t)<decides> => (fail | fail)`: the world
+ *   fails, and `f[()]` is stuck before the body's choice).
+ *
+ * Null for any other world.
+ */
+export function heldEnding(world: WorldOutcome): "stuck" | "unknown" | null {
+  if (world.matched || world.check === null) return null;
+  const held = world.status === "stuck" && world.checkHeld;
+  const failedByCheck = world.status === "failed" && world.failedIn === "check";
+  if (!held && !failedByCheck) return null;
+  return held && world.check.finished && world.check.results > 0 ? "stuck" : "unknown";
+}
+
+/**
+ * Whether the check a broken world breaks may be one no call breaks. Before a fork the machine tries the work after it, and where that
+ * fails the branch fails at once, the fork not made (failureAhead in
+ * src/machine.ts). In a call the body is that later work, so a choice in
+ * the parameter's matches is skipped where the body ends in a failure, and
+ * the call has no result. In a verification the body is behind the
+ * function's `check<fx>`, a search, which is not tried ahead: the world
+ * forks, runs the body, and breaks a check the call never reaches (`t := (n => { (n >= 0; n) | fail })`, `f := (x: t)<decides> => {
+ * check<succeeds>{ fail }; fail }`: every call ends with no result).
+ *
+ * That takes a fork in the matches, which the world records. So a world
+ * past such a choice that breaks a check is doubtful: a finding from such
+ * worlds alone stands only with a call that breaks the check, and is
+ * otherwise unknown (`report`). A count is not doubtful: a body with
+ * results has no failure to try ahead, and one with none gives the call
+ * none either way. Nor is a stuck world: a failure after the work that
+ * waits fails the body inside the check as it does in a call (`{ () + 1;
+ * fail }` has no result in both). Nor an error of the matches that a call
+ * is known to reach (WorldOutcome.errorBesideBody says when it is not).
+ */
+function behindFork(world: WorldOutcome): boolean {
+  return world.forked && world.errorIn !== "matches";
 }
 
 /**
@@ -417,14 +526,35 @@ function report(made: Made, run: Run, standing: Standing): FunctionReport {
       !mayTakeFunctionType(run.program, lambda),
     parameter: parameterFacts(lambda),
   };
-  const findings = evidenceIn(effect, reading, mayClaimEvery(reading, reliedOn)).flatMap(
-    (evidence) => finding(evidence, subject, run.examples) ?? [],
+  // What "every call does" would rest on: each callee, and theirs in turn.
+  const conditional = restsOn(relies, (callee) => standing.reliesOf(callee)).some(({ callee }) => {
+    const verdict = standing.verdictOf(callee);
+    return verdict !== "proved" && verdict !== "assumed";
+  });
+  // What only doubtful worlds show, and no run: not known to be a call's.
+  const unshown = new Map<string, Unknown>();
+  const findings = evidenceIn(effect, reading, mayClaimEvery(reading, conditional)).flatMap(
+    (evidence) => {
+      const found = finding(evidence, subject, run.examples);
+      if (found === null) return [];
+      if (
+        found.problem.kind === "errors" &&
+        found.unconfirmed &&
+        evidence.shown.every((world) => reading.doubtful.has(world))
+      ) {
+        const reason: Unknown = { kind: "behind-fork", message: found.problem.detail };
+        unshown.set(unknownText(reason), reason);
+        return [];
+      }
+      return [found];
+    },
   );
+  const unknown = [...reading.unknown, ...unshown.values()];
   return {
     lambda,
-    verdict: verdictOf(findings, reading.unknown),
+    verdict: verdictOf(findings, unknown),
     findings,
-    unknown: reading.unknown,
+    unknown,
     notes: reading.notes,
     worlds,
     relies,
@@ -447,6 +577,12 @@ interface Reading {
   readonly miscounted: readonly WorldOutcome[];
   /** Calls in which a check inside the body broke. */
   readonly broken: readonly WorldOutcome[];
+  /**
+   * Those among the broken whose error may be the verification's alone
+   * (`behindFork`): a finding all of whose worlds are such needs a
+   * run to stand (`report`).
+   */
+  readonly doubtful: ReadonlySet<WorldOutcome>;
   /** Calls stuck as a run on such an argument would be. */
   readonly stuck: readonly WorldOutcome[];
   readonly unknown: readonly Unknown[];
@@ -460,6 +596,7 @@ function readWorlds(made: Made, worlds: readonly WorldOutcome[], standing: Stand
   const calls: WorldOutcome[] = [];
   const miscounted: WorldOutcome[] = [];
   const broken: WorldOutcome[] = [];
+  const doubtful = new Set<WorldOutcome>();
   const stuck: WorldOutcome[] = [];
   // One reason is listed once, however many worlds give it.
   const unknown = new Map<string, Unknown>();
@@ -467,15 +604,17 @@ function readWorlds(made: Made, worlds: readonly WorldOutcome[], standing: Stand
     unknown.set(unknownText(reason), reason);
   };
   const notes = new Set<string>();
-  // No call is made on an argument the matches do not finish on. Where the
-  // check ended meanwhile, a run on one need not be stuck: it has no check,
-  // and fails, errors or waits as the body does.
+  // A parameter's type is run where the call is, like a callee with no
+  // declaration that verify runs inline: a run on an argument the matches
+  // get stuck on is stuck in the call, so the world is the function's, as
+  // the authors read it (their `u ⇝ at` is inside the `verify` block). A
+  // type that declares its effect and range is taken by its declaration and
+  // answers for itself instead (stuckBy says "declaration").
+  // Where the check ended meanwhile, only results that wait on the matches
+  // are read from the world (heldEnding).
   const matchesStuck = (world: WorldOutcome): void => {
-    notes.add(
-      world.checkHeld
-        ? `The parameter's matches do not finish on some arguments, which are then not calls: ${waits(world)}`
-        : `The parameter's matches may get stuck: ${waits(world)}`,
-    );
+    if (heldEnding(world) === "unknown") unknownFor({ kind: "held-ending" });
+    else stuck.push(world);
   };
   if (made.verifications.length === 0) unknownFor({ kind: "no-closure" });
   // No world is the early call's: a world holds the unknown rigid and waits
@@ -490,6 +629,14 @@ function readWorlds(made: Made, worlds: readonly WorldOutcome[], standing: Stand
       // Whatever this world found, or was discharged for, rests on a callee
       // that is not as the world took it.
       for (const reason of baseless) unknownFor(reason);
+      continue;
+    }
+    // The world ran without a binding every call makes: the wait is the
+    // verification's own layout, and whatever came of it (stuck, a count,
+    // a broken check) is not known to be a call's. Discharged or abandoned
+    // worlds say what they say all the same.
+    if (world.bindsAcrossCheck && world.status !== "pruned") {
+      unknownFor({ kind: "binds-across-check" });
       continue;
     }
     if (world.trustsOpenResult) unknownFor({ kind: "open-argument-result" });
@@ -511,7 +658,6 @@ function readWorlds(made: Made, worlds: readonly WorldOutcome[], standing: Stand
       case "stuck":
         switch (stuckBy(world)) {
           case "matches":
-            // No call was made, as when the matches fail.
             matchesStuck(world);
             break;
           case "declaration":
@@ -530,21 +676,42 @@ function readWorlds(made: Made, worlds: readonly WorldOutcome[], standing: Stand
         if (world.errorIn === "check" && world.check?.finished === true) {
           calls.push(world);
           miscounted.push(world);
+        } else if (world.errorBesideBody) {
+          // The run is the ground truth, and it ends on what it reaches
+          // first: this error, or a failure of the body, which is then a
+          // call with no result. The world does not know which, so it is
+          // neither a broken check nor a count.
+          unknownFor({
+            kind: "error-beside-body",
+            message: readerText(world.broken?.message ?? world.diagnostic ?? "a check broke"),
+          });
         } else {
           broken.push(world);
+          if (behindFork(world)) doubtful.add(world);
         }
         break;
       case "succeeded":
       case "failed":
-        // Failing in the parameter's matches is not a call; past them, the check passed.
-        if (world.check?.finished === true) calls.push(world);
+        // Failing in the parameter's matches is not a call; past them, the
+        // check passed. A check that failed the world before the matches
+        // were done says nothing of a call (heldEnding).
+        if (heldEnding(world) === "unknown") unknownFor({ kind: "held-ending" });
+        else if (world.check?.finished === true) calls.push(world);
         break;
       default:
         unreachable(world.status);
     }
   }
   if (worlds.some((world) => world.forked)) notes.add(MATCHES_CHOOSE_NOTE);
-  return { calls, miscounted, broken, stuck, unknown: [...unknown.values()], notes: [...notes] };
+  return {
+    calls,
+    miscounted,
+    broken,
+    doubtful,
+    stuck,
+    unknown: [...unknown.values()],
+    notes: [...notes],
+  };
 }
 
 /**
@@ -562,12 +729,18 @@ function readWorlds(made: Made, worlds: readonly WorldOutcome[], standing: Stand
  * discharged a real run, and no finding of it is definite (round 4, A′).
  * The verdict asked is the one of the round before, as for any callee. A
  * function type is the argument's to keep.
+ *
+ * A callee that is proved speaks the same way of its own callees: `u :=
+ * (n: int)<succeeds>: (r => { n > 0; r }) => g[n]` is proved relative to
+ * that `g`, and returns on n <= 0 as `g` does. So `conditional` asks every
+ * function the worlds rest on, through their callees (`restsOn`), and one
+ * that does not keep its declaration anywhere down there takes "every"
+ * away.
  */
 function mayClaimEvery(
   reading: Reading,
-  reliedOn: FunctionReport["reliedOn"],
+  conditional: boolean,
 ): (wrong: readonly WorldOutcome[]) => boolean {
-  const conditional = reliedOn.some(({ verdict }) => verdict !== "proved" && verdict !== "assumed");
   return (wrong) =>
     !conditional &&
     reading.unknown.length === 0 &&
@@ -642,7 +815,11 @@ function evidenceIn(
       problem: { kind: "errors", detail },
       shown,
       culprits: shown.map((world) => world.broken?.source ?? null),
-      shows: (run) => run.kind === "broken",
+      // A call is an example of the check it breaks, not of any other the
+      // function may break: the run's broken check is the worlds' one.
+      shows: (run) =>
+        run.kind === "broken" &&
+        shown.some((world) => sameRange(world.broken?.source ?? null, run.at)),
     });
   }
   for (const detail of new Set(stuck.map(waits))) {
@@ -652,7 +829,13 @@ function evidenceIn(
       problem: { kind: "stuck", detail },
       shown,
       culprits: shown.flatMap((world) => world.waiting.map((work) => work.source)),
-      shows: (run) => run.kind === "stuck",
+      // A call is an example of where it is stuck, not of any other place
+      // the function may get stuck in: the run waits where a world does.
+      shows: (run) =>
+        run.kind === "stuck" &&
+        run.at.some((at) =>
+          shown.some((world) => world.waiting.some((work) => sameRange(work.source, at))),
+        ),
     });
   }
   return found;
@@ -798,6 +981,12 @@ function waits(world: WorldOutcome): string {
   return readerText(
     world.waiting.map((work) => work.message).join(" ") || (world.diagnostic ?? ""),
   );
+}
+
+function sameRange(left: SourceRange | null, right: SourceRange | null): boolean {
+  return left === null || right === null
+    ? left === right
+    : left.start === right.start && left.end === right.end;
 }
 
 function distinct(ranges: readonly (SourceRange | null)[]): SourceRange[] {

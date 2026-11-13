@@ -6,22 +6,33 @@
  * held to runs: a function reported `proved` is run on the ordinary machine
  * over a grid of concrete arguments, and every run that finishes must keep
  * the declared effect. Nor may a run get stuck: "proved" has no stuck
- * world, so a run stuck in the checked body breaks the verdict as a wrong
- * count does. Used by the tests; it is not part of verify.
+ * world, so a stuck run breaks the verdict as a wrong count does, be it
+ * stuck in the checked body or in the parameter's matches (`x: nat` on a
+ * tuple, with an untyped `nat`: the type is run where the call is). Used
+ * by the tests; it is not part of verify.
  *
- * A run is of the function as verify reads it, `matches; check<fx>{ rest }`
- * (checkedBody): an argument the parameter rejects fails quietly, and a body
- * with the wrong count breaks the check, which the run reports as an error.
- * One exception, as in the report: a run stuck while the parameter's matches
- * still wait is not a call (`x: nat` on a tuple), nor is one the check ends
- * with an error meanwhile; both are passed over, as a run cut short by the
- * step budget is.
+ * Each argument is run twice. The call as the program would run it says how
+ * it ends (`endingOf` in src/verify.examples.ts): stuck, with an error, or
+ * with results. A stuck call and an error are violations as they stand.
+ * Where it ends with results, the function is run as verify reads it,
+ * `matches; check<fx>{ rest }` (checkedBody), for the body's count in one
+ * alternative of the matches: a count the effect does not allow is a
+ * violation. Nothing else is taken from the checked run, since its check
+ * may end a run another way (an error before a type reaches its own, a
+ * body that cannot bind what the matches made, a check the body breaks
+ * where the call had failed already): such an error is listed apart, as
+ * what the checked run cannot establish (`Grid.unestablished`).
+ * For a stuck call it only says where: in the body, in the parameter's
+ * matches, or in the matches with the body's results waiting behind them.
+ * A run on an argument the matches never finish on is a call like any
+ * other: with no result it breaks <succeeds>, and a check that breaks
+ * inside the body is an error wherever the matches stand.
  *
  * "proved" is modular: it takes each callee's declaration for granted. The
  * grid therefore applies only where every declaration the function relies
  * on, directly or through those, is itself proved.
  */
-import type { Expression } from "../ast.ts";
+import type { CheckEffect, Expression } from "../ast.ts";
 import { DEPTH_LIMIT_MESSAGE } from "../machine.ts";
 import { parse } from "../parser.ts";
 import type { Lambda } from "../runtime.ts";
@@ -30,9 +41,14 @@ import {
   boundaryValues,
   boundedRun,
   checkedCallOf,
-  errorBesideMatches,
+  countsBy,
+  endingOf,
   farInteger,
+  plainCallOf,
+  shownOn,
+  stuckBehindCheck,
   stuckInBody,
+  stuckInMatches,
 } from "../verify.examples.ts";
 import { definitionOf } from "./replay.oracle.ts";
 import { verify } from "../verify.ts";
@@ -47,8 +63,27 @@ export interface Grid {
   readonly runs: number;
   /** Runs that ended, with answers or an error, within the step budget. */
   readonly finished: number;
-  /** Runs that broke the declared effect, or got stuck in the checked body, described. */
+  /** Runs that broke the declared effect, or got stuck, described. */
   readonly violations: readonly string[];
+  /**
+   * Calls that end with results while their checked run errors otherwise
+   * than on the function's own count: what the checked run cannot
+   * establish, since only the call says how it ends. Present when there
+   * are some.
+   */
+  readonly unestablished?: readonly string[];
+}
+
+/** Whether a count effect allows a body this many results. */
+function allows(effect: CheckEffect, results: number): boolean {
+  switch (effect) {
+    case "succeeds":
+      return results === 1;
+    case "decides":
+      return results <= 1;
+    case "fails":
+      return results === 0;
+  }
 }
 
 /** Arguments at the boundaries of `definitions`, for the function they define as `name` (see boundaryValues). */
@@ -104,39 +139,92 @@ export function grid(
 /**
  * Run the function on each argument, in its checked form, whatever verify
  * says of it: how many runs finished, and which broke the effect or got
- * stuck in the checked body.
+ * stuck.
  */
 export function runsOver(
   definitions: string,
   name: string,
   candidates: readonly string[],
-): Pick<Grid, "runs" | "finished" | "violations"> {
+): Pick<Grid, "runs" | "finished" | "violations" | "unestablished"> {
   let finished = 0;
   const violations: string[] = [];
+  const unestablished: string[] = [];
   const definitionsOnly = parse(`${definitions}; 0`);
   const lambda = definitionOf(definitionsOnly, name);
   for (const argument of candidates) {
     const call = lambda === null ? null : checkedCallOf(definitionsOnly, lambda, argument);
-    if (call === null) throw new Error(`${name} is not a function with a declared effect.`);
+    const plain = lambda === null ? null : plainCallOf(definitionsOnly, lambda, argument);
+    const effect = lambda?.declared?.effect;
+    if (call === null || plain === null || effect === undefined) {
+      throw new Error(`${name} is not a function with a declared effect.`);
+    }
     const { program, obligation } = call;
+    const steps = farInteger.test(argument) ? FAR_STEPS : GRID_STEPS;
     // Bounded as an example's run is: a run the host cannot hold is passed over, as a cut one is.
-    const result = boundedRun(program, farInteger.test(argument) ? FAR_STEPS : GRID_STEPS);
-    if (result === null || result.status === "limited") continue;
-    if (result.status === "stuck") {
-      const waits = stuckInBody(result.snapshot, obligation);
-      if (waits !== null) violations.push(`${name}[${argument}]: stuck in its body. ${waits}`);
+    const ended = boundedRun(plain, steps);
+    // How the call ends is the plain run's to say (endingOf): the checked
+    // form's own check may end a run otherwise.
+    const ending = ended === null ? null : endingOf(ended);
+    if (ending === null) continue;
+    if (ending.kind === "error") {
+      finished++;
+      violations.push(`${name}[${argument}]: ${ending.message}`);
       continue;
     }
+    const result = boundedRun(program, steps);
+    if (ending.kind === "stuck") {
+      // The checked run says where, when it is stuck too.
+      const waits = result === null ? null : stuckInBody(result.snapshot, obligation);
+      const inMatches = result === null ? null : stuckInMatches(result.snapshot, obligation);
+      if (waits !== null) violations.push(`${name}[${argument}]: stuck in its body. ${waits}`);
+      if (inMatches !== null) {
+        violations.push(`${name}[${argument}]: stuck in its parameter's matches. ${inMatches}`);
+      }
+      if (result !== null && stuckBehindCheck(result.snapshot, obligation)) {
+        violations.push(
+          `${name}[${argument}]: stuck in its parameter's matches, with the body's results waiting.`,
+        );
+      } else if (waits === null && inMatches === null) {
+        violations.push(`${name}[${argument}]: stuck. ${ending.waits}`);
+      }
+      continue;
+    }
+    // The call ends with results: the checked run counts them against the
+    // effect, in each alternative of the matches. A checked run that does
+    // not end, or is stuck where the plain one is not (its check is a
+    // search the body cannot bind out of), says nothing of the function.
+    if (result === null || result.status === "limited") continue;
     const broke = result.snapshot.branches.find((branch) => branch.status === "error");
     // The machine's nesting limit ends a run it could not finish: no check broke.
     if (broke?.diagnostic === DEPTH_LIMIT_MESSAGE) continue;
     finished++;
-    // An error while a parameter's match still waits is not a call's either.
-    if (result.status === "error" && !errorBesideMatches(result.snapshot, obligation)) {
-      violations.push(`${name}[${argument}]: ${broke?.diagnostic ?? "a check broke"}`);
+    // Only a count is taken from the checked run, and only one the call
+    // has the results for (shownOn). Any result of a call breaks <fails>,
+    // whichever alternative it came from.
+    // Every alternative of the matches is counted: the one that breaks
+    // the effect need not be the first.
+    const miscounted = shownOn(ending, () => countsBy(result, obligation)).some(
+      (shown) => shown.kind === "count" && !allows(effect, shown.results),
+    );
+    if (miscounted || (effect === "fails" && ending.total > 0)) {
+      const says = broke?.diagnostic ?? `${ending.total} results, against <fails>`;
+      violations.push(`${name}[${argument}]: ${says}`);
+    } else if (result.status === "error") {
+      // An error of the checked run that the call does not have: a check
+      // inside the body or the matches that only the checked form breaks
+      // (the call ended first), or results its check saw before a match
+      // rejected the argument. Not the function's, and said apart.
+      unestablished.push(
+        `${name}[${argument}]: the checked run errors, the call does not. ${broke?.diagnostic ?? ""}`.trim(),
+      );
     }
   }
-  return { runs: candidates.length, finished, violations };
+  return {
+    runs: candidates.length,
+    finished,
+    violations,
+    ...(unestablished.length > 0 ? { unestablished } : {}),
+  };
 }
 
 /** The functions with a declared count effect that the definitions define at top level. */

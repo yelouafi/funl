@@ -750,8 +750,10 @@ e.g. `safe[0]`.
 - **Verdicts.** Proved: every world keeps the effect. Violated: some world
   gives a count the effect does not allow, or breaks a check. Stuck: some
   world cannot finish, as a run on those arguments cannot
-  (`f := (x)<succeeds> => x + 1` on `()`); a world stuck in the parameter's
-  matches is only a note. Unknown: a budget ran out (a verification's, or
+  (`f := (x)<succeeds> => x + 1` on `()`), be it stuck in the body or in
+  the parameter's type, which is run where the call is (a type that
+  declares its effect and range answers for itself, like a callee taken
+  by its declaration). Unknown: a budget ran out (a verification's, or
   the run's own: a run cut by its step budget proves nothing, of any
   function), the body does something the mode does not model (references, a call to an unknown value
   with no function type), or the run calls the function while something it
@@ -830,7 +832,7 @@ The analysis keeps facts too, joined where paths meet, and shows them on the
 line under the Core view, as `n ≥ 1` for a node after `n > 0`
 ([domains.md](docs/domains.md)).
 
-The verdict table `src/verify.table.test.ts` has 66 rows, each confirmed
+The verdict table `src/verify.table.test.ts` has 68 rows, each confirmed
 against the machine on concrete arguments, with the verdict of the analysis,
 of the machine mode and of the authors' rewriter (recorded there as measured; what each row needed on the Verse side is in the comparison). The three are compared row
 by row in [verify-machine.md](docs/verify-machine.md): 48 agree, and no

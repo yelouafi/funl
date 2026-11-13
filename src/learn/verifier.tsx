@@ -343,23 +343,22 @@ export const verifier: Part = {
             claims. The authors reject a function on a stuck copy, like on any other violation. funl
             names the reason.
           </p>
-          <p>
-            There's one exception to that, and it's a place where funl departs from the authors.
-            Look at this program
-          </p>
+          <p>A run can also be stuck in the parameter's type. Look at this program</p>
           <Run id="verifyTypeStuck">
-            The run is stuck, and yet nothing is printed against <code>f</code>, so it's proved.
-            Why? <code>n &gt;= 0</code> has no rule for a tuple, but it's in <code>nat</code>, which
-            the parameter's match runs, not in the body of <code>f</code>. Now write{" "}
-            <code>nat := (n: int) =&gt; …</code>. The tuple is then rejected by the match, the call
-            simply fails, and the run is no longer stuck.
+            The run is stuck in <code>nat</code>, because <code>n &gt;= 0</code> has no rule for a
+            tuple. And <code>f</code> is the one flagged for it, "may get stuck", with{" "}
+            <code>f[()]</code> as the example and <code>n &gt;= 0</code> among the culprits. Now
+            write <code>nat := (n: int) =&gt; …</code>. The tuple is then rejected by the match, the
+            call simply fails, and the finding is gone.
           </Run>
           <p>
-            Remember that the claim of <code>f</code> is about the arguments its parameter accepts.
-            A tuple is neither accepted nor rejected here, the match itself is stuck. The authors
-            would reject <code>f</code> for it, but funl puts the blame on the type. <code>f</code>{" "}
-            can still be proved, and the debugger adds a note on its row ("The parameter's matches
-            may get stuck"). The fix belongs to the type too, as the example shows.
+            Why is <code>f</code> flagged, when the comparison is written in <code>nat</code>?
+            Because the parameter's match runs <code>nat</code> where the call is, like the body
+            runs a function that it calls. So a call of <code>f</code> on a tuple is stuck, and it
+            doesn't matter where the stuck step is written. The authors reject <code>f</code> here
+            too. The fix belongs to the type though, as the example shows. (A type that declares its
+            effect and its range is another story. It is verified on its own and answers for itself,
+            like any callee with a declaration. We'll see what that means with calls.)
           </p>
           <p>
             So running has 3 words for a function: proved, violated and stuck. In the examples of
@@ -1382,9 +1381,9 @@ export const verifier: Part = {
             authoritative, the machine. Every finished world gives several arguments that satisfy
             its assumptions, and the ordinary machine, run on each, must end as the world says. A
             function reported proved is run on a grid of arguments, where every run that ends must
-            keep the effect and none may be stuck in the body. And a table of small functions, many
-            translated from the authors' tests, records the verdict of the analysis, of verify, and
-            of the authors' own tester. The other tests, and the numbers, are in{" "}
+            keep the effect and none may be stuck. And a table of small functions, many translated
+            from the authors' tests, records the verdict of the analysis, of verify, and of the
+            authors' own tester. The other tests, and the numbers, are in{" "}
             <code>docs/verify-machine.md</code>.
           </p>
         </>

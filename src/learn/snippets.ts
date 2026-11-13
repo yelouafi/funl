@@ -294,7 +294,7 @@ f[2]`,
   verifyTypeStuck: snippet(
     `nat := (n => { n >= 0; n });\nf := (x: nat)<succeeds> => x + 1;\nf[(1, 2)]`,
     [],
-    { status: "stuck" },
+    { status: "stuck", diagnostics: 1 },
   ),
   verifyCapture: snippet(`k := 3;\nf := (x: int)<succeeds> => { k > 0; x };\nf[5]`, ["5"]),
   verifyNeverMade: snippet(

@@ -6,12 +6,13 @@
  * here changes one (docs/verify-machine.md).
  */
 import { checkedBody } from "./ast.ts";
+import type { Expression } from "./ast.ts";
 import { reachesUnknown } from "./declaration.ts";
 import { codeSnippet } from "./describe.ts";
 import type { AbandonCause, Branch, BranchStatus, SearchState, Task } from "./machine.state.ts";
 import type { Blocker, Lambda, SearchRequest, Transition, Value } from "./runtime.ts";
 import type { SourceRange } from "./source.ts";
-import { answerImporter, formatValue } from "./store.ts";
+import { answerImporter, dereference, formatValue } from "./store.ts";
 import type { Store } from "./store.ts";
 import { trustsOpenResult, witness } from "./world.ts";
 import type { World } from "./world.ts";
@@ -47,7 +48,7 @@ export interface WorldOutcome {
   /**
    * The function's `check<fx>`, once the world reached it: how many results
    * its body gave, and whether it could finish counting them. Null for a
-   * world that stopped in the parameter's matches, which is not a call.
+   * world that stopped in the parameter's matches before the check began.
    */
   readonly check: {
     readonly finished: boolean;
@@ -71,18 +72,52 @@ export interface WorldOutcome {
    */
   readonly errorIn: "check" | "matches" | null;
   /**
+   * For a world that failed: whether the function's own check failed it (a
+   * `check<decides>` or `<fails>` with no result), or the parameter's
+   * matches did, which is then not a call.
+   */
+  readonly failedIn: "check" | "matches" | null;
+  /**
+   * For a world that ended with an error in the parameter's matches:
+   * whether a call may end otherwise. The ordinary machine ends a branch on
+   * whichever it reaches first, and a body that fails before the matches
+   * reach their error ends the call with no result (with `t := (n => { (n
+   * >= 0; n) | check<succeeds>{ fail } })`, every call of `(x: t)<decides>
+   * => fail` ends so). The world cannot say which comes first in a run: its
+   * body starts later than a call's, inside the check. It is known to be
+   * the error only where the body cannot fail at all (it is a value), or
+   * had already given a result when the error came. Otherwise this is set,
+   * and the world is read as unknown (readWorlds in src/verify.ts).
+   */
+  readonly errorBesideBody: boolean;
+  /**
    * Whether the parameter's matches are done, so only the check is left. A
-   * world stuck with a match still waiting, as `x: nat` waits on a tuple, is
-   * an argument the parameter neither takes nor rejects: not the body's doing.
+   * world stuck with a match still waiting, as `x: nat` waits on a tuple
+   * where `nat` is an untyped function, is stuck in the type, which is run
+   * where the call is: a stuck world of the function all the same
+   * (readWorlds in src/verify.ts).
    */
   readonly matched: boolean;
   /**
    * Whether the check has ended, with a wrong count or a broken check
    * inside, and is held back because a parameter's match is not done (the
    * machine does not end the world on it). A run on such an argument has
-   * no check to end it: it fails, errors or is stuck, and is not a call.
+   * no check to end it: it fails, errors or is stuck as the body leaves
+   * it, and only results that wait on the matches are read from the world (heldEnding in src/verify.ts).
    */
   readonly checkHeld: boolean;
+  /**
+   * Whether the body has waited to bind an unknown the parameter's matches
+   * made and the world never bound (`t := (n: int) => exists y { y >= 0; y
+   * }` gives `x: t` such a `y`, and the body's `x = 0` binds it). Only the
+   * verification makes that wait: it runs the body inside the function's
+   * `check<fx>`, a search, which may read the unknowns around it and not
+   * bind them; a call runs the body beside the matches, in one branch, and
+   * binds it. So whatever the world went on to do, stuck, failed, broken or
+   * counted, it did without a binding every call makes, and it says nothing
+   * of a call (readWorlds in src/verify.ts).
+   */
+  readonly bindsAcrossCheck: boolean;
   /** For a stuck world: the work that waits, and why. */
   readonly waiting: readonly Waiting[];
 }
@@ -106,9 +141,10 @@ export interface Verification {
 
 /**
  * A fork copies its branch's searches, verifications included. A copy that
- * found the same as one already reported is the same verification, known by
- * the request they share, and is reported once; copies that differ, as when
- * the branches bind a capture differently, are each reported.
+ * found the same as one already reported, in every part of every world's
+ * outcome, is the same verification, known by the request they share, and
+ * is reported once; copies that differ in anything, as when the branches
+ * bind a capture differently, are each reported.
  */
 export function verificationsIn(
   state: SearchState,
@@ -132,7 +168,15 @@ export function verificationsIn(
   return found;
 }
 
-/** Whether two copies of a verification have the same worlds, ended the same way. */
+/**
+ * Whether two copies of a verification have the same worlds, read the same
+ * way. Everything a world's outcome says is compared, not a chosen few of
+ * its fields: a copy may differ from another only in what the reading
+ * rests on (with a capture bound differently by two branches, one copy's
+ * body waited to bind what the matches made and the other's did not, and
+ * both ended "failed"), and a field added to the outcome later is compared
+ * without being named here.
+ */
 function foundTheSame(left: readonly WorldOutcome[], right: readonly WorldOutcome[]): boolean {
   return (
     left.length === right.length &&
@@ -140,14 +184,22 @@ function foundTheSame(left: readonly WorldOutcome[], right: readonly WorldOutcom
       const other = right[index];
       return (
         other !== undefined &&
-        world.id === other.id &&
-        world.status === other.status &&
-        world.check?.results === other.check?.results &&
-        world.assumptions.length === other.assumptions.length &&
-        world.assumptions.every((assumption, at) => assumption === other.assumptions[at])
+        world.relies.length === other.relies.length &&
+        world.relies.every((callee, at) => callee === other.relies[at]) &&
+        outcomeText(world) === outcomeText(other)
       );
     })
   );
+}
+
+/**
+ * A world's outcome as text, for comparing two: all of it but the function
+ * terms it relies on, which are compared by identity, and the solver's own
+ * state, of which the assumptions and the witness are the text.
+ */
+function outcomeText(outcome: WorldOutcome): string {
+  const { world: _world, relies: _relies, ...rest } = outcome;
+  return JSON.stringify(rest);
 }
 
 function worldOutcome(lambda: Lambda, world: Branch): WorldOutcome {
@@ -167,7 +219,10 @@ function worldOutcome(lambda: Lambda, world: Branch): WorldOutcome {
     checkHolder.waiting !== null &&
     beside.length > 0 &&
     inner.length > 0 &&
-    inner.every((branch) => branch.status !== "running" && branch.status !== "stuck");
+    // Every alternative has ended, or one broke a check, which ends the
+    // check whatever its other alternatives were still doing.
+    (inner.every((branch) => branch.status !== "running" && branch.status !== "stuck") ||
+      inner.some((branch) => firstBroken(branch) !== null));
   return {
     id: world.id,
     status: world.status,
@@ -215,11 +270,61 @@ function worldOutcome(lambda: Lambda, world: Branch): WorldOutcome {
         : errorTask(world) === checkTask && checkTask !== undefined
           ? "check"
           : "matches",
+    failedIn:
+      world.status !== "failed"
+        ? null
+        : world.lastStep?.taskId === checkTask && checkTask !== undefined
+          ? "check"
+          : "matches",
+    errorBesideBody:
+      world.status === "error" &&
+      !(errorTask(world) === checkTask && checkTask !== undefined) &&
+      obligation !== undefined &&
+      !isValue(obligation.body) &&
+      !inner.some((branch) => branch.status === "succeeded"),
     matched: beside.length === 0,
     checkHeld,
+    bindsAcrossCheck: inner.some((branch) => bindsMadeByMatches(world, branch)),
     // What a held check waits on is the matches: its own wait says nothing more.
     waiting: world.status === "stuck" ? waitingWork(world, checkHeld ? beside : world.work) : [],
   };
+}
+
+/** Whether a body is a value as written, which cannot fail: `1`, `x`, `(x, 2)`, a function. */
+function isValue(body: Expression): boolean {
+  switch (body.kind) {
+    case "exists":
+      return isValue(body.body);
+    case "integer":
+    case "variable":
+    case "tuple":
+    case "lambda":
+    case "builtin":
+      return true;
+    default:
+      return false;
+  }
+}
+
+/**
+ * Whether a branch of the function's check has waited to bind a variable
+ * that belongs to the world itself and that the world never bound: one the
+ * world's store does not hold as a proxy of the program's, so one the
+ * parameter's matches made (nothing else runs in a world outside its
+ * check), and still unknown there. A capture is the program's to bind, a
+ * variable the matches went on to bind was only read early, and a variable
+ * a search inside the body may not bind is rigid in a call too: none of
+ * these is asked here. The wait is asked, not the branch's end
+ * (Branch.rigidWaits): a branch that then failed or broke a check did so
+ * without the binding a call makes.
+ */
+function bindsMadeByMatches(world: Branch, inCheck: Branch): boolean {
+  return inCheck.rigidWaits.some((variable) => {
+    const outer = inCheck.store.outerVariables.get(variable);
+    if (outer === undefined || world.store.outerVariables.has(outer)) return false;
+    const now = dereference(world.store, { kind: "variable", id: outer });
+    return now.kind === "variable" && !world.store.outerVariables.has(now.id);
+  });
 }
 
 /**

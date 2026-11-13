@@ -10,7 +10,7 @@ import {
   whenText,
 } from "../verdicts.ts";
 import type { FunctionVerdict } from "../verdicts.ts";
-import { verify } from "../verify.ts";
+import { heldEnding, verify } from "../verify.ts";
 import type { WorldOutcome } from "../verify.worlds.ts";
 import { Editor } from "./Runnable.tsx";
 import { Prose } from "./Term.tsx";
@@ -73,6 +73,9 @@ interface Fate {
   readonly tone: "good" | "warn" | "dead" | "plain";
 }
 
+/** A world whose check ended, with no result or a broken check, while a match never finishes. */
+const UNREAD: Fate = { text: "not read: the parameter's match never finishes", tone: "warn" };
+
 /** How a world ended, read against the function's effect. */
 function fate(world: WorldOutcome): Fate {
   switch (world.status) {
@@ -82,15 +85,19 @@ function fate(world: WorldOutcome): Fate {
       return { text: "returns", tone: "good" };
     case "failed":
       // A world that stopped in the parameter's matches never reached the check.
+      if (heldEnding(world) === "unknown") return UNREAD;
       return world.check === null
         ? { text: "not a call: the parameter rejects it", tone: "plain" }
         : { text: "fails, which the effect allows", tone: "good" };
     case "error":
       return { text: "violates the effect", tone: "warn" };
     case "stuck":
-      return world.matched
-        ? { text: "stuck", tone: "warn" }
-        : { text: "stuck in the parameter's match", tone: "plain" };
+      if (world.matched) return { text: "stuck", tone: "warn" };
+      // The type is run where the call is: stuck there is stuck, unless the
+      // check ended meanwhile with nothing to wait on it (heldEnding).
+      return heldEnding(world) === "unknown"
+        ? UNREAD
+        : { text: "stuck in the parameter's match", tone: "warn" };
     case "pruned": {
       const reason = (world.diagnostic ?? "").replace(/^Discharged: /, "").replace(/\.$/, "");
       if (world.dropped === "discharged") return { text: `discharged: ${reason}`, tone: "dead" };
