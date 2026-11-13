@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vp dev --host 127.0.0.1",
+    "dev:lan": "vp dev --host 0.0.0.0",
     "preview": "vp preview --host 127.0.0.1",
     "check": "vp check --deny-warnings && tsc --noEmit",
     "typecheck": "tsc --noEmit",
