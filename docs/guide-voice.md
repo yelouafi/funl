@@ -22,6 +22,10 @@ Parts I and II are the accepted reference: read a few sections before writing.
   personal choice ("which is mine", "a choice of mine"). Project history
   belongs in `docs/`, except where it explains why something works the way it
   does.
+- **Comparisons go in asides.** A comparison with Verse (a departure, or
+  "Verse does the same") goes in an aside, so the main text teaches funl.
+  Where the main text needs the fact, it states funl's behaviour plainly and
+  the aside compares. Where an idea comes from stays in the main text.
 
 ## Naming
 

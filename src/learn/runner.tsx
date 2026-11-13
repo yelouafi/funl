@@ -295,12 +295,12 @@ fail            // never reached: the run ends at its step budget, not in failur
               ],
             ]}
           />
-          <p>
+          <Aside label="if and for in VC">
             The VC paper actually defines <code>if</code> and <code>for</code> by translation into{" "}
             <code>one</code>, <code>all</code> and lambdas. We keep them as constructs here, so that
             the debugger shows a condition holding or failing and not the plumbing of the encoding.
             The results are the same.
-          </p>
+          </Aside>
         </>
       ),
     },
@@ -340,17 +340,17 @@ fail            // never reached: the run ends at its step budget, not in failur
             <code>LogicT (State s)</code> it's the other way around. There is one state{" "}
             <em>under</em> the whole search, threaded through the alternatives in order, so each one
             sees what the previous one wrote. But backtracking doesn't undo anything there, so the
-            writes of a failed alternative stay. The VC paper takes one half from each, and so does
-            funl:
+            writes of a failed alternative stay. funl takes one half from each:
           </p>
           <Table
             head={["Model", "An alternative starts from", "A failed alternative's writes"]}
             rows={[
               [<code key="1">StateT s []</code>, "the state at the fork", "dropped"],
               [<code key="2">LogicT (State s)</code>, "the state the previous one left", "kept"],
-              ["VC, funl", "the state the previous success left", "dropped"],
+              ["funl", "the state the previous success left", "dropped"],
             ]}
           />
+          <Aside label="in VC">The VC paper takes the same 2 halves.</Aside>
           <p>
             Searches commit heaps the same way they commit bindings. <code>one</code> and a holding{" "}
             <code>if</code> condition pass the heap of their winner to the enclosing branch,{" "}

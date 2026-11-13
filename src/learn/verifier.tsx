@@ -83,10 +83,13 @@ export const verifier: Part = {
           <p>
             Before going further, remember that everything in this part is{" "}
             <em>shown, not enforced</em>. A funl program runs the same whatever the verifier thinks
-            of it, the findings are just diagnostics. This is a departure from Verse, which rejects
-            the program. But it also means we can still run the programs that the verifier flags,
-            which is handy to experiment with it (we'll do that in the examples below).
+            of it, the findings are just diagnostics. So we can still run the programs that the
+            verifier flags, which is handy to experiment with it (we'll do that in the examples
+            below).
           </p>
+          <Aside label="shown, not enforced">
+            Here funl departs from Verse, which rejects the program.
+          </Aside>
         </>
       ),
     },
@@ -191,8 +194,7 @@ export const verifier: Part = {
             to treat <code>k</code> as some unknown integer, and the best it could say about{" "}
             <code>k &gt; 0</code> is "may fail". Starting where the verifying run makes{" "}
             <code>f</code> means the verification sees what <code>f</code> captures, as the program
-            binds it. It's also what Verse does, the check sits at each function definition (the
-            figure above).
+            binds it.
           </p>
           <p>
             But there's a flip side. A function that the verifying run never makes is not verified
@@ -223,9 +225,14 @@ export const verifier: Part = {
             There's one real gap though. A function defined inside another one is made each time the
             outer one is called. If the program never calls the outer function, the inner one is
             only made inside the outer one's verification, on a skolem. And a function made inside a
-            verification is not verified there (same as in Verse), its calls are simply run. So it
-            falls between the 2 kinds of run, and we'll see in a moment what verify says about it.
+            verification is not verified there, its calls are simply run. So it falls between the 2
+            kinds of run, and we'll see in a moment what verify says about it.
           </p>
+          <Aside label="in Verse">
+            Verse does the same on both counts. Its check sits at each function definition (the
+            figure of the previous section), and a function made inside a verification is not
+            verified there.
+          </Aside>
         </>
       ),
     },
@@ -336,8 +343,7 @@ export const verifier: Part = {
           <p>
             A run that is <T k="stuck" /> gives neither a result nor a failure, so it has a verdict
             of its own, <em>stuck</em>. This means that "doesn't get stuck" is part of what "proved"
-            claims. Verse rejects a function on a stuck copy, like on any other violation. funl
-            names the reason.
+            claims.
           </p>
           <p>A run can also be stuck in the parameter's type. Look at this program</p>
           <Run id="verifyTypeStuck">
@@ -351,11 +357,15 @@ export const verifier: Part = {
             Why is <code>f</code> flagged, when the comparison is written in <code>nat</code>?
             Because the parameter's match runs <code>nat</code> where the call is, like the body
             runs a function that it calls. So a call of <code>f</code> on a tuple is stuck, and it
-            doesn't matter where the stuck step is written. Verse rejects <code>f</code> here too.
-            The fix belongs to the type though, as the example shows. (A type that declares its
-            effect and its range is another story. It is verified on its own and answers for itself,
-            like any callee with a declaration. We'll see what that means with calls.)
+            doesn't matter where the stuck step is written. The fix belongs to the type though, as
+            the example shows. (A type that declares its effect and its range is another story. It
+            is verified on its own and answers for itself, like any callee with a declaration. We'll
+            see what that means with calls.)
           </p>
+          <Aside label="stuck in Verse">
+            Verse rejects a function on a stuck copy, like on any other violation, and it rejects{" "}
+            <code>f</code> in the example above too. funl names the reason.
+          </Aside>
           <p>
             So running has 3 words for a function: proved, violated and stuck. In the examples of
             this guide a proved function prints nothing, and the other 2 come as findings under the
@@ -380,23 +390,30 @@ export const verifier: Part = {
             still there. Now delete <code>c &gt; 3;</code> and <code>f</code> is proved.
           </Run>
           <p>
-            Worlds don't model references (Verse has no state at all, so there's nothing of Verse's
-            to follow here). When the body touches one, the world gives up. A world that gives up
-            can't be part of a proof, so if no other world breaks the claim, verify says{" "}
-            <em>unknown</em> for the function. This is the 4th verdict, and it claims nothing, i.e.
-            neither that the function keeps its effect nor that it breaks it. All it says is that
-            running couldn't conclude, and why. Verse has no such word. There, a verification that
-            doesn't reduce to a value simply rejects the function. funl keeps it apart from a
-            violation, since nothing was found.
+            Worlds don't model references. When the body touches one, the world gives up. A world
+            that gives up can't be part of a proof, so if no other world breaks the claim, verify
+            says <em>unknown</em> for the function. This is the 4th verdict, and it claims nothing,
+            i.e. neither that the function keeps its effect nor that it breaks it. All it says is
+            that running couldn't conclude, and why. It's not a violation, since nothing was found.
           </p>
           <p>
             What about the effects about state that we met in Part I, <code>&lt;reads&gt;</code>,{" "}
             <code>&lt;writes&gt;</code> and <code>&lt;allocates&gt;</code>? funl parses them, and
-            nothing checks them. Verse's core has only the count effects, and running gives up at
-            the first reference anyway. So <code>count</code> and <code>add</code> in Part I, which
-            declare heap effects and touch a var, are unknown. (Running could follow state too, with
-            a heap per world, but funl doesn't do it.)
+            nothing checks them (running gives up at the first reference anyway). So{" "}
+            <code>count</code> and <code>add</code> in Part I, which declare heap effects and touch
+            a var, are unknown. (Running could follow state too, with a heap per world, but funl
+            doesn't do it.)
           </p>
+          <Aside label="in Verse">
+            Verse has no such word as unknown. There, a verification that doesn't reduce to a value
+            simply rejects the function. And that's what happens to a function that reads a var.
+            Verse's source syntax has <code>var</code> and <code>set</code>, and its prelude names
+            store primitives, but the reference rewriter doesn't implement state yet. A var doesn't
+            get through its front end, and its core has no store primitives. So where funl gives up
+            at the reference and says unknown, the function never reduces in the reference rewriter,
+            and it is rejected. Its core effects are only the count ones, and the heap effect names
+            are parsed by its front end and not checked.
+          </Aside>
           <p>
             A reference is not the only reason for an unknown. Here's another one, a function that
             is made inside another one
@@ -489,14 +506,16 @@ export const verifier: Part = {
           </Run>
           <p>
             We saw in Part I that an <code>if</code>, a <code>one</code> or an <code>all</code>{" "}
-            consumes the failures of what it runs. Shipped Verse makes a rule of this on its
-            surface. It says that a failable expression may only appear in a{" "}
-            <T k="failureContext" />. We didn't implement that rule though, we got it back as a
-            by-product. A failure that is consumed this way never reaches the check of the function,
-            so no world breaks because of it. There's one caveat, a context can itself fail, like{" "}
-            <code>one</code> does when its body gives nothing, and then the context is what the
-            finding blames.
+            consumes the failures of what it runs. A failure that is consumed this way never reaches
+            the check of the function, so no world breaks because of it. There's one caveat, a
+            context can itself fail, like <code>one</code> does when its body gives nothing, and
+            then the context is what the finding blames.
           </p>
+          <Aside label="failure contexts">
+            Shipped Verse makes a rule of this on its surface. It says that a failable expression
+            may only appear in a <T k="failureContext" />. We didn't implement that rule though, we
+            got it back as a by-product.
+          </Aside>
         </>
       ),
     },
@@ -757,10 +776,9 @@ export const verifier: Part = {
           <p>
             <strong>The callee is already running.</strong> In other words, the call is recursive.
             Here inlining would never end, because the argument is unknown, so nothing tells the
-            unfolding when to stop. This is exactly what happens to the reference rewriter on a
-            recursive function with no declared range, it never ends. So funl doesn't unfold. A
-            recursive call is taken by the function's <em>own</em> declaration, its effect and its
-            range, before anything is proved.
+            unfolding when to stop. That's why funl doesn't unfold. A recursive call is taken by the
+            function's <em>own</em> declaration, its effect and its range, before anything is
+            proved.
           </p>
           <Run id="verifyRecursion">
             In the world of <code>1 ≤ n</code> the body calls <code>f</code> again. The call gives
@@ -785,8 +803,11 @@ export const verifier: Part = {
             a run calls back while it's still running can't be proved without a range. (In a mutual
             recursion, that's the function the cycle comes back to; the others on the way are
             inlined.) If no other world breaks the claim, it is unknown, and the reason says so.
-            Verse doesn't accept it either, the reference rewriter never ends on such a function.
           </p>
+          <Aside label="recursion in Verse">
+            The reference rewriter does unfold such a call. On a recursive function with no declared
+            range it never ends, so Verse doesn't accept such a function either.
+          </Aside>
           <p>And the range has to say enough. Look at this one</p>
           <Run id="verifyNoRange">
             Every run of this <code>f</code> keeps its effect, and it's unknown, because{" "}
@@ -1058,7 +1079,7 @@ export const verifier: Part = {
               ["Out of budget", "times out", "unknown"],
               [
                 "State",
-                "none",
+                "not implemented yet; a function that reads a var is rejected",
                 "heap effects are parsed, not checked; a world that touches a reference gives up",
               ],
               ["Outcome", "the program does not reduce", "diagnostics; the program runs"],

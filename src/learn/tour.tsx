@@ -174,9 +174,11 @@ export const tour: Part = {
             absorb it. An error means the program claimed something false, and no search continues
             past it. Under the hood <code>f(x)</code> is just{" "}
             <code>check&lt;succeeds&gt; {"{ f[x] }"}</code>: run the call as a nested search, count
-            the results, and insist on one. (In Verse proper this claim is discharged before the
-            program runs, we'll see how in Part III.)
+            the results, and insist on one.
           </p>
+          <Aside label="in Verse">
+            In Verse this claim is discharged before the program runs. We'll see how in Part III.
+          </Aside>
           <p>
             Parameters are logic variables like any other. So nothing prevents us from giving a call
             an unknown and letting the body constrain it. In other words, the function runs
@@ -474,11 +476,12 @@ export const tour: Part = {
             <code>LogicT (State s)</code>, where the writes of a failed alternative would survive.
           </Aside>
           <p>
-            Voilà, that's the language. What you won't find here (but will find in shipped Verse):
-            classes, strings, maps, concurrency, and <code>for (x : xs)</code>. Any of the examples
-            above can be opened in the debugger with <em>step it</em>, where you can watch the tasks
-            and branches behind each answer.
+            Voilà, that's the language. What you won't find here: classes, strings, maps,
+            concurrency, and <code>for (x : xs)</code>. Any of the examples above can be opened in
+            the debugger with <em>step it</em>, where you can watch the tasks and branches behind
+            each answer.
           </p>
+          <Aside label="in shipped Verse">You will find all of these in shipped Verse.</Aside>
           <Listing
             grammar
             label="the whole surface, in one place"
