@@ -11,6 +11,8 @@ export interface Snippet {
   readonly answers: readonly string[];
   /** How many diagnostics verify lists for it. */
   readonly diagnostics: number;
+  /** The declared functions whose verdict is unknown, in source order. */
+  readonly unknown: readonly string[];
   /** The debugger example closest to it, to step through there. */
   readonly debug?: ExampleId;
 }
@@ -19,7 +21,14 @@ const snippet = (
   source: string,
   answers: readonly string[],
   extra: Partial<Omit<Snippet, "source" | "answers">> = {},
-): Snippet => ({ source, answers, status: "complete", diagnostics: 0, ...extra });
+): Snippet => ({
+  source,
+  answers,
+  status: "complete",
+  diagnostics: 0,
+  unknown: [],
+  ...extra,
+});
 
 export const snippets = {
   // 1. Equations
@@ -55,12 +64,11 @@ export const snippets = {
   calls: snippet(
     `positive := n => { n > 0; n };\npositive[5] | positive[-1] | positive(-1)`,
     ["5"],
-    { status: "error", diagnostics: 1, debug: "checkedCall" },
+    { status: "error", debug: "checkedCall" },
   ),
   backwards: snippet(`f := x => { x = 7; x };\nexists y { f[y]; y }`, ["7"]),
   backwardsChecked: snippet(`f := x => { x = 7; x };\nexists y { f(y); y }`, [], {
     status: "stuck",
-    diagnostics: 1,
   }),
   indexAll: snippet(`xs := (3, 8, 9);\nexists i { (i, xs[i]) }`, ["(0, 3)", "(1, 8)", "(2, 9)"], {
     debug: "tupleIndex",
@@ -180,7 +188,7 @@ a := count(2);
 b := add(3);
 a + b`,
     ["5"],
-    { diagnostics: 1, debug: "effectHeap" },
+    { unknown: ["count", "add"], debug: "effectHeap" },
   ),
 
   // 9. State
@@ -254,7 +262,7 @@ f[1]`,
     ["1"],
   ),
   verifyRecursion: snippet(
-    `f := (n: int)<succeeds> =>\n  if (n < 1) then { 0 } else { n + f[n - 1] };\nf[2]`,
+    `f := (n: int)<succeeds>: int =>\n  if (n < 1) then { 0 } else { n + f[n - 1] };\nf[2]`,
     ["3"],
     { debug: "verifyRecursion" },
   ),
@@ -264,7 +272,7 @@ f := (n: int)<succeeds> =>
   if (n < 1) then { 0 } else { f[n - 1] >= 0; 1 };
 f[2]`,
     ["1"],
-    { diagnostics: 1 },
+    { unknown: ["f"] },
   ),
   verifyNoExample: snippet(
     `f := (x: int)<succeeds> => {
@@ -286,10 +294,10 @@ f[2]`,
   f[0]
 }`,
     ["1", "1"],
-    { diagnostics: 4 },
+    { unknown: ["g", "f"] },
   ),
-  verifyFallback: snippet(`var c := 5;\nf := (x: int)<succeeds> => { c > 3; x };\nf[1]`, ["1"], {
-    diagnostics: 1,
+  verifyReference: snippet(`var c := 5;\nf := (x: int)<succeeds> => { c > 3; x };\nf[1]`, ["1"], {
+    unknown: ["f"],
   }),
   verifyTypeStuck: snippet(
     `nat := (n => { n >= 0; n });\nf := (x: nat)<succeeds> => x + 1;\nf[(1, 2)]`,
@@ -303,6 +311,7 @@ f[2]`,
   0
 } else { 1 }`,
     ["1"],
+    { unknown: ["f"] },
   ),
   verifyNested: snippet(
     `g := (u: int)<succeeds> => {
@@ -311,6 +320,7 @@ f[2]`,
 };
 0`,
     ["0"],
+    { unknown: ["h"] },
   ),
   verifyRigid: snippet(`f := (x: int)<succeeds> => { x = 3 };\nf[3]`, ["3"], { diagnostics: 1 }),
   verifyDomain: snippet(
@@ -325,12 +335,10 @@ safe[3] | first[3]`,
     ["3", "3"],
     { diagnostics: 1 },
   ),
-  verifyGround: snippet(`f := (i: int)<decides> => (3, 7)[i];\nexists i { f[i] }`, ["3", "7"], {
-    diagnostics: 1,
-  }),
+  verifyGround: snippet(`f := (i: int)<decides> => (3, 7)[i];\nexists i { f[i] }`, ["3", "7"]),
   verifyInduction: snippet(
     `nat := (n: int) => { n >= 0; n };
-f := (n: nat)<succeeds> =>
+f := (n: nat)<succeeds>: nat =>
   if (n < 1) then { 0 } else { f(n - 1) };
 f(4)`,
     ["0"],
@@ -342,11 +350,6 @@ nat := (n: int) => { n >= 0; n };
 gg := (x: nat) => 1;
 apply[gg, 2]`,
     ["1"],
-    { diagnostics: 2 },
-  ),
-  verifyLeak: snippet(
-    `leak := (n: int)<succeeds><computes> =>\n  { var t := n; (() => t) };\nleak(1)`,
-    ["<function ()>"],
     { diagnostics: 1 },
   ),
   verifyMult: snippet(

@@ -89,7 +89,7 @@ export const glossary = {
     term: "core",
     means:
       "The small language the machine runs after the parser removes sugar: `exists`, equations, sequences, choice, the searches, primitive operations and calls.",
-    also: "The debugger's Core checkbox and the X-ray figures here print it.",
+    also: "The debugger's Core checkbox prints it.",
   },
   anf: {
     term: "A-normal form",
@@ -192,49 +192,11 @@ export const glossary = {
       "Said of a world that is thrown away because what it assumes can't hold together: no argument takes it, so it has nothing to say about the function.",
     also: "A world is also discharged when a callee's declared range rejects the unknown result of a call. That one is relative: it stands for no run only as long as the callee keeps its declaration.",
   },
-  unrefuted: {
-    term: "no finding",
-    means:
-      'What a function reads when running it on an unknown gave no verdict (a reference, a budget, a capture bound too late) and the analysis found nothing against it. It is not "proved": the analysis doesn\'t look for a stuck run.',
-    also: 'The code calls this verdict `unrefuted`. Only the machine says "proved" and "stuck".',
-  },
   takenByDeclaration: {
     term: "taken by declaration",
     means:
       "Using what a function declares in place of running its body: the call gives the count its effect says, and its result is a fresh unknown that its range accepts.",
     also: "Verify does it for a callee with a declared effect and range, for the unknown function behind a function type, and for a recursive call (by induction). The caller is then proved relative to that declaration.",
-  },
-  abstractInterpretation: {
-    term: "abstract interpretation",
-    means:
-      "Running a program on descriptions of values (int, a range, a set of facts) so that one run stands for all concrete runs. Where runs meet, descriptions are joined; loops iterate to a fixpoint.",
-    also: "funl's analysis (`infer.ts`) is one. Running, not the analysis, decides a declared count (`<succeeds>`, `<decides>`, `<fails>`). The analysis gives shapes, counts and signatures, the heap effects, and its findings where verify has no verdict.",
-  },
-  lattice: {
-    term: "lattice",
-    means:
-      "A set of descriptions ordered by precision (one description is below another when it allows fewer values), where any two have a join and a meet. An analysis works in a lattice so that it always has a way to combine what it knows from two paths, and to narrow what it knows by a test.",
-    also: "Here the descriptions are shapes: `int` is below `any`, `(int, int)` is below `[]int`, and the empty set is at the bottom. If you know subtyping, it's the same picture: `any` is the top type, the empty set is the bottom type, a join is the least common supertype and a meet is an intersection type. With 2 differences though: nobody declares the order (a shape is below another just because it holds fewer values), and the meet does most of the work here, since every equation is one.",
-  },
-  join: {
-    term: "join",
-    means:
-      "The least description that covers two others: what is true on either path. For shapes it is union, for counts the enclosing range, for facts the ones both sides imply.",
-  },
-  meet: {
-    term: "meet",
-    means:
-      "The greatest description inside two others: what both allow. An equation narrows each side to the meet of their shapes, and an empty meet means it can't hold.",
-  },
-  widening: {
-    term: "widening",
-    means:
-      "Jumping to a coarse description when an iteration keeps growing, so that it ends: a count that grows 1, 2, 3 becomes `1..∞`.",
-  },
-  fixpoint: {
-    term: "fixpoint",
-    means:
-      "An approximation that analyzing once more does not change. For a recursive function: assume a result for the recursive call, analyze the body, repeat with what you got until it stops moving.",
   },
   differenceConstraint: {
     term: "difference constraint",
@@ -271,30 +233,10 @@ export const glossary = {
     means:
       "Assuming the claim for the recursive calls while proving it for the body. The argument works for partial correctness: a run that ends made finitely many steps, each recursive call in it is a shorter run, and the claim is only used on those.",
   },
-  summary: {
-    term: "summary",
-    means: "What a caller may assume about a function without looking inside.",
-    also: "In funl the analysis computes one for each function that declares an effect: the shape of its results and their count. Verify uses it at a recursive call with no declared range, and only for the kind of the result (integer, tuple, function, reference).",
-  },
-  polyvariant: {
-    term: "per argument shape",
-    means:
-      "Analyzing a function's body again for each distinct shape of argument and state of its captures, instead of once for all (polyvariance). `id[3]` is an int and `id[(1, 2)]` a pair, with no type variables.",
-  },
   contravariant: {
     term: "contravariant",
     means:
       "Function types flip direction on arguments: a function fits `(:int) => …` only if it accepts every int, so a function with a smaller domain doesn't fit.",
-  },
-  allocationSite: {
-    term: "allocation site",
-    means:
-      "The place in the source where a reference is made. The analysis treats every reference made there, by any call, as one abstract location.",
-  },
-  flowInsensitive: {
-    term: "flow-insensitive",
-    means:
-      "Ignoring the order of statements: a location's content is everything ever written to it. It's coarse, but it stays true whatever order backtracking and searches give the writes.",
   },
   transactional: {
     term: "transactional",

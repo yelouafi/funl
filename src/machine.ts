@@ -53,7 +53,6 @@ import type {
   SearchEntry,
   SearchState,
   StepEvent,
-  Summaries,
   Task,
   VerifyLimits,
   WorldRequest,
@@ -67,7 +66,6 @@ export type {
   SearchEntry,
   SearchState,
   StepEvent,
-  Summaries,
   Task,
   VerifyLimits,
   WorldRequest,
@@ -169,10 +167,7 @@ export class Machine {
    * effect where it makes one (docs/verify-machine.md); the program's own
    * steps and answers are those of an ordinary run.
    */
-  constructor(
-    expression: Expression,
-    options: { readonly verify?: VerifyLimits; readonly summaries?: Summaries } = {},
-  ) {
+  constructor(expression: Expression, options: { readonly verify?: VerifyLimits } = {}) {
     validateScope(expression);
     this.early = options.verify === undefined ? null : new Set();
     this.state = createSearch({ kind: "all", body: expression }, undefined, new Map(), {
@@ -180,7 +175,6 @@ export class Machine {
       calls: null,
       depth: 0,
       limits: options.verify ?? null,
-      summaries: options.summaries ?? null,
       calledEarly: this.early,
       matching: false,
     });
@@ -263,7 +257,6 @@ interface SearchContext {
   readonly calls: CallChain | null;
   readonly depth: number;
   readonly limits: VerifyLimits | null;
-  readonly summaries: Summaries | null;
   readonly calledEarly: Set<Lambda> | null;
   /** Whether the work that starts the search runs a verified function's parameter matches. */
   readonly matching: boolean;
@@ -273,7 +266,7 @@ function createSearch(
   request: SearchRequest,
   outerStore: Store | undefined,
   outerEnvironment: Environment,
-  { frame, calls, depth, limits, summaries, calledEarly, matching }: SearchContext,
+  { frame, calls, depth, limits, calledEarly, matching }: SearchContext,
 ): SearchState {
   const expression = request.body;
   const declaredNames =
@@ -309,7 +302,6 @@ function createSearch(
     taken: 0,
     depth,
     limits,
-    summaries,
     calledEarly,
     obligation:
       request.kind === "verify" ? (checkedBody(request.lambda)?.check.body ?? null) : null,
@@ -480,7 +472,6 @@ function cloneSearch(state: SearchState, world: WorldHolder | null = null): Sear
     taken: state.taken,
     depth: state.depth,
     limits: state.limits,
-    summaries: state.summaries,
     calledEarly: state.calledEarly,
     obligation: state.obligation,
     matching: state.matching,
@@ -693,7 +684,6 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
         : {
             inside: {
               calls: current.calls,
-              summaries: state.summaries,
               domainPending: domainPending(branch, index, current.operation),
               matching: state.matching,
             },
@@ -745,7 +735,6 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
             calls: current.calls,
             depth: state.depth + 1,
             limits: state.limits,
-            summaries: state.summaries,
             calledEarly: state.calledEarly,
             // The matches end where the function's own check begins.
             matching:

@@ -12,8 +12,10 @@
  * Three policies say which declaration a call could be taken by:
  * a function type around an unknown function (`contractAroundSkolem`), a
  * declared range and count (`declaredRange`), and, for a call back into a
- * function already being run, its declared count with its range or the
- * analysis's summary (`reentrantSummary`).
+ * function already being run, its declared count with its declared range
+ * (`reentrantDeclaration`). Nothing else stands for a recursive call: as in
+ * the authors' Skolemise, a recursive function with no declared range has
+ * no call to take by declaration, and its verdict is unknown.
  */
 import { bodySpine, contractCall, freeVariables, patternNames, subexpressions } from "./ast.ts";
 import type { Expression } from "./ast.ts";
@@ -32,21 +34,15 @@ import type {
 } from "./runtime.ts";
 import { bindVariable, dereference, freshVariable, instantiatePattern } from "./store.ts";
 import type { Store } from "./store.ts";
-import { ask, everyKind, isArgumentPart, partName, relying, resultSkolem } from "./world.ts";
-import type { Kind, Question } from "./world.ts";
+import { ask, isArgumentPart, partName, relying, resultSkolem } from "./world.ts";
+import type { Question } from "./world.ts";
 
 /**
  * What verify knows, at a step inside a verification, beyond the store: the
- * calls the step's work runs inside, and what the analysis proved of
- * functions.
+ * calls the step's work runs inside.
  */
 export interface VerifyContext {
   readonly calls: CallChain | null;
-  /**
-   * The kinds a function term's results have on any ground argument of its
-   * domain, as the analysis proved them; null when it proved nothing.
-   */
-  readonly summaries: ((lambda: Lambda) => ReadonlySet<Kind> | null) | null;
   /** For the rest of a call taken by declaration: its parameter's matches still run. */
   readonly domainPending: boolean;
   /**
@@ -58,7 +54,6 @@ export interface VerifyContext {
 
 export const outsideVerify: VerifyContext = {
   calls: null,
-  summaries: null,
   domainPending: false,
   matching: false,
 };
@@ -238,7 +233,7 @@ export function declarationAt(
   const site: Site = { store, callee, lambda, operation, inside };
   const byType = contractAroundSkolem(site);
   if (byType !== "inapplicable") return byType;
-  return onChain(inside.calls, lambda) ? reentrantSummary(site) : declaredRange(site);
+  return onChain(inside.calls, lambda) ? reentrantDeclaration(site) : declaredRange(site);
 }
 
 /**
@@ -269,7 +264,7 @@ function contractAroundSkolem(site: Site): Taken | Refusal | "inapplicable" {
   const { input, check } = contract;
   return {
     lambda,
-    declaration: { effect, range: { input, check }, kinds: everyKind, vouched: "assumption" },
+    declaration: { effect, range: { input, check }, vouched: "assumption" },
     domain,
   };
 }
@@ -289,7 +284,7 @@ function declaredRange(site: Site): Taken | null {
   if (firstGap(site, byVerification, domain) !== null) return null;
   return {
     lambda,
-    declaration: { effect, range: { input, check }, kinds: everyKind, vouched: "verification" },
+    declaration: { effect, range: { input, check }, vouched: "verification" },
     domain,
   };
 }
@@ -297,11 +292,11 @@ function declaredRange(site: Site): Taken | null {
 /**
  * A call back into a function already being run here (recursion): by its
  * declared count, which holds by induction over finished runs, and its
- * declared range or, without one, the kinds the analysis proved of its
- * results. Running it would not end, so an open hypothesis is unknown.
+ * declared range. Running it would not end, so an open hypothesis, or a
+ * missing count or range, is unknown.
  */
-function reentrantSummary(site: Site): Taken | Refusal {
-  const { lambda, inside } = site;
+function reentrantDeclaration(site: Site): Taken | Refusal {
+  const { lambda } = site;
   const unfolds = (why: string): Refusal => ({
     kind: "unmodelled",
     message: `Verify does not unfold recursion, and ${why}.`,
@@ -317,19 +312,22 @@ function reentrantSummary(site: Site): Taken | Refusal {
   if (effect === undefined) {
     return unfolds("this recursive function declares no count effect to take its call by");
   }
-  if (lambda.range !== undefined) {
-    const { input, check } = lambda.range;
-    return {
-      lambda,
-      declaration: { effect, range: { input, check }, kinds: everyKind, vouched: "verification" },
-      domain,
-    };
+  if (lambda.range === undefined) {
+    // A function type's wrapper keeps its range in its body (contractCall),
+    // not in `range`: it has one, but taking a re-entered wrapper by it is
+    // not modelled.
+    return unfolds(
+      lambda.declared?.contract === true
+        ? "this call re-enters the wrapper of a function type"
+        : "this recursive function declares no range to take its call by",
+    );
   }
-  const kinds = inside.summaries?.(lambda) ?? null;
-  if (kinds === null) {
-    return unfolds("the analysis has no summary of this recursive function's results");
-  }
-  return { lambda, declaration: { effect, range: null, kinds, vouched: "verification" }, domain };
+  const { input, check } = lambda.range;
+  return {
+    lambda,
+    declaration: { effect, range: { input, check }, vouched: "verification" },
+    domain,
+  };
 }
 
 /**
@@ -385,7 +383,7 @@ export function callByDeclaration(
   const call: Call = { lambda };
   return {
     kind: "progress",
-    message: `Call ${name} by its declaration: match the parameter, then take its ${declaration.range === null ? "declared effect" : "declared effect and range"} for the body.`,
+    message: `Call ${name} by its declaration: match the parameter, then take its declared effect and range for the body.`,
     operations: [
       { kind: "unify", left: parameter, right: operation.argument },
       ...matches.map((expression): Operation => ({
@@ -559,19 +557,13 @@ export function finishByDeclaration(
     };
   }
   const callee = operation.call.lambda;
-  if (declaration.effect === "fails" || declaration.kinds.size === 0) {
+  if (declaration.effect === "fails") {
     holder.current = relying(holder.current, callee);
-    // No finished run of the callee has a result: declared so, or found so by the analysis.
-    return declaration.effect === "succeeds"
-      ? {
-          kind: "discharge",
-          message: `${name} is declared <succeeds>, yet the analysis finds no result for it: no finished run comes here.`,
-          declaration: `${operation.name}'s declared effect`,
-        }
-      : { kind: "failure", message: `${name} fails: its function gives no result.` };
+    // No finished run of the callee has a result: it is declared so.
+    return { kind: "failure", message: `${name} fails: its function gives no result.` };
   }
   if (operation.result === null) {
-    const [world, result] = resultSkolem(holder.current, name, declaration.kinds, callee);
+    const [world, result] = resultSkolem(holder.current, name, callee);
     holder.current = world;
     return {
       kind: "progress",
@@ -588,13 +580,6 @@ export function finishByDeclaration(
     }
   }
   const result: Value = { kind: "skolem", id: operation.result, offset: 0n };
-  if (declaration.range === null) {
-    return {
-      kind: "progress",
-      message: `${name} returns as declared: an unknown result.`,
-      operations: [{ kind: "unify", left: operation.destination, right: result }],
-    };
-  }
   const input = freshVariable(store, declaration.range.input, name);
   bindVariable(store, input, result);
   return {

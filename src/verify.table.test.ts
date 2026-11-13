@@ -17,12 +17,14 @@ import { verify } from "./verify.ts";
  * - against the Machine, so the expected verdict is a fact about runs and not
  *   an opinion: a "pass" row keeps its effect on every listed argument, a
  *   "fail" row breaks it on at least one, and a "stuck" row gets stuck on one;
- * - against verify today, so a change in verdict shows up here. A row that
- *   should fail must fail today: a miss is a soundness bug.
+ * - against the analysis (src/infer.ts, the `today` column), so a change in
+ *   its verdict shows up here. A row that should fail must fail there: a
+ *   miss is a soundness bug. The analysis feeds no verdict any more; it is
+ *   kept as a standalone tool, and compared here.
  *
- * And a third time against verify's machine mode, which is not the default
- * verifier yet: its verdict is recorded beside today's, and the rows where
- * the two verifiers differ are listed at the end. Two oracles hold it to
+ * And a third time against verify's machine mode, the only source of
+ * verdicts: its verdict is recorded beside the analysis's, and the rows
+ * where the two differ are listed at the end. Two oracles hold it to
  * runs. Each finished world is replayed on the Machine on several witnesses,
  * and the worlds that cannot be (their path takes a call by its
  * declaration, so no argument determines it) are listed. And each function
@@ -64,8 +66,8 @@ interface Row {
   /**
    * Verify's machine mode on the row (docs/verify-machine.md, src/verify.ts):
    * the worst verdict over the program's functions. stuck is its own
-   * verdict there. unknown is not one: the mode gave up, as it does on a
-   * reference, and the analysis's verdict stands.
+   * verdict there. unknown is the mode giving up, as it does on a reference
+   * or a recursive call with no declared range: the function has no verdict.
    */
   readonly machine: "pass" | "fail" | "stuck" | "unknown";
   readonly needs: Needs;
@@ -204,7 +206,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
-    machine: "pass",
+    machine: "unknown",
     needs: "none",
     authors: "pass",
   },
@@ -225,7 +227,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
-    machine: "pass",
+    machine: "unknown",
     needs: "none",
     authors: "pass",
   },
@@ -474,7 +476,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
-    machine: "pass",
+    machine: "unknown",
     needs: "none",
     authors: "pass",
     args: ["0", "1", "4"],
@@ -488,7 +490,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
-    machine: "pass",
+    machine: "unknown",
     needs: "none",
     authors: "fail",
     args: ["0", "1", "4"],
@@ -499,7 +501,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "fail",
     today: "fail",
-    machine: "fail",
+    machine: "unknown",
     because: "this function fails",
     needs: "none",
     authors: "fail",
@@ -620,7 +622,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "pass",
-    machine: "pass",
+    machine: "unknown",
     needs: "none",
     authors: "pass",
     args: ["0", "1", "4"],
@@ -911,7 +913,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     today: "fail",
-    machine: "pass",
+    machine: "unknown",
     because: "may error",
     needs: "beyond",
     authors: "timeout",
@@ -926,22 +928,15 @@ const rows: readonly Row[] = [
  */
 const byDeclaration = "its path takes a call by its declaration";
 const unreplayed: Readonly<Record<string, readonly string[]>> = {
-  Rec1: [byDeclaration],
-  Rec2: [byDeclaration],
-  Rec3: [byDeclaration],
   HO1: [byDeclaration],
   "HO13-arg": [byDeclaration],
   "HO14-arg": [byDeclaration],
   "HO15-arg": [byDeclaration],
-  down: [byDeclaration],
-  "down-equal": [byDeclaration],
-  "down-gt": [byDeclaration],
   "nat-declared": [byDeclaration, byDeclaration],
   "range-down": [byDeclaration],
   "call-range": [byDeclaration],
   "range-shift": [byDeclaration, byDeclaration],
   "range-sum": [byDeclaration],
-  mutual: [byDeclaration],
 };
 
 const ints = ["-3", "-2", "-1", "0", "1", "2", "3", "4", "5", "6", "7"];
@@ -1060,11 +1055,11 @@ describe("verdict table", () => {
         held.finished += run.finished;
       }
     }
-    expect(worlds).toEqual({ replayed: 190, runs: 707, unreplayed: 18 });
+    expect(worlds).toEqual({ replayed: 189, runs: 706, unreplayed: 11 });
     // The grid: 44 fixed arguments (8 of them far from zero) and the
     // boundaries each program writes. A run that does not finish is one cut
     // short by its step budget or the nesting limit (recursion from far out).
-    expect(held).toEqual({ functions: 58, runs: 2522, finished: 2489 });
+    expect(held).toEqual({ functions: 50, runs: 2170, finished: 2161 });
   });
 
   it("the machine mode differs from the analysis only on the rows listed", () => {
@@ -1089,13 +1084,22 @@ describe("verdict table", () => {
       // analysis's numbers do not carry.
       "range-sum: fail today, pass in machine mode",
       "mult: fail today, pass in machine mode",
-      // A call back into a function being verified, through another one.
-      "mutual: fail today, pass in machine mode",
     ]);
-    // Where the mode gives up, and the analysis's verdict stands: references
-    // (stage 4, if wanted).
+    // Where running has no verdict: references (stage 4, if wanted), and
+    // recursion without a declared range, which nothing else stands for (as
+    // the authors', whose recursive rows need a range added).
     const unknown = rows.filter((row) => row.machine === "unknown").map((row) => row.id);
-    expect(unknown).toEqual(["ref-write", "ref-read"]);
+    expect(unknown).toEqual([
+      "Rec1",
+      "Rec3",
+      "down",
+      "down-equal",
+      "down-not",
+      "down-gt",
+      "ref-write",
+      "ref-read",
+      "mutual",
+    ]);
   });
 
   it.each(rows.map((row) => [row.id, row] as const))(

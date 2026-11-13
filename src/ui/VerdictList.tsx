@@ -1,6 +1,6 @@
 import { Collapsible } from "@base-ui/react/collapsible";
 import type { SourceRange } from "../source.ts";
-import { UNREFUTED_TEXT, whenText } from "../verdicts.ts";
+import { whenText } from "../verdicts.ts";
 import type { FunctionVerdict, VerdictDiagnostic, Verdicts } from "../verdicts.ts";
 import styles from "./App.module.css";
 
@@ -76,34 +76,11 @@ function Finding({
         </span>
       )}
       <Culprits culprits={finding.culprits} source={source} onPoint={onPoint} />
-      {finding.via === "analysis" && !finding.fallback && (
-        <span className={styles.inferenceMuted} title="Heap effects are checked by the analysis.">
-          via analysis
-        </span>
-      )}
     </li>
   );
 }
 
-/**
- * A verdict as its tag words it. Where the machine mode has none, the row
- * does not borrow its words: the analysis finding nothing is "no finding",
- * not "proved", and neither verifier looking is "not checked".
- */
-function tagText(verdict: FunctionVerdict["verdict"]): string {
-  switch (verdict) {
-    case "unknown":
-      return "not checked";
-    case "unrefuted":
-      return "no finding";
-    case "proved":
-    case "violated":
-    case "stuck":
-      return verdict;
-  }
-}
-
-/** What a row shows when opened: findings, what the verdict rests on, and why it is not the machine's. */
+/** What a row shows when opened: findings, what the verdict rests on, and why it is unknown. */
 function hasDetails(verdict: FunctionVerdict): boolean {
   return (
     verdict.findings.length > 0 ||
@@ -134,7 +111,7 @@ function FunctionRow({
       <span className={styles.verdictCaret} aria-hidden="true" data-empty={!details || undefined} />
       <code className={styles.verdictName}>{verdict.name}</code>
       <span className={styles.verdictTag} data-verdict={verdict.verdict}>
-        {tagText(verdict.verdict)}
+        {verdict.verdict}
       </span>
     </>
   );
@@ -151,28 +128,6 @@ function FunctionRow({
           <Collapsible.Trigger className={styles.verdictTrigger}>{heading}</Collapsible.Trigger>
         ) : (
           <span className={styles.verdictTrigger}>{heading}</span>
-        )}
-        {verdict.verdict === "unrefuted" && (
-          <span
-            className={styles.verdictVia}
-            title={`Verify by running has no verdict here${verdict.budget ? " (a budget ran out)" : ""}, and the analysis found nothing. That is not a proof: the analysis does not look for a stuck run. ${verdict.unknown.join(" ")}`}
-          >
-            {UNREFUTED_TEXT}
-            {/* Why running has no verdict: what stands between this row and a proof. */}
-            {verdict.budget
-              ? " · budget"
-              : verdict.unknown[0] === undefined
-                ? ""
-                : ` · ${verdict.unknown[0]}`}
-          </span>
-        )}
-        {verdict.via === "analysis" && verdict.verdict === "violated" && (
-          <span
-            className={styles.verdictVia}
-            title={`Verify by running has no verdict here${verdict.budget ? " (a budget ran out)" : ""}: this is the analysis's. ${verdict.unknown.join(" ")}`}
-          >
-            via analysis{verdict.budget ? " · budget" : ""}
-          </span>
         )}
         {verdict.verdict === "unknown" && verdict.unknown[0] !== undefined && (
           <span className={styles.verdictVia} title={verdict.unknown.join(" ")}>
@@ -220,7 +175,6 @@ function FunctionRow({
             ))}
             {verdict.unknown.map((reason) => (
               <li key={reason} className={styles.inferenceMuted}>
-                {verdict.via === "analysis" && !verdict.unmade ? "running has no verdict: " : ""}
                 {reason}
               </li>
             ))}
@@ -251,8 +205,7 @@ function FunctionRow({
 
 /**
  * What verify finds, below the program: a row per function with a declared
- * effect, then whatever else the analysis lists (a check such as f(x) that
- * may error). Nothing is enforced; the program runs as written. A row's
+ * effect. Nothing is enforced; the program runs as written. A row's
  * step button runs that function's verification in the debugger.
  */
 export function VerdictList({
@@ -269,9 +222,7 @@ export function VerdictList({
   readonly onVerify: (id: number | null) => void;
   readonly onPoint: (range: SourceRange) => void;
 }) {
-  const notes = verdicts.diagnostics.filter((diagnostic) => diagnostic.kind === "note");
-  if (verdicts.functions.length === 0 && notes.length === 0 && verdicts.complete) return null;
-  const lineOf = (offset: number) => source.slice(0, offset).split("\n").length;
+  if (verdicts.functions.length === 0 && verdicts.complete) return null;
   return (
     <ul
       className={styles.verdicts}
@@ -288,21 +239,6 @@ export function VerdictList({
           onPoint={onPoint}
         />
       ))}
-      {notes.map((note, index) => {
-        const { range } = note;
-        return (
-          <li key={index} className={styles.verdictNote}>
-            {range === null ? (
-              <span>{note.message}</span>
-            ) : (
-              <button type="button" className={styles.verdictLink} onClick={() => onPoint(range)}>
-                line {lineOf(range.start)}: {note.message}
-              </button>
-            )}
-            <Culprits culprits={note.culprits} source={source} onPoint={onPoint} />
-          </li>
-        );
-      })}
       {!verdicts.complete && (
         <li className={styles.inferenceMuted}>
           Verify stopped on a budget: some functions may be unchecked.

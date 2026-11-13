@@ -65,12 +65,12 @@ f[1]`,
   },
   recursion: {
     title: "A recursive call",
-    source: `f := (n: int)<succeeds> =>
+    source: `f := (n: int)<succeeds>: int =>
   if (n < 1) then { 0 } else { n + f[n - 1] };
 f[2]`,
     verdicts: ["proved"],
     watch:
-      "The world of `1 ≤ n` calls `f` again, and verify doesn't unfold the call. It takes one result, as `f` declares, and since `f` declares no range, the result is an unknown of the kind the analysis inferred for `f`: an integer. So `n + f[n - 1]` has what it needs.",
+      "The world of `1 ≤ n` calls `f` again, and verify doesn't unfold the call. It takes the call by what `f` declares: one result, an unknown that the range `int` accepts, printed as `f[n - 1]`. So `n + f[n - 1]` has an integer to add, and the world returns once. Now delete `: int`: nothing says what the result is, and the verdict is unknown.",
   },
   noRange: {
     title: "What a missing range can't say",
@@ -78,9 +78,9 @@ f[2]`,
 f := (n: int)<succeeds> =>
   if (n < 1) then { 0 } else { f[n - 1] >= 0; 1 };
 f[2]`,
-    verdicts: ["violated"],
+    verdicts: ["unknown"],
     watch:
-      "Every run of this `f` keeps its effect, and yet it's flagged. The recursive result is known to be an integer, but nothing says it's at least 0, so the world splits on `f[n - 1] >= 0` and one copy fails. Now write `<succeeds>: nat =>` and that copy is discharged by the range.",
+      "Every run of this `f` keeps its effect, and yet verify can't say so. The recursive call can only be taken by the declaration of `f`, and without a range that declaration says nothing of the result, so the verdict is unknown. Now write `<succeeds>: nat =>`: the result is an unknown that is at least 0, `f[n - 1] >= 0` holds, and `f` is proved.",
   },
 } satisfies Record<string, WorldsProgram>;
 

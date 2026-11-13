@@ -40,7 +40,7 @@ export class DebuggerSession {
         exampleId: command.exampleId,
         program,
         inference,
-        verdicts: verdicts(program, { source, inference }),
+        verdicts: verdicts(program, { source }),
         verifying,
       };
       this.machine = newMachine(this.loaded);
@@ -135,9 +135,9 @@ function shared({ exampleId, verifying, verdicts: found }: Loaded) {
  * `verify` runs, with the budgets the verdicts were found under, restricted
  * to that function so its worlds are the only verification in the tree.
  */
-function newMachine({ program, inference, verifying }: Loaded): Machine {
+function newMachine({ program, verifying }: Loaded): Machine {
   if (verifying === null) return new Machine(program);
   const only = declaredFunctions(program)[verifying];
   if (only === undefined) throw new Error("No such declared function to verify.");
-  return verifyingMachine(program, inference, { ...VERDICT_LIMITS, only });
+  return verifyingMachine(program, { ...VERDICT_LIMITS, only });
 }

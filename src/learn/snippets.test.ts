@@ -3,7 +3,6 @@ import { runProgram } from "./runProgram.ts";
 import { snippets } from "./snippets.ts";
 import { filmPrograms } from "./MachineFilm.programs.ts";
 import { worldsPrograms } from "./Worlds.programs.ts";
-import { xrayPrograms } from "./XRay.programs.ts";
 import { parse } from "../parser.ts";
 import { verdicts } from "../verdicts.ts";
 import { catalog } from "../ui/catalog.ts";
@@ -17,23 +16,26 @@ describe("guide snippets", () => {
       expect(outcome.status).toBe(snippet.status);
       expect(outcome.answers).toEqual(snippet.answers);
       expect(outcome.diagnostics).toHaveLength(snippet.diagnostics);
+      expect(outcome.unchecked.map((unknown) => unknown.name)).toEqual(snippet.unknown);
     });
   }
 
-  test("a function with no finding and no proof is listed apart from the findings", () => {
-    // The mode does not model the reference, and the analysis finds nothing:
-    // not a diagnostic, and not proved (f[()] waits for good).
+  test("a function running can't decide is listed apart from the findings", () => {
+    // The mode does not model the reference: not a diagnostic, and not
+    // proved (f[()] waits for good).
     const outcome = runProgram("f := (x)<decides> => { var c := 0; x > 0; 1 }; f[1]");
     expect(outcome.diagnostics).toEqual([]);
     expect(outcome.unchecked).toEqual([
-      { name: "f", reasons: ["Verify does not model references yet."], analysed: true },
+      { name: "f", reasons: ["Verify does not model references yet."] },
     ]);
     expect(outcome.verified).toBe(true);
-    // Neither verifier looked: still listed, as having no verdict.
+    // A function made only inside another one is not verified on its own.
     const nested = runProgram(
       "g := (u: int)<succeeds> => { h := (v: int)<succeeds> => v; h[u] }; 0",
     );
-    expect(nested.unchecked).toMatchObject([{ name: "h", analysed: false }]);
+    expect(nested.unchecked).toEqual([
+      { name: "h", reasons: ["made only inside another function; not verified on its own"] },
+    ]);
   });
 
   test("a stuck example says whether it waits on an unknown or has no rule for a value", () => {
@@ -63,7 +65,7 @@ describe("guide snippets", () => {
   });
 
   test("the figures' programs parse", () => {
-    for (const program of [...filmPrograms, ...xrayPrograms, ...worldsPrograms]) {
+    for (const program of [...filmPrograms, ...worldsPrograms]) {
       expect(() => parse(program.source)).not.toThrow();
     }
   });

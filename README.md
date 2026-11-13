@@ -11,8 +11,7 @@ three parts. **The language** is a tutorial whose examples can be edited and run
 again on the machine, with verify's findings under each. **The machine** and
 **The verifier** explain the implementation with figures that are the real
 thing: the machine recorded step by step, the worlds a verification splits
-into for a program you can change, the fact solver on facts you type, and
-inference for each core node. Terms from
+into for a program you can change, and the fact solver on facts you type. Terms from
 logic programming and program analysis are defined on hover. The guide's
 programs are in `src/learn/snippets.ts`, and a test checks that each gives what
 the text says.
@@ -664,7 +663,8 @@ The Core view infers, for each node, the **shape** of its values and how many
 inference likes it or not. This is roadmap step 3, so the static semantics can
 be read beside the dynamic one. It is our own design. The authors' verifier
 (symbolic execution with skolems) came later, as a mode of the machine
-([below](#declared-effects-checked-by-verify)); this analysis stays beside it.
+([below](#declared-effects-checked-by-verify)); this analysis stays beside it
+as a view of the Core, and feeds no verdict.
 
 ```text
 fact := n => if (n = 0) then { 1 } else { n * fact(n - 1) };
@@ -757,11 +757,9 @@ e.g. `safe[0]`.
   the run's own: a run cut by its step budget proves nothing, of any
   function), the body does something the mode does not model (references, a call to an unknown value
   with no function type), or the run calls the function while something it
-  captures is still unknown. What the analysis found is then shown:
-  violated, marked "via analysis", where it has a finding; "no finding"
-  where it has none, which is not proved (the analysis does not look for a
-  stuck run); "not checked" where it did not look either. Only the machine
-  mode says proved or stuck.
+  captures is still unknown. The row says why. Running is the only
+  verifier: a function it cannot decide stays unknown, as a verify block
+  that does not reduce is rejected in the authors' design.
 - **Findings.** A finding names the step that failed, the arguments it
   happens on and a call that shows it. The call is always one the ordinary
   machine was run on and seen to do it: drawn from the path condition and
@@ -774,10 +772,10 @@ e.g. `safe[0]`.
   `check` consumes never reaches the function's check, so
   `if (n > 0) then { n } else { 0 }` succeeds while `n > 0` alone may fail.
 - **Ground arguments, and calls with others.** What is proved holds for
-  ground arguments, as the skolem is. A call outside any verified function
-  whose argument may hold an unknown is checked by the analysis where it is
-  made: `f := (i: int)<decides> => (3, 7)[i]; exists i { f[i] }` gives two
-  results, and the call is listed with `this call may give several results`.
+  ground arguments, as the skolem is. Only declared functions get verdicts:
+  a call outside them is not checked. So
+  `f := (i: int)<decides> => (3, 7)[i]; exists i { f[i] }` gives two
+  results, `f` is proved, and nothing is listed.
 - **Effects on function types.** `f: type{(:int)<decides> => :int}` wraps f in
   a contract as before. Verifying a function that takes f, f is unknown, and
   verify assumes it keeps its type, as the authors' verify does for a skolem
@@ -786,8 +784,8 @@ e.g. `safe[0]`.
   instead where a known function meets it, and the finding reads
   `a function of this type may fail`.
 - **`f(x)` is checked too**: it is `check<succeeds>{f[x]}`. Inside a verified
-  function a world where it breaks is a violation; outside one the analysis
-  lists it.
+  function a world where it breaks is a violation; outside one it is only
+  run.
 - **Opt-in, a departure from Verse:** a function without an effect is not
   checked, where Verse assumes `<succeeds>`, and any expression may still fail
   anywhere. Verse also rejects such programs before running them; funl only
@@ -825,8 +823,8 @@ has `x > 3`, and `g` is proved with three worlds: `5 < x`, `x ≤ 5`, and `x` no
   unknowns is a new unknown with the bounds its operands' bounds give, so
   `x * 2 >= x` is proved for a natural `x`. The authors' solver does neither.
 - **Case splits.** `one{ (x > 5; 1) | (x <= 5; 2) }` is proved: each world
-  has one result. The analysis, which joins the two alternatives, flags it;
-  this is why verify moved to the machine.
+  has one result. The analysis, which joins the two alternatives, would flag
+  it; this is why verify moved to the machine.
 
 The analysis keeps facts too, joined where paths meet, and shows them on the
 line under the Core view, as `n ≥ 1` for a node after `n > 0`
@@ -835,8 +833,10 @@ line under the Core view, as `n ≥ 1` for a node after `n > 0`
 The verdict table `src/verify.table.test.ts` has 68 rows, each confirmed
 against the machine on concrete arguments, with the verdict of the analysis,
 of the machine mode and of the authors' rewriter (recorded there as measured; what each row needed on the Verse side is in the comparison). The three are compared row
-by row in [verify-machine.md](docs/verify-machine.md): 48 agree, and no
-machine verdict was found wrong. What each review of the mode found is in
+by row in [verify-machine.md](docs/verify-machine.md): 48 agreed when
+measured, and no machine verdict was found wrong. Since recursion without a
+declared range is unknown, seven recursive rows are unknown in the machine
+column, as they do not end in the authors' rewriter either. What each review of the mode found is in
 [verify-machine-log.md](docs/verify-machine-log.md).
 
 ### Calls and declared ranges
@@ -869,11 +869,10 @@ Inside a verification a call is handled in one of three ways:
   body runs on the unknowns.
 - **By induction**, when the call re-enters a function being run. The
   recursive call has the count the function declares, and its result is an
-  unknown its range accepts or, with no range, one of the kinds the
-  analysis inferred for the function (integer, tuple, function, reference).
-  So `f := (n: nat)<succeeds> => if (n < 1) then { 0 } else { f(n - 1) }`
-  is proved with no range, where the authors' rewriter does not end. Only
-  kinds cross: `f(n - 1) >= 0` needs a declared range. This is partial
+  unknown its declared range accepts, as the authors' Skolemise does. With
+  no range nothing stands for the call, and the verdict is unknown: so
+  `f := (n: nat)<succeeds>: int => if (n < 1) then { 0 } else { f(n - 1) }`
+  is proved, and the same `f` without `: int` is unknown. This is partial
   correctness: a call that never returns is not a violation.
 
 A declaration is used only for a closure the program's own run made, called
@@ -898,52 +897,13 @@ shipped Verse's heap effects: `<reads>`, `<writes>`, `<allocates>`, or
 own brackets, next to a count: `(r)<decides><reads> => …`. They come from
 shipped Verse, not from the notes or the authors' rewriter, which has no side
 effects, so this goes beyond the reference. Like counts, they do not change a
-run (this program gives `5`). They are checked by the analysis, not by the
-machine mode, which does not model references: for a function that uses
-one, the count too is the analysis's to look at, and with no finding it
-reads "no finding", not proved (`count` here).
-
-- **Only outside state counts.** `count`'s var `t` is made in each call and
-  never leaves it, so `count` is `<computes>`; `add` writes `total`, which
-  `<writes>` allows, but reads it too, so it gets
-  `declared <writes>, but this function may read state from outside it`,
-  pointing at the reads. A helper's own state is its caller's own too.
-- **Allocation counts when the reference outlives the call:** when the result
-  may hold it, directly or through a closure that captures a var, or when it
-  is stored in outside state or passed to an unknown function.
-- **Locations are allocation sites**, so a site the call allocates may also
-  stand for references earlier calls made there. Those can reach the call
-  only through what it captures or reads from outside state (its argument and
-  an unknown function's result are values from outside, whose references are
-  unknown, and an unknown reference is outside state). A reference from one of
-  those, or one stored in outside state, makes its site outside for the whole
-  call. Where the analysis loses track of what a value written or returned
-  holds, every site the call allocates counts as outside. A value read from
-  outside state is the exception: it held none of the call's references
-  before the call, and the call's writes there are checked where they write.
-  A value read from the call's own location holds what the call put there,
-  its initial value and its writes, so it names their references. When a
-  function does leak one of its references where the analysis loses track,
-  its own vars count as outside too, so it may also get a "may read" that
-  goes away once the leak is fixed.
-  So a reference passed in from a site the call also allocates at (both made
-  by one helper) makes the call's own references from that site outside too.
-- **Unknown functions:** a function type's heap effects are assumed of the
-  function it stands for and checked where a known function meets it, like
-  its count. Without one, a function may touch any state, as Verse's default
-  allows, so a `<computes>` function that calls an unannotated parameter is
-  listed three times, once per effect.
-- **As counts do,** a heap effect is checked only when written. The
-  analysis's argument may be any ground value, references included. A call whose argument may hold
-  an unknown can bind it to a reference the call makes, so such a call is
-  checked itself: `f := (x)<computes> => { r := alloc[7]; x = r; 0 }` is
-  listed at `exists u { f[u] }` with
-  `this call may allocate state that outlives the call with this argument`.
-- **Which runs:** the effects hold for runs that finish, and for runs that go
-  on forever up to any point. A run that gets stuck is not covered by the
-  analysis: in `{ x > 5; x < 3; set g = 1 }` the analysis takes `x` to be an
-  integer after `x > 5`, so it sees that `x < 3` fails, while on a tuple both
-  comparisons wait and the `set` still runs.
+run (this program gives `5`). Verify does not check them: they are parsed and
+accepted, as in the authors' front end, whose core `Effect` has count effects
+only. So `add` reads `total`, which `<writes>` does not allow, and nothing is
+listed. Both functions here are unknown anyway, since the machine mode does
+not model references. The analysis (`src/infer.ts`) still computes heap
+effects, over allocation sites, and is tested on its own; nothing shows them
+and no verdict uses them.
 
 ## Vars
 

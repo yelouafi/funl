@@ -186,7 +186,7 @@ semantics is unchanged, so the verifier only rejects programs. Two exceptions:
    highlighted or clicked node.
 4. ✅ **Opt-in checking:** `<succeeds>`, `<decides>` and `<fails>` on
    functions, checked by a verify pass built on step 3's inference (since
-   step 7 the fallback, not the verdict shown), as diagnostics that do not
+   step 7 no longer part of verify), as diagnostics that do not
    stop a run. As in the authors' rewriter the effect
    does not change a run. Verify runs where a function is made and analyzes
    its body for a ground skolem argument, outside the parameter's matches,
@@ -198,7 +198,8 @@ semantics is unchanged, so the verifier only rejects programs. Two exceptions:
 5. ✅ **Side effects** (layer c) on top of references. The authors' implementation
    ignores them, so here funl goes beyond it, with shipped Verse's heap
    effects: `<reads>`, `<writes>`, `<allocates>`, `<transacts>` (all three) and
-   `<computes>` (none), checked by the same verify pass as diagnostics. A
+   `<computes>` (none), checked by the same verify pass as diagnostics
+   (since step 7 parsed and accepted, not checked, as in the authors' core). A
    function's own state (vars and references made in the call that never
    leave it) does not count. Without a heap effect a function may touch any
    state, as Verse's default allows, including a function type's unknown
@@ -213,12 +214,10 @@ semantics is unchanged, so the verifier only rejects programs. Two exceptions:
    kept as a reference: each function with a declared count effect is run on
    a skolem argument, an undecided test splits the world, a call to a
    function with a declared range and effect is taken by its declaration,
-   and a recursive call with no range takes the result kinds the analysis
-   inferred. Its verdict (proved, violated, stuck, unknown) is the one
-   shown; where it is unknown the analysis of steps 3 to 6 is the fallback,
-   whose findings are shown, or "no finding" (never proved) where it has
-   none. The analysis also keeps signatures, shapes and counts, and heap
-   effects. Design,
+   and a recursive call with no range makes the verdict unknown. Its
+   verdict (proved, violated, stuck, unknown) is the only one shown: the
+   analysis of steps 3 to 6 feeds no verdict, and keeps signatures, shapes
+   and counts for the Core view. Design,
    decisions, the three-way comparison with the authors' rewriter and the
    open questions are in [verify-machine.md](verify-machine.md). Not built:
    references inside a verification (its stage 4).

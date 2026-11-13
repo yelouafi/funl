@@ -7,7 +7,7 @@ import { run } from "./runner.ts";
 import { RUN_BUDGET } from "./runProgram.ts";
 import { Runtime } from "./Runtime.tsx";
 import type { RunOutcome } from "./runProgram.ts";
-import { UNREFUTED_TEXT, whenText } from "../verdicts.ts";
+import { whenText } from "../verdicts.ts";
 import { snippets } from "./snippets.ts";
 import type { Snippet, SnippetId } from "./snippets.ts";
 import styles from "./Guide.module.css";
@@ -219,13 +219,7 @@ export function Outcome({
                   data-status="unchecked"
                   title={unchecked.reasons.join(" ")}
                 >
-                  <code>{unchecked.name}</code>{" "}
-                  {/* Nothing found is not an error, and not a proof either. */}
-                  {unchecked.analysed ? (
-                    <span className={styles.quiet}>{UNREFUTED_TEXT}</span>
-                  ) : (
-                    "has no verdict"
-                  )}
+                  <code>{unchecked.name}</code> unknown
                   {unchecked.reasons[0] !== undefined && `: ${unchecked.reasons[0]}`}
                 </li>
               ))}
@@ -252,22 +246,13 @@ export function Outcome({
                       ))}
                     </>
                   )}
-                  {/* A finding of the machine mode says on which arguments. */}
+                  {/* A finding says on which arguments. */}
                   {diagnostic.when.length > 0 && (
                     <span className={styles.quiet}> {whenText(diagnostic.when)}</span>
                   )}
                   {diagnostic.witness !== null && (
                     <span className={styles.quiet}>
                       , e.g. <code>{diagnostic.witness}</code>
-                    </span>
-                  )}
-                  {diagnostic.fallback && (
-                    <span
-                      className={styles.quiet}
-                      title="Verify by running had no verdict for this function; this is the analysis's."
-                    >
-                      {" "}
-                      (by analysis)
                     </span>
                   )}
                 </li>

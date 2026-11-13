@@ -14,23 +14,19 @@ export interface RunOutcome {
   /** Top-level branches that did not succeed, with the machine's reason. */
   readonly branches: readonly { readonly status: string; readonly reason: string }[];
   /**
-   * What verify found; the program ran regardless. A finding of the machine
-   * mode also says on which arguments (`when`, `witness`); one marked
-   * `fallback` is the analysis's, where the machine mode had no verdict.
+   * What verify found; the program ran regardless. A finding also says on
+   * which arguments (`when`, `witness`).
    */
   readonly diagnostics: readonly VerdictDiagnostic[];
   /**
-   * Declared functions with no verdict of the machine mode and no finding,
-   * with the reasons the mode gave. `analysed`: the analysis looked and
-   * found nothing, which is not a proof (it does not look for a stuck run);
-   * otherwise neither verifier looked. Not diagnostics: nothing was found.
+   * Declared functions whose verdict is unknown, with the reasons running
+   * gave. Not diagnostics: nothing was found.
    */
   readonly unchecked: readonly {
     readonly name: string;
     readonly reasons: readonly string[];
-    readonly analysed: boolean;
   }[];
-  /** False when verify stopped on a budget: no finding then means "not checked". */
+  /** False when a budget left a function unknown: no finding then proves nothing. */
   readonly verified: boolean;
   /**
    * For a stuck run, the message of an operation that has no rule for the
@@ -61,15 +57,7 @@ export function runProgram(source: string, budget = RUN_BUDGET): RunOutcome {
       ),
       diagnostics: found.diagnostics,
       unchecked: found.functions.flatMap((verdict) =>
-        verdict.verdict === "unknown" || verdict.verdict === "unrefuted"
-          ? [
-              {
-                name: verdict.name,
-                reasons: verdict.unknown,
-                analysed: verdict.verdict === "unrefuted",
-              },
-            ]
-          : [],
+        verdict.verdict === "unknown" ? [{ name: verdict.name, reasons: verdict.unknown }] : [],
       ),
       verified: found.complete,
       stuckOn: result.status === "stuck" ? unsupportedBlocker(result.snapshot.branches) : null,

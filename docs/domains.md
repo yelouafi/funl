@@ -3,9 +3,10 @@
 Status: built (6a to 6c), then superseded as the verifier. Design A below,
 facts inside the analysis, is what `src/infer.ts` does. Design C, verify as
 a Machine mode, was built after it ([verify-machine.md](verify-machine.md))
-and now gives the verdicts the product shows; the analysis is its fallback
-and keeps signatures, shapes and counts, summaries and heap effects. The
-rest of this note is kept as the history: the decisions taken before any
+and now gives every verdict the product shows. The analysis feeds none of
+them: it is no fallback, supplies no summaries, and checks no heap effect
+for verify (verify-machine.md, "Decision"); it stays a standalone analysis
+of the Core, with signatures, shapes and counts. The rest of this note is kept as the history: the decisions taken before any
 code for step 6, and the route as it was walked.
 
 ## The gap
@@ -176,7 +177,8 @@ to a join.
    Nine table rows now verify (T50, Dec8a, Fin2b, nat, nat-ge, call, down,
    down-gt, down-equal); a trap row and a test keep an unproved effect from
    being a summary.
-6. ✅ Step 5 (side effects): heap effects are declared and checked (see the
+6. ✅ Step 5 (side effects): heap effects are declared and checked (since
+   removed from verify: parsed, not checked; see the
    roadmap and the README). A summarized call is still followed into its
    body, so its writes are in the heap whatever it declares; an unknown
    function's writes are covered by the whole-program heap, so verify no
@@ -209,6 +211,9 @@ Each of 4–7 gets a design discussion and its own verdict rows.
    calls taken by declaration, and this analysis supplying the kinds of a
    recursive result where no range is declared. The table has 68 rows and
    three measured columns. See [verify-machine.md](verify-machine.md).
+   Since then the analysis supplies nothing to verify: a recursive call
+   with no declared range makes the verdict unknown, and heap effects are
+   parsed, not checked.
 
 **Open for 6b** (from the 6a review). A callee sees no number from outside
 and no facts cross a call, yet `x: nat` is a call to `nat`, so domain facts

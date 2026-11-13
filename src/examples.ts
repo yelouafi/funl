@@ -906,20 +906,20 @@ export const verifyDeclared: Expression = ast.letIn(
 );
 export const verifyRecursion: Expression = ast.letIn(
   "f",
-  intArgument(
-    "n",
+  ranged(
     ast.conditional(
       ast.compare("<", n, int(1n)),
       int(0n),
       ast.exists(
-        ["$1", "$2"],
+        ["$2", "$3"],
         ast.sequence(
-          ast.equal(ast.variable("$1"), ast.arithmetic("-", n, int(1n))),
-          ast.equal(ast.variable("$2"), ast.apply(f, ast.variable("$1"))),
-          ast.arithmetic("+", n, ast.variable("$2")),
+          ast.equal(ast.variable("$2"), ast.arithmetic("-", n, int(1n))),
+          ast.equal(ast.variable("$3"), ast.apply(f, ast.variable("$2"))),
+          ast.arithmetic("+", n, ast.variable("$3")),
         ),
       ),
     ),
+    intType,
   ),
   ast.apply(f, int(2n)),
 );

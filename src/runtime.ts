@@ -7,7 +7,7 @@ import type {
   Pattern,
   BuiltinName,
 } from "./ast.ts";
-import type { Kind, Question } from "./world.ts";
+import type { Question } from "./world.ts";
 
 /**
  * verify and assume exist only in verify mode (docs/verify-machine.md): each
@@ -95,17 +95,13 @@ export interface CallChain {
 
 /**
  * What a call taken by declaration gives, instead of running the body:
- * the declared count, and the declared range, or, for a rangeless function
- * that re-enters itself, the kinds the analysis proved its results have.
- * It is a proof step with hypotheses, which the call site must establish
+ * the declared count and the declared range. It is a proof step with hypotheses, which the call site must establish
  * before it uses one (src/declaration.ts).
  */
 export interface Declaration {
   readonly effect: CheckEffect;
-  /** The range's match, run on the result bound to `input`; null without a range. */
-  readonly range: { readonly input: string; readonly check: Expression } | null;
-  /** What the result may be before the range narrows it. */
-  readonly kinds: ReadonlySet<Kind>;
+  /** The range's match, run on the result bound to `input`. */
+  readonly range: { readonly input: string; readonly check: Expression };
   /**
    * Who stands behind the count and the results. "verification": the
    * function's own verification, whose verdict the report holds the caller

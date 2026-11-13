@@ -399,7 +399,6 @@
   box-shadow: inset 2px 0 var(--accent);
 }
 .verdictHead,
-.verdictNote,
 .verdictPanel li {
   display: flex;
   flex-wrap: wrap;
@@ -436,8 +435,8 @@
 }
 /*
  * A verdict is a small tag in its colour, as a branch's status is in the
- * guide: only a broken effect is filled. "no finding" (unrefuted) and "not
- * checked" (unknown) keep the muted default: neither is a proof or a finding.
+ * guide: only a broken effect is filled. unknown keeps the muted default: it
+ * is neither a proof nor a finding.
  */
 .verdictTag {
   font-size: var(--type-micro);

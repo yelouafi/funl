@@ -1,28 +1,23 @@
 /*
- * The verdicts the product shows. Two verifiers stand behind them: the
- * machine mode (src/verify.ts), which runs each declared function on an
- * unknown argument and splits into worlds, and the analysis (src/infer.ts).
- * The machine's verdict is shown where it has one; where it says unknown (a
- * reference, a budget, something it does not model), what the analysis found
- * is shown instead, marked as such. The analysis keeps what only it does:
- * heap effects, and the checks and calls outside any verified function.
+ * The verdicts the product shows, all from running: the machine mode
+ * (src/verify.ts) runs each declared function on an unknown argument and
+ * splits into worlds. A function it cannot decide (a reference, a budget,
+ * something it does not model, a recursive call with no declared range) is
+ * unknown, with the reasons why, as a verify block that does not reduce is
+ * rejected in the authors' design. Only declared functions get verdicts,
+ * and only their count effects are checked: heap effects (`<reads>`,
+ * `<writes>`, `<allocates>`) are parsed and accepted, not checked, as the
+ * authors' core has count effects alone. The analysis (src/infer.ts) is a
+ * separate tool and feeds nothing here.
  *
- * "proved" is the machine mode's word alone. It claims that no call on a
- * ground argument breaks the effect or gets stuck (docs/verify-machine.md,
- * the soundness statement). The analysis claims less, and with gaps of its
- * own: it never looks for a stuck run (`(x: tuple)<decides> => { x = x; 1 }`
- * and `(h)<decides> => { one{ h[1] } }` wait for good on the machine), and it
- * is silent on some calls that error. So where the machine mode has no
- * verdict and the analysis no finding, the row says exactly that,
- * `unrefuted`: nothing was found, and nothing was proved.
+ * "proved" claims that no call on a ground argument breaks the effect or
+ * gets stuck (docs/verify-machine.md, the soundness statement).
  *
  * Everything returned is plain data, so it can cross a worker boundary.
  */
 import { subexpressions } from "./ast.ts";
 import type { Expression } from "./ast.ts";
 import { codeSnippet } from "./describe.ts";
-import { infer } from "./infer.ts";
-import type { Diagnostic, Inference } from "./infer.ts";
 import type { VerifyLimits } from "./machine.ts";
 import type { Lambda } from "./runtime.ts";
 import type { SourceRange } from "./source.ts";
@@ -32,34 +27,19 @@ import type { FunctionReport, Verdict } from "./verify.ts";
 export type { Verdict } from "./verify.ts";
 
 /**
- * What a row shows: the machine mode's verdict, or, where that is unknown,
- * the analysis's finding (violated), its lack of one (unrefuted), or
- * nothing at all (unknown: neither verifier looked at the function).
- */
-export type ShownVerdict = Verdict | "unrefuted";
-
-/** What `unrefuted` claims, and what it leaves out, as every page words it. */
-export const UNREFUTED_TEXT = "by analysis: no finding; getting stuck is not checked";
-
-/**
  * One thing found, in the shape the debugger and the guide list: a message,
- * the code it is about, and the code to blame. A finding of the machine mode
- * also says on which arguments.
+ * the code it is about, the code to blame, and on which arguments.
  */
 export interface VerdictDiagnostic {
   readonly message: string;
   readonly range: SourceRange | null;
   readonly culprits: readonly SourceRange[];
-  /** violation and stuck are about a declared function's effect; note is anything else the analysis lists. */
-  readonly kind: "violation" | "stuck" | "note";
-  /** Which verifier found it. */
-  readonly via: "machine" | "analysis";
-  /** Found by the analysis because the machine mode had no verdict for the function. */
-  readonly fallback: boolean;
+  /** Both are about a declared function's effect. */
+  readonly kind: "violation" | "stuck";
   /**
    * The path condition of a world that shows it, without what its other
-   * assumptions or the parameter's annotations imply: `x ≤ 0`. Empty for
-   * the analysis, and where the parameter alone describes the arguments.
+   * assumptions or the parameter's annotations imply: `x ≤ 0`. Empty where
+   * the parameter alone describes the arguments.
    */
   readonly when: readonly string[];
   /** A call that shows it, as source: `f[0]`. Null when none was found. */
@@ -71,12 +51,12 @@ export interface VerdictDiagnostic {
    */
   readonly searched: boolean;
   /**
-   * A finding of the machine mode for which no argument was found: its path
-   * may be one no argument takes. The message says "(no example found)".
+   * No argument was found that shows it: its path may be one no argument
+   * takes. The message says "(no example found)".
    */
   readonly unconfirmed: boolean;
-  /** The declared function it is about, as its row names it; null for a note. */
-  readonly subject: string | null;
+  /** The declared function it is about, as its row names it. */
+  readonly subject: string;
 }
 
 /** A callee whose declaration a verdict rests on, with that callee's own verdict. */
@@ -94,10 +74,7 @@ export interface FunctionVerdict {
   /** The name it is bound to, or its code. */
   readonly name: string;
   readonly range: SourceRange | null;
-  /** proved, stuck: only ever the machine mode's. unrefuted, unknown: only ever a fallback's. */
-  readonly verdict: ShownVerdict;
-  /** analysis: the machine mode said unknown, and this is what the analysis found. */
-  readonly via: "machine" | "analysis";
+  readonly verdict: Verdict;
   readonly findings: readonly VerdictDiagnostic[];
   readonly reliedOn: readonly ReliedOn[];
   /**
@@ -105,7 +82,7 @@ export interface FunctionVerdict {
    * though that callee does not keep it: "relative to g, which may fail".
    */
   readonly relative: string | null;
-  /** Why the machine mode had no verdict; empty when it had one. */
+  /** Why the verdict is unknown; empty when it is not. */
   readonly unknown: readonly string[];
   /**
    * The program's run makes no closure of the function (it is made only
@@ -122,13 +99,12 @@ export interface FunctionVerdict {
 export interface Verdicts {
   /** One per function term with a declared count effect that the run could meet, in source order. */
   readonly functions: readonly FunctionVerdict[];
-  /** Every finding, and what else the analysis lists, in source order. */
+  /** Every finding, in source order. */
   readonly diagnostics: readonly VerdictDiagnostic[];
   /**
-   * False when a budget left something unchecked: the analysis's own, the
-   * run's (a cut run proves nothing, so every row is then the analysis's),
-   * or one of a verification's that left a function with no finding and no
-   * proof (unrefuted or unknown). No finding then means "not checked".
+   * False when a budget left something unchecked: the run's (a cut run
+   * proves nothing, so every row is then unknown), or a verification's that
+   * left a function unknown. No finding then means "not checked".
    */
   readonly complete: boolean;
 }
@@ -146,115 +122,56 @@ export interface VerdictOptions {
   readonly source?: string;
   readonly limits?: VerifyLimits;
   readonly steps?: number;
-  readonly inference?: Inference;
 }
 
 export function verdicts(program: Expression, options: VerdictOptions = {}): Verdicts {
-  const inference = options.inference ?? infer(program);
   const report = verify(program, {
-    inference,
     limits: options.limits ?? VERDICT_LIMITS,
     steps: options.steps ?? VERDICT_RUN_STEPS,
   });
   const declared = declaredFunctions(program);
   const nameOf = functionNames(program, options.source);
-
-  // What the analysis says of each declared function: its count effect, which
-  // the machine mode may overrule, and its heap effects, which it may not.
-  const ofFunction = (lambda: Lambda, count: boolean): Diagnostic[] =>
-    inference.diagnostics.filter(
-      (diagnostic) => diagnostic.node === lambda && (diagnostic.effect === "count") === count,
-    );
-
   const owners = enclosingLambdas(program);
 
   const functions = report.functions.map((found): FunctionVerdict => {
     const { lambda } = found;
     const name = nameOf(lambda);
-    const heap = ofFunction(lambda, false).map((diagnostic) =>
-      fromAnalysis(diagnostic, "violation", false, name),
-    );
-    const base = {
+    const decided = found.verdict !== "unknown";
+    return {
       id: declared.indexOf(lambda),
       name,
       range: lambda.source ?? null,
+      verdict: found.verdict,
+      findings: found.findings.map((finding): VerdictDiagnostic => ({
+        message: finding.message,
+        range: lambda.source ?? null,
+        culprits: finding.culprits,
+        kind: finding.kind,
+        when: finding.condition,
+        witness: finding.witness === null ? null : callText(name, finding.witness),
+        searched: finding.searched,
+        unconfirmed: finding.unconfirmed,
+        subject: name,
+      })),
       reliedOn: found.reliedOn.map(({ callee, verdict }) => ({
         name: nameOf(callee),
         verdict,
         self: callee === lambda,
       })),
+      relative: decided ? relativeTo(found, report.functions, nameOf) : null,
+      unknown: decided
+        ? []
+        : found.unknown.map((reason) =>
+            reason.kind === "no-closure" ? unmadeReason(owners.has(lambda)) : unknownText(reason),
+          ),
+      unmade: !decided && found.unknown.some((reason) => reason.kind === "no-closure"),
+      budget: !decided && found.unknown.some(isBudget),
       notes: found.notes,
     };
-    if (found.verdict !== "unknown") {
-      const findings = [
-        ...found.findings.map((finding): VerdictDiagnostic => ({
-          message: finding.message,
-          range: lambda.source ?? null,
-          culprits: finding.culprits,
-          kind: finding.kind,
-          via: "machine",
-          fallback: false,
-          when: finding.condition,
-          witness: finding.witness === null ? null : callText(name, finding.witness),
-          searched: finding.searched,
-          unconfirmed: finding.unconfirmed,
-          subject: name,
-        })),
-        ...heap,
-      ];
-      return {
-        ...base,
-        // A heap effect the analysis finds broken counts against the function too.
-        verdict: found.verdict === "proved" && heap.length > 0 ? "violated" : found.verdict,
-        via: "machine",
-        findings,
-        relative: relativeTo(found, report.functions, nameOf),
-        unknown: [],
-        unmade: false,
-        budget: false,
-      };
-    }
-    const count = ofFunction(lambda, true).map((diagnostic) =>
-      fromAnalysis(diagnostic, "violation", true, name),
-    );
-    const findings = [...count, ...heap];
-    // The analysis verified the function: it has a finding or a summary of it.
-    const analysed = findings.length > 0 || inference.summary(lambda) !== undefined;
-    const unmade = found.unknown.some((reason) => reason.kind === "no-closure");
-    return {
-      ...base,
-      // Never "proved": the analysis does not check what that word claims.
-      verdict: findings.length > 0 ? "violated" : analysed ? "unrefuted" : "unknown",
-      via: "analysis",
-      findings,
-      relative: null,
-      unknown: found.unknown.map((reason) =>
-        reason.kind === "no-closure"
-          ? unmadeReason(owners.has(lambda), analysed)
-          : unknownText(reason),
-      ),
-      unmade,
-      budget: found.unknown.some(isBudget),
-    };
   });
 
-  // What the analysis lists that is no function's own effect: a check such
-  // as f(x) that may error, a call that may break its callee's effect. A
-  // check inside a function the machine mode decided is that verdict's
-  // business: proved says no check breaks, and a finding names the one that does.
-  const decided = new Set(
-    report.functions.filter((found) => found.verdict !== "unknown").map((found) => found.lambda),
-  );
-  const reported = new Set(report.functions.map((found) => found.lambda));
-  const others = inference.diagnostics.flatMap((diagnostic): VerdictDiagnostic[] => {
-    const { node } = diagnostic;
-    if (node.kind === "lambda" && reported.has(node)) return [];
-    const owner = owners.get(node);
-    if (node.kind === "check" && owner !== undefined && decided.has(owner)) return [];
-    return [fromAnalysis(diagnostic, "note", false, null)];
-  });
-
-  const diagnostics = [...functions.flatMap((found) => found.findings), ...others]
+  const diagnostics = functions
+    .flatMap((found) => found.findings)
     .map((diagnostic, index) => ({ diagnostic, index }))
     .sort(
       (left, right) =>
@@ -266,26 +183,20 @@ export function verdicts(program: Expression, options: VerdictOptions = {}): Ver
     functions,
     diagnostics,
     complete:
-      inference.complete &&
       // A cut run proves nothing: what it left unchecked is everything.
-      !report.cut &&
-      !functions.some(
-        (found) => found.budget && (found.verdict === "unknown" || found.verdict === "unrefuted"),
-      ),
+      !report.cut && !functions.some((found) => found.budget),
   };
 }
 
 /**
- * Why a function of which the run made no closure has no verdict of the
- * machine mode, and who checked it instead. Neither verifier verifies a
- * function where it is made inside another one's verification (as the
- * authors'): there its calls are run, so the function around it does not
- * depend on what it declares. The analysis has a verdict only where its own
- * pass makes the function outside any verification.
+ * Why a function of which the run made no closure has no verdict. A function
+ * made inside another one's verification is not verified there (as the
+ * authors'): its calls are run, so the function around it does not depend on
+ * what it declares.
  */
-function unmadeReason(nested: boolean, analysed: boolean): string {
+function unmadeReason(nested: boolean): string {
   const why = nested ? "made only inside another function" : "never made by the program's run";
-  return `${why}; ${analysed ? "checked by analysis" : "not verified on its own"}`;
+  return `${why}; not verified on its own`;
 }
 
 /** The path condition as the UI words it: "when x is an integer and x ≤ 0". */
@@ -307,36 +218,6 @@ export function conditionText(assumption: string): string {
 /** A witness argument as a call of the function, where the function has a name: `f[0]`. */
 function callText(name: string, argument: string): string {
   return /^[A-Za-z_]\w*$/.test(name) ? `${name}[${argument}]` : argument;
-}
-
-function fromAnalysis(
-  diagnostic: Diagnostic,
-  kind: VerdictDiagnostic["kind"],
-  fallback: boolean,
-  subject: string | null,
-): VerdictDiagnostic {
-  return {
-    message: diagnostic.message,
-    range: diagnostic.node.source ?? null,
-    culprits: distinctRanges(diagnostic.culprits.map((node) => node.source ?? null)),
-    kind,
-    via: "analysis",
-    fallback,
-    when: [],
-    witness: null,
-    searched: false,
-    unconfirmed: false,
-    subject,
-  };
-}
-
-/** One node may be blamed twice, as a var read on both sides of a set. */
-function distinctRanges(ranges: readonly (SourceRange | null)[]): SourceRange[] {
-  const found = new Map<string, SourceRange>();
-  for (const range of ranges) {
-    if (range !== null) found.set(`${range.start}:${range.end}`, range);
-  }
-  return [...found.values()];
 }
 
 /**

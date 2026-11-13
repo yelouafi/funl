@@ -17,7 +17,7 @@ import type {
 } from "./runtime.ts";
 import type { SourceRange } from "./source.ts";
 import type { Store } from "./store.ts";
-import type { Kind, Question } from "./world.ts";
+import type { Question } from "./world.ts";
 
 /** An error, such as a broken check, stops a branch without being a failure. */
 export type BranchStatus = "running" | "succeeded" | "failed" | "stuck" | "error" | "pruned";
@@ -125,13 +125,6 @@ export type WorldRequest =
    */
   | { readonly kind: "discharge"; readonly reason: string; readonly declaration?: string };
 
-/**
- * What the analysis proved of a function term's results, for a recursive
- * call verify does not unfold: the kinds they have on any ground argument of
- * the domain, or null when it proved nothing.
- */
-export type Summaries = (lambda: Lambda) => ReadonlySet<Kind> | null;
-
 /** Verify mode's budgets, per verification; running out abandons the worlds still open. */
 export interface VerifyLimits {
   /** Machine steps inside one verification. */
@@ -219,8 +212,6 @@ export interface SearchState {
   readonly depth: number;
   /** Verify mode's budgets; null in an ordinary run, where nothing is verified. */
   readonly limits: VerifyLimits | null;
-  /** Verify mode: the analysis's summaries of recursive functions, when it was run. */
-  readonly summaries: Summaries | null;
   /**
    * Verify mode: the declared function terms the program's own run called
    * while something they capture was still unknown (noteEarlyCall). One set

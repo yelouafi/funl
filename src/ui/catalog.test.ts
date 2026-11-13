@@ -3,7 +3,6 @@ import { Machine } from "../machine.ts";
 import { parse } from "../parser.ts";
 import { VERDICT_LIMITS, verdicts } from "../verdicts.ts";
 import { declaredFunctions, verifyingMachine } from "../verify.ts";
-import { infer } from "../infer.ts";
 import { catalog } from "./catalog.ts";
 
 describe("teaching examples", () => {
@@ -17,15 +16,12 @@ describe("teaching examples", () => {
 
   // What each verification example is there to show: the row it opens on.
   const verified: Record<string, readonly string[]> = {
-    verifySplit: ["sign: proved via machine"],
-    verifyCover: ["h: proved via machine"],
-    verifyDischarged: [
-      "g: violated via machine",
-      "f: proved via machine, relative to g, which may fail",
-    ],
-    verifyDeclared: ["g: proved via machine", "f: proved via machine"],
-    verifyRecursion: ["f: proved via machine"],
-    verifyStuck: ["f: stuck via machine"],
+    verifySplit: ["sign: proved"],
+    verifyCover: ["h: proved"],
+    verifyDischarged: ["g: violated", "f: proved, relative to g, which may fail"],
+    verifyDeclared: ["g: proved", "f: proved"],
+    verifyRecursion: ["f: proved"],
+    verifyStuck: ["f: stuck"],
   };
   const verifying = catalog.filter((example) => example.verifies !== undefined);
 
@@ -41,12 +37,12 @@ describe("teaching examples", () => {
       expect(
         found.functions.map(
           (verdict) =>
-            `${verdict.name}: ${verdict.verdict} via ${verdict.via}${verdict.relative === null ? "" : `, ${verdict.relative}`}`,
+            `${verdict.name}: ${verdict.verdict}${verdict.relative === null ? "" : `, ${verdict.relative}`}`,
         ),
       ).toEqual(verified[example.id]);
       const only = declaredFunctions(program)[example.verifies ?? -1];
       if (only === undefined) throw new Error("The example names no declared function.");
-      const machine = verifyingMachine(program, infer(program), { ...VERDICT_LIMITS, only });
+      const machine = verifyingMachine(program, { ...VERDICT_LIMITS, only });
       const result = machine.run(200);
       // The program gives what it gives without the verification beside it.
       expect(result.status).toBe(example.expectedStatus);

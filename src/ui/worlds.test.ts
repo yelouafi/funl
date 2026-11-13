@@ -1,7 +1,6 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vite-plus/test";
-import { infer } from "../infer.ts";
 import type { BranchSnapshot, MachineSnapshot } from "../machine.ts";
 import { parse } from "../parser.ts";
 import { VERDICT_LIMITS, verdicts } from "../verdicts.ts";
@@ -31,7 +30,7 @@ function verification(exampleId: string): {
   const program = parse(example.source);
   const only = declaredFunctions(program)[example.verifies ?? -1];
   if (only === undefined) throw new Error("The example verifies no function.");
-  const machine = verifyingMachine(program, infer(program), { ...VERDICT_LIMITS, only });
+  const machine = verifyingMachine(program, { ...VERDICT_LIMITS, only });
   const { snapshot } = machine.run(1_000);
   const search = snapshot.branches[0]?.searches?.find((item) => item.kind === "verify");
   if (search === undefined) throw new Error("Expected a verify search.");
@@ -178,7 +177,7 @@ describe("a verification's worlds in the debugger", () => {
       ).replace(/<[^>]+>/g, " ");
     // Stop at the first split: two worlds are open, and neither is a branch taking turns.
     const program = parse(findExample("verifySplit").source);
-    const machine = verifyingMachine(program, infer(program), VERDICT_LIMITS);
+    const machine = verifyingMachine(program, VERDICT_LIMITS);
     const worldsOf = (snapshot: MachineSnapshot) =>
       snapshot.branches[0]?.searches?.find((item) => item.kind === "verify")?.snapshot.branches ??
       [];
@@ -194,7 +193,7 @@ describe("a verification's worlds in the debugger", () => {
     expect(open.match(/Waits its turn/g)).toHaveLength(1);
     // A function that asks nothing of its argument has one world, for every argument.
     const plain = parse("f := (x)<succeeds> => 1; 0");
-    const whole = verifyingMachine(plain, infer(plain), VERDICT_LIMITS).run(200).snapshot;
+    const whole = verifyingMachine(plain, VERDICT_LIMITS).run(200).snapshot;
     expect(worldsOf(whole).map((world) => world.assumptions)).toEqual([[]]);
     expect(tree(whole.branches)).toContain("no assumptions");
     expect(tree(snapshot.branches)).not.toContain("no assumptions");
@@ -220,9 +219,7 @@ f := (x: int)<succeeds> => { y := x * x; if (y < 0) then { () + 1 } else { 1 } }
     expect(markup).not.toContain("verification of h");
     expect(markup).toContain('data-verdict="unknown"');
     const text = markup.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
-    expect(text).toContain(
-      "h not checked made only inside another function; not verified on its own",
-    );
+    expect(text).toContain("h unknown made only inside another function; not verified on its own");
     // A finding no argument was found for says so, and is marked.
     expect(text).toContain(
       "this function may get stuck (no example found): + only accepts integers.",
@@ -231,8 +228,8 @@ f := (x: int)<succeeds> => { y := x * x; if (y < 0) then { () + 1 } else { 1 } }
     expect(text).toContain("when (x * x) &lt; 0");
   });
 
-  it("shows a fallback with no finding as no finding, never as proved", () => {
-    // References are not modelled by the mode, and the analysis finds nothing.
+  it("shows a function running can't decide as unknown, never as proved", () => {
+    // References are not modelled by the mode: the verdict is unknown, with why.
     const source = "f := (x)<decides> => { var c := 0; x > 0; 1 }; 0";
     const markup = renderToStaticMarkup(
       createElement(VerdictList, {
@@ -243,12 +240,10 @@ f := (x: int)<succeeds> => { y := x * x; if (y < 0) then { () + 1 } else { 1 } }
         onPoint: () => {},
       }),
     );
-    expect(markup).toContain('data-verdict="unrefuted"');
+    expect(markup).toContain('data-verdict="unknown"');
     expect(markup).not.toContain('data-verdict="proved"');
     const text = markup.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
-    expect(text).toContain(
-      "f no finding by analysis: no finding; getting stuck is not checked · Verify does not model references yet.",
-    );
+    expect(text).toContain("f unknown Verify does not model references yet.");
     expect(text).not.toContain("proved");
   });
 

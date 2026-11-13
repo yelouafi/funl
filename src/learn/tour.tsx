@@ -408,10 +408,12 @@ export const tour: Part = {
             next section, but here's an early taste:
           </p>
           <Run id="heapEffects">
-            <code>count</code> uses a var, but one that lives and dies inside the call, so{" "}
-            <code>&lt;computes&gt;</code> holds (the muted line says who looked at{" "}
-            <code>count</code> and how far, more about it in Part III). <code>add</code> declares
-            that it writes outside state. It also reads it, which it didn't declare.
+            <code>count</code> uses a var that lives and dies inside the call, and declares{" "}
+            <code>&lt;computes&gt;</code>, i.e. no effect on state outside it. <code>add</code>{" "}
+            declares that it writes outside state, and it also reads it, which it didn't declare.
+            Nothing objects, because funl parses these effects and doesn't check them. And verify
+            says unknown for both functions, even about <code>&lt;succeeds&gt;</code>, because
+            running gives up at a var (more about it in Part III).
           </Run>
           <Table
             head={["Effect", "Claims that a call"]}

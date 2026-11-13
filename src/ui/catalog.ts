@@ -1113,7 +1113,7 @@ double := (n: int)<succeeds> => n + n;
 safe := (n: int)<succeeds> => { n > 0; n };
 double[5] | positive[-1] | safe[3]`,
     insight:
-      "An effect says how many results a call may give: <succeeds> exactly one, <decides> at most one, <fails> none. As in Essential Verse it does not change a run; verify checks it, analyzing each body for an unknown argument after the parameter matches. n > 0 may fail, which <decides> allows and <succeeds> does not, so safe gets a diagnostic below the code although safe[3] runs fine. A function without an effect is not checked, where Verse would assume <succeeds>.",
+      "An effect says how many results a call may give: <succeeds> exactly one, <decides> at most one, <fails> none. As in Essential Verse it does not change a run; verify checks it, running each body on an unknown argument after the parameter matches. n > 0 may fail, which <decides> allows and <succeeds> does not, so safe gets a diagnostic below the code although safe[3] runs fine. A function without an effect is not checked, where Verse would assume <succeeds>.",
     expectedStatus: "complete",
     expectedAnswers: ["10", "3"],
   },
@@ -1126,7 +1126,7 @@ double[5] | positive[-1] | safe[3]`,
     source: `apply := (f: type{(:int)<decides> => :int}, x: int)<decides> => f[x];
 apply[(n => { n > 0; n }), 3] | apply[(n => n | 0), 3]`,
     insight:
-      "Verifying apply, f is unknown, so verify assumes it keeps its type: f[x] decides, and so does apply. The type is checked instead where a known function meets it: n => n | 0 gives two results, so the type (:int)<decides> => :int gets a diagnostic pointing at n | 0. The call apply[(n => n | 0), 3] is listed too: verify proves apply for ground arguments, and a function is not one. The run is unchanged and gives 3, 3 and 0.",
+      "Verifying apply, f is unknown, so verify assumes it keeps its type: f[x] decides, and so does apply. The type is checked instead where a known function meets it: n => n | 0 gives two results, so the type (:int)<decides> => :int gets a diagnostic pointing at n | 0. apply itself stays unknown: running can't decide it here, and its row says why. The run is unchanged and gives 3, 3 and 0.",
     expectedStatus: "complete",
     expectedAnswers: ["3", "3", "0"],
   },
@@ -1143,7 +1143,7 @@ a := count(2);
 b := add(3);
 a + b`,
     insight:
-      "Heap effects say what state outside a call a function may touch: <reads>, <writes>, <allocates>, <transacts> for all three, <computes> for none. They come from shipped Verse; the authors' rewriter has no side effects. count's var t is made in each call and never leaves it, so count touches nothing outside and is <computes>. add writes total, which <writes> allows, but also reads it, which it does not: the diagnostic points at the reads. A function without a heap effect may touch any state, as in Verse. Like counts, heap effects do not change a run.",
+      "Heap effects say what state outside a call a function may touch: <reads>, <writes>, <allocates>, <transacts> for all three, <computes> for none. They come from shipped Verse; the authors' rewriter has no side effects. count's var t is made in each call and never leaves it, so count touches nothing outside and is <computes>. add writes total, which <writes> allows, but also reads it, which it does not. Verify does not check heap effects: they are parsed and accepted, as in the authors' front end, whose core checks counts only. Like counts, heap effects do not change a run.",
     expectedStatus: "complete",
     expectedAnswers: ["5"],
   },
@@ -1211,10 +1211,10 @@ f[4]`,
     title: "Recursion by induction",
     concept: "A recursive call is not unfolded",
     description: "The recursive call is taken by the function's own declaration.",
-    source: `f := (n: int)<succeeds> => if (n < 1) then { 0 } else { n + f[n - 1] };
+    source: `f := (n: int)<succeeds>: int => if (n < 1) then { 0 } else { n + f[n - 1] };
 f[2]`,
     insight:
-      "In the world n >= 1 the body calls f again. Verify does not unfold it: by induction the call has the declared count, and its result is an unknown. n + f[n - 1] needs that result to be an integer, which f declares no range for; the analysis inferred that f returns integers, and the unknown is given that kind. Both worlds return once: proved, relying on f itself.",
+      "In the world n >= 1 the body calls f again. Verify does not unfold it: by induction the call has the declared count, and its result is an unknown that the declared range :int describes. So n + f[n - 1] has an integer to add. Both worlds return once: proved, relying on f itself. Without the range nothing would say what the result is, and f would be unknown.",
     expectedStatus: "complete",
     expectedAnswers: ["3"],
     verifies: 0,

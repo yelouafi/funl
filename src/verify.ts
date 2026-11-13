@@ -5,15 +5,15 @@
  * where the body asks something of it. This module starts that run and
  * reads its worlds as verdicts.
  *
- * It stands beside `infer` (src/infer.ts): the product shows this mode's
- * verdict, and the analysis's where this one is unknown (src/verdicts.ts).
- * The two are compared in src/verify.table.test.ts.
+ * Every verdict the product shows comes from here (src/verdicts.ts): a
+ * function this run cannot decide is unknown, as a verify block that does
+ * not reduce is rejected in the authors' design. The analysis (src/infer.ts)
+ * is a separate tool and feeds no verdict; src/verify.table.test.ts compares
+ * the two.
  */
 import { bodySpine, effectsText, freeVariables, subexpressions, unreachable } from "./ast.ts";
 import type { CheckEffect, Expression, Pattern } from "./ast.ts";
 import { holdsContract } from "./declaration.ts";
-import { infer } from "./infer.ts";
-import type { Inference, Summary } from "./infer.ts";
 import { DEFAULT_VERIFY_LIMITS, Machine } from "./machine.ts";
 import type { AbandonCause, VerifyLimits } from "./machine.state.ts";
 import type { Verification, WorldOutcome } from "./verify.worlds.ts";
@@ -21,8 +21,8 @@ import type { Lambda } from "./runtime.ts";
 import type { SourceRange } from "./source.ts";
 import { EXAMPLE_STEPS, exampleSearch, noExamples } from "./verify.examples.ts";
 import type { ExampleSearch, Shown } from "./verify.examples.ts";
-import { everyKind, minimalCondition, partName, readerText } from "./world.ts";
-import type { Kind, ParameterFacts } from "./world.ts";
+import { minimalCondition, partName, readerText } from "./world.ts";
+import type { ParameterFacts } from "./world.ts";
 
 /**
  * proved: every world keeps the effect, given the declared effects and
@@ -69,7 +69,7 @@ export function claimText(problem: Problem): string {
 export interface Finding {
   readonly kind: "violation" | "stuck";
   readonly problem: Problem;
-  /** As `infer` words its diagnostics: "declared <succeeds>, but this function may fail". */
+  /** How the finding is shown: "declared <succeeds>, but this function may fail". */
   readonly message: string;
   readonly culprits: readonly SourceRange[];
   /** The path condition of one world that shows it: a description of the arguments. */
@@ -225,8 +225,6 @@ export interface VerifyOptions {
   /** Machine steps for the whole run, the program's own included. */
   readonly steps?: number;
   readonly limits?: VerifyLimits;
-  /** The analysis of the same program, when the caller already ran it. */
-  readonly inference?: Inference;
   /**
    * Machine steps for each run of the search for an example of a finding
    * whose world gave no witness (src/verify.examples.ts); 0 for no search.
@@ -238,9 +236,7 @@ export interface VerifyOptions {
 export const VERIFY_RUN_STEPS = 100_000;
 
 export function verify(program: Expression, options: VerifyOptions = {}): VerifyReport {
-  // The analysis supplies what a recursive call returns: verify does not unfold recursion.
-  const inference = options.inference ?? infer(program);
-  const machine = verifyingMachine(program, inference, options.limits);
+  const machine = verifyingMachine(program, options.limits);
   const cut = machine.run(options.steps ?? VERIFY_RUN_STEPS).status === "limited";
   const verifications = machine.verifications();
   const early = machine.calledEarly();
@@ -264,19 +260,14 @@ export function verify(program: Expression, options: VerifyOptions = {}): Verify
 }
 
 /**
- * A machine in verify mode as `verify` runs it, with the analysis's
- * summaries of recursive functions: also what the debugger steps, so a
- * verification seen there is the one a verdict was read from.
+ * A machine in verify mode as `verify` runs it: also what the debugger
+ * steps, so a verification seen there is the one a verdict was read from.
  */
 export function verifyingMachine(
   program: Expression,
-  inference: Inference,
   limits: VerifyLimits = DEFAULT_VERIFY_LIMITS,
 ): Machine {
-  return new Machine(program, {
-    verify: limits,
-    summaries: (lambda) => resultKinds(inference.summary(lambda)),
-  });
+  return new Machine(program, { verify: limits });
 }
 
 /** The witnesses of one finding's worlds that are run to confirm one as its example. */
@@ -389,24 +380,6 @@ function relative(made: readonly Made[], run: Run): FunctionReport[] {
     reports = next;
     if (stable) return reports;
   }
-}
-
-/**
- * The kinds of value a summary's results may be: all that crosses from the
- * analysis to the machine mode. None when the analysis finds no result at
- * all; null without a summary.
- */
-function resultKinds(summary: Summary | undefined): ReadonlySet<Kind> | null {
-  if (summary === undefined) return null;
-  if (summary.count === null || summary.count.max === 0) return new Set();
-  const shape = summary.range;
-  if (shape.kind === "any") return everyKind;
-  const kinds = new Set<Kind>();
-  if (shape.int) kinds.add("int");
-  if (shape.tuples.length > 0 || shape.array !== null) kinds.add("tuple");
-  if (shape.functions !== null) kinds.add("function");
-  if (shape.reference !== null) kinds.add("reference");
-  return kinds;
 }
 
 /**

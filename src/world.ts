@@ -285,20 +285,15 @@ function impliedBounds(facts: Facts, result: Term, computation: Computation): Co
 
 /**
  * A new skolem for the result of a call taken by its declaration, the
- * authors' `sk` of Skolemise: any value of the kinds given, of which the
+ * authors' `sk` of Skolemise: any value at all, of which the
  * callee's range, run on it, says more. The world then relies on `callee`.
  */
-export function resultSkolem(
-  world: World,
-  name: string,
-  kinds: ReadonlySet<Kind>,
-  callee: Lambda,
-): [World, SkolemId] {
+export function resultSkolem(world: World, name: string, callee: Lambda): [World, SkolemId] {
   const id = world.next;
   return [
     {
       ...world,
-      skolems: new Map(world.skolems).set(id, unknownSkolem(name, kinds)),
+      skolems: new Map(world.skolems).set(id, unknownSkolem(name)),
       next: id + 1,
       results: new Map(world.results).set(id, callee),
       relies: new Set(world.relies).add(callee),

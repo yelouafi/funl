@@ -1,8 +1,6 @@
 import { useDeferredValue, useMemo, useState } from "react";
-import { infer } from "../infer.ts";
 import { parse } from "../parser.ts";
 import {
-  UNREFUTED_TEXT,
   VERDICT_LIMITS,
   VERDICT_RUN_STEPS,
   conditionText,
@@ -27,10 +25,9 @@ interface Verified {
 function verified(source: string): readonly Verified[] | { readonly error: string } {
   try {
     const program = parse(source);
-    const inference = infer(program);
     // The same budgets as the verdict rows, so the worlds are the ones behind them.
-    const report = verify(program, { inference, limits: VERDICT_LIMITS, steps: VERDICT_RUN_STEPS });
-    const shown = verdicts(program, { source, inference });
+    const report = verify(program, { limits: VERDICT_LIMITS, steps: VERDICT_RUN_STEPS });
+    const shown = verdicts(program, { source });
     return shown.functions.map((verdict, index) => ({
       verdict,
       worlds: report.functions[index]?.worlds ?? [],
@@ -144,20 +141,6 @@ function SplitNode({ split }: { readonly split: Split }) {
   );
 }
 
-/** The verdict as the debugger's rows word it: only the machine mode says "proved". */
-function verdictWord(verdict: FunctionVerdict): string {
-  switch (verdict.verdict) {
-    case "unknown":
-      return "not checked";
-    case "unrefuted":
-      return "no finding";
-    case "proved":
-    case "violated":
-    case "stuck":
-      return verdict.verdict;
-  }
-}
-
 function FunctionWorlds({ found }: { readonly found: Verified }) {
   const { verdict } = found;
   const tree = splitTree(found.worlds);
@@ -165,9 +148,7 @@ function FunctionWorlds({ found }: { readonly found: Verified }) {
     <section className={styles.worldsFunction}>
       <h4>
         <code>{verdict.name}</code>
-        <span data-verdict={verdict.verdict}>{verdictWord(verdict)}</span>
-        {verdict.verdict === "unrefuted" && <em>{UNREFUTED_TEXT}</em>}
-        {verdict.via === "analysis" && verdict.verdict === "violated" && <em>via analysis</em>}
+        <span data-verdict={verdict.verdict}>{verdict.verdict}</span>
         {verdict.relative !== null && <em>{verdict.relative}</em>}
         {verdict.reliedOn.some((relied) => relied.self) && <em>relies on itself</em>}
       </h4>
@@ -204,7 +185,7 @@ function FunctionWorlds({ found }: { readonly found: Verified }) {
             </li>
           ))}
           {verdict.unknown.map((reason) => (
-            <li key={reason}>running has no verdict: {reason}</li>
+            <li key={reason}>unknown: {reason}</li>
           ))}
           {verdict.notes.map((note) => (
             <li key={note}>note: {note}</li>
