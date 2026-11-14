@@ -1,5 +1,5 @@
-import { effectsText, patternText, unreachable } from "./ast.ts";
-import type { Atom, Expression } from "./ast.ts";
+import { effectsText, unreachable } from "./ast.ts";
+import type { Atom, Expression, Pattern } from "./ast.ts";
 import type { SourceRange } from "./source.ts";
 
 /**
@@ -286,14 +286,7 @@ class Writer {
         case "lambda":
           // A count the parser defaulted is not written, as the source has none.
           const effects = atom.declared === undefined ? "" : effectsText(atom.declared);
-          if (effects === "") {
-            this.write(`(${patternText(atom.parameter)} => `);
-          } else {
-            // A name parameter takes parentheses, so the effect cannot read as `<`.
-            const parameter = patternText(atom.parameter);
-            const grouped = atom.parameter.kind === "name" ? `(${parameter})` : parameter;
-            this.write(`(${grouped}${effects} => `);
-          }
+          this.write(`(${parameterText(atom.parameter)}${effects} => `);
           this.operand(atom.body, depth);
           return this.write(")");
         default:
@@ -301,6 +294,22 @@ class Writer {
       }
     });
   }
+}
+
+/**
+ * A core pattern as a source parameter. A core name binds, while a bare name
+ * in a source parameter is an occurrence, so each binder is written `x: any`,
+ * as the authors' desugaring writes a lambda's binder: `(x: any) => e` is
+ * the core `x => e`, and `((a: any, b: any), c: any)` a nested pattern.
+ */
+function parameterText(pattern: Pattern): string {
+  return pattern.kind === "name" ? `(${binderText(pattern)})` : binderText(pattern);
+}
+
+function binderText(pattern: Pattern): string {
+  if (pattern.kind === "name") return `${pattern.name}: any`;
+  const items = pattern.items.map(binderText);
+  return `(${items.join(", ")}${items.length === 1 ? "," : ""})`;
 }
 
 /**

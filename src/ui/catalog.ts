@@ -296,7 +296,7 @@ positive[5] | positive[-1] | positive(-1)`,
     source: `exists f, a, b {
   a = f[0];
   b = (10 | 20);
-  f = ((ignored)<iterates> => (1 | 2));
+  f = ((ignored: any)<iterates> => (1 | 2));
   (a, b)
 }`,
     insight:
@@ -444,7 +444,7 @@ all {
     title: "Map over a supplied tuple",
     concept: "A function with local search",
     description: "Enumerate a tuple's positions and collect transformed values.",
-    source: `map := ((f, xs) => all {
+    source: `map := ((f: any, xs: any) => all {
   exists i {
     item := xs[i];
     f(item)
@@ -747,7 +747,7 @@ for (exists i, x { x = xs[i]; x > 4 }) { (i, x) }`,
     title: "Split a list",
     concept: "Unknown arguments, known result",
     description: "Ask append which two lists join to make w.",
-    source: `append := (xs, ys)<iterates> =>
+    source: `append := (xs: any, ys: any)<iterates> =>
   (xs = (); ys) | (exists h, t { xs = (h, t); r := append[t, ys]; (h, r) });
 rest := (2, ());
 w := (1, rest);
@@ -769,7 +769,7 @@ exists a, b { w = append[a, b]; (a, b) }`,
 // task first, and loop[()] never finishes, so
 // fail never gets a turn: the run stops at its
 // step budget. Swap the two lines to see fail.
-loop := u => loop[u];
+loop := (u: any) => loop[u];
 loop[()];
 fail`,
     insight:
@@ -821,8 +821,8 @@ exists i { int[i]; i > 0; xs[i] }`,
     title: "Types as arguments",
     concept: "Your own types",
     description: "Pass built-in and user-defined types to the same filter.",
-    source: `keep := (t, xs) => for (exists i, x { x = xs[i]; t[x] }) { x };
-nat := (n)<decides> => { int[n]; n >= 0 };
+    source: `keep := (t: any, xs: any) => for (exists i, x { x = xs[i]; t[x] }) { x };
+nat := (n: any)<decides> => { int[n]; n >= 0 };
 mixed := (3, (1, 2), -1, 5);
 keep(int, mixed) | keep(nat, mixed)`,
     insight:
@@ -916,7 +916,7 @@ for (x := (1 | 2 | 3); n := read(r)) {
   r := alloc(0);
   f(r);
   write(r, 1);
-  f = (q => write(q, 5));
+  f = ((q: any) => write(q, 5));
   read(r)
 }`,
     insight:
@@ -992,7 +992,7 @@ double[3] | double[-1] | double[(1,)]`,
     title: "A type as a parameter",
     concept: "Types are values",
     description: "One parameter is a type, and the others are annotated with it.",
-    source: `swap := (t, x: t, y: t) => (y, x);
+    source: `swap := (t: any, x: t, y: t) => (y, x);
 swap[int, 1, 2] | swap[tuple, (), 3]`,
     insight:
       "A type is an ordinary value, so an annotation can name a parameter: x: t matches with whatever t the caller passed. This mirrors Verse's swap(t:type, x:t, y:t). The second call fails because 3 is not a tuple.",
@@ -1178,7 +1178,7 @@ h[1]`,
     title: "A discharged world",
     concept: "Proved relative to a callee",
     description: "A callee's range rules out a world; the callee itself is broken.",
-    source: `g := (n: int)<succeeds>: ((r)<decides> => { n > 0; r }) => n;
+    source: `g := (n: int)<succeeds>: ((r: any)<decides> => { n > 0; r }) => n;
 f := (x: int)<succeeds> => g[x];
 f[1]`,
     insight:
@@ -1222,7 +1222,7 @@ f[2]`,
     title: "May get stuck",
     concept: "A verdict of its own",
     description: "An untyped parameter may be something + cannot add.",
-    source: `f := (x) => x + 1;
+    source: `f := (x: any) => x + 1;
 f[2]`,
     insight:
       "f writes no effect, so it is <succeeds>, as in Verse. x has no type, so the first split is on whether it is an integer. Where it is, f returns. Where it is not, x + 1 waits for an integer that never comes: the world is stuck, as a run of f[()] is. That is neither a result nor a failure, so it is reported as its own verdict, with the witness f[()].",

@@ -1,4 +1,5 @@
 /** The core is deliberately small: compound arguments are named before application. */
+import { ScopeError } from "./source.ts";
 import type { SourceRange } from "./source.ts";
 
 interface SourceNode {
@@ -19,9 +20,11 @@ export type Pattern = SourceNode &
 
 /**
  * Built-in types. As the VC paper suggests for Verse (§8), a type is a partial
- * identity function: `int[3]` returns 3, and `int[(1, 2)]` fails.
+ * identity function: `int[3]` returns 3, and `int[(1, 2)]` fails. `any` is the
+ * total identity, as Essential Verse's prelude `any(x:any) := x`: it accepts
+ * every value, so `x: any` binds x to whatever it matches.
  */
-export type TypeName = "int" | "tuple";
+export type TypeName = "int" | "tuple" | "any";
 
 /**
  * Updatable references, as in VC Appendix F: `alloc(v)` creates one holding v,
@@ -32,10 +35,17 @@ export type EffectName = "alloc" | "read" | "write";
 /** Built-in functions, reserved names whose values are applied like any function. */
 export type BuiltinName = TypeName | EffectName;
 
-export const builtinNames: readonly BuiltinName[] = ["int", "tuple", "alloc", "read", "write"];
+export const builtinNames: readonly BuiltinName[] = [
+  "int",
+  "tuple",
+  "any",
+  "alloc",
+  "read",
+  "write",
+];
 
 export function isTypeName(name: BuiltinName): name is TypeName {
-  return name === "int" || name === "tuple";
+  return name === "int" || name === "tuple" || name === "any";
 }
 
 /**
@@ -152,7 +162,10 @@ export function checkedBody(
 /**
  * The start of a function's body: the first `domain` statements along its
  * spine of sequences, which match the parameter, the names the spine
- * declares on the way (through exists), and what follows.
+ * declares on the way (through exists), and what follows. The walk stops
+ * once the domain statements are taken: an exists after them belongs to the
+ * body, and moving it out would capture a name a match refers to, like the
+ * outer x of an occurrence `'1 = x` in `(x) => { x := 4; x }`.
  */
 export function bodySpine(
   body: Expression,
@@ -166,7 +179,7 @@ export function bodySpine(
   const matches: Expression[] = [];
   let rest = body;
   for (;;) {
-    if (rest.kind === "exists") {
+    if (rest.kind === "exists" && matches.length < domain) {
       names.push(rest.name);
       rest = rest.body;
     } else if (matches.length < domain && rest.kind === "sequence") {
@@ -188,7 +201,9 @@ export function contractCall(lambda: Extract<Atom, { readonly kind: "lambda" }>)
   readonly check: Expression;
 } | null {
   if (lambda.declared?.contract !== true) return null;
-  const { rest } = bodySpine(lambda.body, lambda.declared.domain);
+  let { rest } = bodySpine(lambda.body, lambda.declared.domain);
+  // The wrapper's own names, like q, may come after its matches.
+  while (rest.kind === "exists") rest = rest.body;
   if (rest.kind !== "sequence" || rest.first.kind !== "equal") return null;
   const { left, right } = rest.first;
   if (left.kind !== "variable" || right.kind !== "apply" || right.assumed === undefined) {
@@ -247,7 +262,17 @@ export type ComparisonOperator = "<" | "<=" | ">" | ">=";
 export type Atom = SourceNode &
   (
     | { readonly kind: "integer"; readonly value: bigint }
-    | { readonly kind: "variable"; readonly name: string }
+    | {
+        readonly kind: "variable";
+        readonly name: string;
+        /**
+         * A bare name in a parameter, `(x) => e`: an occurrence of the x in
+         * scope, as in Essential Verse, which the parser compiles to
+         * `'1 = x`. An unbound one was likely meant to bind, so the scope
+         * check says how.
+         */
+        readonly occurrence?: true;
+      }
     | { readonly kind: "tuple"; readonly items: readonly Atom[] }
     | {
         readonly kind: "lambda";
@@ -550,6 +575,15 @@ export function unreachable(value: never): never {
 /** Names needed from an enclosing environment, including closure captures. */
 export function freeVariables(expression: Expression): ReadonlySet<string> {
   const names = new Set<string>();
+  visitFreeVariables(expression, (node) => names.add(node.name));
+  return names;
+}
+
+/** Each use of a name that no enclosing binder binds, in source order, with its node. */
+export function visitFreeVariables(
+  expression: Expression,
+  found: (node: { readonly name: string; readonly source?: SourceRange }) => void,
+): void {
   function visit(node: Expression, bound: ReadonlySet<string>): void {
     switch (node.kind) {
       case "integer":
@@ -558,14 +592,14 @@ export function freeVariables(expression: Expression): ReadonlySet<string> {
         return;
       case "variable":
       case "current":
-        if (!bound.has(node.name)) names.add(node.name);
+        if (!bound.has(node.name)) found(node);
         return;
       case "var":
         visit(node.value, bound);
         visit(node.body, new Set([...bound, node.name]));
         return;
       case "set":
-        if (!bound.has(node.name)) names.add(node.name);
+        if (!bound.has(node.name)) found(node);
         visit(node.value, bound);
         return;
       case "tuple":
@@ -617,12 +651,25 @@ export function freeVariables(expression: Expression): ReadonlySet<string> {
     }
   }
   visit(expression, new Set());
-  return names;
 }
 
-/** Reject unbound names before execution, including inside uncalled functions. */
+/**
+ * Reject unbound names before execution, including inside uncalled functions,
+ * at the name's range. A bare name in a parameter (an occurrence) that is
+ * unbound was likely meant to be bound, so the message says how.
+ */
 export function validateScope(expression: Expression): void {
-  for (const name of freeVariables(expression)) throw new Error(`Unbound variable: ${name}`);
+  visitFreeVariables(expression, (node) => {
+    const range = node.source ?? null;
+    const { name } = node;
+    if ("occurrence" in node && node.occurrence === true) {
+      throw new ScopeError(
+        `${name} is not in scope. A name in a parameter is an occurrence; to bind it, write ${name}: any (or ${name}: int, …).`,
+        range,
+      );
+    }
+    throw new ScopeError(`Unbound variable: ${name}`, range);
+  });
 }
 
 /** The expressions directly inside one, a function's body included. */

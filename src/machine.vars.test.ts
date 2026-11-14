@@ -36,7 +36,7 @@ describe("var and set", () => {
     // The initial value is evaluated outside the var's scope.
     ["var x := 1; r := one { var x := x + 1; x }; r", ["2"]],
     // Other binders shadow a var, and the shadowing name reads nothing.
-    ["var x := 0; f := x => x + 1; f(7)", ["8"]],
+    ["var x := 0; f := (x: any) => x + 1; f(7)", ["8"]],
     ["var x := 0; r := one { x := 5; x }; (r, x)", ["(5, 0)"]],
     ["var x := 3; if (x := 1; x > 0) then { x } else { 0 }", ["1"]],
     // A var holds any value, including one with unknowns.
@@ -105,7 +105,7 @@ describe("var and set", () => {
   it.each([
     ["set y = 1", "set y needs a var y in scope."],
     ["y := 1; set y = 2", "set y needs a var y in scope."],
-    ["var x := 0; f := (x => set x = 1); 1", "set x needs a var x in scope."],
+    ["var x := 0; f := ((x: any) => set x = 1); 1", "set x needs a var x in scope."],
     ["var x := 0;", "A var needs code after it that uses it."],
     ["var := 1; 2", "Expected a variable name."],
   ])("rejects %s", (source, message) => {

@@ -216,7 +216,7 @@ each case below. One part of the rule is not read from the verification
 (review round 6): a world whose match never finishes and whose check ended
 with no result or a broken check has no verdict from running, see below.
 
-`x: nat` with `nat := (n => { n >= 0; n })` waits forever on a tuple. The
+`x: nat` with `nat := ((n: any) => { n >= 0; n })` waits forever on a tuple. The
 matches run the type where the call is, so the call is stuck, and who
 answers follows the rule for calls:
 
@@ -252,7 +252,7 @@ wrong each time:
 
 - choice barriers. A pending match that may still make a choice holds the
   body's own choices back in a call; inside the check they run freely.
-  `t := (n => if (n >= 0) then { (1 | 2) } else { 0 })`, `f := (x:
+  `t := ((n: any) => if (n >= 0) then { (1 | 2) } else { 0 })`, `f := (x:
   t)<decides> => (fail | fail)`: the world's body forks, fails twice, and
   the world read as a call with no result, proved, while `f[()]` is stuck
   before the body's choice;
@@ -269,7 +269,7 @@ needs the matches done, and they are not.
 A broken check in a world whose matches are done is still the call's, with
 one exception (review round 4, 1): past a choice of the parameter's
 matches, the broken check may be one no call reaches, by the try-ahead
-above. With `t := (n => { (n >= 0; n) | fail })`, every call of `f := (x:
+above. With `t := ((n: any) => { (n >= 0; n) | fail })`, every call of `f := (x:
 t)<decides> => { check<succeeds>{ fail }; fail }` ends with no result,
 while the world forks and breaks the inner check. So a "may error" that
 only worlds past such a choice show stands only with a call that breaks
@@ -524,7 +524,7 @@ function whose own parameter has a function type only on arguments known to
 keep the type. (A callee's function type does not restrict its caller's
 arguments: the caller is never proved through it, see R1.)
 
-**A choice in the parameter's matches** (decided: as the authors'). With `t := (n => (n | n))`, `f := (x: t)<succeeds> => 1` gives two
+**A choice in the parameter's matches** (decided: as the authors'). With `t := ((n: any) => (n | n))`, `f := (x: t)<succeeds> => 1` gives two
 results per call. The authors' `u ⇝ at` is outside the check, so each
 alternative of the match is verified on its own, and each passes; the
 analysis is silent too. The machine mode does the same (each alternative is
@@ -607,7 +607,7 @@ parameter's unification, the body's first `domain` statements as ordinary
 work that carries the call's `Call` object, and an `opaque` operation. The
 `opaque` work waits while any work to its left carries its `Call`
 (`domainPending`): the domain is checked before the declaration is used, so
-`g := (n: nat)<succeeds>: (r => fail) => n` called on a negative argument is
+`g := (n: nat)<succeeds>: ((r: any) => fail) => n` called on a negative argument is
 still a failed call, not a discharged world. It also waits, as a choice
 does, while earlier waiting work may still make a choice (R2 in the log). Then:
 `<fails>` fails; otherwise a result skolem is made (`resultSkolem`, which also records
@@ -669,7 +669,7 @@ Decisions made while building, to review:
     the caller's: part of "keeps the type". Its result is taken for a known
     value only where the type's range leaves it an integer; a world whose
     result may be a tuple or a function, which a real argument can return
-    holding an unknown (`q => exists y { (1, y) }`), makes the verdict inconclusive
+    holding an unknown (`(q: any) => exists y { (1, y) }`), makes the verdict inconclusive
     (`trustsOpenResult` in `src/world.ts`; second review round).
 - **A stuck world is one of three things** (`stuckBy` in `src/verify.ts`),
   asked in this order. Stuck with a call taken by declaration, its range,
@@ -873,7 +873,7 @@ Decided: a finding carries an example, or says it has none.
   beside an unfinished match is then no example of "may fail"). Where the
   matches
   choose, the checked run has a count per alternative, and each is shown
-  (`countsBy`; review round 5, 2): with `t := (n => (0 | 1))`, `if (x = 0)
+  (`countsBy`; review round 5, 2): with `t := ((n: any) => (0 | 1))`, `if (x = 0)
   then { 1 } else { (1 | 2) }` gives one result and then two, and `f[0]`
   is the example of "several results". Both runs are charged to the
   function's budget of steps.
@@ -889,7 +889,7 @@ Decided: a finding carries an example, or says it has none.
   the last expression has no result, no branch is left to call in, and
   the finding has no example. The call is not put in its place (review
   round 9): what a failing expression bound before it failed can matter
-  (`finish := (u => { c = 0; all{f[0]}; fail }); finish[0]` binds `c`,
+  (`finish := ((u: any) => { c = 0; all{f[0]}; fail }); finish[0]` binds `c`,
   calls `f`, and fails; a call made without it showed `f[0]` stuck, where
   every call in the program returns). Otherwise the call is appended after
   the last expression, which need not finish first: with `() + 1` last, the
@@ -1324,7 +1324,7 @@ recorded operations are checked against `<reads>`, `<writes>`,
   argument in no way but "it is the verified function's own typed
   parameter", and even then the callee is inlined, not taken by
   declaration, since a wrapper around a function that keeps a type keeps
-  it only for types that are idempotent (`t := (k => { k > 0; k - 10 })`
+  it only for types that are idempotent (`t := ((k: any) => { k > 0; k - 10 })`
   as a range is not). So recursion with a function-typed parameter is
   inconclusive. Establish the hypothesis instead: verify the wrapper on a skolem
   inside the caller's world (a nested verification), or compare types?

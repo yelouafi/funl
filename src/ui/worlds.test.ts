@@ -192,7 +192,7 @@ describe("a verification's worlds in the debugger", () => {
     expect(open.match(/runs after the worlds before it/g)).toHaveLength(2);
     expect(open.match(/Waits its turn/g)).toHaveLength(1);
     // A function that asks nothing of its argument has one world, for every argument.
-    const plain = parse("f := (x)<succeeds> => 1; 0");
+    const plain = parse("f := (x: any)<succeeds> => 1; 0");
     const whole = verifyingMachine(plain, VERDICT_LIMITS).run(200).snapshot;
     expect(worldsOf(whole).map((world) => world.assumptions)).toEqual([[]]);
     expect(tree(whole.branches)).toContain("no assumptions");
@@ -232,7 +232,7 @@ f := (x: int)<succeeds> => { y := x * x; if (y < 0) then { () + 1 } else { 1 } }
 
   it("shows a function running can't decide as inconclusive, never as proved", () => {
     // References are not modelled by the mode: the verdict is unknown, with why.
-    const source = "f := (x)<decides> => { var c := 0; x > 0; 1 }; 0";
+    const source = "f := (x: any)<decides> => { var c := 0; x > 0; 1 }; 0";
     const markup = renderToStaticMarkup(
       createElement(VerdictList, {
         verdicts: verdicts(parse(source), { source }),

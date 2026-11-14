@@ -100,8 +100,12 @@ describe("inferred shapes", () => {
     ["all{1 | 2 | 3}", "(int, int, int) · succeeds"],
     // A count that is not exact collects into a tuple of any length.
     ["all{x := 1 | 2 | 3; x > 1}", "[]int · succeeds"],
-    ["f := x => x; f", "function · succeeds · f: function"],
+    ["f := (x: any) => x; f", "function · succeeds · f: function"],
     ["var r := (1, 2); r", "(int, int) · succeeds · r: (int, int)"],
+    // any returns its argument as it is, whatever its shape, exactly once.
+    ["any[1 | (2, 3)]", "int | (int, int) · 2..2 · $1: int | (int, int)"],
+    ["exists u { any[u] }", "any · succeeds · u: any"],
+    ["x: any; x", "any · succeeds · x: any"],
   ])("%s gives %s", (source, expected) => {
     expect(program(source)).toBe(expected);
   });
@@ -114,7 +118,7 @@ describe("inferred shapes", () => {
   });
 
   it("analyzes a call with the argument's shape", () => {
-    expect(program("id := x => x; (id[3], id[(1, 2)])")).toBe(
+    expect(program("id := (x: any) => x; (id[3], id[(1, 2)])")).toBe(
       "(int, (int, int)) · succeeds · id: function",
     );
   });
@@ -124,8 +128,8 @@ describe("inferred shapes", () => {
   });
 
   it("shows a function no call reaches with an unknown argument", () => {
-    const source = "f := x => (x, x + 1); 0";
-    expect(at(source, "lambda", "x => (x, x + 1)")).toBe("function · succeeds");
+    const source = "f := (x: any) => (x, x + 1); 0";
+    expect(at(source, "lambda", "(x: any) => (x, x + 1)")).toBe("function · succeeds");
     expect(at(source, "tuple", "(x, x + 1)")).toBe("(int, int) · succeeds");
   });
 
@@ -148,33 +152,37 @@ describe("function signatures", () => {
   }
 
   it.each([
-    ["positive := n => { n > 0; n }; positive[5]", "(int)<decides> => int"],
+    ["positive := (n: any) => { n > 0; n }; positive[5]", "(int)<decides> => int"],
     [
-      "fact := n => if (n = 0) then { 1 } else { n * fact(n - 1) }; fact(5)",
+      "fact := (n: any) => if (n = 0) then { 1 } else { n * fact(n - 1) }; fact(5)",
       "(int)<succeeds> => int",
     ],
-    ["nat := n => n | nat[n + 1]; nat[0]", "(int)<1..∞> => int"],
+    ["nat := (n: any) => n | nat[n + 1]; nat[0]", "(int)<1..∞> => int"],
     // A tuple domain is the parameter list; a function in it is a signature too.
     [
-      "twice := (f: type{(:int) => :int}, x: int) => f[f[x]]; twice[(n => n + 1), 3]",
+      "twice := (f: type{(:int) => :int}, x: int) => f[f[x]]; twice[((n: any) => n + 1), 3]",
       "(((int)<succeeds> => int), int)<succeeds> => int",
     ],
     // A function no call reaches takes any argument; its parameter still binds surely.
-    ["pair := x => (x, x); 0", "(any)<succeeds> => (any, any)"],
-    ["f := (x => x) | (x => (x,)); f[1]", "((int)<succeeds> => int) | ((int)<succeeds> => (int,))"],
+    ["pair := (x: any) => (x, x); 0", "(any)<succeeds> => (any, any)"],
+    [
+      "f := ((x: any) => x) | ((x: any) => (x,)); f[1]",
+      "((int)<succeeds> => int) | ((int)<succeeds> => (int,))",
+    ],
     // A built-in function is a signature too, never confused with an integer.
-    ["wrap := f => f[3]; wrap[int]; wrap", "((any)<decides> => int)<succeeds> => int"],
+    ["wrap := (f: any) => f[3]; wrap[int]; wrap", "((any)<decides> => int)<succeeds> => int"],
     ["x := 1 | int; x", "int | ((any)<decides> => int)"],
+    ["t := any; t", "(any)<succeeds> => any"],
     // A function inside a tuple or array is grouped.
     // 1 > 0 surely holds, so all collects exactly one function.
-    ["xs := all{f := x => x; 1 > 0; f}; xs", "(((any)<succeeds> => any),)"],
+    ["xs := all{f := (x: any) => x; 1 > 0; f}; xs", "(((any)<succeeds> => any),)"],
   ])("%s gives %s", (source, expected) => {
     expect(bound(source)).toBe(expected);
   });
 
   it("writes a shared signature out a bounded number of times", () => {
     const many = Array.from({ length: 100 }, () => "id").join(", ");
-    const text = bound(`id := x => x; id[(${many})]`);
+    const text = bound(`id := (x: any) => x; id[(${many})]`);
     expect(text.length).toBeLessThanOrEqual(401);
     expect(text).toContain("function");
   });
@@ -202,16 +210,18 @@ describe("inferred counts", () => {
   });
 
   it("iterates a recursive function to a fixpoint", () => {
-    const factorial = "fact := n => if (n = 0) then { 1 } else { n * fact(n - 1) }; fact(5)";
+    const factorial = "fact := (n: any) => if (n = 0) then { 1 } else { n * fact(n - 1) }; fact(5)";
     expect(program(factorial)).toBe("int · succeeds · fact: function");
     // Earlier rounds, which saw the recursive call give no result yet, do not show.
     expect(at(factorial, "check", "fact(n - 1)")).toBe("int · succeeds");
-    expect(program("nat := n => n | nat[n + 1]; nat[0]")).toBe("int · 1..∞ · nat: function");
-    expect(program("loop := x => loop[x]; loop[1]")).toBe("none · no result · loop: function");
+    expect(program("nat := (n: any) => n | nat[n + 1]; nat[0]")).toBe("int · 1..∞ · nat: function");
+    expect(program("loop := (x: any) => loop[x]; loop[1]")).toBe(
+      "none · no result · loop: function",
+    );
   });
 
   it("notes a check whose body's count may be wrong", () => {
-    expect(at("f := x => x > 0; f(1)", "check", "f(1)")).toBe(
+    expect(at("f := (x: any) => x > 0; f(1)", "check", "f(1)")).toBe(
       "int · succeeds · may error: its body gives 0 to 1 results",
     );
     expect(program("check<succeeds>{1 | 2}")).toBe(
@@ -249,79 +259,79 @@ describe("inference against runs", () => {
   // aliases survive tuples, results and parameters, the occurs check fails,
   // references join every write, and callees and paths stay isolated.
   it.each([
-    "mk := x => y => x; f := mk[1] | mk[(2, 3)]; f[0]",
+    "mk := (x: any) => (y: any) => x; f := mk[1] | mk[(2, 3)]; f[0]",
     // A body's analysis stands for every argument of its call key: a
     // constant inside an argument must not specialize it.
-    "f := p => { p[0] > 0; 0 }; f[(5, 1)] | f[(-5, 1)]",
-    "f := n => if (n = 0) then { 1 } else { n * f[n - 1] }; f[3]",
-    "n := 5; f := x => { n > 3; x }; f[1] | f[2]",
-    "exists n { (n = 5 | n = -5); f := x => { n > 3; x }; f[1] }",
-    "exists n { (n = 5 | n = -5); f := x => { n > 3; x }; f[1] | f[2] }",
+    "f := (p: any) => { p[0] > 0; 0 }; f[(5, 1)] | f[(-5, 1)]",
+    "f := (n: any) => if (n = 0) then { 1 } else { n * f[n - 1] }; f[3]",
+    "n := 5; f := (x: any) => { n > 3; x }; f[1] | f[2]",
+    "exists n { (n = 5 | n = -5); f := (x: any) => { n > 3; x }; f[1] }",
+    "exists n { (n = 5 | n = -5); f := (x: any) => { n > 3; x }; f[1] | f[2] }",
     // A capture's constant inside a callee must not reach a cached result
     // that another path, where the capture differs, reuses.
-    "exists a { g := (n => { a > 5; n }); x := (0 | 1); if (x = 0) then { a = 7; g[0] } else { a = 1; g[0] } }",
-    "wrap := f => x => f[x]; id := x => x; g := wrap[id]; h := wrap[g]; h[1]",
+    "exists a { g := ((n: any) => { a > 5; n }); x := (0 | 1); if (x = 0) then { a = 7; g[0] } else { a = 1; g[0] } }",
+    "wrap := (f: any) => (x: any) => f[x]; id := (x: any) => x; g := wrap[id]; h := wrap[g]; h[1]",
     "r := alloc[0]; s := r; write[s, (1, 2)]; read[r]",
     "var r := 0; all{set r = (1, 2); 0}; r",
     "var r := 0; (set r = (r,); r) | (set r = (r,); r)",
     "var r := 0; for (x := 1 | 2) { set r = (r,); 0 }; r",
-    "var r := 0; f := n => { set r = (r,); if (n = 0) then { 0 } else { f[n - 1] } }; f[2]; r",
+    "var r := 0; f := (n: any) => { set r = (r,); if (n = 0) then { 0 } else { f[n - 1] } }; f[2]; r",
     "f := int | tuple; exists x { f[x]; x = 0; x }",
     "exists i { (i = 0 | 1); (3, 7)[i] }",
-    "id := x => x; exists i { j := id[i]; (3, 7)[j] }",
+    "id := (x: any) => x; exists i { j := id[i]; (3, 7)[j] }",
     "exists i, j { (j,) = (i,); (3, 7)[j] }",
-    "f := (i,) => (3, 7)[i]; exists i { f[(i,)] }",
+    "f := (i: any,) => (3, 7)[i]; exists i { f[(i,)] }",
     "if (exists i { 1 }) then { (3, 7)[i] } else { 0 }",
     "exists x { x = (x,); 0 }",
-    "for (1 > 2) { loop := x => loop[x]; loop[0] } | 1",
+    "for (1 > 2) { loop := (x: any) => loop[x]; loop[0] } | 1",
     // Values that may hide unknowns: joins, nested results, indexed items, reference contents.
     "exists x { y := all{int[x]}; x = (); y }",
     "exists i { for (1 | 2) { (3,7)[i] } }",
     "exists x,y { (x=y | x=y); x=(y,); 0 }",
     "exists i { j := i | i; (3,7)[j] }",
     "exists x { x = one{(x,)}; 0 }",
-    "f := one{exists i { x => (3,7)[i] }}; f[0]",
+    "f := one{exists i { (x: any) => (3,7)[i] }}; f[0]",
     "exists i { j := (i,)[0]; (3,7)[j] }",
     "exists i { r := alloc[i]; j := read[r]; (3,7)[j] }",
     // Shared terms, later for iterations, and indices that may hide unknowns.
-    "f := x => f[(x,x)]; 0",
+    "f := (x: any) => f[(x,x)]; 0",
     "for (exists i { 1 | 2 }) { (3,7)[i] }",
     "exists i { for (x := 1 | (2 > 1)) { i = x } }",
     "exists i { var j := i; (3,7)[j] }",
-    "f := all{exists i { x => (3,7)[i] }}[0]; f[0]",
+    "f := all{exists i { (x: any) => (3,7)[i] }}[0]; f[0]",
     // Effects of approximated and unknown calls, containment by alternative, unused closures.
-    "exists i { f := n => if (n=0) then { (3,7)[i] } else { f[n-1]; i=0 }; f[1] }",
+    "exists i { f := (n: any) => if (n=0) then { (3,7)[i] } else { f[n-1]; i=0 }; f[1] }",
     "all{1 > 0; (all{1 > 0} | ((1,), (2,)))} | (((1,), 2),)",
-    "r := alloc[0]; f := x => write[r,x]; f[0]; g := one{f | int | tuple | alloc | read | write | (x => x)}; g[(1,2)]; read[r]",
-    "f := x => y => f[x]; 0",
+    "r := alloc[0]; f := (x: any) => write[r,x]; f[0]; g := one{f | int | tuple | alloc | read | write | ((x: any) => x)}; g[(1,2)]; read[r]",
+    "f := (x: any) => (y: any) => f[x]; 0",
     // Waiting arithmetic, transitive closure state, opacity in fixpoints, bounded work.
     "exists i { i = i + 0; (3,7)[i] }",
-    "exists i { g := x => (3,7)[i]; bind := x => i=0; f := n => if (n=0) then { g[0] } else { bind[0]; f[n-1] }; f[1] }",
-    "f := n => if (n=0) then { 0=0; 0 } else { i := f[n-1]; (3,7)[i]; :int }; j := f[2]; (3,7)[j]",
-    "f := x => (f[(y => x[y])], f[(y => x[y])]); 0",
+    "exists i { g := (x: any) => (3,7)[i]; bind := (x: any) => i=0; f := (n: any) => if (n=0) then { g[0] } else { bind[0]; f[n-1] }; f[1] }",
+    "f := (n: any) => if (n=0) then { 0=0; 0 } else { i := f[n-1]; (3,7)[i]; :int }; j := f[2]; (3,7)[j]",
+    "f := (x: any) => (f[((y: any) => x[y])], f[((y: any) => x[y])]); 0",
     // No result times a pending recursion is none; shapes built from shared parts stay small.
-    "f := x => {fail; f[x]}; for (1 > 0) {f[0]}",
-    "all{f := x => {fail; f[x]}; for (1 > 0) {f[0]}}",
-    "u := z => { id := y => y; x0 := 0; x1 := all{x0 | x0}; x2 := all{x1 | x1}; x3 := all{x2 | x2}; x4 := all{x3 | x3}; x5 := all{x4 | x4}; x6 := all{x5 | x5}; x7 := all{x6 | x6}; x8 := all{x7 | x7}; x9 := all{x8 | x8}; x10 := all{x9 | x9}; x11 := all{x10 | x10}; x12 := all{x11 | x11}; x13 := all{x12 | x12}; x14 := all{x13 | x13}; x15 := all{x14 | x14}; x16 := all{x15 | x15}; x17 := all{x16 | x16}; x18 := all{x17 | x17}; x19 := all{x18 | x18}; x20 := all{x19 | x19}; x21 := all{x20 | x20}; x22 := all{x21 | x21}; x23 := all{x22 | x22}; x24 := all{x23 | x23}; id[x24] }; 0",
+    "f := (x: any) => {fail; f[x]}; for (1 > 0) {f[0]}",
+    "all{f := (x: any) => {fail; f[x]}; for (1 > 0) {f[0]}}",
+    "u := (z: any) => { id := (y: any) => y; x0 := 0; x1 := all{x0 | x0}; x2 := all{x1 | x1}; x3 := all{x2 | x2}; x4 := all{x3 | x3}; x5 := all{x4 | x4}; x6 := all{x5 | x5}; x7 := all{x6 | x6}; x8 := all{x7 | x7}; x9 := all{x8 | x8}; x10 := all{x9 | x9}; x11 := all{x10 | x10}; x12 := all{x11 | x11}; x13 := all{x12 | x12}; x14 := all{x13 | x13}; x15 := all{x14 | x14}; x16 := all{x15 | x15}; x17 := all{x16 | x16}; x18 := all{x17 | x17}; x19 := all{x18 | x18}; x20 := all{x19 | x19}; x21 := all{x20 | x20}; x22 := all{x21 | x21}; x23 := all{x22 | x22}; x24 := all{x23 | x23}; id[x24] }; 0",
     // Closures nested in tuples bring their state to call keys; wide shared shapes stay small.
-    "exists i { g := x => (3,7)[i]; bind := x => i=0; f := (n, ((g,b),)) => if (n=0) then { g[0] } else { b[0]; f[n-1, all{(g,b)}] }; f[1, all{(g,bind)}] }",
+    "exists i { g := (x: any) => (3,7)[i]; bind := (x: any) => i=0; f := (n: any, ((g: any,b: any),)) => if (n=0) then { g[0] } else { b[0]; f[n-1, all{(g,b)}] }; f[1, all{(g,bind)}] }",
     // Waiting sums as pending cells, in bindings and in call keys; partial keys.
-    "f := (n,i) => if(n=0) then {(3,7)[i]} else {j:=i+0; f[n-1,j]; i=5}; i:int; f[1,i]",
-    "exists i { box := all{(x => (3,7)[i], x => i=0)}; w := x => box; f := (n,(((w,),),)) => exists g,b { ((g,b),)=w[0]; if(n=0) then {g[0]} else {b[0]; f[n-1,all{((w,),)}]} }; f[1,all{((w,),)}] }",
+    "f := (n: any,i: any) => if(n=0) then {(3,7)[i]} else {j:=i+0; f[n-1,j]; i=5}; i:int; f[1,i]",
+    "exists i { box := all{((x: any) => (3,7)[i], (x: any) => i=0)}; w := (x: any) => box; f := (n: any,(((w: any,),),)) => exists g,b { ((g,b),)=w[0]; if(n=0) then {g[0]} else {b[0]; f[n-1,all{((w,),)}]} }; f[1,all{((w,),)}] }",
     "exists i { i = i + 0; (3,7)[i] }",
     "exists x, y { x = y + 3; x = 7; y = 5; x }",
     "exists x, y { x = y + 3; y = 5; x }",
     // A recursion hit releases what captured helpers can bind.
-    "exists i { b := x => i=x; f := n => if (n=0) then {b[0]} else {f[n-1]; b[1]}; f[1] }",
+    "exists i { b := (x: any) => i=x; f := (n: any) => if (n=0) then {b[0]} else {f[n-1]; b[1]}; f[1] }",
     // Arithmetic on a value that may not be an integer; items rebuilt from unsure cells.
     "x := 1 | (); x+1; int[x]",
     "all{x := 1 | (); x+1; int[x]}",
     "exists i { t := (i,) | (0,); j := t[0]; (3,7)[j] }",
     // Wide shared terms, hidden aliases, call keys with captured state, callee containment.
-    "f := x => f[(x,x,x,x,x,x,x,x)]; 0",
+    "f := (x: any) => f[(x,x,x,x,x,x,x,x)]; 0",
     "exists i,j { (i = (j,) | 0); j = i; 0 }",
-    "exists i { f := n => if (n = 0) then { (3,7)[i] } else { i = 0; f[n-1] }; f[1] }",
-    "f := x => (x,); g := x => x; xs := (f,) | all{1 > 0; g}; xs[0][3]",
+    "exists i { f := (n: any) => if (n = 0) then { (3,7)[i] } else { i = 0; f[n-1] }; f[1] }",
+    "f := (x: any) => (x,); g := (x: any) => x; xs := (f,) | all{1 > 0; g}; xs[0][3]",
   ])("%s", (source) => {
     const parsed = parse(source);
     const run = new Machine(parsed).run(5000);
@@ -338,16 +348,16 @@ describe("inference against runs", () => {
   it("bounds its walks through terms that share their parts", () => {
     // Its call keys are cut short, so the recursion is left unknown rather
     // than reused. <iterates>: a declared count would summarize the call.
-    expect(program("f := (x)<iterates> => f[(x, x, x)]; f[0]")).toBe(
+    expect(program("f := (x: any)<iterates> => f[(x, x, x)]; f[0]")).toBe(
       "any · iterates · f: function",
     );
     expect(
-      program("f := (x)<iterates> => f[(x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x)]; 0"),
+      program("f := (x: any)<iterates> => f[(x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x)]; 0"),
     ).toBe("int · succeeds · f: function");
   });
 
   it("bounds how deep analysis nests, so the host stack holds", () => {
-    const deep = `f := x => { ${"0; ".repeat(300)}f[(y => x[y])] }; 0`;
+    const deep = `f := (x: any) => { ${"0; ".repeat(300)}f[((y: any) => x[y])] }; 0`;
     const parsed = parse(deep);
     expect(infer(parsed).complete).toBe(false);
     expect(program(deep)).toBe("int · succeeds · f: function");
@@ -359,7 +369,7 @@ describe("inference against runs", () => {
       const ys = Array.from({ length: 48 }, () => `y${n - 1}`).join(", ");
       return `x${n} := (${xs}) | (${ys}); y${n} := x${n}`;
     });
-    const source = `u := z => { x0 := 0; y0 := 0; ${rows.join("; ")}; x5 }; 0`;
+    const source = `u := (z: any) => { x0 := 0; y0 := 0; ${rows.join("; ")}; x5 }; 0`;
     expect(program(source)).toBe("int · succeeds · u: function");
   });
 
@@ -369,11 +379,11 @@ describe("inference against runs", () => {
   });
 
   it("keeps identity where the shapes alone would lose it", () => {
-    expect(program("id := x => x; exists i { j := id[i]; (3, 7)[j] }")).toBe(
+    expect(program("id := (x: any) => x; exists i { j := id[i]; (3, 7)[j] }")).toBe(
       "int · 2..2 · id: function",
     );
     expect(program("exists x { x = (x,); 0 }")).toBe("int · fails · x: any");
-    expect(program("mk := x => y => x; f := mk[1] | mk[(2, 3)]; f[0]")).toBe(
+    expect(program("mk := (x: any) => (y: any) => x; f := mk[1] | mk[(2, 3)]; f[0]")).toBe(
       "int | (int, int) · 2..2 · mk: function",
     );
   });
@@ -414,7 +424,7 @@ describe("verify", () => {
     "positive := (n: int)<decides> => { n > 0; n }; positive[1]",
     // The parameter's matches are the domain, outside the check.
     "double := (n: int)<succeeds> => n + n; double[1]",
-    "swap := (a, b)<succeeds> => (b, a); swap[1, 2]",
+    "swap := (a: any, b: any)<succeeds> => (b, a); swap[1, 2]",
     "fact := (n: int)<succeeds> => if (n = 0) then { 1 } else { n * fact[n - 1] }; fact[3]",
     "abs := (n: int)<succeeds> => if (n > 0) then { n } else { 0 - n }; abs(3)",
     "never := (n: int)<fails> => { n = (n, 1) }; 0",
@@ -425,8 +435,8 @@ describe("verify", () => {
     "none := (n: int)<iterates> => { n = (n, 1) }; 0",
     // Verify assumes an unknown function keeps its contract, tuple ranges too.
     "apply := (f: type{(:int)<decides> => :int}, x: int)<decides> => f[x]; 0",
-    "k := (f: type{(:int)<succeeds> => :int})<succeeds> => f[1] + 1; k[(n => n)]",
-    "k := (f: type{(:int)<succeeds> => (:int, :int)})<succeeds> => f[1]; k[(n => (n, n))]",
+    "k := (f: type{(:int)<succeeds> => :int})<succeeds> => f[1] + 1; k[((n: any) => n)]",
+    "k := (f: type{(:int)<succeeds> => (:int, :int)})<succeeds> => f[1]; k[((n: any) => (n, n))]",
   ])("accepts %s", (source) => {
     expect(diagnosed(source)).toEqual([]);
   });
@@ -445,8 +455,8 @@ describe("verify", () => {
       "(n: int)<fails> => { n = 1 }: declared <fails>, but this function may succeed",
     ],
     [
-      "f := (x)<succeeds> => fail; 0",
-      "(x)<succeeds> => fail: declared <succeeds>, but this function fails @ fail",
+      "f := (x: any)<succeeds> => fail; 0",
+      "(x: any)<succeeds> => fail: declared <succeeds>, but this function fails @ fail",
     ],
     // An if condition is a failure context: the culprit is in the then body.
     [
@@ -483,104 +493,122 @@ describe("verify", () => {
     expect(diagnosed(source)).toEqual([expected]);
   });
 
+  // A body's own exists stays in the checked part, apart from the domain's
+  // match on the outer x (see bodySpine).
+  it.each([
+    "x := 3; f := (x)<succeeds> => { x := 4; x }; f(3)",
+    "f := (x)<succeeds> => { x: int; x + 1 }; x := 5; f[5]",
+  ])("finds nothing wrong in %s", (source) => {
+    expect(diagnosed(source)).toEqual([]);
+  });
+
   // Review repros: each must keep its verdict.
   it.each([
     // An equation on a contract's unknown tuple may fail on its length.
-    ["k := (f: type{(:int)<succeeds> => :tuple})<succeeds> => { f[1] = () }; k[(n => (1,))]", 2],
+    [
+      "k := (f: type{(:int)<succeeds> => :tuple})<succeeds> => { f[1] = () }; k[((n: any) => (1,))]",
+      2,
+    ],
     // Verify reads what its own call writes.
-    ["f := (x)<fails> => { var r := 1; r + 1 }; 0", 1],
-    ["f := (x)<succeeds> => { var r := 1; r + 1 }; 0", 0],
+    ["f := (x: any)<fails> => { var r := 1; r + 1 }; 0", 1],
+    ["f := (x: any)<succeeds> => { var r := 1; r + 1 }; 0", 0],
     // A closure made inside another call keeps the cells it captured.
-    ["outer := (n: int)<succeeds> => (x)<succeeds> => n + 1; g := outer[2]; g[0]", 0],
+    ["outer := (n: int)<succeeds> => (x: any)<succeeds> => n + 1; g := outer[2]; g[0]", 0],
     // A parameter that never matches leaves nothing to check.
     ["f := (x := fail)<fails> => 1; f[0]", 0],
     // A contract around functions the analysis follows sees what they bind;
     // verify takes the captured x as possibly bound already, so x=0 may fail.
     [
-      "k := (u)<succeeds> => exists x { f := type{(:int)<succeeds> => :int}[one{((a)<decides> => {x=0; 0}) | (a => a)}]; f[1]; x=1 }; k[0]",
+      "k := (u: any)<succeeds> => exists x { f := type{(:int)<succeeds> => :int}[one{((a: any)<decides> => {x=0; 0}) | ((a: any) => a)}]; f[1]; x=1 }; k[0]",
       2,
     ],
     // One around a value it lost track of is not trusted.
     [
-      "k := (u)<succeeds> => exists x { f := type{(:int)<succeeds> => :int}[one{((a)<decides> => {x=0; 0}) | int | tuple | alloc | read | write | (a => a)}]; f[1]; x=1 }; k[0]",
+      "k := (u: any)<succeeds> => exists x { f := type{(:int)<succeeds> => :int}[one{((a: any)<decides> => {x=0; 0}) | int | tuple | alloc | read | write | ((a: any) => a)}]; f[1]; x=1 }; k[0]",
       4,
     ],
     // f(x) is checked in verify too, and an uncalled function's pass reports nothing.
-    ["k := (f: type{(:int)<decides> => :int})<succeeds> => f(1); k[(n => n)]", 1],
+    ["k := (f: type{(:int)<decides> => :int})<succeeds> => f(1); k[((n: any) => n)]", 1],
     ["k := (f: type{(:int)<succeeds> => :int})<succeeds> => f(1); 0", 0],
     // A capture bound after the closure is made, on another branch.
-    ["exists x { f := (u)<succeeds> => int[x]; (x=(); f[0]) | 0 }", 1],
+    ["exists x { f := (u: any)<succeeds> => int[x]; (x=(); f[0]) | 0 }", 1],
     // A function whose shape was widened to any is not a skolem.
     [
-      "k := (u)<decides> => { t := all{((((n)<iterates> => n | 0,),),)}; g := type{(:int)<decides> => :int}[t[0][0][0][0]]; g[1] }; k[0]",
+      "k := (u: any)<decides> => { t := all{((((n: any)<iterates> => n | 0,),),)}; g := type{(:int)<decides> => :int}[t[0][0][0][0]]; g[1] }; k[0]",
       2,
     ],
     // Nor one made only inside another verify.
-    ["mk := x => (y)<succeeds> => fail; f := (x)<succeeds> => (z)<succeeds> => mk[0]; 0", 0],
+    [
+      "mk := (x: any) => (y: any)<succeeds> => fail; f := (x: any)<succeeds> => (z: any)<succeeds> => mk[0]; 0",
+      0,
+    ],
     // A check no call can reach is not reported.
     ["f := (x := fail)<fails> => check<succeeds>{fail}; 0", 0],
     // A contract holds for ground arguments; an unknown one may give more.
     // The function passed declares <decides> too, so the wrapper's call to it
     // on the unknown i is checked where it is made, as any declared call.
     [
-      "k := (f: type{(:int)<decides> => :int})<decides> => exists i { f[i] }; k[((i)<decides> => (1, 2)[i])]",
+      "k := (f: type{(:int)<decides> => :int})<decides> => exists i { f[i] }; k[((i: any)<decides> => (1, 2)[i])]",
       4,
     ],
     // Nothing after an assumed call with no result runs.
     [
-      "k := (f: type{(:int)<fails> => check<succeeds>{fail}})<fails> => f[0]; k[((n)<fails> => fail)]",
+      "k := (f: type{(:int)<fails> => check<succeeds>{fail}})<fails> => f[0]; k[((n: any)<fails> => fail)]",
       0,
     ],
     // A write in one verify's call is seen by the functions verified after it.
     [
-      "var r := 1; g := (u)<succeeds> => int[r]; f := (u)<succeeds> => { set r = (); all{g[0]} }; 0",
+      "var r := 1; g := (u: any)<succeeds> => int[r]; f := (u: any)<succeeds> => { set r = (); all{g[0]} }; 0",
       1,
     ],
     // The domain's equations narrow the parameter for the body.
     ["f := (x := 0)<succeeds> => int[x]; f[0]", 0],
     ["f := (x := 0)<fails> => tuple[x]; f[0]", 0],
     // A reference argument may reach an unknown through its content.
-    ["k := (f: type{(r)<decides> => :int})<decides> => exists i { p := alloc[i]; f[p] }; 0", 1],
+    [
+      "k := (f: type{(r: any)<decides> => :int})<decides> => exists i { p := alloc[i]; f[p] }; 0",
+      1,
+    ],
     // Nothing after a var whose initializer fails runs.
-    ["f := (x)<fails> => { var r := fail; check<succeeds>{fail} }; 0", 0],
+    ["f := (x: any)<fails> => { var r := fail; check<succeeds>{fail} }; 0", 0],
     // An argument of any shape may be a reference to an unknown.
     [
-      "k := (f: type{(r)<decides> => :int}, r)<decides> => f[r]; exists i { k[((r)<iterates> => (1,2)[read[r]]), alloc[i]] }",
+      "k := (f: type{(r: any)<decides> => :int}, r: any)<decides> => f[r]; exists i { k[((r: any)<iterates> => (1,2)[read[r]]), alloc[i]] }",
       3,
     ],
     // Nothing after a statement that never returns runs.
     [
-      "var r := 1; loop := x => loop[x]; f := (u)<fails> => { var x := loop[0]; set r = () }; g := (u)<succeeds> => int[r]; g[0]",
+      "var r := 1; loop := (x: any) => loop[x]; f := (u: any)<fails> => { var x := loop[0]; set r = () }; g := (u: any)<succeeds> => int[r]; g[0]",
       0,
     ],
     // A body whose parameter cannot match makes no closure and reaches no check.
-    ["mk := () => (y)<succeeds> => fail; mk[0]", 0],
+    ["mk := () => (y: any)<succeeds> => fail; mk[0]", 0],
     // mk itself is verified, as every function term is (<succeeds> with no
     // effect written), and its verification reaches the check.
     ["mk := () => check<succeeds>{fail}; mk[0]", 2],
     // Parts unpacked from an assumed result are values to come too.
     [
-      "k := (f: type{(:int)<succeeds> => :tuple})<succeeds> => if (exists a { (a,) = f[0] }) then { a=0; 0 } else { 0 }; k[(n => (1,))]",
+      "k := (f: type{(:int)<succeeds> => :tuple})<succeeds> => if (exists a { (a,) = f[0] }) then { a=0; 0 } else { 0 }; k[((n: any) => (1,))]",
       2,
     ],
     // An assumed callback may write what its captures reach.
     [
-      "var r := 0; mutate := n => { set r = (); 0 }; k := (f: type{(:int)<succeeds> => :int})<succeeds> => { f[0]; int[r] }; k[mutate]",
+      "var r := 0; mutate := (n: any) => { set r = (); 0 }; k := (f: type{(:int)<succeeds> => :int})<succeeds> => { f[0]; int[r] }; k[mutate]",
       2,
     ],
     // A fresh reference stored where a callback can reach it escapes.
     [
-      "var saved := alloc[0]; k := (f: type{(:int)<succeeds> => :int})<succeeds> => { r := alloc[0]; set saved = r; f[0]; int[read[r]] }; mutate := n => { write[saved, ()]; 0 }; k[mutate]",
+      "var saved := alloc[0]; k := (f: type{(:int)<succeeds> => :int})<succeeds> => { r := alloc[0]; set saved = r; f[0]; int[read[r]] }; mutate := (n: any) => { write[saved, ()]; 0 }; k[mutate]",
       2,
     ],
     // A skolem stays trusted through a branch that keeps it.
     [
-      "k := (f)<succeeds> => { if (int[f]) then {0} else {0}; g := type{(:int)<succeeds> => :int}[f]; g[0] }; k[(n => n)]",
+      "k := (f: any)<succeeds> => { if (int[f]) then {0} else {0}; g := type{(:int)<succeeds> => :int}[f]; g[0] }; k[((n: any) => n)]",
       0,
     ],
     // A widened function written to the heap may capture any cell.
     [
-      "var saved := 0; k := (f: type{(:int)<succeeds> => :int})<succeeds> => exists x { set saved = one{((n)<decides> => {x=0; 0}) | int | tuple | alloc | read | write | (n => n)}; f[0]; x=1 }; k[((n)<iterates> => saved[n])]",
+      "var saved := 0; k := (f: type{(:int)<succeeds> => :int})<succeeds> => exists x { set saved = one{((n: any)<decides> => {x=0; 0}) | int | tuple | alloc | read | write | ((n: any) => n)}; f[0]; x=1 }; k[((n: any)<iterates> => saved[n])]",
       4,
     ],
     // Parts past the walk's depth are values to come too.
@@ -590,66 +618,66 @@ describe("verify", () => {
     ],
     // An assumed result binds a fresh unknown either way round.
     [
-      "k := (f: type{(:int)<succeeds> => :int})<succeeds> => exists x { f[0] = x; x }; k[(n => n)]",
+      "k := (f: type{(:int)<succeeds> => :int})<succeeds> => exists x { f[0] = x; x }; k[((n: any) => n)]",
       0,
     ],
     // A check carried into an outer search's unknown may still fail there.
     [
-      "f := (u)<fails> => exists x { if (exists z { int[z]; z=x }) then {0} else {0}; x=(); 0 }; f[0]",
+      "f := (u: any)<fails> => exists x { if (exists z { int[z]; z=x }) then {0} else {0}; x=(); 0 }; f[0]",
       1,
     ],
     [
-      "k := (f: type{(:int)<succeeds> => :int})<decides> => exists x { int[x]; if (f[0]=x) then {0} else {0|0}; x=1; 0 }; k[(n=>0)]",
+      "k := (f: type{(:int)<succeeds> => :int})<decides> => exists x { int[x]; if (f[0]=x) then {0} else {0|0}; x=1; 0 }; k[((n: any)=>0)]",
       2,
     ],
     // An item of a skolem tuple is a skolem too.
     [
-      "k := (p: tuple)<decides> => { g := type{(:int)<decides> => :int}[p[0]]; g[0] }; k[((n => n),)]",
+      "k := (p: tuple)<decides> => { g := type{(:int)<decides> => :int}[p[0]]; g[0] }; k[(((n: any) => n),)]",
       0,
     ],
     // A choice between a skolem and another value is not trusted.
     [
-      "k := (p: tuple)<decides> => { t := all{(((n => n | 0,),),)}; g := type{(:int)<decides> => :int}[one{p[0] | t[0][0][0][0]}]; g[1] }; 0",
+      "k := (p: tuple)<decides> => { t := all{((((n: any) => n | 0,),),)}; g := type{(:int)<decides> => :int}[one{p[0] | t[0][0][0][0]}]; g[1] }; 0",
       1,
     ],
     // Collecting a skolem keeps it one.
     [
-      "k := (f)<decides> => { g := type{(:int)<decides> => :int}[all{f}[0]]; g[0] }; k[(n => n)]",
+      "k := (f: any)<decides> => { g := type{(:int)<decides> => :int}[all{f}[0]]; g[0] }; k[((n: any) => n)]",
       0,
     ],
     // A capture on a path that ended is still released.
     [
-      "var saved := (n=>0); k := (f: type{(:int)<succeeds> => :int})<succeeds> => exists x { all{y:=x; set saved = ((n)<decides> => y=0)}; f[0]; x=1 }; k[((n)<iterates> => saved[0])]",
+      "var saved := ((n: any)=>0); k := (f: type{(:int)<succeeds> => :int})<succeeds> => exists x { all{y:=x; set saved = ((n: any)<decides> => y=0)}; f[0]; x=1 }; k[((n: any)<iterates> => saved[0])]",
       4,
     ],
     // Trust is part of a recursive call's key.
     [
-      "k := (f)<decides> => { bad := all{(((n => n | 0,),),)}[0][0][0][0]; go := (g, n) => if (n=0) then { h := type{(:int)<decides> => :int}[g]; h[0] } else { go[bad,n-1] }; go[f,1] }; 0",
+      "k := (f: any)<decides> => { bad := all{((((n: any) => n | 0,),),)}[0][0][0][0]; go := (g: any, n: any) => if (n=0) then { h := type{(:int)<decides> => :int}[g]; h[0] } else { go[bad,n-1] }; go[f,1] }; 0",
       1,
     ],
     // Skolems on every path, or in a tuple, stay trusted.
     [
-      "k := (f,g)<decides> => { h:=type{(:int)<decides> => :int}[one{f|g}]; h[0] }; k[(n=>n),(n=>n)]",
+      "k := (f: any,g: any)<decides> => { h:=type{(:int)<decides> => :int}[one{f|g}]; h[0] }; k[((n: any)=>n),((n: any)=>n)]",
       0,
     ],
     [
-      "k := (f)<decides> => { h:=type{(:int)<decides> => :int}[all{(f,)}[0][0]]; h[0] }; k[(n=>n)]",
+      "k := (f: any)<decides> => { h:=type{(:int)<decides> => :int}[all{(f,)}[0][0]]; h[0] }; k[((n: any)=>n)]",
       0,
     ],
     [
-      "k := (f)<decides> => { h:=type{(:int)<decides> => :int}[all{(f,0)}[0][0]]; h[0] }; k[(n=>n)]",
+      "k := (f: any)<decides> => { h:=type{(:int)<decides> => :int}[all{(f,0)}[0][0]]; h[0] }; k[((n: any)=>n)]",
       0,
     ],
     // The machine goes on past a stuck statement, so a later check still errors.
     ["0[0]; check<succeeds>{fail}", 1],
     ["var x := 0[0]; check<succeeds>{fail}", 1],
     // Failure inside a block still stops what follows it.
-    ["f := (u)<fails> => { exists x { fail }; check<succeeds>{fail} }; f[0]", 0],
-    ["f := (u)<fails> => { (fail | fail); check<succeeds>{fail} }; f[0]", 0],
-    ["f := (u)<fails> => { check<decides>{fail}; check<succeeds>{fail} }; f[0]", 0],
+    ["f := (u: any)<fails> => { exists x { fail }; check<succeeds>{fail} }; f[0]", 0],
+    ["f := (u: any)<fails> => { (fail | fail); check<succeeds>{fail} }; f[0]", 0],
+    ["f := (u: any)<fails> => { check<decides>{fail}; check<succeeds>{fail} }; f[0]", 0],
     // A value from stuck work is no mismatch: the machine goes on to the check.
     ["x := 0[0]; x = 1; check<succeeds>{fail}", 1],
-    ["f := (x)<fails> => check<succeeds>{fail}; f[0[0]]", 1],
+    ["f := (x: any)<fails> => check<succeeds>{fail}; f[0[0]]", 1],
     // A sum still to come is not a value that mismatches.
     ["exists y { x := y + 1; x = (); check<succeeds>{fail} }", 1],
     // A stuck condition runs neither body.
@@ -662,10 +690,10 @@ describe("verify", () => {
     // A condition counted once may still be suspended.
     ["if (exists y { y+1 }) then {fail} else {fail}; check<succeeds>{fail}", 1],
     // A parameter mismatch is read before unifying narrows the argument.
-    ["mk := () => (y)<succeeds> => fail; x: int; mk[x]", 0],
+    ["mk := () => (y: any)<succeeds> => fail; x: int; mk[x]", 0],
     // A range check's own unknowns are not trusted.
     [
-      "var r:=0; t:=x=>exists g{set r=g;g}; k:=(f:type{(:int)<succeeds>=>:t})<decides>=>{g:=f[0]; r=(x=>x|0); h:=type{(:int)<decides>=>:int}[g]; h[1]}; 0",
+      "var r:=0; t:=(x: any)=>exists g{set r=g;g}; k:=(f:type{(:int)<succeeds>=>:t})<decides>=>{g:=f[0]; r=((x: any)=>x|0); h:=type{(:int)<decides>=>:int}[g]; h[1]}; 0",
       1,
     ],
     // Verify proves an effect for ground arguments; a call with an unknown
@@ -686,12 +714,12 @@ describe("verify", () => {
       0,
     ],
     [
-      "k := (f: type{(:int)<succeeds> => :int})<succeeds> => { var total := 0; for (i := 1 | 2 | 3) { set total = total + f[i] }; total }; k[(n => n)]",
+      "k := (f: type{(:int)<succeeds> => :int})<succeeds> => { var total := 0; for (i := 1 | 2 | 3) { set total = total + f[i] }; total }; k[((n: any) => n)]",
       0,
     ],
     // A tuple argument from outside is ground.
     [
-      "ap := (f: type{(:tuple)<succeeds> => :int}, x: tuple)<succeeds> => f[x]; ap[(n => 1), (1,2)]",
+      "ap := (f: type{(:tuple)<succeeds> => :int}, x: tuple)<succeeds> => f[x]; ap[((n: any) => 1), (1,2)]",
       0,
     ],
     // The verdict does not depend on how often a function is called.
@@ -701,29 +729,29 @@ describe("verify", () => {
     ],
     // A truncated unification leaves no cell surely free.
     [
-      "f := (u)<succeeds> => if (exists a { (((((((a,),),),),),),) = (((((((5,),),),),),),) }) then { a = 0; 1 } else { 1 }; f[0]",
+      "f := (u: any)<succeeds> => if (exists a { (((((((a,),),),),),),) = (((((((5,),),),),),),) }) then { a = 0; 1 } else { 1 }; f[0]",
       1,
     ],
     // A call the analysis cannot follow may call any function, uncalled ones too.
     [
-      "f := one{((a)<fails> => check<succeeds>{fail}) | int | tuple | alloc | read | write | (a => a)}; f[0]",
+      "f := one{((a: any)<fails> => check<succeeds>{fail}) | int | tuple | alloc | read | write | ((a: any) => a)}; f[0]",
       1,
     ],
     // Verify assumes a callback keeps its contract and touches no state, as
     // the authors' rewriter has none; the calls above that break that are
     // checked where they are made. A cached call reads the heap as it is now.
     [
-      "f := (x)<succeeds> => { var r := 0; get := (u)<decides> => int[r]; get[0]; set r = (); get[0] }; f[0]",
+      "f := (x: any)<succeeds> => { var r := 0; get := (u: any)<decides> => int[r]; get[0]; set r = (); get[0] }; f[0]",
       1,
     ],
     // A cached call made in an undone round is analyzed again.
     [
-      "mk := (u)<fails> => check<decides>{1 | 2}; go := (n: int)<decides> => if (n = 0) then { 0 } else { mk[0]; go[n - 1] }; go[2]",
+      "mk := (u: any)<fails> => check<decides>{1 | 2}; go := (n: int)<decides> => if (n = 0) then { 0 } else { mk[0]; go[n - 1] }; go[2]",
       1,
     ],
     // A function defined after a call is bound when its block ends.
     [
-      "id := x => x; main := (n: int)<succeeds> => helper[n]; z := id[0]; helper := (n: int)<succeeds> => n + 1; main[2]",
+      "id := (x: any) => x; main := (n: int)<succeeds> => helper[n]; z := id[0]; helper := (n: int)<succeeds> => n + 1; main[2]",
       0,
     ],
     [
@@ -731,7 +759,7 @@ describe("verify", () => {
       0,
     ],
     // A call made while a capture is still unknown is checked at the call.
-    ["exists x { f := (u)<decides> => (3,7)[x]; r := f[0]; (x = 0 | x = 1); r }", 1],
+    ["exists x { f := (u: any)<decides> => (3,7)[x]; r := f[0]; (x = 0 | x = 1); r }", 1],
     // A closure waits for every name it captures, inner and outer blocks alike.
     [
       "x := (if (1 = 1) then { a := (n: int)<succeeds> => b[n] + c[n]; b := (n: int)<succeeds> => n + 1; a } else { 0 }); c := (n: int)<succeeds> => n; x[1]",
@@ -751,47 +779,59 @@ describe("verify", () => {
       0,
     ],
     // A temporary linked to a captured name ending does not settle it.
-    ["exists n { get := u => n; h := (u)<succeeds> => get[0] + 1; r := h[0]; n = 2; r }", 0],
     [
-      "outer := (n: int) => { get := (u)<succeeds> => n; h := (u)<succeeds> => get[0] + 1; h[0] }; exists y { r := outer[y]; y = 2; r }",
+      "exists n { get := (u: any) => n; h := (u: any)<succeeds> => get[0] + 1; r := h[0]; n = 2; r }",
+      0,
+    ],
+    [
+      "outer := (n: int) => { get := (u: any)<succeeds> => n; h := (u: any)<succeeds> => get[0] + 1; h[0] }; exists y { r := outer[y]; y = 2; r }",
       0,
     ],
     // A condition's names end with its body.
     [
-      "id := x => x; if (exists z { 1 = 1 }) then { a := (u)<succeeds> => b[0] + z; q := id[0]; b := (u)<succeeds> => 1; z = 3; a[0] } else { 0 }",
+      "id := (x: any) => x; if (exists z { 1 = 1 }) then { a := (u: any)<succeeds> => b[0] + z; q := id[0]; b := (u: any)<succeeds> => 1; z = 3; a[0] } else { 0 }",
       0,
     ],
     // Two assumed results may differ.
-    ["k := (f: type{(:int)<succeeds> => :int})<succeeds> => { f[0] = f[1] }; k[(n => n)]", 2],
+    [
+      "k := (f: type{(:int)<succeeds> => :int})<succeeds> => { f[0] = f[1] }; k[((n: any) => n)]",
+      2,
+    ],
     // A var the verify allocates is its own until a reference to it
     // escapes, so a callback cannot write it; an older reference of the
     // same site can be written.
     [
-      "k := (f: type{(:int)<succeeds> => :int})<succeeds> => { var r := 0; f[0]; r + 1 }; k[(n => n)]",
+      "k := (f: type{(:int)<succeeds> => :int})<succeeds> => { var r := 0; f[0]; r + 1 }; k[((n: any) => n)]",
       0,
     ],
     [
-      "mk := () => alloc[0]; old := mk[]; k := (f: type{(:int)<succeeds> => :int})<succeeds> => { mk[]; f[0]; int[read[old]] }; k[(n => { write[old, ()]; 0 })]",
+      "mk := () => alloc[0]; old := mk[]; k := (f: type{(:int)<succeeds> => :int})<succeeds> => { mk[]; f[0]; int[read[old]] }; k[((n: any) => { write[old, ()]; 0 })]",
       2,
     ],
     // A callback may reach what the heap holds, closures and cells included.
     [
-      "var saved := (n => 0); k := (f: type{(:int)<succeeds> => :int})<succeeds> => { r := alloc[0]; set saved = (n => { write[r, ()]; 0 }); f[0]; int[read[r]] }; k[((n)<iterates> => { saved[0]; 0 })]",
+      "var saved := ((n: any) => 0); k := (f: type{(:int)<succeeds> => :int})<succeeds> => { r := alloc[0]; set saved = ((n: any) => { write[r, ()]; 0 }); f[0]; int[read[r]] }; k[((n: any)<iterates> => { saved[0]; 0 })]",
       5,
     ],
     [
-      "var saved := 0; k := (f: type{(:int)<succeeds> => :int})<succeeds> => exists x { set saved = x; f[0]; x = 1 }; k[((n)<decides> => { saved = 0; 0 })]",
+      "var saved := 0; k := (f: type{(:int)<succeeds> => :int})<succeeds> => exists x { set saved = x; f[0]; x = 1 }; k[((n: any)<decides> => { saved = 0; 0 })]",
       2,
     ],
     // Each branch that makes a closure binds its captures differently.
-    ["exists x { mk := u => (v)<succeeds> => int[x]; (x=0; mk[0][0]) | (x=(); mk[0][0]) }", 1],
-    ["exists x { mk := u => (v)<succeeds> => int[x]; (x=(); mk[0][0]) | (x=0; mk[0][0]) }", 1],
+    [
+      "exists x { mk := (u: any) => (v: any)<succeeds> => int[x]; (x=0; mk[0][0]) | (x=(); mk[0][0]) }",
+      1,
+    ],
+    [
+      "exists x { mk := (u: any) => (v: any)<succeeds> => int[x]; (x=(); mk[0][0]) | (x=0; mk[0][0]) }",
+      1,
+    ],
     // As in the authors' verify, a closure made inside a verify is not
     // verified there, only where a run makes it.
-    ["f := (x)<succeeds> => { var r := 0; g := (y)<succeeds> => r + 1; g[0] }; 0", 0],
-    ["f := (x)<succeeds> => { var r := 0; g := (y)<fails> => r + 1; g[0] }; 0", 0],
+    ["f := (x: any)<succeeds> => { var r := 0; g := (y: any)<succeeds> => r + 1; g[0] }; 0", 0],
+    ["f := (x: any)<succeeds> => { var r := 0; g := (y: any)<fails> => r + 1; g[0] }; 0", 0],
     // Nor is one made only inside an uncalled function.
-    ["outer := (x)<succeeds> => (y)<succeeds> => fail; 0", 0],
+    ["outer := (x: any)<succeeds> => (y: any)<succeeds> => fail; 0", 0],
     // A contract's result keeps the trust its function had.
     [
       "k := (f: type{(:int)<succeeds> => (:int)<succeeds> => :int})<succeeds> => f[1][2]; k[((a: int) => (b: int) => a + b)]",
@@ -858,10 +898,10 @@ describe("verify", () => {
   it("verifies a recursive function once per closure, not per call", () => {
     expect(
       diagnosed(
-        "range := (lo, hi)<decides> => (lo <= hi; next := lo + 1; lo | range[next, hi]); range[1, 3]",
+        "range := (lo: any, hi: any)<decides> => (lo <= hi; next := lo + 1; lo | range[next, hi]); range[1, 3]",
       ),
     ).toEqual([
-      "(lo, hi)<decides> => (lo <= hi; next := lo + 1; lo | range[next, hi]): declared <decides>, but this function may give several results @ lo | range[next, hi]",
+      "(lo: any, hi: any)<decides> => (lo <= hi; next := lo + 1; lo | range[next, hi]): declared <decides>, but this function may give several results @ lo | range[next, hi]",
     ]);
   });
 
@@ -876,8 +916,8 @@ describe("verify", () => {
   });
 
   it("stays fast on many functions and long call chains, without false diagnostics", () => {
-    const functions = Array.from({ length: 100 }, (_, i) => `(y${i})<succeeds> => f[x]`);
-    const wide = `f := (x)<succeeds> => (${functions.join(", ")}); 0`;
+    const functions = Array.from({ length: 100 }, (_, i) => `(y${i}: any)<succeeds> => f[x]`);
+    const wide = `f := (x: any)<succeeds> => (${functions.join(", ")}); 0`;
     const chain = ["f0 := (n: int)<succeeds> => n + 1;"];
     for (let i = 1; i <= 12; i++) {
       chain.push(`f${i} := (n: int)<succeeds> => f${i - 1}[n] + f${i - 1}[n];`);
@@ -900,18 +940,18 @@ describe("verify", () => {
     "g := alloc(0); get := (x: int)<reads> => read(g) + x; get(1)",
     "mk := (x: int)<allocates> => alloc(x); mk(1)",
     "counter := (x: int)<allocates> => { var c := x; () => { set c = c + 1; c } }; counter(1)",
-    "ap := (f: type{(:int)<succeeds><computes> => :int})<succeeds><computes> => f(1); ap((x) => x)",
-    "w := (r)<writes> => write(r, 1); w(alloc(0))",
-    "f := (x)<transacts> => { r := alloc(x); write(r, read(r)) }; f(1)",
+    "ap := (f: type{(:int)<succeeds><computes> => :int})<succeeds><computes> => f(1); ap((x: any) => x)",
+    "w := (r: any)<writes> => write(r, 1); w(alloc(0))",
+    "f := (x: any)<transacts> => { r := alloc(x); write(r, read(r)) }; f(1)",
     // A value read through a reference from outside holds none of the call's
     // references, though the analysis knows only its shape.
-    "f := (r)<reads> => { var c := 0; set c = 1; read[r] }; f[alloc[4]]",
-    "f := (src, dst)<decides><reads><writes> => { var n := 0; set n = n + 1; write[dst, read[src]]; n }; f[alloc[1], alloc[0]]",
-    "f := (r)<decides><reads> => { var t := read[r]; set t = t + 1; t }; f[alloc[1]]",
+    "f := (r: any)<reads> => { var c := 0; set c = 1; read[r] }; f[alloc[4]]",
+    "f := (src: any, dst: any)<decides><reads><writes> => { var n := 0; set n = n + 1; write[dst, read[src]]; n }; f[alloc[1], alloc[0]]",
+    "f := (r: any)<decides><reads> => { var t := read[r]; set t = t + 1; t }; f[alloc[1]]",
     // A value bound on both paths, written outside.
     "var g := 0; f := (x: int)<writes> => { var t := 0; set t = 1; exists v { if (x > 0) then { v = 1 } else { v = 2 }; set g = v }; 0 }; f[1]; g",
     // An argument with an unknown, which the call leaves alone.
-    "f := (x)<computes> => { r := alloc[7]; 0 }; exists u { f[u]; 0 }",
+    "f := (x: any)<computes> => { r := alloc[7]; 0 }; exists u { f[u]; 0 }",
   ])("accepts the heap effects of %s", (source) => {
     expect(diagnosed(source)).toEqual([]);
   });
@@ -940,18 +980,18 @@ describe("verify", () => {
     ],
     // A reference from outside is outside state.
     [
-      "w := (r)<computes> => write(r, 1); w(alloc(0))",
-      "(r)<computes> => write(r, 1): declared <computes>, but this function may write state outside it @ write(r, 1)",
+      "w := (r: any)<computes> => write(r, 1); w(alloc(0))",
+      "(r: any)<computes> => write(r, 1): declared <computes>, but this function may write state outside it @ write(r, 1)",
     ],
     // mk's site holds the call's own reference and q's older one: what is
     // read from outside state is outside.
     [
-      "mk := (z) => alloc(z); q := alloc(mk(9)); f := (x: int)<reads><allocates> => { a := mk(x); b := read(q); write(b, 1); a }; f(1)",
+      "mk := (z: any) => alloc(z); q := alloc(mk(9)); f := (x: int)<reads><allocates> => { a := mk(x); b := read(q); write(b, 1); a }; f(1)",
       "(x: int)<reads><allocates> => { a := mk(x); b := read(q); write(b, 1); a }: declared <reads><allocates>, but this function may write state outside it @ write(b, 1)",
     ],
     // So is one the function captures.
     [
-      "mk := (z) => alloc(z); old := mk(9); f := (x: int)<allocates> => { a := mk(x); write(old, 1); a }; f(1)",
+      "mk := (z: any) => alloc(z); old := mk(9); f := (x: int)<allocates> => { a := mk(x); write(old, 1); a }; f(1)",
       "(x: int)<allocates> => { a := mk(x); write(old, 1); a }: declared <allocates>, but this function may write state outside it @ write(old, 1)",
     ],
     // Stored outside, even deeper than the walk follows, a reference outlives the call.
@@ -966,27 +1006,27 @@ describe("verify", () => {
     // A call whose argument holds an unknown may bind it to a reference it
     // makes: verify's argument is ground, so the call is checked itself.
     [
-      "f := (x)<decides><computes> => { r := alloc[7]; x = r; 0 }; exists u { f[u]; read[u] }",
+      "f := (x: any)<decides><computes> => { r := alloc[7]; x = r; 0 }; exists u { f[u]; read[u] }",
       "f[u]: declared <computes>, but this call may allocate state that outlives the call with this argument",
     ],
     // A result bound on one path only may hold a new reference.
     [
-      "f := (x)<computes> => { exists u { if (x = 0) then { u = alloc[1] } else { 0 }; u } }; r := f[0]; read[r]",
-      "(x)<computes> => { exists u { if (x = 0) then { u = alloc[1] } else { 0 }; u } }: declared <computes>, but this function may allocate state that outlives the call @ alloc[1]",
+      "f := (x: any)<computes> => { exists u { if (x = 0) then { u = alloc[1] } else { 0 }; u } }; r := f[0]; read[r]",
+      "(x: any)<computes> => { exists u { if (x = 0) then { u = alloc[1] } else { 0 }; u } }: declared <computes>, but this function may allocate state that outlives the call @ alloc[1]",
     ],
     // An unknown written outside and bound later.
     [
-      "g := alloc[0]; f := (x)<writes> => { exists u { write[g, u]; if (x = 0) then { u = alloc[1] } else { u = alloc[2] }; 0 } }; f[0]; read[read[g]]",
-      "(x)<writes> => { exists u { write[g, u]; if (x = 0) then { u = alloc[1] } else { u = alloc[2] }; 0 } }: declared <writes>, but this function may allocate state that outlives the call @ alloc[1] @ alloc[2]",
+      "g := alloc[0]; f := (x: any)<writes> => { exists u { write[g, u]; if (x = 0) then { u = alloc[1] } else { u = alloc[2] }; 0 } }; f[0]; read[read[g]]",
+      "(x: any)<writes> => { exists u { write[g, u]; if (x = 0) then { u = alloc[1] } else { u = alloc[2] }; 0 } }: declared <writes>, but this function may allocate state that outlives the call @ alloc[1] @ alloc[2]",
     ],
     // Checked inside another call's check too, whose effects may allow it.
     [
-      "g := (x)<decides><computes> => { r := alloc[7]; x = r; 0 }; h := (y)<decides><allocates> => { g[y]; 0 }; exists u { h[u]; read[u] }",
+      "g := (x: any)<decides><computes> => { r := alloc[7]; x = r; 0 }; h := (y: any)<decides><allocates> => { g[y]; 0 }; exists u { h[u]; read[u] }",
       "g[y]: declared <computes>, but this call may allocate state that outlives the call with this argument",
     ],
     // Its operations are the outer call's too: here h passes on g's reference.
     [
-      "g := (x)<decides><allocates> => { r := alloc[7]; x = r; 0 }; h := (y)<decides><computes> => { g[y]; 0 }; exists u { h[u]; read[u] }",
+      "g := (x: any)<decides><allocates> => { r := alloc[7]; x = r; 0 }; h := (y: any)<decides><computes> => { g[y]; 0 }; exists u { h[u]; read[u] }",
       "h[u]: declared <computes>, but this call may allocate state that outlives the call with this argument",
     ],
     // A var's content is followed even after a write through an unknown reference.
@@ -996,7 +1036,7 @@ describe("verify", () => {
     ],
     // A known function that breaks a contract's heap effect.
     [
-      "g := alloc(0); ap := (f: type{(:int)<succeeds><computes> => :int})<succeeds> => f(1); ap((x) => { write(g, x); x })",
+      "g := alloc(0); ap := (f: type{(:int)<succeeds><computes> => :int})<succeeds> => f(1); ap((x: any) => { write(g, x); x })",
       "(:int)<succeeds><computes> => :int: declared <computes>, but a function of this type may write state outside it @ write(g, x)",
     ],
   ])("reports the heap effects of %s", (source, expected) => {
@@ -1007,29 +1047,29 @@ describe("verify", () => {
   // names those references even when the analysis knows its content only as any.
   it.each([
     [
-      "f := (x)<computes> => { r := alloc[1]; var t := x; set t = r; t }; v := f[5]; read[v]",
+      "f := (x: any)<computes> => { r := alloc[1]; var t := x; set t = r; t }; v := f[5]; read[v]",
       "declared <computes>, but this function may allocate state that outlives the call @ alloc[1]",
     ],
     [
-      "p := alloc[0]; f := (x)<writes> => { r := alloc[1]; var t := x; set t = r; write[p, t]; 0 }; f[5]; read[read[p]]",
+      "p := alloc[0]; f := (x: any)<writes> => { r := alloc[1]; var t := x; set t = r; write[p, t]; 0 }; f[5]; read[read[p]]",
       "declared <writes>, but this function may allocate state that outlives the call @ alloc[1]",
     ],
     [
-      "f := (x)<computes> => { r := alloc[1]; b := alloc[r]; write[b, x]; write[b, r]; read[b] }; f[5]",
+      "f := (x: any)<computes> => { r := alloc[1]; b := alloc[r]; write[b, x]; write[b, r]; read[b] }; f[5]",
       "declared <computes>, but this function may allocate state that outlives the call @ alloc[1]",
     ],
     // Written there while unknown, bound after.
     [
-      "f := (x)<computes> => { var t := 0; exists u { set t = u; if (x = 0) then { u = alloc[1] } else { u = alloc[2] } }; t }; v := f[0]; read[v]",
+      "f := (x: any)<computes> => { var t := 0; exists u { set t = u; if (x = 0) then { u = alloc[1] } else { u = alloc[2] } }; t }; v := f[0]; read[v]",
       "declared <computes>, but this function may allocate state that outlives the call @ { var t := 0; exists u { set t = u; if (x = 0) then { u = alloc[1] } else { u = alloc[2] } }; t } @ alloc[1] @ alloc[2]",
     ],
     // Its initial value too.
     [
-      "f := (x, k: int)<computes> => { r := alloc[1]; b := alloc[r]; if (k = 0) then { write[b, x] } else { 0 }; read[b] }; f[5, 1]",
+      "f := (x: any, k: int)<computes> => { r := alloc[1]; b := alloc[r]; if (k = 0) then { write[b, x] } else { 0 }; read[b] }; f[5, 1]",
       "declared <computes>, but this function may allocate state that outlives the call @ alloc[1]",
     ],
     [
-      "g := alloc[0]; f := (q, x: int)<reads> => { r := alloc[1]; var t := r; if (x = 0) then { set t = read[q] } else { 0 }; t }; f[g, 5]",
+      "g := alloc[0]; f := (q: any, x: int)<reads> => { r := alloc[1]; var t := r; if (x = 0) then { set t = read[q] } else { 0 }; t }; f[g, 5]",
       "declared <reads>, but this function may allocate state that outlives the call @ alloc[1]",
     ],
   ])(
@@ -1077,11 +1117,11 @@ describe("verify", () => {
     // A range that changes the shape or drops what it checked tells the
     // caller nothing: the result is its output, not what it checked.
     [
-      "g := (n: int): (r => (r, r)) => n; f := (x: int)<fails> => { y := g[x]; y = (x, x); 0 }; 0",
+      "g := (n: int): ((r: any) => (r, r)) => n; f := (x: int)<fails> => { y := g[x]; y = (x, x); 0 }; 0",
       "declared <fails>, but this function may succeed",
     ],
     [
-      "T := ((r: tuple)<decides> => { r[1] = 0; r[0] }); g := (x, y): T => ((x, y), 0); f := (z: int)<fails> => exists v { g[1, v]; v = 7; 5 }; 0",
+      "T := ((r: tuple)<decides> => { r[1] = 0; r[0] }); g := (x: any, y: any): T => ((x, y), 0); f := (z: int)<fails> => exists v { g[1, v]; v = 7; 5 }; 0",
       // "may": T is <decides>, so the analysis takes g's call as one that may fail.
       "declared <fails>, but this function may succeed",
     ],
@@ -1099,7 +1139,7 @@ describe("verify", () => {
     "var c := 0; g := (a: int, b: int): ((r: tuple)<decides> => { r[1] >= 0; r }) => (a, b); k := (n: int)<succeeds> => { set c = n; c + 1 }; h := (x: int)<computes> => { t := g[x, 1]; 0 }; h(1) + k(2)",
     "var c := 0; g := (a: int, b: int): ((r: tuple)<decides> => { one{ r[0] | 1 }; r }) => (a, b); k := (n: int)<succeeds> => { set c = n; c + 1 }; h := (x: int)<computes> => { t := g[x, 1]; 0 }; h(1) + k(2)",
     // After a call the analysis lost, a declared function the range makes is not verified on the try.
-    "var slot := 0; set slot = ((((((n => n),),),),),); t := slot; t[0][0][0][0][0][5]; g := (a: int): ((r)<decides> => { k := (m: int)<succeeds> => { int[r]; m }; k[0]; r }) => a; g[3]",
+    "var slot := 0; set slot = (((((((n: any) => n),),),),),); t := slot; t[0][0][0][0][0][5]; g := (a: int): ((r: any)<decides> => { k := (m: int)<succeeds> => { int[r]; m }; k[0]; r }) => a; g[3]",
   ])("tries a declared range without heap effects or other traces in %s", (source) => {
     // Whether a range gives back what it checked is tried on an unknown
     // input, which it may index or call: that try leaves nothing behind.

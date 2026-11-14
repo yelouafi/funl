@@ -97,7 +97,7 @@ interface Row {
  * function's (rows nat-loose and nat-declared).
  */
 const prelude =
-  "nat := (n: int)<decides> => { n >= 0; n }; three := ((n)<decides> => { n = 3; n }); ";
+  "nat := (n: int)<decides> => { n >= 0; n }; three := ((n: any)<decides> => { n = 3; n }); ";
 const pairs = ["(1, 2)", "(0, 0)", "(-1, 5)"];
 
 const rows: readonly Row[] = [
@@ -213,7 +213,7 @@ const rows: readonly Row[] = [
   },
   {
     id: "Rec2",
-    source: "f := (n)<succeeds> => if (0 < n) then { n + f(n - 1) } else { 0 }",
+    source: "f := (n: any)<succeeds> => if (0 < n) then { n + f(n - 1) } else { 0 }",
     effect: "succeeds",
     expected: "stuck",
     today: "pass",
@@ -245,7 +245,7 @@ const rows: readonly Row[] = [
   {
     // A tuple where the original passes a character.
     id: "FO20-suc",
-    source: "g := (x: int)<succeeds> => x; f := (u)<succeeds> => g[(1, 2)]",
+    source: "g := (x: int)<succeeds> => x; f := (u: any)<succeeds> => g[(1, 2)]",
     effect: "succeeds",
     expected: "fail",
     today: "fail",
@@ -257,7 +257,7 @@ const rows: readonly Row[] = [
   },
   {
     id: "FO20-dec",
-    source: "g := (x: int)<succeeds> => x; f := (u)<decides> => g[(1, 2)]",
+    source: "g := (x: int)<succeeds> => x; f := (u: any)<decides> => g[(1, 2)]",
     effect: "decides",
     expected: "pass",
     today: "pass",
@@ -300,7 +300,7 @@ const rows: readonly Row[] = [
     machine: "pass",
     needs: "none",
     authors: "pass",
-    args: ["(n => n)", "(n => n + 1)"],
+    args: ["((n: any) => n)", "((n: any) => n + 1)"],
   },
   {
     id: "HO2",
@@ -312,7 +312,7 @@ const rows: readonly Row[] = [
     because: "this function fails",
     needs: "none",
     authors: "fail",
-    args: ["(n => n)"],
+    args: ["((n: any) => n)"],
   },
   {
     // Not the original, which passes gg to an unknown function whose
@@ -335,7 +335,7 @@ const rows: readonly Row[] = [
   {
     id: "HO14-arg",
     source:
-      "gg := (x)<succeeds> => 1; f := (h: type{(:int)<succeeds> => :int}, x: int)<succeeds> => h(x)",
+      "gg := (x: any)<succeeds> => 1; f := (h: type{(:int)<succeeds> => :int}, x: int)<succeeds> => h(x)",
     effect: "succeeds",
     expected: "pass",
     today: "pass",
@@ -515,7 +515,8 @@ const rows: readonly Row[] = [
   // named `<closed><decides>` type (fail, and the type is rejected too).
   {
     id: "nat-loose",
-    source: "loose := (n)<decides> => { n >= 0; n }; f := (x: loose)<succeeds> => { x >= 0; x }",
+    source:
+      "loose := (n: any)<decides> => { n >= 0; n }; f := (x: loose)<succeeds> => { x >= 0; x }",
     effect: "succeeds",
     expected: "stuck",
     today: "pass",
@@ -532,7 +533,7 @@ const rows: readonly Row[] = [
     // (`strict(n:any)<closed><decides>:nat := { n >= 0; n }`, alone).
     id: "nat-declared",
     source:
-      "strict := (n)<decides>: nat => { n >= 0; n }; f := (x: strict)<succeeds> => { x >= 0; x }",
+      "strict := (n: any)<decides>: nat => { n >= 0; n }; f := (x: strict)<succeeds> => { x >= 0; x }",
     effect: "succeeds",
     expected: "pass",
     today: "pass",
@@ -851,7 +852,7 @@ const rows: readonly Row[] = [
   {
     id: "range-shift",
     source:
-      "t := (k => { k > 0; k - 10 }); g := (n: int)<succeeds>: t => 5; f := (x: int)<succeeds> => { y := g(x); y > 0; y }",
+      "t := ((k: any) => { k > 0; k - 10 }); g := (n: int)<succeeds>: t => 5; f := (x: int)<succeeds> => { y := g(x); y > 0; y }",
     effect: "succeeds",
     expected: "fail",
     today: "fail",
@@ -864,7 +865,7 @@ const rows: readonly Row[] = [
   {
     id: "range-captured",
     source:
-      "f := (x: int, y: int)<fails> => { g := (a: int): (r => { r > 0; y }) => a; g[x]; y <= 0; 1 }",
+      "f := (x: int, y: int)<fails> => { g := (a: int): ((r: any) => { r > 0; y }) => a; g[x]; y <= 0; 1 }",
     effect: "fails",
     expected: "fail",
     today: "fail",
@@ -878,7 +879,7 @@ const rows: readonly Row[] = [
   {
     id: "range-dispatch",
     source:
-      "f := (x: int, y: int)<fails> => { g := (a: int): (r => if (int[r]) then { r > 0; r } else { y }) => (a, a); g[x]; y <= 0; 1 }",
+      "f := (x: int, y: int)<fails> => { g := (a: int): ((r: any) => if (int[r]) then { r > 0; r } else { y }) => (a, a); g[x]; y <= 0; 1 }",
     effect: "fails",
     expected: "fail",
     today: "fail",

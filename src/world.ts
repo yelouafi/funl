@@ -741,12 +741,12 @@ function skolemSource(
   // Whatever the assumptions leave open: each kind in turn, and tuples holding functions.
   const options: string[] = [];
   if (skolem.kinds.has("int")) options.push(["0", "1", "-2", "7"][strategy % 4] ?? "0");
-  const tuples = ["()", "((q => q),)", "(0, (1, 2))", "(1, 2, 3)"].filter(
+  const tuples = ["()", "(((q: any) => q),)", "(0, (1, 2))", "(1, 2, 3)"].filter(
     (_, length) => !skolem.notLengths.has(length),
   );
   const [shortest, ...longer] = skolem.kinds.has("tuple") ? tuples : [];
   if (shortest !== undefined) options.push(shortest);
-  if (skolem.kinds.has("function")) options.push("(q => q)");
+  if (skolem.kinds.has("function")) options.push("((q: any) => q)");
   options.push(...longer);
   return options[strategy % Math.max(options.length, 1)] ?? null;
 }

@@ -93,7 +93,7 @@ still determine its callee, but later choices cannot overtake it. For example:
 exists f, a, b {
   a = f(0);
   b = (10 | 20);
-  f = (ignored => (1 | 2));
+  f = ((ignored: any) => (1 | 2));
   (a, b)
 }
 ```

@@ -37,6 +37,20 @@ interface ParameterMatch {
   anonymous: number;
 }
 
+/** What parsing a parameter item changes, saved to back up over a form that does not fit. */
+interface ParameterState {
+  readonly position: number;
+  readonly temporaries: number;
+  readonly wrapped: number;
+  readonly binders: number;
+  readonly visible: number;
+  readonly declared: number;
+  readonly statements: number;
+  readonly valueStatements: number;
+  readonly valueDeclared: number;
+  readonly anonymous: number;
+}
+
 /** A parameter's core pattern, and the value its match gives, built from the pattern's names. */
 interface MatchedParameter {
   readonly pattern: LocatedPattern;
@@ -115,10 +129,12 @@ function placeBinders(
     freeVariables(scopesRest && statement.kind === "var" ? statement.value : statement),
   );
   // Each binder's statement, found once: a later statement never moves it.
+  // A name no statement mentions needs no exists, like the x' of an
+  // `x: t` whose match against a parameter's part replaced it.
   const placement = new Map<string, number>();
   for (const binder of placed) {
     const index = mentions.findIndex((names) => names.has(binder.name));
-    placement.set(binder.name, index === -1 ? 0 : index);
+    if (index !== -1) placement.set(binder.name, index);
   }
   let result: LocatedExpression | null = null;
   for (let index = items.length - 1; index >= 0; index--) {
@@ -220,7 +236,10 @@ function equation(part: Atom, value: Expression): LocatedExpression {
   };
 }
 
-/** Parse surface notation into the existing core. Scope is checked by Machine. */
+/**
+ * Parse surface notation into the existing core. A parameter name, an
+ * occurrence, must be in scope here; other names are checked by Machine.
+ */
 export function parse(source: string): LocatedExpression {
   return markReads(new Parser(source).parse(), source);
 }
@@ -257,6 +276,11 @@ class Parser {
   >();
   /** How many wrapped values have been named, for fresh names 'u1, 'u2, …. */
   private wrapped = 0;
+  /** Each `e1 where e2` as written, for when it is matched (MWhere). */
+  private readonly whereTerms = new WeakMap<
+    Expression,
+    { readonly left: Expression; readonly right: Expression }
+  >();
 
   constructor(source: string) {
     this.source = source;
@@ -433,6 +457,8 @@ class Parser {
     if (definition !== undefined) this.definitions.set(to, definition);
     const equation = this.equations.get(from);
     if (equation !== undefined) this.equations.set(to, equation);
+    const where = this.whereTerms.get(from);
+    if (where !== undefined) this.whereTerms.set(to, where);
   };
 
   private declareName(binder: Binder): void {
@@ -451,7 +477,7 @@ class Parser {
    */
   private sequence(): LocatedExpression {
     if (this.at("var")) return this.varDeclaration();
-    const first = this.choice();
+    const first = this.whereExpression();
     this.rejectStrayAnnotation();
     if (!this.at(";")) return first;
     this.take();
@@ -513,7 +539,9 @@ class Parser {
   /** `x := e`, after the name: the equation `x = e`. */
   private definition(name: Token): LocatedExpression {
     this.expect(":=");
-    const value = this.choice();
+    // As the reference's `Def := … ':=' (BraceInd | Def)`, the value includes
+    // a where: `x := 1 | 2 where c` is `x := ((1 | 2) where c)`.
+    const value = this.whereExpression();
     const left: Atom = { kind: "variable", name: name.text, source: name.range };
     const definition: LocatedExpression = {
       kind: "equal",
@@ -581,7 +609,7 @@ class Parser {
       this.expect("=>");
       // The matches run first, left to right, then the body: `(x: int) => e`
       // is `x' => exists x { x = int[x']; e }`.
-      const rest = this.inBlock(() => this.choice());
+      const rest = this.inBlock(() => this.whereExpression());
       // With a range the result is matched against it: `q := e; t[q]`.
       const output = range === null ? null : this.freshMatchName(range.source);
       const body_ =
@@ -721,7 +749,9 @@ class Parser {
 
   /** `n =>` or a parenthesized pattern followed by `=>`, like `(lo, hi) =>`. */
   private startsFunction(): boolean {
-    if (this.current().kind === "identifier") return this.tokens[this.position + 1]?.text === "=>";
+    if (this.current().kind === "identifier" || this.at("_")) {
+      return this.tokens[this.position + 1]?.text === "=>";
+    }
     if (!this.at("(")) return false;
     let depth = 0;
     for (let index = this.position; index < this.tokens.length; index++) {
@@ -802,123 +832,40 @@ class Parser {
 
   /**
    * A function's parameter, a term matched against the argument as in
-   * Essential Verse's `λu. u ⇝ t`. It compiles to a core pattern, which binds
-   * the argument's parts, plus statements run before the body:
+   * Essential Verse's `λu. u ⇝ t`. Any expression is a term; it compiles to
+   * a core pattern, which names the argument's parts, plus statements run
+   * before the body. Common forms keep a direct lowering:
    *
-   * - `x` binds the part to x.
+   * - A name is an occurrence of a variable in scope, as in Verse: the part
+   *   must equal it, `'1 = x`. Only `x: t` and `x := e` bind.
    * - `(t1, t2)` splits a tuple and matches each part; as for tuples, `(t,)`
    *   has one item and `(t)` is t.
    * - `x: t` is `x := :t`: the part, named x', is checked by t, and x is
-   *   bound to the result, `x = t[x']`.
-   * - `:t` checks the part with t and binds nothing.
+   *   bound to the result, `x = t[x']`. `x: any` binds the part to x
+   *   directly, since any returns its argument: the core pattern is x.
+   * - `:t` checks the part with t and binds nothing; `:any` adds nothing.
    * - `x := e` binds the part to x and requires it to equal e: `x = e`.
    * - An integer requires the part to equal it.
+   * - `p where c` matches p, then runs c, whose names scope over the body.
    *
-   * Parts that the source leaves unnamed get the names '1, '2, …, which no
-   * source name can clash with. Only names, tuples and `x: t` are allowed
-   * outside parentheses, where `n => …` must stay a plain name.
+   * Any other item, like `(1 | 2)` or `(x > 7; x: int)`, is matched as
+   * Essential Verse matches a term (see match). Parts that the source leaves
+   * unnamed get the names '1, '2, …, which no source name can clash with.
+   * Outside parentheses, `n => …`, the parameter is a single name.
    */
-  private parameter(match: ParameterMatch, parenthesized = false): MatchedParameter {
-    const start = this.current().range.start;
-    const both = (statement: LocatedExpression): void => {
-      match.statements.push(statement);
-      match.valueStatements.push(statement);
-    };
-    const variable = (name: string, source: SourceRange): Atom => ({
-      kind: "variable",
-      name,
-      source,
-    });
-    if (parenthesized && (this.at(":") || this.current().kind === "integer" || this.at("-"))) {
-      const input = `'${++match.anonymous}`;
-      const source = this.current().range;
-      if (this.at(":")) {
-        this.take();
-        const type = this.application();
-        const range = { start, end: type.source.end };
-        const check = (): LocatedExpression =>
-          this.named((atom) => ({
-            kind: "apply",
-            callee: atom(type),
-            argument: variable(input, source),
-            source: range,
-            typeCheck: true,
-          }));
-        match.statements.push(check());
-        const result = `'${++match.anonymous}`;
-        match.valueDeclared.push(result);
-        match.valueStatements.push({
-          kind: "equal",
-          left: variable(result, range),
-          right: check(),
-          source: range,
-        });
-        return {
-          pattern: { kind: "name", name: input, source: range },
-          value: variable(result, range),
-        };
-      }
-      const literal = this.primary();
-      both({
-        kind: "equal",
-        left: variable(input, literal.source),
-        right: literal,
-        source: literal.source,
-      });
-      return {
-        pattern: { kind: "name", name: input, source: literal.source },
-        value: variable(input, literal.source),
-      };
-    }
-    if (!this.at("(")) {
-      const name = this.identifier();
-      match.visible.push(name.text);
-      if (parenthesized && this.at(":")) {
-        const input = typedName(name.text);
-        const check = this.typed(name, input);
-        match.declared.push(name.text);
-        both(check);
-        return {
-          pattern: { kind: "name", name: input, source: check.source },
-          value: variable(name.text, name.range),
-        };
-      }
-      if (parenthesized && this.at(":=")) {
-        const definition = this.definition(name);
-        // Matching the part against a function term or :t, rather than
-        // requiring it to equal a value: x is the wrapped part or t's result.
-        const term = definition.kind === "equal" ? definition.right : null;
-        const input = this.freshMatchName(name.range);
-        const matched = term === null ? null : this.domainMatch(input, term);
-        if (matched !== null) {
-          match.declared.push(name.text);
-          both({
-            ...definition,
-            kind: "equal",
-            left: variable(name.text, name.range),
-            right: matched,
-          });
-          return {
-            pattern: { kind: "name", name: input.name, source: definition.source },
-            value: variable(name.text, name.range),
-          };
-        }
-        both(definition);
-        return {
-          pattern: { kind: "name", name: name.text, source: definition.source },
-          value: variable(name.text, name.range),
-        };
-      }
-      return {
-        pattern: { kind: "name", name: name.text, source: name.range },
-        value: variable(name.text, name.range),
-      };
-    }
-    this.take();
+  private parameter(match: ParameterMatch): MatchedParameter {
+    if (this.at("(")) return this.parameterGroup(match);
+    if (this.at("_")) return this.wildcard(match);
+    return this.occurrence(match, this.identifier());
+  }
+
+  /** `(p1, p2, …)`: a tuple of items, or, with one item and no comma, that item. */
+  private parameterGroup(match: ParameterMatch): MatchedParameter {
+    const start = this.expect("(").range.start;
     const items: MatchedParameter[] = [];
     let trailingComma = false;
     while (!this.at(")")) {
-      items.push(this.parameter(match, true));
+      items.push(this.parameterItem(match));
       trailingComma = this.at(",");
       if (!trailingComma) break;
       this.take();
@@ -933,6 +880,319 @@ class Parser {
       pattern: { kind: "tuple", items: items.map((item) => item.pattern), source },
       value: { kind: "tuple", items: items.map((item) => item.value), source },
     };
+  }
+
+  /** Whether the parameter item just parsed ends here. */
+  private atItemEnd(): boolean {
+    return this.at(",") || this.at(")") || this.at("where");
+  }
+
+  /**
+   * One item of a parameter list. A form with a direct lowering is tried
+   * first; if the item goes on past it, as `(x: int; x > 0)` or `(1 | 2)`
+   * do, the parser backs up and reads the item as a general term.
+   */
+  private parameterItem(match: ParameterMatch): MatchedParameter {
+    const saved = this.saveParameterState(match);
+    const direct = this.directItem(match);
+    if (direct !== null && this.atItemEnd()) return this.withWhere(match, direct);
+    this.restoreParameterState(match, saved);
+    return this.termItem(match);
+  }
+
+  /** The parser state a parameter item changes, to back up over a form that does not fit. */
+  private saveParameterState(match: ParameterMatch): ParameterState {
+    return {
+      position: this.position,
+      temporaries: this.temporaries,
+      wrapped: this.wrapped,
+      binders: this.blocks.at(-1)?.length ?? 0,
+      visible: match.visible.length,
+      declared: match.declared.length,
+      statements: match.statements.length,
+      valueStatements: match.valueStatements.length,
+      valueDeclared: match.valueDeclared.length,
+      anonymous: match.anonymous,
+    };
+  }
+
+  private restoreParameterState(match: ParameterMatch, saved: ParameterState): void {
+    this.position = saved.position;
+    this.temporaries = saved.temporaries;
+    this.wrapped = saved.wrapped;
+    this.blocks.at(-1)?.splice(saved.binders);
+    match.visible.length = saved.visible;
+    match.declared.length = saved.declared;
+    match.statements.length = saved.statements;
+    match.valueStatements.length = saved.valueStatements;
+    match.valueDeclared.length = saved.valueDeclared;
+    match.anonymous = saved.anonymous;
+  }
+
+  /**
+   * `p where c`, Essential Verse's MWhere, `i ⇝ (p where c)` is
+   * `w := (i ⇝ p); c; w`: c runs after p's match, and the item's value is
+   * p's. c's names belong to the function, so they scope over its body.
+   */
+  private withWhere(match: ParameterMatch, item: MatchedParameter): MatchedParameter {
+    if (!this.at("where")) return item;
+    this.take();
+    const condition = this.whereCondition();
+    match.statements.push(condition);
+    match.valueStatements.push(condition);
+    return item;
+  }
+
+  /** An item with a direct lowering, or null when the item is a general term. */
+  private directItem(match: ParameterMatch): MatchedParameter | null {
+    const start = this.current().range.start;
+    const both = (statement: LocatedExpression): void => {
+      match.statements.push(statement);
+      match.valueStatements.push(statement);
+    };
+    const variable = (name: string, source: SourceRange): Atom => ({
+      kind: "variable",
+      name,
+      source,
+    });
+    const next = (offset: number) => this.tokens[this.position + offset]?.text;
+    const endsItem = (text: string | undefined) => text === "," || text === ")" || text === "where";
+    if (this.at("(")) return this.parameterGroup(match);
+    if (this.at("_") && endsItem(next(1))) return this.wildcard(match);
+    // `_: t` is `:t`, as Essential Verse desugars it (DSWILD2).
+    if (this.at("_") && next(1) === ":") this.take();
+    if (this.at(":")) {
+      const input = `'${++match.anonymous}`;
+      const source = this.current().range;
+      this.take();
+      // any[u] is u: `:any` matches every part and adds nothing to the body.
+      if (this.at("any") && endsItem(next(1))) {
+        const range = { start, end: this.take().range.end };
+        return {
+          pattern: { kind: "name", name: input, source: range },
+          value: variable(input, range),
+        };
+      }
+      const type = this.application();
+      const range = { start, end: type.source.end };
+      const check = (): LocatedExpression =>
+        this.named((atom) => ({
+          kind: "apply",
+          callee: atom(type),
+          argument: variable(input, source),
+          source: range,
+          typeCheck: true,
+        }));
+      match.statements.push(check());
+      const result = `'${++match.anonymous}`;
+      match.valueDeclared.push(result);
+      match.valueStatements.push({
+        kind: "equal",
+        left: variable(result, range),
+        right: check(),
+        source: range,
+      });
+      return {
+        pattern: { kind: "name", name: input, source: range },
+        value: variable(result, range),
+      };
+    }
+    const literal =
+      this.current().kind === "integer"
+        ? endsItem(next(1))
+        : this.at("-") && this.tokens[this.position + 1]?.kind === "integer" && endsItem(next(2));
+    if (literal) {
+      const input = `'${++match.anonymous}`;
+      const value = this.primary();
+      both({
+        kind: "equal",
+        left: variable(input, value.source),
+        right: value,
+        source: value.source,
+      });
+      return {
+        pattern: { kind: "name", name: input, source: value.source },
+        value: variable(input, value.source),
+      };
+    }
+    if (this.current().kind !== "identifier") return null;
+    if (endsItem(next(1))) return this.occurrence(match, this.take());
+    if (next(1) === ":") {
+      const name = this.take();
+      match.visible.push(name.text);
+      // any[x'] is x', so `x: any` binds the part to x itself, as the core
+      // pattern x: the same run as x = any[x'], without the call.
+      if (next(1) === "any" && endsItem(next(2))) {
+        this.take();
+        const end = this.take().range.end;
+        const range = { start: name.range.start, end };
+        return {
+          pattern: { kind: "name", name: name.text, source: range },
+          value: variable(name.text, name.range),
+        };
+      }
+      const input = typedName(name.text);
+      const check = this.typed(name, input);
+      match.declared.push(name.text);
+      both(check);
+      return {
+        pattern: { kind: "name", name: input, source: check.source },
+        value: variable(name.text, name.range),
+      };
+    }
+    if (next(1) === ":=") {
+      const name = this.take();
+      match.visible.push(name.text);
+      const definition = this.definition(name);
+      // Matching the part against a function term or :t, rather than
+      // requiring it to equal a value: x is the wrapped part or t's result.
+      const term = definition.kind === "equal" ? definition.right : null;
+      const input = this.freshMatchName(name.range);
+      const matched = term === null ? null : this.domainMatch(input, term);
+      if (matched !== null) {
+        match.declared.push(name.text);
+        both({
+          ...definition,
+          kind: "equal",
+          left: variable(name.text, name.range),
+          right: matched,
+        });
+        return {
+          pattern: { kind: "name", name: input.name, source: definition.source },
+          value: variable(name.text, name.range),
+        };
+      }
+      both(definition);
+      return {
+        pattern: { kind: "name", name: name.text, source: definition.source },
+        value: variable(name.text, name.range),
+      };
+    }
+    return null;
+  }
+
+  /**
+   * `_`, Essential Verse's wildcard (MWild): it matches any part and binds
+   * nothing, like `:any`.
+   */
+  private wildcard(match: ParameterMatch): MatchedParameter {
+    const range = this.expect("_").range;
+    const input = `'${++match.anonymous}`;
+    return {
+      pattern: { kind: "name", name: input, source: range },
+      value: { kind: "variable", name: input, source: range },
+    };
+  }
+
+  /**
+   * A name in a parameter, as in Essential Verse, where `function(x){…}`
+   * matches the argument against the term x: an occurrence of the x in
+   * scope, so the part must equal it, `'1 = x`. If no x is in scope where
+   * the function is, the scope check (validateScope) rejects the program at
+   * the name, with a hint to bind it.
+   */
+  private occurrence(match: ParameterMatch, name: Token): MatchedParameter {
+    const input = `'${++match.anonymous}`;
+    const part: Atom = { kind: "variable", name: input, source: name.range };
+    const outer: LocatedExpression = {
+      kind: "variable",
+      name: name.text,
+      source: name.range,
+      occurrence: true,
+    };
+    const statement: LocatedExpression = {
+      kind: "equal",
+      left: part,
+      right: outer,
+      source: name.range,
+    };
+    match.statements.push(statement);
+    match.valueStatements.push(statement);
+    return { pattern: { kind: "name", name: input, source: name.range }, value: part };
+  }
+
+  /**
+   * Any other item: a term, matched against the part as Essential Verse
+   * matches it (see match). In a sequence, `(x > 7; x: int)`, the earlier
+   * statements run as they are and the last is matched; a choice
+   * `(1 | 2)` matches either alternative.
+   */
+  private termItem(match: ParameterMatch): MatchedParameter {
+    const term = this.sequence();
+    const input = `'${++match.anonymous}`;
+    const part: Atom = { kind: "variable", name: input, source: term.source };
+    const pattern: LocatedPattern = { kind: "name", name: input, source: term.source };
+    const matched = this.domainMatch(part, term);
+    if (matched === null) {
+      const statement: LocatedExpression = {
+        kind: "equal",
+        left: part,
+        right: term,
+        source: term.source,
+      };
+      match.statements.push(statement);
+      match.valueStatements.push(statement);
+      return { pattern, value: part };
+    }
+    match.statements.push(matched);
+    const result = `'${++match.anonymous}`;
+    const value: Atom = { kind: "variable", name: result, source: term.source };
+    match.valueDeclared.push(result);
+    match.valueStatements.push({ kind: "equal", left: value, right: matched, source: term.source });
+    return { pattern, value };
+  }
+
+  /**
+   * `e1 where e2`, as the reference parser reads it: looser than a choice
+   * and an annotation, and inside the value of `:=` (`Def := … ':=' Def`),
+   * so `x := 1 | 2 where c` is `x := ((1 | 2) where c)` and `x: int where c`
+   * is `(x: int) where c`. Its right side is a list of definitions separated
+   * by commas, a sequence (Verse's `where Defs`). Outside a match it is Essential Verse's MWhere
+   * against a fresh input, `w := e1; e2; w`: e1's value, once e2 holds.
+   */
+  private whereExpression(): LocatedExpression {
+    const left = this.choice();
+    if (!this.at("where")) return left;
+    this.take();
+    const right = this.whereCondition();
+    const source = { start: left.source.start, end: right.source.end };
+    const name = `$${++this.temporaries}`;
+    const result: LocatedExpression = { kind: "variable", name, source: left.source };
+    const node: LocatedExpression = {
+      kind: "exists",
+      name,
+      body: {
+        kind: "sequence",
+        first: {
+          kind: "equal",
+          left: { kind: "variable", name, source: left.source },
+          right: left,
+          source: left.source,
+        },
+        second: { kind: "sequence", first: right, second: result, source },
+        source,
+      },
+      source,
+    };
+    this.whereTerms.set(node, { left, right });
+    return node;
+  }
+
+  /** The right side of `where`: definitions separated by commas, run in turn. */
+  private whereCondition(): LocatedExpression {
+    const conditions = [this.whereExpression()];
+    this.rejectStrayAnnotation();
+    while (this.at(",")) {
+      this.take();
+      conditions.push(this.whereExpression());
+      this.rejectStrayAnnotation();
+    }
+    return conditions.reduceRight((second, first) => ({
+      kind: "sequence",
+      first,
+      second,
+      source: { start: first.source.start, end: second.source.end },
+    }));
   }
 
   /**
@@ -968,6 +1228,26 @@ class Parser {
         source,
       };
     }
+    const where = this.whereTerms.get(term);
+    if (where !== undefined) {
+      // MWhere: w := (input ⇝ e1); e2; w.
+      const result = this.freshMatchName(source);
+      return declareAll(
+        [result.name],
+        {
+          kind: "sequence",
+          first: {
+            kind: "equal",
+            left: result,
+            right: this.matchOrEqual(input, where.left),
+            source,
+          },
+          second: { kind: "sequence", first: where.right, second: result, source },
+          source,
+        },
+        source,
+      );
+    }
     const unification = this.equations.get(term);
     if (unification !== undefined) {
       // Both sides match the input, and their values must agree.
@@ -1001,8 +1281,12 @@ class Parser {
       case "var":
         // The var's value is computed as usual; its body is the term.
         return { ...term, body: this.matchOrEqual(input, term.body), source };
-      case "exists":
-        return { ...term, body: this.matchOrEqual(input, term.body), source };
+      case "exists": {
+        const body = this.matchOrEqual(input, term.body);
+        // The match may replace the only use, like x' in a branch `x: int`.
+        if (!freeVariables(body).has(term.name)) return located(body, source);
+        return { ...term, body, source };
+      }
       case "choice":
         return {
           kind: "choice",
@@ -1066,7 +1350,9 @@ class Parser {
     // MTUP and MUNIF are structural: a tuple matches item by item, rejecting
     // a wrong item before computing later ones, and an equation matches both
     // sides, whatever the parts are.
-    if (this.tupleItems.has(term) || this.equations.has(term)) return true;
+    if (this.tupleItems.has(term) || this.equations.has(term) || this.whereTerms.has(term)) {
+      return true;
+    }
     const definition = this.definitions.get(term);
     if (definition !== undefined) return this.matchesAsTerm(definition.value);
     switch (term.kind) {
@@ -1154,6 +1440,23 @@ class Parser {
       };
     });
     return lambda;
+  }
+
+  /**
+   * `_` as a term: matched against a value it is that value (MWild), so
+   * `x := _` binds x to the part; evaluated, it is a new unknown, as `:any`.
+   */
+  private wildcardTerm(): LocatedExpression {
+    const source = this.expect("_").range;
+    const unknown = `$${++this.temporaries}`;
+    const node: LocatedExpression = {
+      kind: "exists",
+      name: unknown,
+      body: { kind: "variable", name: unknown, source },
+      source,
+    };
+    this.typeTerms.set(node, (input) => ({ ...input, source: input.source ?? source }));
+    return node;
   }
 
   /** `:t` as an expression, `∃u. u ⇝ :t`: t applied to a new unknown, t's result. */
@@ -1321,6 +1624,7 @@ class Parser {
       this.take();
       return { kind: "fail", source: token.range };
     }
+    if (this.at("_")) return this.wildcardTerm();
     if (this.at("exists")) return this.exists();
     if (this.at("check")) return this.check();
     if (this.at("type")) return this.typeOf();
@@ -1437,7 +1741,14 @@ function markReads(program: LocatedExpression, source: string): LocatedExpressio
   function atom(node: Atom, vars: ReadonlySet<string>): Atom {
     switch (node.kind) {
       case "variable":
-        return vars.has(node.name) ? { ...node, kind: "current" } : node;
+        // A var's read: the occurrence flag only matters for unbound names.
+        return vars.has(node.name)
+          ? {
+              kind: "current",
+              name: node.name,
+              ...(node.source === undefined ? {} : { source: node.source }),
+            }
+          : node;
       case "tuple":
         return { ...node, items: node.items.map((item) => atom(item, vars)) };
       case "lambda":

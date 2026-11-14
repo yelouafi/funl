@@ -34,7 +34,7 @@ were when it was written; the sixth round moved some (its "Restructured").
 
 - **R1, a callee with a function-typed parameter** (wrong "proved"). `g :=
   (h: type{(:int)<succeeds> => :int}, n: int)<succeeds>: int => h[n]` was
-  taken by declaration whatever was passed for `h`: `g((y => (y | y)), x)`,
+  taken by declaration whatever was passed for `h`: `g(((y: any) => (y | y)), x)`,
   `g(5, x)`, `g((7, 8, 9), x)`, an untyped parameter passed on, a parameter
   of a weaker type passed on. All were proved; all break on the machine.
   The domain hypothesis was established by nothing for a function type,
@@ -602,7 +602,7 @@ Tests: the last two of "the check is verify's, the ending is the run's" in
   one keeps its own reading). A variable the matches do bind is left out,
   so a body that reads its parameter before the match is done is as
   before.
-- **2. The first count hid the others.** With `t := (n => (0 | 1))`, `f :=
+- **2. The first count hid the others.** With `t := ((n: any) => (0 | 1))`, `f :=
   (x: t)<decides> => if (x = 0) then { 1 } else { (1 | 2) }` had "several
   results (no example found)" and the grid listed the real violation as
   unestablished: `shownBy` returned the first alternative's count. The
@@ -638,7 +638,7 @@ Tests: the last two of "the check is verify's, the ending is the run's" in
   waiting. `countsBy` now takes a count only from an alternative whose
   matches were done; the grid no longer counts it either.
 - **Verdicts that changed** (all in `src/verify.machine.test.ts`, each
-  marked "since review round 6"; with `nat := (n => { n >= 0; n })`):
+  marked "since review round 6"; with `nat := ((n: any) => { n >= 0; n })`):
   - `g := (x: nat)<decides> => { tuple[x]; pos(0) }`: violated, "may
     error" with `g[()]` → unknown (`g[()]` does error; the grid still
     reports it).
@@ -647,7 +647,7 @@ Tests: the last two of "the check is verify's, the ending is the run's" in
   - the same under `<decides>`: proved → unknown.
   - `f := (x: nat)<decides> => { tuple[x]; (check<succeeds>{ fail } | 1)
     }`: violated, "may error" with `f[()]` → unknown.
-  - `other := (n => { n >= 0; n }); nat := (n: other)<decides>: int => n`:
+  - `other := ((n: any) => { n >= 0; n }); nat := (n: other)<decides>: int => n`:
     `nat` is unknown, so `f := (x: nat)<succeeds> => 1`, unknown before
     (`declaration-waits`), also lists `unverified-callee`.
   - `runsOver` for `f := (x: nat)<succeeds> => fail` on `()`: one

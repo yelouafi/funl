@@ -188,7 +188,7 @@ describe("references", () => {
   describe("program order", () => {
     it("runs a later write after an earlier call that might write", () => {
       const source =
-        "exists f { r := alloc(0); f(r); write(r, 1); f = (q => write(q, 5)); read(r) }";
+        "exists f { r := alloc(0); f(r); write(r, 1); f = ((q: any) => write(q, 5)); read(r) }";
       expect(answers(source)).toEqual(["1"]);
       expect(messages(source)).toContain(
         "write waits its turn: earlier work may still use references.",
@@ -314,7 +314,7 @@ describe("references", () => {
     it("waits for a body that may still write before looking further", () => {
       // f(x) waits for f, and f might write, so the condition's next read waits too.
       const result = run(
-        "exists f { r := alloc(0); xs := for (x := (1 | 2); n := read(r)) { f(n) }; f = (k => (write(r, 7); k)); xs }",
+        "exists f { r := alloc(0); xs := for (x := (1 | 2); n := read(r)) { f(n) }; f = ((k: any) => (write(r, 7); k)); xs }",
       );
       expect(result.status).toBe("complete");
       expect(result.answers.map((answer) => answer.text)).toEqual(["(0, 7)"]);

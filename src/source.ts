@@ -4,6 +4,20 @@ export interface SourceRange {
   readonly end: number;
 }
 
+/**
+ * A program that names a variable no binder binds, found before it runs.
+ * The range is the name's, when the program came from source.
+ */
+export class ScopeError extends Error {
+  readonly range: SourceRange | null;
+
+  constructor(message: string, range: SourceRange | null) {
+    super(message);
+    this.name = "ScopeError";
+    this.range = range;
+  }
+}
+
 export class ParseError extends SyntaxError {
   readonly range: SourceRange;
   readonly line: number;

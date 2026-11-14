@@ -152,9 +152,10 @@ semantics is unchanged, so the verifier only rejects programs. Two exceptions:
    `:=` and types into one evaluation path.
    - ✅ `int` and `tuple` are visible partial identities: `int[u]` returns an
      unknown `u` at once, and only the check waits. A user type is visible only
-     if it returns its argument apart from its checks (`n => { n >= 0; n }`).
-   - ✅ `x: t` binds the type's result, and parameters are terms (names,
-     tuples, `x: t`, `:t`, `x := e`, integers), compiled to core matches.
+     if it returns its argument apart from its checks (`(n: any) => { n >= 0; n }`).
+   - ✅ `x: t` binds the type's result, and parameters are terms (any
+     expression, with `where`; a bare name is an occurrence), compiled to core
+     matches.
    - ✅ Block scope: `:=` and `:` bind across their whole block (forward uses
      work), a name is declared once per block, and choice branches, function
      bodies and search bodies are blocks while braces only group.
@@ -247,13 +248,13 @@ small, independent steps.
   any computation waits). Then update Part I's captions and snippets, Part
   III's recursion section, and add an aside that the rule is funl's.
 
-  *Why it is sound, read coinductively.* An `<iterates>` function denotes a
+  _Why it is sound, read coinductively._ An `<iterates>` function denotes a
   possibly infinite stream of results (`from[n]` gives n, n+1, … forever).
   "Every result is in the range" is a safety property of the stream, a
   greatest fixed point, so it can be proved coinductively: assume it at the
   recursive call, check the results the body gives directly, and the cycle
-  closes, as in the subtyping algorithm for recursive types (Pierce, *Types
-  and Programming Languages*, ch. 21: a goal met again in the assumption set
+  closes, as in the subtyping algorithm for recursive types (Pierce, _Types
+  and Programming Languages_, ch. 21: a goal met again in the assumption set
   is proved). The one result skolem then stands for "any element of the
   stream", not for "the one result". The induction of docs/verify-machine.md
   also covers it, indexed by the steps until a given result appears rather
@@ -267,7 +268,7 @@ small, independent steps.
   result" is liveness. Coinduction proves neither, so a call whose results a
   search counts stays refused.
 
-  *Further: productivity.* A recursive call guarded by a choice that offers a
+  _Further: productivity._ A recursive call guarded by a choice that offers a
   result first, as in `n | from[n + 1]`, gives its next result after finitely
   many steps. A guardedness check could prove liveness claims such as
   "`one { from[1] }` succeeds". Research, not part of the rule above.

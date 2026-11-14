@@ -427,7 +427,7 @@ function callAtEnd(
   if (!definedAtTopLevel(program, lambda)) return null;
   const alias: Expression & { readonly kind: "variable" } = { kind: "variable", name: CALLEE_NAME };
   // The parser writes the call, so the argument is read as source is.
-  const call = withCallee(parse(`all{(q => q)[${argument}]}`), alias);
+  const call = withCallee(parse(`all{((q: any) => q)[${argument}]}`), alias);
   if (call === null) return null;
   const atEnd = (node: Expression): Expression => {
     switch (node.kind) {

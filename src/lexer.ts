@@ -21,6 +21,9 @@ export const keywords: ReadonlySet<string> = new Set([
   "set",
   "check",
   "type",
+  "where",
+  // The wildcard, a term that matches anything (Essential Verse's MWild).
+  "_",
   // Built-in functions: values, but reserved so a program cannot rebind them.
   ...builtinNames,
 ]);

@@ -73,15 +73,15 @@ function inferenceProgram(random: Random, depth: number, names: readonly string[
       `if (${name} := ${sub()}; ${name} > 0) then { ${sub([...names, name])} } else { ${sub()} }`,
     () => `for (${name} := ${sub()}) { ${sub([...names, name])} }`,
     () => `int[${sub()}]`,
-    () => `{f${depth} := (${name} => ${sub([...names, name])}); f${depth}[${sub()}]}`,
-    () => `{f${depth} := (${name} => ${sub([...names, name])}); f${depth}(${sub()})}`,
+    () => `{f${depth} := ((${name}: any) => ${sub([...names, name])}); f${depth}[${sub()}]}`,
+    () => `{f${depth} := ((${name}: any) => ${sub([...names, name])}); f${depth}(${sub()})}`,
     () => `{t${depth} := ${sub()}; t${depth}[${pick(["0", "1"])}]}`,
     () => `check<decides>{${sub()}}`,
     () => `{exists ${name} { ${name} = ${sub()}; ${name} }}`,
     () => `{var ${name} := ${sub()}; set ${name} = ${sub()}; ${name}}`,
     () => `{r${depth} := alloc[${sub()}]; write[r${depth}, ${sub()}]; read[r${depth}]}`,
     () =>
-      `{w${depth} := (${name} => (u => ${sub([...names, name, "u"])})); w${depth}[${sub()}][${sub()}]}`,
+      `{w${depth} := ((${name}: any) => ((u: any) => ${sub([...names, name, "u"])})); w${depth}[${sub()}][${sub()}]}`,
     () => `{exists ${name} { (${name}, 1) = (${sub()}, ${pick(atoms)}); (3, 7)[${name}] }}`,
     () => `{exists ${name} { ${sub([...names, name])}; (3, 7)[${name}] }}`,
     () =>
@@ -119,7 +119,7 @@ function verifyBody(
     () => `for (${name} := ${sub()}) { ${sub([...names, name])} }`,
     () => `int[${sub()}]`,
     () => `tuple[${sub()}]`,
-    () => `{f${depth} := (${name} => ${sub([...names, name])}); f${depth}[${sub()}]}`,
+    () => `{f${depth} := ((${name}: any) => ${sub([...names, name])}); f${depth}[${sub()}]}`,
     () => `${someName("(1, 2)")}[${pick(["0", "1", ...names])}]`,
     () => `check<${pick(effects)}>{${sub()}}`,
     () => `{exists ${name} { ${name} = ${sub()}; ${name} }}`,
@@ -128,7 +128,7 @@ function verifyBody(
     () => `{r${depth} := alloc[${sub()}]; write[r${depth}, ${sub()}]; read[r${depth}]}`,
     () => `{exists ${name} { ${sub([...names, name])}; (3, 7)[${name}] }}`,
     () =>
-      `{g${depth} := (${name})<${pick(effects)}> => ${sub([...names, name])}; g${depth}[${sub()}]}`,
+      `{g${depth} := (${name}: any)<${pick(effects)}> => ${sub([...names, name])}; g${depth}[${sub()}]}`,
   ];
   if (higherOrder) {
     forms.push(
@@ -202,18 +202,18 @@ describe("verify soundness against the Machine", () => {
     "(1, 2)",
     "()",
     "((1, 2), 0)",
-    "(x => x)",
+    "((x: any) => x)",
     "int",
-    "(0, (x => (x | 1)))",
+    "(0, ((x: any) => (x | 1)))",
   ];
   const functions = [
-    "(n => n)",
-    "(n => (n | n + 1))",
-    "(n => {n > 0; n})",
-    "(n => (n, n))",
+    "((n: any) => n)",
+    "((n: any) => (n | n + 1))",
+    "((n: any) => {n > 0; n})",
+    "((n: any) => (n, n))",
     "int",
-    "(n => fail)",
-    "(n => n + 1)",
+    "((n: any) => fail)",
+    "((n: any) => n + 1)",
   ];
 
   it.each([
@@ -229,7 +229,7 @@ describe("verify soundness against the Machine", () => {
       let checked = 0;
       for (let i = 0; i < 300; i++) {
         const effect = random.pick(effects);
-        const definition = `f := (p)<${effect}> => ${verifyBody(random, 3, ["p"], higherOrder)}; `;
+        const definition = `f := (p: any)<${effect}> => ${verifyBody(random, 3, ["p"], higherOrder)}; `;
         const alone = parsed(`${definition}0`);
         if (alone === null || !vouches(alone)) continue;
         for (const argument of higherOrder ? functions : firstOrder) {
@@ -420,8 +420,8 @@ function heapBody(random: Random, depth: number, names: readonly string[]): stri
  *
  * Helpers heapBody calls: one with local state, one that writes g, one that reads it, one that allocates. */
 const heapPrelude =
-  "loc := (z: int) => { var t := z; set t = t + 1; t }; k := (z) => write(g, z); " +
-  "rd := (z: int)<decides> => read(g) + z; mk := (z) => alloc(z); ";
+  "loc := (z: int) => { var t := z; set t = t + 1; t }; k := (z: any) => write(g, z); " +
+  "rd := (z: int)<decides> => read(g) + z; mk := (z: any) => alloc(z); ";
 
 describe("verify soundness on heap effects against the Machine", () => {
   const heaps = [

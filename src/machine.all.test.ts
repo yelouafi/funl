@@ -84,7 +84,7 @@ describe("closed all searches", () => {
   });
 
   it("can interrupt a divergent inner search", () => {
-    const machine = new Machine(parse("all { f := (x => x(x)); f(f) }"));
+    const machine = new Machine(parse("all { f := ((x: any) => x(x)); f(f) }"));
     expect(machine.run(40).status).toBe("limited");
     const next = machine.run(10);
     expect(next.status).toBe("limited");
@@ -100,20 +100,22 @@ describe("closed all searches", () => {
   });
 
   it("moves returned closures and their captured bindings into the caller", () => {
-    const result = run(`functions := all { x := (1 | 2); ignored => x };
+    const result = run(`functions := all { x := (1 | 2); (ignored: any) => x };
       first := functions[0]; second := functions[1];
       a := first(); b := second(); (a, b)`);
     expect(result.answers.map((answer) => answer.text)).toEqual(["(1, 2)"]);
   });
 
   it("preserves sharing between a returned unknown and a closure capturing it", () => {
-    const result = run(`answers := all { exists x { (x, (ignored => x)) } };
+    const result = run(`answers := all { exists x { (x, ((ignored: any) => x)) } };
       exists value, f { answers = ((value, f),); value = 7; f() }`);
     expect(result.answers.map((answer) => answer.text)).toEqual(["7"]);
   });
 
   it("copies a closure that captures its own binding without looping", () => {
-    const result = run("functions := all { f := (ignored => f); f }; g := functions[0]; g()");
+    const result = run(
+      "functions := all { f := ((ignored: any) => f); f }; g := functions[0]; g()",
+    );
     expect(result.status).toBe("complete");
     expect(result.answers.map((answer) => answer.text)).toEqual(["<function ignored>"]);
   });

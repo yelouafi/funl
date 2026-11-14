@@ -39,11 +39,11 @@ h[1]`,
   },
   stuck: {
     title: "A world that can't finish",
-    source: `f := (x)<succeeds> => x + 1;
+    source: `f := (x: any)<succeeds> => x + 1;
 f[2]`,
     verdicts: ["stuck"],
     watch:
-      '`x` has no annotation, so nothing rejects a tuple before the body runs. In the world where `x` is not an integer, `x + 1` has no rule for it (`+` only accepts integers), so the world is stuck. This is what a run of `f[()]` does too. Write `(x: int)` and the same world becomes "not a call".',
+      '`x` is `any`, so nothing rejects a tuple before the body runs. In the world where `x` is not an integer, `x + 1` has no rule for it (`+` only accepts integers), so the world is stuck. This is what a run of `f[()]` does too. Write `(x: int)` and the same world becomes "not a call".',
   },
   declared: {
     title: "Taken by declaration",
@@ -57,7 +57,8 @@ f[4]`,
   },
   discharged: {
     title: "Relative to a broken callee",
-    source: `g := (n: int)<succeeds>: ((r)<decides> => { n > 0; r }) => n;
+    source: `g := (n: int)<succeeds>: ((r: int)<decides> => { n > 0; r }) =>
+  n;
 f := (x: int)<succeeds> => g[x];
 f[1]`,
     verdicts: ["violated", "proved", "proved"],

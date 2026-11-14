@@ -1,6 +1,6 @@
 import { Machine } from "../machine.ts";
 import { parse } from "../parser.ts";
-import { ParseError } from "../source.ts";
+import { ParseError, ScopeError } from "../source.ts";
 import type { SourceRange } from "../source.ts";
 import { VERDICT_LIMITS, verdicts } from "../verdicts.ts";
 import type { VerdictDiagnostic } from "../verdicts.ts";
@@ -89,7 +89,7 @@ export function runProgram(
       stuckOn: null,
       rejection: {
         message: error instanceof Error ? error.message : "The program could not run.",
-        range: error instanceof ParseError ? error.range : null,
+        range: error instanceof ParseError || error instanceof ScopeError ? error.range : null,
       },
     };
   }

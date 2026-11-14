@@ -14,7 +14,7 @@ describe("outer variables in all", () => {
     ["exists x { answers := all { x = 1; 99 }; x = 2; (x, answers) }", ["(2, ())"]],
     ["exists x { answers := all { x = 1; 99 }; x = 1; (x, answers) }", ["(1, (99,))"]],
     ["x := 99; all { x := (1 | 2); x }", ["(1, 2)"]],
-    ["f := (x => all { x + 1 }); f(4)", ["(5,)"]],
+    ["f := ((x: any) => all { x + 1 }); f(4)", ["(5,)"]],
     ["xs := (2, 4, 6); all { exists i { x := xs[i]; x * 10 } }", ["(20, 40, 60)"]],
     ["exists x { a := all { y := x; y = 1; y }; x = 2; (x, a) }", ["(2, ())"]],
     ["exists x { a := all { exists y { x = y; y = 1; y } }; x = 2; (x, a) }", ["(2, ())"]],
@@ -33,13 +33,13 @@ describe("outer variables in all", () => {
       ["((1, 2),)"],
     ],
     ["exists pair, x { a := all { pair = (1, 2); pair }; pair = (1, x); x = 3; a }", ["()"]],
-    ["exists x { f := (ignored => x = 1); a := all { f[] }; x = 2; a }", ["()"]],
-    ["exists f, x { a := all { f() }; f = (ignored => x + 1); x = 3; a }", ["(4,)"]],
-    ["exists x { functions := all { ignored => x }; f := functions[0]; x = 7; f() }", ["7"]],
-    ["exists x { functions := all { ignored => x = 7 }; f := functions[0]; f[]; x }", ["7"]],
-    ["f := (x => x + 1); all { f(2) }", ["(3,)"]],
+    ["exists x { f := ((ignored: any) => x = 1); a := all { f[] }; x = 2; a }", ["()"]],
+    ["exists f, x { a := all { f() }; f = ((ignored: any) => x + 1); x = 3; a }", ["(4,)"]],
+    ["exists x { functions := all { (ignored: any) => x }; f := functions[0]; x = 7; f() }", ["7"]],
+    ["exists x { functions := all { (ignored: any) => x = 7 }; f := functions[0]; f[]; x }", ["7"]],
+    ["f := ((x: any) => x + 1); all { f(2) }", ["(3,)"]],
     [
-      "f := (ignored => f); functions := all { f() }; g := functions[0]; g()",
+      "f := ((ignored: any) => f); functions := all { f() }; g := functions[0]; g()",
       ["<function ignored>"],
     ],
     ["exists x, y { a := all { x = y; 99 }; x = y; y = 3; a }", ["(99,)"]],
@@ -48,7 +48,7 @@ describe("outer variables in all", () => {
       ["(1, ((99,),))", "(2, ((),))"],
     ],
     [
-      "exists x { functions := all { ignored => x = 1 }; f := functions[0]; a := all { f[] }; x = 2; a }",
+      "exists x { functions := all { (ignored: any) => x = 1 }; f := functions[0]; a := all { f[] }; x = 2; a }",
       ["()"],
     ],
   ] satisfies [string, string[]][])("runs %s", (source, answers) => {
@@ -79,7 +79,7 @@ describe("outer variables in all", () => {
     "exists x { all { y := x; y = 1; y } }",
     "exists x { all { exists y { x = y; y = 1; y } } }",
     "exists x { all { x = (1 | 2); x } }",
-    "exists x { f := (ignored => x = 1); all { f() } }",
+    "exists x { f := ((ignored: any) => x = 1); all { f() } }",
     "exists i { all { (10, 20)[i] } }",
   ])("does not bind an outer unknown from %s", (source) => {
     const result = run(source);
@@ -141,7 +141,7 @@ describe("outer variables in all", () => {
 
   it("still rejects truly unbound names inside all and closures", () => {
     expect(() => new Machine(parse("all { missing }"))).toThrow("Unbound variable: missing");
-    expect(() => new Machine(parse("all { ignored => missing }"))).toThrow(
+    expect(() => new Machine(parse("all { (ignored: any) => missing }"))).toThrow(
       "Unbound variable: missing",
     );
   });

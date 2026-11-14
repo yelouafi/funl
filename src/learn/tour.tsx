@@ -164,8 +164,25 @@ export const tour: Part = {
             Let's start with a simple one:
           </p>
           <Run id="dup">
-            The call binds the parameter <code>x</code> to 3, and gives the value of the body.
+            Read <code>x: any</code> as "<code>x</code>, any value". The call binds the parameter{" "}
+            <code>x</code> to 3, and gives the value of the body.
           </Run>
+          <p>
+            Why not just <code>(x) =&gt; (x, x)</code>? Because a parameter is not a list of names
+            to declare. It's a term matched against the argument, like one side of an equation. A
+            bare name in it is an <em>occurrence</em> of a variable already in scope, and only{" "}
+            <code>x: t</code> (or <code>x := e</code>) declares a new one.
+          </p>
+          <Run id="occurrence">
+            The <code>x</code> of the parameter is the <code>x</code> of the first line, so{" "}
+            <code>f</code> only accepts 3. <code>f[3]</code> gives 4 and <code>f[5]</code> fails.
+            Now delete the first line: the program is rejected, because the name in the parameter
+            isn't in scope.
+          </Run>
+          <Aside label="in Verse">
+            Verse reads a parameter the same way: a call matches its argument against the
+            parameter's term, and a bare name there is an occurrence.
+          </Aside>
           <p>
             Like any other expression, a body may fail or give several results, which means a call
             may too. So a function says how many results a call gives. This is its <T k="effect" />,
@@ -175,10 +192,11 @@ export const tour: Part = {
             <code>&lt;iterates&gt;</code> says any number. Here's a function that may fail:
           </p>
           <Run id="calls">
-            <code>n: int</code> means the parameter only accepts integers (we'll see what it really
-            is in the section on types). Now the calls. <code>f[x]</code> is the plain call:
-            whatever the body does, the call does. <code>f(x)</code> insists on exactly one result.
-            The third call breaks that promise.
+            Like <code>x: any</code>, <code>n: int</code> declares the parameter, but it only
+            accepts integers (we'll see what <code>:</code> really does in the section on types).
+            Now the calls. <code>f[x]</code> is the plain call: whatever the body does, the call
+            does. <code>f(x)</code> insists on exactly one result. The third call breaks that
+            promise.
           </Run>
           <p>
             Notice that the third call gives an <em>error</em> and not a failure. It's important to
@@ -221,6 +239,14 @@ export const tour: Part = {
             the next section.
           </Run>
           <p>
+            Since a parameter is a term, it can be any expression, even a choice. Then the match
+            alone binds the caller's unknown, and the body has nothing to do with it.
+          </p>
+          <Run id="choiceDomain">
+            <code>f</code> accepts 1 and 2 (so <code>f[3]</code> fails). Called on the unknown{" "}
+            <code>y</code>, the match offers both, and we get 2 answers.
+          </Run>
+          <p>
             A tuple is also something we can apply: <code>xs[i]</code> indexes it. What about an
             unknown index? Indexing does the only sensible thing, it offers every position.
           </p>
@@ -231,7 +257,7 @@ export const tour: Part = {
             And this is how we search: constrain the element, then read off the index.
           </Run>
           <Aside label="patterns">
-            A parameter can also be a tuple pattern, <code>(lo, hi) =&gt; …</code>. Several
+            A parameter can also be a tuple, <code>(lo: int, hi: int) =&gt; …</code>. Several
             arguments are just one tuple: <code>f[a, b]</code>. An argument of the wrong shape fails
             the call.
           </Aside>
@@ -353,7 +379,8 @@ export const tour: Part = {
           <p>
             First thing to know: funl has no type language. A type is an ordinary function, more
             precisely a <T k="partialIdentity" />: it returns its argument if the argument belongs
-            to the type, and fails otherwise. <code>int</code> and <code>tuple</code> are built in.
+            to the type, and fails otherwise. <code>int</code>, <code>tuple</code> and{" "}
+            <code>any</code> are built in (<code>any</code> accepts every value).
           </p>
           <Run id="typeFilter">
             A type check is a call, and a failed check is an ordinary failure. So a type filters
@@ -381,7 +408,7 @@ export const tour: Part = {
             left={{ label: "what we write", code: "succ := (x: int) => x + 1" }}
             right={{
               label: "what it means",
-              code: "succ := x' => exists x {\n  x = int[x'];\n  x + 1\n}",
+              code: "succ := (x': any) => exists x {\n  x = int[x'];\n  x + 1\n}",
             }}
           />
           <p>

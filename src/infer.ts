@@ -190,6 +190,7 @@ const SHAPE_TEXT_LENGTH = 400;
 const builtinSignatures: Readonly<Record<BuiltinName, string>> = {
   int: "(any)<decides> => int",
   tuple: "(any)<decides> => []any",
+  any: "(any)<succeeds> => any",
   alloc: "(any)<succeeds> => ref",
   read: "(ref)<succeeds> => any",
   write: "(ref, any)<succeeds> => ()",
@@ -1757,6 +1758,9 @@ class Analysis {
         const sure = within(shape, type) && !this.hidesUnknowns(argument);
         return { term: narrowed, count: sure ? once : maybe };
       }
+      case "any":
+        // The total identity: every value, known or not, is returned as it is.
+        return { term: argument, count: once };
       case "alloc": {
         const location = this.location(node);
         this.operations?.push({
@@ -3283,7 +3287,8 @@ function rangeOf(body: Expression, domain: number): Expression {
   let node = body;
   let left = domain;
   for (;;) {
-    if (node.kind === "exists") node = node.body;
+    // An exists past the domain statements is the body's (see bodySpine).
+    if (node.kind === "exists" && left > 0) node = node.body;
     else if (left > 0 && node.kind === "sequence") {
       node = node.second;
       left--;
@@ -3296,7 +3301,7 @@ function domainOf(body: Expression, domain: number): Expression[] {
   const statements: Expression[] = [];
   let node = body;
   for (;;) {
-    if (node.kind === "exists") node = node.body;
+    if (node.kind === "exists" && statements.length < domain) node = node.body;
     else if (statements.length < domain && node.kind === "sequence") {
       statements.push(node.first);
       node = node.second;

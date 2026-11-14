@@ -55,7 +55,7 @@ describe("verdicts: running decides, or the verdict is inconclusive", () => {
   });
 
   it("reports a world that cannot finish as stuck, which the analysis calls a failure", () => {
-    const source = "f := (x)<succeeds> => x + 1; f[2]";
+    const source = "f := (x: any)<succeeds> => x + 1; f[2]";
     expect(infer(parse(source)).diagnostics.map((diagnostic) => diagnostic.message)).toEqual([
       "declared <succeeds>, but this function may fail",
     ]);
@@ -134,12 +134,12 @@ count(2)`;
       "range := (lo: int, hi: int)<iterates> => { exists i { i = (0 | 1 | 2); lo + i <= hi; lo + i } }; 0",
     );
     expect(rows(proved)).toEqual(["range: proved"]);
-    const stuck = found("f := (x)<iterates> => (x + 1 | x); 0");
+    const stuck = found("f := (x: any)<iterates> => (x + 1 | x); 0");
     expect(rows(stuck)).toEqual(["f: stuck"]);
     expect(messages(stuck)).toEqual([
       "declared <iterates>, but this function may get stuck: + only accepts integers.",
     ]);
-    expect(new Machine(parse("f := (x)<iterates> => (x + 1 | x); f[()]")).run().status).toBe(
+    expect(new Machine(parse("f := (x: any)<iterates> => (x + 1 | x); f[()]")).run().status).toBe(
       "stuck",
     );
     const broken = found(
@@ -171,7 +171,7 @@ even(2)`;
   });
 
   it("says prominently when a proof rests on a callee that breaks its declaration", () => {
-    const source = `g := (n: int)<succeeds>: ((r)<decides> => { n > 0; r }) => n;
+    const source = `g := (n: int)<succeeds>: ((r: any)<decides> => { n > 0; r }) => n;
 f := (x: int)<succeeds> => g[x];
 f[1]`;
     const result = found(source);
@@ -188,23 +188,23 @@ f[1]`;
   it("says a proof is relative to a broken callee of its callee (round 2, 4)", () => {
     // t is stuck on a tuple; u is proved relative to t, and f through u:
     // f[()] is stuck in t.
-    const source = `any := (r => r);
-t := (n)<decides>: any => { n >= 0; n };
-u := (n)<decides>: any => t[n];
+    const source = `
+t := (n: any)<decides>: any => { n >= 0; n };
+u := (n: any)<decides>: any => t[n];
 f := (x: u)<succeeds> => 1;
 0`;
     expect(new Machine(parse(source.replace(/0$/, "f[()]"))).run().status).toBe("stuck");
     const result = found(source);
-    expect(rows(result)).toEqual(["any: proved", "t: stuck", "u: proved", "f: proved"]);
-    const [, t, u, f] = result.functions;
+    expect(rows(result)).toEqual(["t: stuck", "u: proved", "f: proved"]);
+    const [t, u, f] = result.functions;
     expect(t?.relative).toBeNull();
     expect(u?.relative).toBe("relative to t, which may get stuck");
     expect(f?.relative).toBe("relative to t (through u), which may get stuck");
     // What f took by declaration itself is still u alone.
     expect(f?.reliedOn).toEqual([{ name: "u", verdict: "proved", self: false }]);
     // A callee broken itself and reached again through another is named once, as the direct one.
-    const both = found(`g := (n: int)<succeeds>: ((r)<decides> => { n > 0; r }) => n;
-u := (n: int)<succeeds>: ((r)<decides> => { n > 0; r }) => g[n];
+    const both = found(`g := (n: int)<succeeds>: ((r: any)<decides> => { n > 0; r }) => n;
+u := (n: int)<succeeds>: ((r: any)<decides> => { n > 0; r }) => g[n];
 f := (x: int)<succeeds> => g[x] + u[x];
 0`);
     expect(both.functions.find((verdict) => verdict.name === "f")?.relative).toBe(
@@ -252,7 +252,7 @@ apply[gg, 2]`;
 
   it("is plain data, in source order", () => {
     const source = `safe := (n: int)<succeeds> => { n > 0; n };
-f := (x)<succeeds> => x + 1;
+f := (x: any)<succeeds> => x + 1;
 positive := (n: int)<decides> => { n > 0; n };
 positive(-1)`;
     const result = found(source);
@@ -286,7 +286,7 @@ positive(-1)`;
     // The pattern is a pair of integers for every call: only y's bound is news.
     expect(when("f := (x: int, y: int)<succeeds> => { y > 0; 1 }; 0")).toEqual(["when y ≤ 0"]);
     // Without the annotation, that x is an integer is an assumption like any other.
-    expect(when("f := (x)<succeeds> => { x > 0; 1 }; 0")).toEqual([
+    expect(when("f := (x: any)<succeeds> => { x > 0; 1 }; 0")).toEqual([
       "when x is an integer and x ≤ 0",
       "when x is not an integer",
     ]);
@@ -308,12 +308,12 @@ gg := (x: nat) => 1;
 apply[gg, 2]`;
     const [finding] = found(source).diagnostics;
     expect(whenText(finding?.when ?? [])).toBe("when the argument < 0");
-    const unnamed = found("f := (:int, y)<succeeds> => { y > 0; 1 }; 0").diagnostics;
+    const unnamed = found("f := (:int, y: any)<succeeds> => { y > 0; 1 }; 0").diagnostics;
     expect(unnamed.map((item) => whenText(item.when))).toEqual([
       "when y is an integer and y ≤ 0",
       "when y is not an integer",
     ]);
-    const [whole] = verify(parse("f := (:int, y)<succeeds> => { y > 0; 1 }; 0")).functions;
+    const [whole] = verify(parse("f := (:int, y: any)<succeeds> => { y > 0; 1 }; 0")).functions;
     expect(whole?.worlds.flatMap((world) => world.assumptions).join(" ")).not.toContain("'");
     expect(whole?.worlds.at(-2)?.assumptions).toContain("argument.0 is not an integer");
   });
@@ -336,14 +336,14 @@ apply[gg, 2]`;
     expect(nested.complete).toBe(true);
     // Where only an unknown call may have made it, it is not verified either.
     const reached = found(
-      "g := (u) => { h := (v: int)<succeeds> => { v > 0; v }; h }; exists q { q[g]; 0 }",
+      "g := (u: any) => { h := (v: int)<succeeds> => { v > 0; v }; h }; exists q { q[g]; 0 }",
     );
     expect(rows(reached)).toEqual(["g: proved", "h: inconclusive"]);
     expect(reached.functions[1]?.inconclusive).toEqual([
       "defined inside another function, and the run created no closure of it; not verified on its own",
     ]);
     // Once the program itself calls g, its run makes h, and the mode verifies it.
-    const made = found("g := (u) => { h := (v: int)<succeeds> => { v > 0; v }; h }; g[1]");
+    const made = found("g := (u: any) => { h := (v: int)<succeeds> => { v > 0; v }; h }; g[1]");
     expect(rows(made)).toEqual(["g: proved", "h: violated"]);
     expect(made.functions[1]?.unmade).toBe(false);
     // Not inside a function, but on a path the run does not take.
@@ -364,11 +364,11 @@ apply[gg, 2]`;
     // for good.
     const sources = [
       `g := (h: type{(:int)<succeeds> => :int}, n: int)<succeeds>: int => h[n];
-f := (h, x: int)<succeeds> => g(h, x);
+f := (h: any, x: int)<succeeds> => g(h, x);
 0`,
       "f := (x: tuple)<decides> => { x = x; 1 }; 0",
-      "f := (x)<decides> => { var c := 0; x > 0; 1 }; 0",
-      "f := (h)<decides> => { one{ h[1] } }; 0",
+      "f := (x: any)<decides> => { var c := 0; x > 0; 1 }; 0",
+      "f := (h: any)<decides> => { one{ h[1] } }; 0",
     ];
     for (const source of sources) {
       const result = found(source);
@@ -381,9 +381,10 @@ f := (h, x: int)<succeeds> => g(h, x);
       expect(result.complete).toBe(true);
     }
     expect(
-      new Machine(parse(`${sources[0]?.replace(/0$/, "")}f[(y => (y | y)), 1]`)).run().status,
+      new Machine(parse(`${sources[0]?.replace(/0$/, "")}f[((y: any) => (y | y)), 1]`)).run()
+        .status,
     ).toBe("error");
-    expect(new Machine(parse("f := (h)<decides> => { one{ h[1] } }; f[5]")).run().status).toBe(
+    expect(new Machine(parse("f := (h: any)<decides> => { one{ h[1] } }; f[5]")).run().status).toBe(
       "stuck",
     );
   });
@@ -410,7 +411,7 @@ g := (x: int)<decides> => positive(x);
   });
 
   it("says when a proof rests on a callee that may get stuck (F4)", () => {
-    const source = `g := (n)<succeeds>: int => n + 1;
+    const source = `g := (n: any)<succeeds>: int => n + 1;
 f := (x: int)<succeeds> => g[x];
 0`;
     const result = found(source);
@@ -422,7 +423,7 @@ f := (x: int)<succeeds> => g[x];
   it("is complete unless a budget left a function inconclusive (F4)", () => {
     const source = "h := (x: int)<succeeds> => one { (x > 5; 1) | (x <= 5; 2) }; h[1]";
     // Something the mode does not model is not a budget: nothing more would be checked.
-    const unmodelled = found("f := (x)<decides> => { var c := 0; x > 0; 1 }; 0");
+    const unmodelled = found("f := (x: any)<decides> => { var c := 0; x > 0; 1 }; 0");
     expect(unmodelled.functions[0]).toMatchObject({ verdict: "inconclusive", budget: false });
     expect(unmodelled.complete).toBe(true);
     // A budget: the function is unknown, and the verdicts are not complete.
@@ -598,9 +599,9 @@ all{f[1]}`;
 
   it("never throws or runs away looking for an example (C)", () => {
     // Each call doubles its argument: a step that prints it would need gigabytes.
-    const source = "any := (r => r); f := (x)<decides>: any => ((1 | 2) | f[(x, x)]); 0";
+    const source = "f := (x: any)<decides>: any => ((1 | 2) | f[(x, x)]); 0";
     const result = found(source);
-    expect(rows(result)).toEqual(["any: proved", "f: violated"]);
+    expect(rows(result)).toEqual(["f: violated"]);
     expect(result.diagnostics).toMatchObject([
       {
         message:
@@ -629,7 +630,7 @@ f := (h: t, n: int)<succeeds> => { h = h; 1 };
       ]);
     }
     // Without the function type, the same body has its example.
-    const untyped = found("f := (h, n: int)<succeeds> => { h = h; 1 }; 0");
+    const untyped = found("f := (h: any, n: int)<succeeds> => { h = h; 1 }; 0");
     expect(untyped.diagnostics.some((diagnostic) => diagnostic.witness !== null)).toBe(true);
   });
 
@@ -716,4 +717,33 @@ describe("unfolding recursion (VerifyLimits.unfoldRecursion)", () => {
     expect(found(false)).toBe("proved");
     expect(found(true)).toBe("inconclusive");
   });
+});
+
+// A parameter is a term (Essential Verse): its match, an occurrence, a choice
+// or a where condition included, is the domain, outside the checked count.
+describe("verdicts: parameters as terms", () => {
+  it.each([
+    ["x := 3; f := (x)<succeeds> => 1; 0", ["f: proved"], []],
+    ["x := 3; f := (x)<fails> => 1; 0", ["f: violated"], ["f[3]"]],
+    ["f := (1 | 2)<succeeds> => 77; 0", ["f: proved"], []],
+    ["f := (1 | 2)<succeeds> => (3 | 4); 0", ["f: violated"], ["f[1]"]],
+    ["f := (x > 7; x: int)<succeeds> => x + 1; 0", ["f: proved"], []],
+    ["f := (x: int where y := 2 * x)<succeeds> => y; 0", ["f: proved"], []],
+    ["f := (x: int where x > 0)<succeeds> => { x > 5; x }; 0", ["f: violated"], ["f[1]"]],
+    ["f := (x: any, :any)<succeeds> => any[x]; 0", ["f: proved"], []],
+    ["f := (_, y: int)<succeeds> => y; 0", ["f: proved"], []],
+    // The body's own x is not the outer x the parameter refers to: the
+    // check keeps the body's exists inside, after the match '1 = x.
+    ["x := 3; f := (x)<succeeds> => { x := 4; x }; f(3)", ["f: proved"], []],
+    // Here the body's x is a new unknown, so the run is stuck, as verify says.
+    ["x := 5; f := (x)<succeeds> => { x: int; x > 4; x }; f[5]", ["f: stuck"], ["f[5]"]],
+    ["f := (x)<succeeds> => { x: int; x + 1 }; x := 5; f[5]", ["f: stuck"], ["f[5]"]],
+  ] satisfies [string, string[], string[]][])(
+    "gives %s its verdict",
+    (source, expected, witnesses) => {
+      const result = found(source);
+      expect(rows(result)).toEqual(expected);
+      expect(result.diagnostics.map((diagnostic) => diagnostic.witness)).toEqual(witnesses);
+    },
+  );
 });

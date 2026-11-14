@@ -352,10 +352,10 @@ export const verifier: Part = {
             example (it's also the last tab of the figure of worlds above).
           </p>
           <Run id="verifyStuck">
-            <code>x</code> has no annotation. Where it is an integer, <code>f</code> returns. Where
-            it isn't, <code>x + 1</code> has no rule for it (<code>+</code> only accepts integers),
-            so it can't take a step, as a run of <code>f[()]</code> shows. Write{" "}
-            <code>(x: int)</code> and it's proved.
+            <code>x</code> is <code>any</code>, so nothing rejects a tuple. Where it is an integer,{" "}
+            <code>f</code> returns. Where it isn't, <code>x + 1</code> has no rule for it (
+            <code>+</code> only accepts integers), so it can't take a step, as a run of{" "}
+            <code>f[()]</code> shows. Write <code>(x: int)</code> and it's proved.
           </Run>
           <p>
             Such a run gives neither a result nor a failure, which is why it gets a verdict of its
@@ -963,10 +963,10 @@ export const verifier: Part = {
             comes from who supplies the argument.
           </p>
           <p>
-            What happens if the parameter has no type? Then the skolem <code>f</code> in a call{" "}
-            <code>f[x]</code>
-            could be a function of any effect, a tuple, or neither. Verify doesn't guess, and the
-            world gives up there.
+            What happens if the parameter's type is just <code>any</code>, as in{" "}
+            <code>(f: any, x: int)</code>? Then the skolem <code>f</code> in a call{" "}
+            <code>f[x]</code> could be a function of any effect, a tuple, or neither. Verify doesn't
+            guess, and the world gives up there.
           </p>
           <Aside label="what the trust covers">
             The type is assumed only for the verified function's own typed parameter. The result of
@@ -1052,9 +1052,9 @@ export const verifier: Part = {
           </blockquote>
           <Aside label="once per alternative">
             If the parameter's match itself makes a choice, as with a type{" "}
-            <code>t := (n)&lt;iterates&gt; =&gt; (n | n)</code>, each alternative is a world and the
-            effect is checked for each one on its own. So a call gives the body's results once per
-            alternative. It's the same in Verse.
+            <code>t := (n: any)&lt;iterates&gt; =&gt; (n | n)</code>, each alternative is a world
+            and the effect is checked for each one on its own. So a call gives the body's results
+            once per alternative. It's the same in Verse.
           </Aside>
           <p>
             Now, what is the status of all this? The verifier is <T k="sound" /> by intent. A split

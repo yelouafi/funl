@@ -63,17 +63,19 @@ export const snippets = {
   ),
 
   // 4. Functions
-  dup: snippet(`dup := x => (x, x);\ndup[3]`, ["(3, 3)"], { debug: "functionCall" }),
+  dup: snippet(`dup := (x: any) => (x, x);\ndup[3]`, ["(3, 3)"], { debug: "functionCall" }),
   calls: snippet(
     `positive := (n: int)<decides> => { n > 0; n };
 positive[5] | positive[-1] | positive(-1)`,
     ["5"],
     { status: "error", debug: "checkedCall" },
   ),
-  backwards: snippet(`f := (x)<decides> => { x = 7; x };\nexists y { f[y]; y }`, ["7"]),
-  backwardsChecked: snippet(`f := (x)<decides> => { x = 7; x };\nexists y { f(y); y }`, [], {
+  occurrence: snippet(`x := 3;\nf := (x) => x + 1;\nf[3] | f[5]`, ["4"]),
+  backwards: snippet(`f := (x: any)<decides> => { x = 7; x };\nexists y { f[y]; y }`, ["7"]),
+  backwardsChecked: snippet(`f := (x: any)<decides> => { x = 7; x };\nexists y { f(y); y }`, [], {
     status: "stuck",
   }),
+  choiceDomain: snippet(`f := (1 | 2) => 77;\nexists y { f[y]; y }`, ["1", "2"]),
   indexAll: snippet(`xs := (3, 8, 9);\nexists i { (i, xs[i]) }`, ["(0, 3)", "(1, 8)", "(2, 9)"], {
     debug: "tupleIndex",
   }),
@@ -134,7 +136,7 @@ one { x := from[1]; x * x > 50; x }`,
     { inconclusive: ["from"], debug: "infiniteFirst" },
   ),
   append: snippet(
-    `append := (xs, ys)<iterates> =>
+    `append := (xs: any, ys: any)<iterates> =>
   (xs = (); ys) |
   (exists h, t { xs = (h, t); (h, append[t, ys]) });
 w := (1, (2, ()));
@@ -149,8 +151,9 @@ exists a, b { w = append[a, b]; (a, b) }`,
     debug: "typeWaits",
   }),
   keep: snippet(
-    `nat := (n)<decides> => { int[n]; n >= 0; n };
-keep := (t, xs) => for (exists i, x { x = xs[i]; t[x] }) { x };
+    `nat := (n: int)<decides> => { n >= 0; n };
+keep := (t: any, xs: tuple) =>
+  for (exists i, x { x = xs[i]; t[x] }) { x };
 mixed := (3, (1, 2), -1, 5);
 keep(int, mixed) | keep(nat, mixed)`,
     ["(3, -1, 5)", "(3, 5)"],
@@ -252,7 +255,7 @@ k[9]`,
     ["1"],
     { debug: "verifySplit" },
   ),
-  verifyStuck: snippet(`f := (x)<succeeds> => x + 1;\nf[2]`, ["3"], {
+  verifyStuck: snippet(`f := (x: any)<succeeds> => x + 1;\nf[2]`, ["3"], {
     diagnostics: 1,
     debug: "verifyStuck",
   }),
@@ -265,7 +268,8 @@ f[4]`,
     { debug: "verifyDeclared" },
   ),
   verifyDischarged: snippet(
-    `g := (n: int)<succeeds>: ((r)<decides> => { n > 0; r }) => n;
+    `g := (n: int)<succeeds>: ((r: int)<decides> => { n > 0; r }) =>
+  n;
 f := (x: int)<succeeds> => g[x];
 f[1]`,
     ["1"],
@@ -319,7 +323,7 @@ f[2]`,
     inconclusive: ["f"],
   }),
   verifyTypeStuck: snippet(
-    `nat := (n)<decides> => { n >= 0; n };\nf := (x: nat)<succeeds> => x + 1;\nf[(1, 2)]`,
+    `nat := (n: any)<decides> => { n >= 0; n };\nf := (x: nat)<succeeds> => x + 1;\nf[(1, 2)]`,
     [],
     { status: "stuck", diagnostics: 2 },
   ),
@@ -343,7 +347,7 @@ f[2]`,
   ),
   verifyRigid: snippet(`f := (x: int)<succeeds> => { x = 3 };\nf[3]`, ["3"], { diagnostics: 1 }),
   verifyDomain: snippet(
-    `three := (n)<decides> => { n = 3; n };\nf := (x: three)<succeeds> => { x = 3 };\nf[3]`,
+    `three := (n: any)<decides> => { n = 3; n };\nf := (x: three)<succeeds> => { x = 3 };\nf[3]`,
     ["3"],
   ),
   verifyContext: snippet(

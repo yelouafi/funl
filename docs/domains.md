@@ -196,7 +196,7 @@ to a join.
    that returns what it captured or branches on its input's shape is not
    taken for an identity (traps range-captured and range-dispatch). t may
    mention the parameters, which closes call-result's gap when the callee
-   declares `(r => { r > n; r })`, and the recursive call inside a verify
+   declares `((r: any) => { r > n; r })`, and the recursive call inside a verify
    gets its invariant the same way. Rows range-down, call-range, range-bad,
    range-shift (a trap: a range that changes its value) and range-sum (a sum,
    beyond difference constraints). The authors' rewriter rejects range-down

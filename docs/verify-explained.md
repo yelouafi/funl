@@ -157,7 +157,7 @@ is UNSOUND; instead use Fork-If". That the third, stuck copy is what rejects
 it is our reading.
 
 **funl today:** T47's funl version,
-`f := (n)<succeeds> => if (0 < n) then { n } else { n }`, is reported:
+`f := (n: any)<succeeds> => if (0 < n) then { n } else { n }`, is reported:
 "declared <succeeds>, but this function may get stuck: < only accepts
 integers", when `n` is not an integer, e.g. `f[()]`. A call `f[(1, 2)]`
 does not fail in funl: the comparison waits for an int forever, and the run
@@ -209,7 +209,7 @@ assumed equal, and `x ≠ 3` is unsat when `x` and `3` are in the same group
 a user type expresses the same domain:
 
 ```
-three := (n => { n = 3; n });
+three := ((n: any) => { n = 3; n });
 f := (x: three)<succeeds> => { x = 3 }
 ```
 

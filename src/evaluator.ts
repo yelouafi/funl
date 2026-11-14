@@ -816,6 +816,15 @@ function checkType(
 ): Transition {
   const argument = dereference(store, operation.argument);
   const shown = showDestination(store, operation.argument);
+  // any holds of every value, known or not, so it returns its argument at once
+  // and has nothing left to check.
+  if (type === "any") {
+    return progress(`any returns ${shown}.`, {
+      kind: "unify",
+      left: operation.destination,
+      right: operation.argument,
+    });
+  }
   if (argument.kind === "variable") {
     const destination = dereference(store, operation.destination);
     if (destination.kind !== "variable" || destination.id !== argument.id) {

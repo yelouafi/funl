@@ -47,7 +47,7 @@ describe("if", () => {
     // Sharing through a tuple: x holds y's cell, not a copy of it.
     ["if (exists x, y { x = (y, 1); 1 }) then { y = 5; x } else { 0 }", ["(5, 1)"]],
     // Sharing through a closure capture.
-    ["if (exists f, y { f = (u => y); 1 }) then { y = 3; f(()) } else { 0 }", ["3"]],
+    ["if (exists f, y { f = ((u: any) => y); 1 }) then { y = 3; f(()) } else { 0 }", ["3"]],
   ] satisfies [string, string[]][])(
     "keeps sharing between condition variables: %s",
     (source, answers) => {

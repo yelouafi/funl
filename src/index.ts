@@ -5,5 +5,5 @@ export type { Answer, BranchSnapshot, MachineSnapshot, RunResult, StepEvent } fr
 export type { Blocker, Value, VariableId } from "./runtime.ts";
 export { examples } from "./examples.ts";
 export { parse } from "./parser.ts";
-export { ParseError } from "./source.ts";
+export { ParseError, ScopeError } from "./source.ts";
 export type { SourceRange } from "./source.ts";

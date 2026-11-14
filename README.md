@@ -296,7 +296,7 @@ variables may be declared anywhere in it, even after a use, and each once.
 ## Calls: `f[x]` and `f(x)`
 
 ```text
-positive := n => { n > 0; n };
+positive := (n: any) => { n > 0; n };
 positive[5] | positive[-1] | positive(-1)
 ```
 
@@ -333,7 +333,7 @@ so `f(1 | 2)` forks outside the call and gives a result per alternative.
 
 Because a check is a search, it behaves like one. Outer unknowns are rigid
 inside it (see Local search with `all`), so `f(y)` cannot bind an unknown `y`
-that it was given: with `f := x => { x = 7; x }`, `exists y { f[y]; y }` gives
+that it was given: with `f := (x: any) => { x = 7; x }`, `exists y { f[y]; y }` gives
 `7`, while `exists y { f(y); y }` is stuck until something else supplies `y`.
 Running a function backwards, a generator, a function that may fail, and a type
 used as a filter therefore use `f[x]`, as the examples below do. The check keeps
@@ -353,21 +353,23 @@ there, while `loop[]` runs until its step budget.
 ## Patterns and recursion
 
 ```text
-range := (lo, hi) => (lo <= hi; next := lo + 1; lo | range[next, hi]);
+range := (lo: any, hi: any) => (lo <= hi; next := lo + 1; lo | range[next, hi]);
 all { range[1, 3] }
 ```
 
 This returns `(1, 2, 3)`. A parameter can be a tuple pattern, such as
-`(lo, hi)`, nested patterns, or `()`. A call creates the pattern's variables and
+`(lo: any, hi: any)`, nested patterns, or `()`. A call creates the pattern's variables and
 unifies the argument with it. An argument of another shape fails the call `f[x]`, like
-any failed equation (and makes `f(x)` an error), and an unknown argument takes the pattern's shape. Both
-`(x) =>` and `x =>` name one parameter, and `(x,) =>` takes a one-item tuple, as
-in tuple syntax. A name may appear once in a pattern.
+any failed equation (and makes `f(x)` an error), and an unknown argument takes the pattern's shape.
+`(x: any) =>` binds one parameter, and `(x: any,) =>` takes a one-item tuple, as
+in tuple syntax. A name may be bound once in a pattern. A bare name, as in
+`(x) =>` or `x =>`, does not bind: it is an occurrence of a variable in scope
+(see Type annotations).
 
 Functions can call themselves through the variable they are bound to, and with
 choice that makes generators. `range` offers `lo` or the rest of the range, and
 its guard ends the recursion. An endless generator such as
-`from := n => (next := n + 1; n | from[next])` is fine under `one`, which commits
+`from := (n: any) => (next := n + 1; n | from[next])` is fine under `one`, which commits
 at the first success. Under `all`, `all { x := from[1]; x <= 3; x }` never
 finishes: every later value fails the guard, but nothing tells the machine so,
 and the run stops at its step budget.
@@ -436,7 +438,7 @@ unknowns and be constrained by a known result. With lists as nested pairs ending
 in `()`, `(1, (2, ()))` for [1, 2], append is
 
 ```text
-append := (xs, ys) =>
+append := (xs: any, ys: any) =>
   (xs = (); ys) | (exists h, t { xs = (h, t); r := append[t, ys]; (h, r) });
 ```
 
@@ -467,9 +469,9 @@ The check relies on failure not depending on the order of unifications. That
 led to a departure from VC: a function unified with an integer or a tuple
 fails. VC's rule u-fail (§3.2) gets stuck instead, refusing to compare a lambda
 with anything, and §4.1.1 shows the cost: failure then depends on order. In
-`exists x, y { x = (n => n); y = x; y = (y,) }`, substituting `y = x` first
+`exists x, y { x = ((n: any) => n); y = x; y = (y,) }`, substituting `y = x` first
 reaches `x = (x,)`, which fails the occurs check, while substituting `x` first
-reaches `(n => n) = ((n => n),)`, which is stuck. VC proves its results only
+reaches `((n: any) => n) = (((n: any) => n),)`, which is stuck. VC proves its results only
 for programs that never attempt such a unification, so those programs give the
 same answers in funl; funl also gives an order-independent answer to the
 others: failure. Comparing two functions still waits, as in VC.
@@ -485,7 +487,7 @@ Its own example: `(loop⟨⟩; fail)` and `(fail; loop⟨⟩)` should both fail.
 funl's scheduler is not normalizing. Example 50 is
 
 ```text
-loop := u => loop[u];
+loop := (u: any) => loop[u];
 loop[()];
 fail
 ```
@@ -511,7 +513,7 @@ exists i { int[i]; i > 0; xs[i] }
 This returns `4` and `7`. The VC paper suggests (§8) that Verse's types can be
 represented at run time by partial identity functions: identity for the values
 of the type, failure otherwise. funl has two built-in types, `int` and `tuple`.
-`int[3]` returns `3`, while `int[(1, 2)]` and `int[n => n]` fail, so a type
+`int[3]` returns `3`, while `int[(1, 2)]` and `int[(n: any) => n]` fail, so a type
 check is an ordinary call and a failed check an ordinary failure:
 `x := (1 | (2, 3) | 4); int[x]` keeps `1` and `4`, exactly as a comparison would
 filter. `tuple` checks only the shape, so `tuple[(a, 2)]` holds with `a` unknown.
@@ -526,8 +528,8 @@ waits: as in Essential Verse's prelude, where `int` is `λp. isInt[p]; p`, a
 type is a _visible_ partial identity that returns an unknown argument at once.
 So `exists x { y := int[x]; y = 3; x }` returns `3`: `y` is `x` immediately, and
 the check wakes when `y = 3` gives both a value. A function you write is visible
-only if it returns its argument apart from its checks: `n => { n >= 0; n }` is,
-but `n => n >= 0` is not, because `>=` waits for `n` before returning it. A type
+only if it returns its argument apart from its checks: `(n: any) => { n >= 0; n }` is,
+but `(n: any) => n >= 0` is not, because `>=` waits for `n` before returning it. A type
 check never forks, so it does not hold back a later choice, and a fork's check ahead
 (see Running backwards) can run it.
 
@@ -535,8 +537,8 @@ Types are values. `int` can be bound, passed and applied like any function, and
 any function that returns its argument or fails works the same way:
 
 ```text
-keep := (t, xs) => for (exists i, x { x = xs[i]; t[x] }) { x };
-nat := n => { int[n]; n >= 0 };
+keep := (t: any, xs: any) => for (exists i, x { x = xs[i]; t[x] }) { x };
+nat := (n: any) => { int[n]; n >= 0 };
 mixed := (3, (1, 2), -1, 5);
 keep(int, mixed) | keep(nat, mixed)
 ```
@@ -545,7 +547,9 @@ gives `(3, -1, 5)` and `(3, 5)`. As with closures, a type never equals data, so
 `x := int; x = 3` fails (VC would be stuck; see Running backwards), and
 comparing two functions is unsupported.
 Departures: Verse also checks types statically; funl has only the run-time
-view. The names `int` and `tuple` are reserved.
+view. The names `int`, `tuple` and `any` are reserved. `any` is the type of
+every value, as Essential Verse's prelude `any(x:any) := x`: `any[v]` returns
+`v` at once, known or not, and never fails or waits.
 
 ## Type annotations
 
@@ -566,20 +570,24 @@ match: `x: t` means `x := :t`, and matching a value `u` against `:t` applies
 previous section. A declaration can appear wherever `x := e` can, including
 `if` and `for` conditions.
 
-A function's parameter is a term matched against the argument. funl compiles
-the match into the function's core form: a pattern that names the argument's
-parts, and equations at the start of the body.
+A function's parameter is a term matched against the argument, as in Essential
+Verse, where `function(p){b}` is `λu. u ⇝ p; b`. Any expression can be the
+term. funl compiles the match into the function's core form: a pattern that
+names the argument's parts, and statements at the start of the body.
 
-| Parameter item | Matches the argument's part `u` by |
-| -------------- | ---------------------------------- |
-| `x`            | binding it to `x`                  |
-| `(t1, t2)`     | splitting a tuple, item by item    |
-| `x: t`         | `x = t[x']`, where `x'` is `u`     |
-| `:t`           | `t[u]`, binding nothing            |
-| `x := e`       | binding it to `x`, with `x = e`    |
-| `3`            | `u = 3`                            |
+| Parameter item | Matches the argument's part `u` by                          |
+| -------------- | ----------------------------------------------------------- |
+| `x`            | `u = x`: an occurrence of the `x` in scope, binding nothing |
+| `(t1, t2)`     | splitting a tuple, item by item                             |
+| `x: t`         | `x = t[x']`, where `x'` is `u`                              |
+| `x: any`       | binding it to `x`                                           |
+| `:t`           | `t[u]`, binding nothing                                     |
+| `x := e`       | binding it to `x`, with `x = e`                             |
+| `3`            | `u = 3`                                                     |
+| `p where c`    | matching `p`, then running `c`                              |
+| any other term | the match below, as for `x := e`                            |
 
-So `(x: int) => x + 1` means `x' => exists x { x = int[x']; x + 1 }`, a call
+So `(x: int) => x + 1` means `(x': any) => exists x { x = int[x']; x + 1 }`, a call
 outside the function's domain fails, and `succ[(1, 2)]` gives no result
 (`succ((1, 2))` is an error). The type is applied with the plain `t[u]`, as
 Essential Verse matches `:t` in a domain. The
@@ -587,11 +595,39 @@ matches run left to right after the whole argument has matched the pattern.
 Unnamed parts are written `'1`, `'2`, … in the Core view. Neither form can be
 written in source, so these names never clash with yours.
 
+Only `x: t` and `x := e` bind. A bare name is an occurrence, as in the
+authors' rewriter: with `x := 3; f := (x) => x + 1`, `f[3]` gives `4` and
+`f[5]` fails, since the domain is `{3}`. A name in a parameter that is not in
+scope is rejected before the program runs, at the name, with a hint to write
+`x: any`. `x => e` without parentheses is the same occurrence. `x: any` is the
+way to bind any value: since `any[u]` is `u`, funl lowers it to the plain
+pattern `x`, with no call, and `:any` to an unnamed part with nothing to check.
+These are shortcuts in the lowering; the result is the same as applying `any`.
+`_` is the wildcard (MWild): it matches any part and binds nothing, so
+`(_, y: int) => y` takes a pair and returns its second item. Elsewhere `_` is
+a new unknown, like `:any`. The Core view writes each core binder as
+`x: any`, as the authors' desugaring does, so `(x: int) => e` shows as
+`(x': any) => exists x { … }` and the Core view stays a program that parses.
+
+Other terms are matched as in Essential Verse. `(1 | 2) => 77` accepts `1` and
+`2`, so `all{ y: int; f[y]; y }` gives `(1, 2)`. In
+`(x > 7; x: int) => x + 1`, `x > 7` runs as it is and the argument is matched
+against `x: int`, so the call on `9` gives `10` and the one on `5` fails.
+`p where c` matches `p` and then runs `c` (MWhere: `w := (u ⇝ p); c; w`), and
+the names `c` declares scope over the body: `f := (x: int where y := 2 * x) => y`
+gives `6` for `f[3]`. As in the reference parser, `where` is looser than a
+choice and an annotation, and the value of `:=` includes it, so
+`x := 1 | 2 where c` is `x := ((1 | 2) where c)` and `x: int where c` is
+`(x: int) where c`. Its right side is a list of statements separated by
+commas, so in `(x: int where x > 0, y: int)` the `y: int` belongs to the
+condition, not to a second parameter; put `where` last. As an expression,
+`e1 where e2` gives `e1`'s value once `e2` holds.
+
 The type is any expression, so user-defined types and type parameters work:
 
 ```text
 nat := (n: int) => n >= 0;
-swap := (t, x: t, y: t) => (y, x);
+swap := (t: any, x: t, y: t) => (y, x);
 ```
 
 `(k: nat) => k * 2` rejects `-1`, and `swap[int, 1, (2,)]` fails because the
@@ -611,11 +647,11 @@ itself lights up when it runs.
 
 ```text
 twice := (f: type{(:int) => :int}, x: int) => f[f[x]];
-twice[(n => n + 1), 3] | twice[(n => (n, n)), 3]
+twice[((n: any) => n + 1), 3] | twice[((n: any) => (n, n)), 3]
 ```
 
 This returns `5`. A function's type cannot be checked when the function
-arrives: whether `n => (n, n)` maps integers to integers shows only when it is
+arrives: whether `(n: any) => (n, n)` maps integers to integers shows only when it is
 called. Essential Verse therefore checks it as a contract, in the style of
 Findler and Felleisen, and funl follows its rule MFUN. `type{t}` is
 `function(x := t){x}`, a type whose check matches the argument against the
@@ -628,7 +664,7 @@ term `t`. Matching a value `f` against a function term `(at) => bt` wraps it:
 The wrapper matches its argument against the domain `at`, calls `f` with the
 plain `f[p]`, and matches the result against the range `bt`, where `:t` checks
 `t[q]`. So `type{(:int) => :int}` compiles to
-`'u1 => ('1 => '2 = int['1]; 'u2 = 'u1['2]; int['u2])`, and `f: type{…}` binds
+`('u1: any) => (('1: any) => '2 = int['1]; 'u2 = 'u1['2]; int['u2])`, and `f: type{…}` binds
 `f` to the wrapper, the type's result. The checks run at each call and show in
 the trace; above, the second call fails when the wrapped function's first
 result, `(3, 3)`, is not an integer. A parameter `g := (x: int) => x + 1` is the
@@ -656,11 +692,20 @@ effects, checked by verify"): a function of the type is checked where a known
 one meets it. `->` notation is not written yet.
 
 Departures: Essential Verse treats `:=` and `:` inside any term; funl supports
-them wherever an operand of a choice can start, including tuple items and call
-arguments, and in a parameter's parentheses. Inside an operator they need
+them wherever an operand of a choice can start, including tuple items, call
+arguments, and parameters. Inside an operator they need
 parentheses: `1 + (x := 2)`. The parameter's core pattern destructures tuples directly instead of
 matching a single argument variable; the results are the same. Return-type
 annotations and `x: t = e` forms are not supported.
+
+Departures in parameters: inside a parameter's parentheses funl reads `;`
+tighter than `,`, so each item is a sequence, as in funl's tuples. The
+reference grammar has `List := Commas {; Commas}`, where `,` is tighter, so
+`(x: int, y > 7; y: int)` takes two arguments in funl and one in Verse. The
+matcher has no rule for `if`, `check` or `for` terms (Verse's MIf, MCheck and
+MFor): such a term in a parameter is computed and equated with the argument.
+That agrees with Verse when its branches give types' results or values, but
+not when a branch is a function term, which Verse would match as a contract.
 
 ## Inference, shown not enforced
 
@@ -673,7 +718,7 @@ be read beside the dynamic one. It is our own design. The authors' verifier
 as a view of the Core, and feeds no verdict.
 
 ```text
-fact := n => if (n = 0) then { 1 } else { n * fact(n - 1) };
+fact := (n: any) => if (n = 0) then { 1 } else { n * fact(n - 1) };
 fact(5)
 ```
 
@@ -694,18 +739,18 @@ Clicking `n = 0` shows `int · decides`, the recursive `check` shows
   with the diagnostics below.
 - **Functions show their signature**, joined over the calls analyzed, with
   the effect after the parameters as Verse writes it:
-  `positive := n => { n > 0; n }` is `(int)<decides> => int`, and `fact` is
+  `positive := (n: any) => { n > 0; n }` is `(int)<decides> => int`, and `fact` is
   `(int)<succeeds> => int`. A function no call reaches takes `any`.
 - **Calls are analyzed per call site**: a known function's body is analyzed
-  again with that call's argument shape, so `id := x => x; id[3]` is `int`.
+  again with that call's argument shape, so `id := (x: any) => x; id[3]` is `int`.
   A recursive call iterates to a fixpoint from "no result yet", widening a
-  growing count to ∞, so `fact` succeeds and `nat := n => n | nat[n + 1]`
+  growing count to ∞, so `fact` succeeds and `nat := (n: any) => n | nat[n + 1]`
   gives `1..∞`. A function that no call reaches is analyzed with `any`.
 
 - **Values keep their identity.** The analysis unifies terms as the machine
   does: a fresh variable takes a value, two unknowns are linked, tuples unify
   item by item, and the occurs check fails `x = (x,)`. So
-  `id := x => x; exists i { j := id[i]; (3, 7)[j] }` still forks over both
+  `id := (x: any) => x; exists i { j := id[i]; (3, 7)[j] }` still forks over both
   positions. A variable bound on one path of a choice and not the other is
   _unsure_, and only decides. So is a binding to a value known only by its
   shape, such as a reference's content or a join of different paths, since
@@ -717,7 +762,7 @@ Clicking `n = 0` shows `int · decides`, the recursive `check` shows
 
 It follows evaluation order, not suspension: a variable used before the
 equation that binds it shows what is known at that point. Divergence and stuck
-work are not results, so `loop := x => loop[x]` shows `no result`. Inside a
+work are not results, so `loop := (x: any) => loop[x]` shows `no result`. Inside a
 nested search, the enclosing search's unknowns are rigid, as in the machine, so
 an equation on one only decides. Tests check that every catalog example's
 answers fall within its inferred count.
@@ -765,7 +810,7 @@ e.g. `safe[0]`. Without `<succeeds>` written the finding reads
   allows every count, so only a broken check or a stuck world is found
   against it. Stuck: some
   world cannot finish, as a run on those arguments cannot
-  (`f := (x)<succeeds> => x + 1` on `()`), be it stuck in the body or in
+  (`f := (x: any)<succeeds> => x + 1` on `()`), be it stuck in the body or in
   the parameter's type, which is run where the call is (a type that
   declares its effect and range answers for itself, like a callee taken
   by its declaration). Inconclusive: a budget ran out (a verification's, or
@@ -864,7 +909,7 @@ column, as they do not end in the authors' rewriter either. What each review of 
 
 ```text
 down := (n: nat)<succeeds>: nat => if (n = 0) then { 0 } else { down(n - 1) };
-g := (n: int)<succeeds>: (r => { r > n; r }) => n + 1;
+g := (n: int)<succeeds>: ((r: any) => { r > n; r }) => n + 1;
 f := (x: nat)<succeeds> => { y := down(x); y >= 0; g(y) > y; y }
 ```
 
@@ -956,7 +1001,7 @@ bodies set.
 The scoping is lexical. A var is declared once per block like any name, but
 it scopes over the statements after it, not its whole block. `var x := x + 1`
 evaluates its value with any outer `x`, and a binder of the name in a nested
-block or function, such as `x := …` or a parameter `x`, shadows the var. `set x` must name a var in scope, or the program is rejected.
+block or function, such as `x := …` or a parameter `x: any`, shadows the var. `set x` must name a var in scope, or the program is rejected.
 
 Departures: Verse writes `var x:int = 0` with a type; funl writes
 `var x := 0` and has no compound forms like `set x += 1`. A var's uses are

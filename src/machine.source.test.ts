@@ -70,7 +70,7 @@ describe("execution source origins", () => {
   });
 
   it("distinguishes the call site from the entered function body", () => {
-    const source = "f := (x => x + 1); f[2]";
+    const source = "f := ((x: any) => x + 1); f[2]";
     const events = new Machine(parse(source)).run().events;
     const enter = events.find((event) => event.operation === "apply");
     expect(text(source, enter?.source)).toBe("f[2]");

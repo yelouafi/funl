@@ -20,7 +20,7 @@ describe("types as checks", () => {
     ["int[-2]", ["-2"]],
     ["int[(1, 2)]", []],
     ["int[()]", []],
-    ["int[n => n]", []],
+    ["int[(n: any) => n]", []],
     ["tuple[(1, 2)]", ["(1, 2)"]],
     ["tuple[()]", ["()"]],
     ["tuple[3]", []],
@@ -45,16 +45,19 @@ describe("types as checks", () => {
     ["t := int; exists i { t[i]; (8, 4, 7)[i] }", ["8", "4", "7"]],
     ["t := int; for (exists i { t[i]; (8, 4, 7)[i] }) { i }", ["(0, 1, 2)"]],
     ["t := int; one { exists i { t[i]; (8, 4, 7)[i] } }", ["8"]],
-    ["keep := (t, xs) => all { exists i { t[i]; xs[i] } }; keep(int, (8, 4))", ["(8, 4)"]],
+    [
+      "keep := (t: any, xs: any) => all { exists i { t[i]; xs[i] } }; keep(int, (8, 4))",
+      ["(8, 4)"],
+    ],
     // A named type's failure is seen ahead of a fork too, so the recursion is cut short.
     ["loop := () => (loop[] | 1); t := int; loop[]; t[()]", []],
     // Even when only later work reveals that the callee is a type.
     ["loop := () => (loop[] | 1); exists t { loop[]; t[()]; t = int }", []],
     ["loop := () => (loop[] | 1); one { (exists t { loop[]; t[()]; t = int }) | 9 }", ["9"]],
     // Types are values: passed, bound and applied like any function.
-    ["is := (t, v) => t[v]; is[int, 3] | is[tuple, 3]", ["3"]],
+    ["is := (t: any, v: any) => t[v]; is[int, 3] | is[tuple, 3]", ["3"]],
     ["t := tuple; t[(1,)]", ["(1,)"]],
-    ["nat := n => { int[n]; n >= 0 }; nat[3] | nat[-1] | nat[(1,)]", ["3"]],
+    ["nat := (n: any) => { int[n]; n >= 0 }; nat[3] | nat[-1] | nat[(1,)]", ["3"]],
     // Inside searches, a failed check is an ordinary failed alternative.
     ["for (x := (1 | (2, 3) | 4); int[x]) { x * 10 }", ["(10, 40)"]],
     ["one { int[(1, 2)] | 7 }", ["7"]],
@@ -66,7 +69,7 @@ describe("types as checks", () => {
   it("explains a failed check", () => {
     const result = run("x := (1, 2); int[x]");
     expect(result.events.at(-1)?.message).toBe("int fails: x (is (1, 2)) is a tuple.");
-    expect(run("tuple[n => n]").events.at(-1)?.message).toBe(
+    expect(run("tuple[(n: any) => n]").events.at(-1)?.message).toBe(
       "tuple fails: <function n> is a function.",
     );
   });
@@ -86,7 +89,7 @@ describe("types as checks", () => {
   it("unifies a fresh check's result, as an identity function would", () => {
     // Comparing the function inside (int,) with itself is unsupported either way.
     expect(run("p := (int,); p = tuple[p]; 1").status).toBe("stuck");
-    expect(run("p := (int,); p = ((v) => v)(p); 1").status).toBe("stuck");
+    expect(run("p := (int,); p = ((v: any) => v)(p); 1").status).toBe("stuck");
   });
 
   it("treats a type as a function in unification", () => {
@@ -131,7 +134,10 @@ describe("types as checks", () => {
 
 describe("the fork check ahead", () => {
   it("never runs a call ahead whose callee turns out to be an ordinary function", () => {
-    const result = run("loop := () => (loop[] | 1); exists t { loop[]; t[()]; t = (u => u) }", 200);
+    const result = run(
+      "loop := () => (loop[] | 1); exists t { loop[]; t[()]; t = ((u: any) => u) }",
+      200,
+    );
     expect(result.status).toBe("limited");
   });
 });

@@ -32,11 +32,11 @@ describe("the core view", () => {
     // f(x) is check<succeeds>{f[x]}: the core shows the check and the plain call.
     [
       "f := (x: int) => x; f(1)",
-      "exists f {\n  f = (x' => {\n    exists x {\n      x = int[x'];\n      x\n    }\n  });\n  check<succeeds> { f[1] }\n}",
+      "exists f {\n  f = ((x': any) => {\n    exists x {\n      x = int[x'];\n      x\n    }\n  });\n  check<succeeds> { f[1] }\n}",
     ],
     [
-      "f := (a, b) => a; f[1, 2] | f[] | f[(3,)]",
-      "exists f {\n  f = ((a, b) => a);\n  (f[1, 2] | (f[] | f[(3,)]))\n}",
+      "f := (a: any, b: any) => a; f[1, 2] | f[] | f[(3,)]",
+      "exists f {\n  f = ((a: any, b: any) => a);\n  (f[1, 2] | (f[] | f[(3,)]))\n}",
     ],
     ["check<decides> { 1 | 2 }", "check<decides> { (1 | 2) }"],
     ["var x := 0; set x = x + 1; x", "var x := 0 {\n  set x = read[x] + 1;\n  read[x]\n}"],

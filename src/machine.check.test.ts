@@ -21,19 +21,19 @@ function errorOf(source: string): string | null {
 describe("calls: f[x] and f(x)", () => {
   it.each([
     // f[x] is the plain call: it may fail or give several results.
-    ["f := x => (x | x + 10); f[1]", ["1", "11"]],
-    ["positive := n => { n > 0; n }; positive[5] | positive[-1]", ["5"]],
+    ["f := (x: any) => (x | x + 10); f[1]", ["1", "11"]],
+    ["positive := (n: any) => { n > 0; n }; positive[5] | positive[-1]", ["5"]],
     ["int[3] | int[(1, 2)]", ["3"]],
     // f(x) is check<succeeds>{f[x]}: one result is the call's value.
-    ["f := x => x + 1; f(2)", ["3"]],
+    ["f := (x: any) => x + 1; f(2)", ["3"]],
     ["int(3)", ["3"]],
     ["f := () => 9; f()", ["9"]],
     // Compound arguments are named before the check, as the authors' desugaring
     // pulls them out, so a choice in an argument forks outside the call.
-    ["f := x => x; f(1 | 2)", ["1", "2"]],
-    ["f := x => x * 10; f(1 | 2) + (3 | 4)", ["13", "14", "23", "24"]],
+    ["f := (x: any) => x; f(1 | 2)", ["1", "2"]],
+    ["f := (x: any) => x * 10; f(1 | 2) + (3 | 4)", ["13", "14", "23", "24"]],
     // A check inside a function body is checked at each call.
-    ["fact := n => if (n = 0) then { 1 } else { m := n - 1; n * fact(m) }; fact(4)", ["24"]],
+    ["fact := (n: any) => if (n = 0) then { 1 } else { m := n - 1; n * fact(m) }; fact(4)", ["24"]],
   ] satisfies [string, string[]][])("runs %s", (source, expected) => {
     const result = run(source);
     expect(result.status).toBe("complete");
@@ -41,14 +41,17 @@ describe("calls: f[x] and f(x)", () => {
   });
 
   it.each([
-    ["f := x => (x | 5); f(1)", "f(1) gave 2 results (1, 5), but its results must be exactly one."],
     [
-      "positive := n => { n > 0; n }; positive(-1)",
+      "f := (x: any) => (x | 5); f(1)",
+      "f(1) gave 2 results (1, 5), but its results must be exactly one.",
+    ],
+    [
+      "positive := (n: any) => { n > 0; n }; positive(-1)",
       "positive(-1) gave no result, but its results must be exactly one.",
     ],
     ["int((1, 2))", "int(1, 2) gave no result, but its results must be exactly one."],
     [
-      "add := (a, b) => a + b; add(7)",
+      "add := (a: any, b: any) => a + b; add(7)",
       "add(7) gave no result, but its results must be exactly one.",
     ],
   ])("makes %s an error, not a failure", (source, message) => {
@@ -56,13 +59,13 @@ describe("calls: f[x] and f(x)", () => {
   });
 
   it("explains the check when it starts and when it holds", () => {
-    const messages = run("f := x => x + 1; f(2)").events.map((event) => event.message);
+    const messages = run("f := (x: any) => x + 1; f(2)").events.map((event) => event.message);
     expect(messages).toContain("f(2): collect the results of f[2], which must be exactly one.");
     expect(messages).toContain("f(2) gives its one result, 3.");
   });
 
   it("records the check as a search of the calling branch", () => {
-    const root = run("f := x => x + 1; f(2)").snapshot.branches[0];
+    const root = run("f := (x: any) => x + 1; f(2)").snapshot.branches[0];
     expect(root?.searches?.map((search) => search.kind)).toEqual(["check"]);
   });
 
@@ -163,9 +166,9 @@ describe("errors", () => {
 describe("a check is a search", () => {
   it("keeps outer unknowns rigid, as all does", () => {
     // f[y] binds y; inside f(y)'s check, y is outer, so the call waits for it.
-    expect(texts("f := x => { x = 7; x }; exists y { f[y]; y }")).toEqual(["7"]);
-    expect(run("f := x => { x = 7; x }; exists y { f(y); y }").status).toBe("stuck");
-    expect(texts("f := x => { x = 7; x }; exists y { r := f(y); y = 7; r }")).toEqual(["7"]);
+    expect(texts("f := (x: any) => { x = 7; x }; exists y { f[y]; y }")).toEqual(["7"]);
+    expect(run("f := (x: any) => { x = 7; x }; exists y { f(y); y }").status).toBe("stuck");
+    expect(texts("f := (x: any) => { x = 7; x }; exists y { r := f(y); y = 7; r }")).toEqual(["7"]);
   });
 
   it("keeps the writes of its one result", () => {

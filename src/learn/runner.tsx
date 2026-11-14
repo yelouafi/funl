@@ -33,7 +33,7 @@ export const runner: Part = {
             code={`atom ::= integer
        | variable
        | (atom, …)
-       | pattern => expression
+       | (pattern) => expression    // each name written x: any
 
 expression ::= atom
              | exists variable { expression }
@@ -69,7 +69,20 @@ expression ::= atom
               ],
               [
                 <code key="a">(x: int) =&gt; e</code>,
-                <code key="b">x' =&gt; exists x {"{ x = int[x']; e }"}</code>,
+                <code key="b">(x': any) =&gt; exists x {"{ x = int[x']; e }"}</code>,
+              ],
+              [
+                <code key="a">(x: any) =&gt; e</code>,
+                <span key="b">
+                  <code>(x: any) =&gt; e</code>, with no call to <code>any</code>
+                </span>,
+              ],
+              [
+                <code key="a">(x) =&gt; e</code>,
+                <span key="b">
+                  <code>('1: any) =&gt; {"{ '1 = x; e }"}</code>, where <code>'1</code> is the
+                  argument
+                </span>,
               ],
               [<code key="a">f(x)</code>, <code key="b">check&lt;succeeds&gt; {"{ f[x] }"}</code>],
               [<code key="a">f(g(x))</code>, <code key="b">$1 := g(x); f($1)</code>],
@@ -229,7 +242,7 @@ a = (h1, t1)            // result (h1, ?): waits for the next call
             failure. For example:
           </p>
           <Listing
-            code={`loop := u => loop[u];
+            code={`loop := (u: any) => loop[u];
 loop[()];
 fail            // never reached: the run ends at its step budget, not in failure`}
           />

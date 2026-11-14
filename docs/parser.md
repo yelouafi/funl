@@ -18,7 +18,9 @@ the manual AST examples remain independent references for testing.
 | `x: type; body`                      | `x := :type`: `exists x, x' { x = type[x']; body }`, x the type's result          |
 | `:type`                              | An unknown of the type: `exists u { type[u] }`                                    |
 | `type{term}`                         | A type matching its argument against term; a function term wraps it (a contract)  |
-| `(p1, p2) => body`                   | Parameters are matched: `x`, tuples, `x: t`, `:t`, `x := e`, integers; see README |
+| `(p1, p2) => body`                   | The parameter is a term matched against the argument; see README                  |
+| `(x: any) => body`                   | Bind the argument to `x`; a bare name `x` in a parameter is an occurrence         |
+| `e1 where e2`                        | `e1`'s value once `e2` holds; in a parameter, `e2`'s names reach the body         |
 | `var x := expression; body`          | A var: a reference holding the value; plain `x` reads it                          |
 | `set x = expression`                 | Write a var in scope; returns `()`                                                |
 | `expression = expression`            | Unification; not assignment or Boolean comparison                                 |
@@ -28,18 +30,20 @@ the manual AST examples remain independent references for testing.
 | `one { expression }`                 | Return the first successful value and prune later alternatives                    |
 | `fail`                               | Explicit failure                                                                  |
 | `int`, `tuple`                       | Built-in types: functions returning their argument or failing                     |
+| `any`                                | The type of every value: returns its argument, never fails or waits               |
+| `_`                                  | In a term matched against a value, matches anything and binds nothing             |
 | `alloc(v)`, `read(r)`, `write(r, v)` | Create, read and update a reference; plain calls, not checked                     |
 | `a + b`, `a - b`, `a * b`            | Integer arithmetic                                                                |
 | `a < b`, `<=`, `>`, `>=`             | Filter; return the left operand on success                                        |
-| `parameter => expression`            | A one-parameter function; use parentheses when embedded                           |
+| `x => expression`                    | `(x) => expression`: x is an occurrence; use parentheses when embedded            |
 | `callee[argument]`                   | The plain call (core application): may fail or give several results; indexing too |
 | `callee(argument)`                   | `check<succeeds> { callee[argument] }`: the call must give exactly one result     |
 | `check<effect> { expression }`       | Collect the results; `succeeds` needs one, `decides` at most one, `fails` none    |
 | `{ first; second }`                  | Group an expression or sequence, including function bodies                        |
 | `// comment`                         | Line comment                                                                      |
 
-`exists`, `fail`, `all`, `one`, `if`, `then`, `else`, `for`, `var`, `set`, `check`, `type`, `int`,
-`tuple`, `alloc`, `read`, and `write` are reserved. Whitespace and newlines separate tokens but do
+`exists`, `fail`, `all`, `one`, `if`, `then`, `else`, `for`, `var`, `set`, `check`, `type`, `where`, `_`,
+`int`, `tuple`, `any`, `alloc`, `read`, and `write` are reserved. Whitespace and newlines separate tokens but do
 not sequence expressions. Use semicolons. A final semicolon is optional in a
 program or parenthesized/braced expression. Tuple lists allow a trailing comma.
 There are no strings, Boolean literals, division, or general unary negation yet.
@@ -84,7 +88,7 @@ var used before a later named operand is read in a step of its own, so
 `var x := 0; x + { set x = 1; x }` reads `0` and gives `1`.
 
 From tightest to loosest, precedence is application/indexing, multiplication,
-addition/subtraction, comparison, equation, choice, sequence. Equations and
+addition/subtraction, comparison, equation, choice, `where`, sequence. Equations and
 comparisons do not chain. Choice and sequence associate to the right, matching
 the existing AST examples. A lambda's body extends through choices; use braces
 or parentheses to include a sequence in its body.
@@ -92,6 +96,16 @@ or parentheses to include a sequence in its body.
 In particular, `x = 1 | 2` means `(x = 1) | 2`. Write `x = (1 | 2)` to constrain
 `x` to a choice. The right side of `:=` extends through choices, so
 `x := 1 | 2; x` binds a choice to `x`.
+
+`where` follows the reference parser (`Def where Defs`, with
+`Def := … ':=' (BraceInd | Def)`): it is looser than a choice and an
+annotation, and the value of `:=` includes it, so `x := 1 | 2 where x > 1` is
+`x := ((1 | 2) where x > 1)` and `x: int where c` is `(x: int) where c`. Its
+right side is a list of statements separated by commas, so in a parameter list or a tuple it takes the items after
+it: `(x: int where x > 0, y: int)` is one parameter whose condition declares
+`y`. A lambda's body includes a `where` after it. `e1 where e2` lowers to
+`exists $1 { $1 = e1; e2; $1 }`; matched against a value it is MWhere,
+`w := (u ⇝ e1); e2; w`.
 
 ## Lowering and scope
 
@@ -115,10 +129,12 @@ but cannot supply their bindings. This also applies through aliases, tuples,
 and function captures. Each nested `all` or `one` establishes its own boundary. `one` returns the first
 successful value and prunes later alternatives; it fails if none succeeds.
 
-Parsing checks syntax and declarations. `Machine` separately
-checks for unbound variables, including inside function bodies. Thus
-`parse("missing")` succeeds, while constructing a machine from it rejects the
-unbound name. A syntactically valid program can still fail, suspend, or exhaust
+Parsing checks syntax and declarations. `Machine` separately checks for
+unbound variables, including inside function bodies, and throws a
+`ScopeError` with the name's source range. Thus `parse("missing")` succeeds,
+while constructing a machine from it rejects the unbound name. A name in a
+parameter is an occurrence, so one that is unbound there, as in
+`(y) => 1`, gets a message suggesting `y: any`. A syntactically valid program can still fail, suspend, or exhaust
 its execution budget.
 
 ## Source ranges and errors
