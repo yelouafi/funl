@@ -706,8 +706,8 @@ export const verifier: Part = {
           <p>
             Note that "recursive" here is about the run, not the text. A call is recursive when it
             comes back to a function whose body this verification is already running (funl sees it
-            on the run's chain of calls, so a mutual recursion counts too). We need something that
-            can stand for such a call without running it.
+            on the run's chain of calls, so a mutual recursion counts too). A plausible way out is
+            to have something stand for such a call, without running it.
           </p>
           <p>
             <strong>The declaration.</strong> Every function has an effect, and it may have a range.
@@ -762,21 +762,43 @@ export const verifier: Part = {
           </p>
           <p>
             A function with no range has no contract to use, so a call to it is inlined, as in the
-            first example (<code>g</code> there declares no range). So is a call to an{" "}
-            <code>&lt;iterates&gt;</code> function, range or not, because one result skolem can't
-            stand for any number of them.
+            first example (<code>g</code> there declares no range).
           </p>
-          <Aside label="iterates">
+          <p>
+            <strong>
+              What about a call to an <code>&lt;iterates&gt;</code> function?
+            </strong>{" "}
+            Its declaration can't stand for it. A declaration stands for a call with one result
+            skolem, or with none for <code>&lt;decides&gt;</code>, and that's all a count up to 1
+            needs. But an <code>&lt;iterates&gt;</code> call may give any number of results, each
+            one different. To stand for it faithfully, verify would need a world per count, 0, 1, 2
+            and so on, and that never ends. So funl never takes an <code>&lt;iterates&gt;</code>{" "}
+            call by its declaration, range or not. It inlines the call, which is exact, and where it
+            can't (a recursive call) the world gives up.
+          </p>
+          <p>
+            Is that the end of it? Not necessarily, it's an open question. In many places the number
+            of results doesn't matter. When nothing between the call and the function's own results
+            counts them (no <code>f(x)</code>, <code>one</code>, <code>all</code>, <code>for</code>{" "}
+            or <code>if</code> condition), each result goes through the rest of the body on its own,
+            and "no result, or one result skolem", as for <code>&lt;decides&gt;</code>, would be
+            enough. That would prove the generators of Part I (not implemented in funl, worth
+            trying?).
+          </p>
+          <Aside label="in Verse" inColumn>
             Verse, as it stands today, has no <code>&lt;iterates&gt;</code> function: the reference
             rewriter accepts only <code>&lt;succeeds&gt;</code>, <code>&lt;decides&gt;</code> and{" "}
-            <code>&lt;fails&gt;</code> on a function, so the question doesn't come up there.
+            <code>&lt;fails&gt;</code> on a function. Its rule for a call taken by declaration does
+            have a case for <code>&lt;iterates&gt;</code>, but the case only stops with an error,
+            and a comment that reads "Not sure, probably impossible" (
+            <a href="https://github.com/augustss/verse-semantics/blob/d0eabab/reduction/Red.hs#L1771-L1785">
+              the rule on GitHub
+            </a>
+            ).
           </Aside>
           <p>
             <strong>Back to recursion.</strong> A recursive call is taken by the function's{" "}
-            <em>own</em> declaration, its effect and its range, before anything is proved. (Not for
-            an <code>&lt;iterates&gt;</code> function, whose recursive call has nothing to stand for
-            it, so the world that makes it gives up and the function can't be proved. It's
-            inconclusive, as the generators of Part I are, unless another world gives a finding.)
+            <em>own</em> declaration, its effect and its range, before anything is proved.
           </p>
           <Run id="verifyRecursion">
             In the world of <code>1 ≤ n</code> the body calls <code>f</code> again. The call gives
