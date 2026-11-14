@@ -816,8 +816,11 @@ export const verifier: Part = {
             the claim for the recursive calls while we check it for the body. The argument works for
             the property we're claiming, which is <T k="partialCorrectness" />. A run that ends made
             finitely many steps, each recursive call in it is a strictly shorter run, and the claim
-            is only ever used on those. (It's an argument, written down in the design note. It is
-            not a mechanized proof.)
+            is only ever used on those. (It's an argument written in prose, in funl's{" "}
+            <a href="https://github.com/yelouafi/funl/blob/main/docs/verify-machine.md">
+              notes on the verifier
+            </a>
+            , not a mechanized proof checked by a proof assistant.)
           </p>
           <Aside label="recursion in Verse">
             The reference rewriter does unfold such a call. On a recursive function with no declared

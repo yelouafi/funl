@@ -246,3 +246,28 @@ small, independent steps.
   requirement is dropped for `<iterates>` (an unconstrained result, on which
   any computation waits). Then update Part I's captions and snippets, Part
   III's recursion section, and add an aside that the rule is funl's.
+
+  *Why it is sound, read coinductively.* An `<iterates>` function denotes a
+  possibly infinite stream of results (`from[n]` gives n, n+1, … forever).
+  "Every result is in the range" is a safety property of the stream, a
+  greatest fixed point, so it can be proved coinductively: assume it at the
+  recursive call, check the results the body gives directly, and the cycle
+  closes, as in the subtyping algorithm for recursive types (Pierce, *Types
+  and Programming Languages*, ch. 21: a goal met again in the assumption set
+  is proved). The one result skolem then stands for "any element of the
+  stream", not for "the one result". The induction of docs/verify-machine.md
+  also covers it, indexed by the steps until a given result appears rather
+  than until the run ends, but the coinductive reading fits a generator that
+  never ends. For `<succeeds>` and `<decides>` the two readings justify the
+  same rule and accept the same programs (both take partial correctness, so
+  `f(n) := f(n)` is proved); nothing changes there.
+
+  It also explains the boundary of the rule. A count over the stream is not a
+  safety property: "all the results" of `from` never ends, and "at least one
+  result" is liveness. Coinduction proves neither, so a call whose results a
+  search counts stays refused.
+
+  *Further: productivity.* A recursive call guarded by a choice that offers a
+  result first, as in `n | from[n + 1]`, gives its next result after finitely
+  many steps. A guardedness check could prove liveness claims such as
+  "`one { from[1] }` succeeds". Research, not part of the rule above.
