@@ -138,9 +138,76 @@
 .rail a:hover {
   color: var(--ink);
 }
-.rail a[aria-current="location"] {
+.rail a[aria-current="location"],
+.railMenu a[aria-current="location"] {
   color: var(--ink);
   border-left-color: var(--ink);
+}
+/* On a narrow screen the rail opens from the header, as a menu. */
+.railToggle {
+  display: none;
+  flex: none;
+  padding: 4px 6px;
+  margin-left: -6px;
+  border: 0;
+  background: none;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--muted);
+  cursor: pointer;
+}
+.railToggle:hover,
+.railToggle[data-popup-open] {
+  color: var(--ink);
+}
+.railPositioner {
+  z-index: 5;
+}
+.railMenu {
+  width: 300px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - 60px);
+  overflow-y: auto;
+  padding: 8px 6px;
+  background: var(--surface);
+  border: 1px solid #2b3038;
+  box-shadow: 3px 3px 0 rgb(35 39 46 / 12%);
+}
+.railMenuParts {
+  display: grid;
+  padding-bottom: 6px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid #e2ded3;
+}
+.railMenu .railMenuParts a {
+  grid-template-columns: 76px 1fr;
+}
+.railMenuParts a span {
+  white-space: nowrap;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.railMenuParts a[aria-current="page"] {
+  color: var(--ink);
+  border-left-color: var(--ink);
+}
+.railMenu ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.railMenu a {
+  display: grid;
+  grid-template-columns: 22px 1fr;
+  padding: 7px 8px;
+  font: 14px/1.4 var(--sans);
+  color: var(--muted);
+  text-decoration: none;
+  border-left: 2px solid transparent;
+}
+.railMenu a span {
+  font: 12px/1.7 var(--mono);
+  color: var(--faint);
 }
 
 .article {
@@ -272,6 +339,16 @@
 .fig,
 .tableScroll {
   clear: right;
+}
+/* A note to read first: in the column, as notes are on a narrow screen. */
+.aside[data-place="column"] {
+  float: none;
+  clear: none;
+  width: auto;
+  max-width: var(--text);
+  margin: 4px 0 16px;
+  padding: 7px 0 7px 12px;
+  border-left: 2px solid var(--amber-line);
 }
 .asideLabel {
   display: block;
@@ -1198,6 +1275,16 @@
   .rail {
     display: none;
   }
+  .railToggle {
+    display: block;
+  }
+  /* The other parts are in the menu. */
+  .partNav a:not([aria-current="page"]) {
+    display: none;
+  }
+  .top {
+    gap: 14px;
+  }
   .article {
     padding: 32px 18px 80px;
   }
@@ -1222,5 +1309,17 @@
   }
   .partNav a span {
     display: none;
+  }
+  /* A long line of code wraps rather than scroll, in the text and the input
+     alike so the caret stays on its letter. The first line starts below the
+     tools ("step it", "reset"), which would cover it otherwise. */
+  .editorSize {
+    display: block;
+  }
+  .editorText,
+  .editorInput {
+    padding: 30px 14px 11px;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
   }
 }

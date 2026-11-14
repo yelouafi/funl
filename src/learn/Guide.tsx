@@ -1,3 +1,4 @@
+import { Popover } from "@base-ui/react/popover";
 import { useEffect, useState } from "react";
 import type { Part } from "./parts.tsx";
 import { ShowsInconclusiveContext } from "./Runnable.tsx";
@@ -51,6 +52,73 @@ function useReading(part: Part): string | null {
   return reading;
 }
 
+/** This part's sections, the one being read marked: the rail, and its menu on a narrow screen. */
+function SectionList({
+  part,
+  reading,
+  onPick,
+}: {
+  readonly part: Part;
+  readonly reading: string | null;
+  readonly onPick?: () => void;
+}) {
+  return (
+    <ol>
+      {part.sections.map((section, index) => (
+        <li key={section.id}>
+          <a
+            href={`#/${part.id}/${section.id}`}
+            aria-current={section.id === reading ? "location" : undefined}
+            onClick={onPick}
+          >
+            <span>{index + 1}</span>
+            {section.title}
+          </a>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** On a narrow screen the rail is hidden: this button opens it as a menu, with the parts above it. */
+function SectionsMenu({ part, reading }: { readonly part: Part; readonly reading: string | null }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Trigger className={styles.railToggle} aria-label={`Sections of ${part.title}`}>
+        ☰
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner
+          side="bottom"
+          align="start"
+          sideOffset={4}
+          className={styles.railPositioner}
+        >
+          <Popover.Popup className={styles.railMenu}>
+            <nav aria-label="Parts" className={styles.railMenuParts}>
+              {parts.map((item) => (
+                <a
+                  key={item.id}
+                  href={`#/${item.id}`}
+                  aria-current={item === part ? "page" : undefined}
+                  onClick={() => setOpen(false)}
+                >
+                  <span>{item.kicker}</span>
+                  {item.title}
+                </a>
+              ))}
+            </nav>
+            <nav aria-label={`Sections of ${part.title}`}>
+              <SectionList part={part} reading={reading} onPick={() => setOpen(false)} />
+            </nav>
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
+
 export function Guide() {
   const [place, setPlace] = useState<Place>(() => placeOf(window.location.hash));
   useEffect(() => {
@@ -73,6 +141,7 @@ export function Guide() {
         Skip to the text
       </a>
       <header className={styles.top}>
+        <SectionsMenu part={part} reading={reading} />
         <a className={styles.brand} href="#/tour">
           funl <span>/ guide</span>
         </a>
@@ -93,19 +162,7 @@ export function Guide() {
       </header>
       <div className={styles.frame}>
         <nav className={styles.rail} aria-label={`Sections of ${part.title}`}>
-          <ol>
-            {part.sections.map((section, index) => (
-              <li key={section.id}>
-                <a
-                  href={`#/${part.id}/${section.id}`}
-                  aria-current={section.id === reading ? "location" : undefined}
-                >
-                  <span>{index + 1}</span>
-                  {section.title}
-                </a>
-              </li>
-            ))}
-          </ol>
+          <SectionList part={part} reading={reading} />
         </nav>
         <article className={styles.article} id="text" key={part.id}>
           <header className={styles.partHead}>

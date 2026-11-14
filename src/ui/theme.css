@@ -77,6 +77,10 @@
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
+  /* Mobile browsers enlarge the text of blocks with long lines (code that
+     scrolls), so two snippets would show at different sizes. */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 * {
   box-sizing: border-box;

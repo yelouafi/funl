@@ -1,4 +1,4 @@
-import { useDeferredValue, useMemo, useState } from "react";
+import { useDeferredValue, useMemo, useRef, useState } from "react";
 import { parse } from "../parser.ts";
 import {
   VERDICT_LIMITS,
@@ -10,7 +10,8 @@ import {
 import type { FunctionVerdict } from "../verdicts.ts";
 import { heldEnding, verify } from "../verify.ts";
 import type { WorldOutcome } from "../verify.worlds.ts";
-import { Editor } from "./Runnable.tsx";
+import { fitToWidth } from "./fit.ts";
+import { Editor, useColumns } from "./Runnable.tsx";
 import { Prose } from "./Term.tsx";
 import { worlds } from "./Worlds.programs.ts";
 import type { WorldsId } from "./Worlds.programs.ts";
@@ -208,7 +209,10 @@ export function Worlds({ ids }: { readonly ids: readonly WorldsId[] }) {
   const [selected, setSelected] = useState(0);
   const program = worlds[ids[selected] ?? ids[0] ?? "split"];
   const [edits, setEdits] = useState<Record<number, string>>({});
-  const source = edits[selected] ?? program.source;
+  const frame = useRef<HTMLDivElement>(null);
+  const columns = useColumns(frame);
+  const fitted = columns === null ? program.source : fitToWidth(program.source, columns);
+  const source = edits[selected] ?? fitted;
   const deferred = useDeferredValue(source);
   const found = useMemo(() => verified(deferred), [deferred]);
   return (
@@ -235,6 +239,7 @@ export function Worlds({ ids }: { readonly ids: readonly WorldsId[] }) {
           onChange={(next) => setEdits((old) => ({ ...old, [selected]: next }))}
           marks={[]}
           label="Program to verify, editable"
+          frame={frame}
         />
       </div>
       <div className={styles.worldsFound} aria-live="polite">

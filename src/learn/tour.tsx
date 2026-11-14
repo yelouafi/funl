@@ -330,6 +330,10 @@ export const tour: Part = {
             every later square passes the test too, and the machine has no way to know the sequence
             never ends.
           </Run>
+          <Aside label="in Verse">
+            Verse, as it stands today, has no <code>&lt;iterates&gt;</code> function: the reference
+            rewriter accepts only the other 3 effects on a function. Here funl departs from it.
+          </Aside>
           <p>
             Since parameters can be unknown, a recursive function is really a relation (lists here
             are nested pairs ending in <code>()</code>).

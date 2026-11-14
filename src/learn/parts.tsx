@@ -27,13 +27,16 @@ export interface Part {
 /** A note in the margin: a pointer to the theory, a caveat, or a departure from Verse. */
 export function Aside({
   label,
+  inColumn = false,
   children,
 }: {
   readonly label?: string;
+  /** In the text column, where it is read before what follows, rather than in the margin. */
+  readonly inColumn?: boolean;
   readonly children: ReactNode;
 }) {
   return (
-    <aside className={styles.aside} data-label={label}>
+    <aside className={styles.aside} data-label={label} data-place={inColumn ? "column" : undefined}>
       {label !== undefined && <span className={styles.asideLabel}>{label}</span>}
       {children}
     </aside>

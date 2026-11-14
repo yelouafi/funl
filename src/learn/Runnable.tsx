@@ -1,7 +1,8 @@
-import { createContext, use, useEffect, useId, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import { createContext, use, useEffect, useId, useMemo, useRef, useState } from "react";
+import type { ReactNode, RefObject } from "react";
 import { AmbiguousNamesContext, ambiguousNamesIn } from "../ui/variableNames.ts";
 import { Code } from "./Code.tsx";
+import { fitToWidth } from "./fit.ts";
 import type { Mark } from "./Code.tsx";
 import { run } from "./runner.ts";
 import { RUN_BUDGET } from "./runProgram.ts";
@@ -21,8 +22,12 @@ export const ShowsInconclusiveContext = createContext(false);
 /** Runs settle this long after the last keystroke. */
 const EDIT_DELAY_MS = 250;
 
-/** The outcome of running a source, re-run in the worker shortly after each edit. */
-export function useOutcome(source: string): RunOutcome | null {
+/**
+ * The outcome of running a source, re-run in the worker shortly after each
+ * edit; at once when the change is not the reader typing (`typing` false),
+ * such as the example laid out again for a new width.
+ */
+export function useOutcome(source: string, typing = true): RunOutcome | null {
   const [outcome, setOutcome] = useState<RunOutcome | null>(null);
   // The first run starts at once; later ones wait for the typing to pause.
   const ran = useRef(false);
@@ -34,15 +39,44 @@ export function useOutcome(source: string): RunOutcome | null {
           if (current) setOutcome(result);
         });
       },
-      ran.current ? EDIT_DELAY_MS : 0,
+      ran.current && typing ? EDIT_DELAY_MS : 0,
     );
     ran.current = true;
     return () => {
       current = false;
       window.clearTimeout(timer);
     };
-  }, [source]);
+  }, [source, typing]);
   return outcome;
+}
+
+/**
+ * How many characters of code a line of the editor holds, or null before it
+ * is measured. Measured on the editor's frame, not its text, which grows
+ * with its longest line.
+ */
+export function useColumns(frame: RefObject<HTMLDivElement | null>): number | null {
+  const [columns, setColumns] = useState<number | null>(null);
+  useEffect(() => {
+    const element = frame.current;
+    const text = element?.querySelector("pre");
+    if (!element || !text) return;
+    const context = document.createElement("canvas").getContext("2d");
+    const measure = () => {
+      const style = getComputedStyle(text);
+      if (context === null) return;
+      context.font = `${style.fontSize} ${style.fontFamily}`;
+      const character = context.measureText("0".repeat(20)).width / 20;
+      const room =
+        element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      if (character > 0) setColumns(Math.floor(room / character));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [frame]);
+  return columns;
 }
 
 /** A source the reader edits in place: a transparent textarea over the coloured text. */
@@ -51,14 +85,16 @@ export function Editor({
   onChange,
   marks,
   label,
+  frame,
 }: {
   readonly source: string;
   readonly onChange: (source: string) => void;
   readonly marks: readonly Mark[];
   readonly label: string;
+  readonly frame?: RefObject<HTMLDivElement | null>;
 }) {
   return (
-    <div className={styles.editor}>
+    <div className={styles.editor} ref={frame}>
       <div className={styles.editorSize}>
         <pre className={styles.editorText} aria-hidden="true">
           <code>
@@ -278,22 +314,31 @@ export function Outcome({
  */
 export function Run({ id, children }: { readonly id: SnippetId; readonly children?: ReactNode }) {
   const snippet: Snippet = snippets[id];
-  const [source, setSource] = useState(snippet.source);
-  const outcome = useOutcome(source);
+  const frame = useRef<HTMLDivElement>(null);
+  const columns = useColumns(frame);
+  // Until the reader edits it, the example is laid out for the width it has.
+  const fitted = useMemo(
+    () => (columns === null ? snippet.source : fitToWidth(snippet.source, columns)),
+    [snippet.source, columns],
+  );
+  const [draft, setDraft] = useState<string | null>(null);
+  const source = draft ?? fitted;
+  const outcome = useOutcome(source, draft !== null);
   const captionId = useId();
-  const edited = source !== snippet.source;
+  const edited = draft !== null && draft !== fitted;
   return (
     <figure className={styles.run} aria-describedby={children ? captionId : undefined}>
       <div className={styles.runBody}>
         <Editor
           source={source}
-          onChange={setSource}
+          onChange={setDraft}
           marks={outcomeMarks(outcome)}
           label="Example source, editable"
+          frame={frame}
         />
         <div className={styles.runTools}>
           {edited ? (
-            <button type="button" className={styles.tool} onClick={() => setSource(snippet.source)}>
+            <button type="button" className={styles.tool} onClick={() => setDraft(null)}>
               reset
             </button>
           ) : (
