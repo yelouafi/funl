@@ -1,4 +1,4 @@
-import type { RunOutcome } from "./runProgram.ts";
+import type { RunOptions, RunOutcome } from "./runProgram.ts";
 import type { RunRequest, RunResponse } from "./run.worker.ts";
 
 /**
@@ -11,6 +11,7 @@ const WATCHDOG_MS = 4_000;
 
 interface Pending {
   readonly source: string;
+  readonly options: RunOptions;
   readonly resolve: (outcome: RunOutcome) => void;
 }
 
@@ -49,7 +50,7 @@ function startNext(): void {
     startNext();
   }, WATCHDOG_MS);
   running = { requestId, pending, timer };
-  const request: RunRequest = { requestId, source: pending.source };
+  const request: RunRequest = { requestId, source: pending.source, options: pending.options };
   worker.postMessage(request);
 }
 
@@ -66,9 +67,9 @@ function createWorker(): Worker {
   return created;
 }
 
-export function run(source: string): Promise<RunOutcome> {
+export function run(source: string, options: RunOptions = {}): Promise<RunOutcome> {
   return new Promise((resolve) => {
-    queue.push({ source, resolve });
+    queue.push({ source, options, resolve });
     startNext();
   });
 }

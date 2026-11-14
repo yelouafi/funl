@@ -680,31 +680,57 @@ export const verifier: Part = {
     },
     {
       id: "calls",
-      title: "Calls: taken by declaration, or inlined",
+      title: "Calls: inlined, or taken by declaration",
       body: (
         <>
           <p>
             Our functions so far called nobody. What should a verification do when the body calls
-            another function? We'll answer in 3 steps, one per kind of callee.
+            another function? The obvious answer is to keep running. A verification is a run, and a
+            run runs its calls: the skolem goes into the body of the callee like any other value. We
+            say the call is <em>inlined</em>.
+          </p>
+          <Run id="verifyInline">
+            The body of <code>g</code> runs inside the world of <code>f</code>, so <code>g(x)</code>{" "}
+            is <code>x + 1</code>, the same skolem with an offset, and the comparison holds with no
+            split. Change the body of <code>g</code> to <code>n - 1</code> and <code>f</code> is
+            flagged, with no condition on <code>x</code>, since every world fails.
+          </Run>
+          <p>So far so good. But inlining breaks on recursion. Let's examine this function:</p>
+          <Run id="verifyUnfold">
+            For this example only, verify inlines the recursive call too, as the reference rewriter
+            does. The run of <code>f[2]</code> ends, since 2 is a number. But on the skolem the test{" "}
+            <code>n &lt; 1</code> splits the world, and in the world of <code>n ≥ 1</code> the call
+            runs the same body on <code>n - 1</code>, which splits again, and so on. Nothing tells
+            the unfolding when to stop, so a budget does, and <code>f</code> is inconclusive.
+          </Run>
+          <p>
+            Note that "recursive" here is about the run, not the text. A call is recursive when it
+            comes back to a function whose body this verification is already running (funl sees it
+            on the run's chain of calls, so a mutual recursion counts too). We need something that
+            can stand for such a call without running it.
           </p>
           <p>
-            <strong>The callee declares a range.</strong> We saw in Part I that a range comes after
-            the effects, like <code>: nat</code>, and that the result of the body is checked against
-            it. Now a range is a type, and a type is just a function, so we can also write it in
-            place, as a lambda (a <code>&lt;decides&gt;</code> one, like any type). And since it's
-            written inside the function, it can mention the parameter. For example{" "}
+            <strong>The declaration.</strong> Every function has an effect, and it may have a range.
+            Together they are a claim about every call, a <em>contract</em>, so we can use the claim
+            instead of the body. Here, for the first time, verify stops running the program and
+            relies on what is written instead. The call is then{" "}
+            <T k="takenByDeclaration">taken by its declaration</T>.
+          </p>
+          <p>
+            We saw in Part I that a range comes after the effects, like <code>: nat</code>, and that
+            the result of the body is checked against it. Now a range is a type, and a type is just
+            a function, so we can also write it in place, as a lambda (a{" "}
+            <code>&lt;decides&gt;</code> one, like any type). And since it's written inside the
+            function, it can mention the parameter. For example{" "}
             <code>: ((r: int)&lt;decides&gt; =&gt; {"{ r > n; r }"})</code> takes the result{" "}
             <code>r</code>, checks that it's above the parameter <code>n</code>, and returns it.
             We'll use this form in the examples below, because it relates the result to the
             argument.
           </p>
           <p>
-            Every function has an effect, so with a range we have a contract, and we can use it
-            without looking inside. The call is{" "}
-            <T k="takenByDeclaration">taken by its declaration</T>. Remember the term that verify
-            builds for a definition, from section 2. A call taken by its declaration reads the same
-            lines from the other side: what the verification of <code>f</code> checks, the caller
-            relies on.
+            Remember the term that verify builds for a definition, from section 2. A call taken by
+            its declaration reads the same lines from the other side: what the verification of{" "}
+            <code>f</code> checks, the caller relies on.
           </p>
           <Fig
             caption={
@@ -716,6 +742,11 @@ export const verifier: Part = {
           >
             <VerifyAnatomy side="call" />
           </Fig>
+          <p>
+            Once we have contracts, there's no reason to keep them for recursion. funl takes{" "}
+            <em>every</em> call to a function with a range by its declaration, so a caller is
+            checked against what its callees promise, not against how they do it.
+          </p>
           <Run id="verifyDeclared">
             <code>f</code> is proved without looking at the body of <code>g</code>.{" "}
             <code>g[x] &gt; x</code> holds because the range of <code>g</code> says so.{" "}
@@ -730,32 +761,22 @@ export const verifier: Part = {
             fool the caller.
           </p>
           <p>
-            <strong>The callee declares no range.</strong> Then there's no contract to use, and the
-            call is inlined, i.e. the body of the callee runs on the skolems, like the rest. A call
-            to an <code>&lt;iterates&gt;</code> function is inlined too, range or not, because one
-            result skolem can't stand for any number of them.
+            A function with no range has no contract to use, so a call to it is inlined, as in the
+            first example (<code>g</code> there declares no range). So is a call to an{" "}
+            <code>&lt;iterates&gt;</code> function, range or not, because one result skolem can't
+            stand for any number of them.
           </p>
-          <Run id="verifyInline">
-            <code>g</code> declares no range (its effect is <code>&lt;succeeds&gt;</code>, by
-            default). Its body runs inside the world of <code>f</code>, so <code>g(x)</code> is{" "}
-            <code>x + 1</code>, the same skolem with an offset, and the comparison holds with no
-            split. Change the body of <code>g</code> to <code>n - 1</code> and <code>f</code> is
-            flagged, with no condition on <code>x</code>, since every world fails.
-          </Run>
           <Aside label="iterates">
             Verse, as it stands today, has no <code>&lt;iterates&gt;</code> function: the reference
             rewriter accepts only <code>&lt;succeeds&gt;</code>, <code>&lt;decides&gt;</code> and{" "}
             <code>&lt;fails&gt;</code> on a function, so the question doesn't come up there.
           </Aside>
           <p>
-            <strong>The callee is already running.</strong> In other words, the call is recursive.
-            Here inlining would never end, because the argument is a skolem, so nothing tells the
-            unfolding when to stop. That's why funl doesn't unfold. A recursive call is taken by the
-            function's <em>own</em> declaration, its effect and its range, before anything is
-            proved. (Not for an <code>&lt;iterates&gt;</code> function, whose recursive call has
-            nothing to stand for it, so the world that makes it gives up and the function can't be
-            proved. It's inconclusive, as the generators of Part I are, unless another world gives a
-            finding.)
+            <strong>Back to recursion.</strong> A recursive call is taken by the function's{" "}
+            <em>own</em> declaration, its effect and its range, before anything is proved. (Not for
+            an <code>&lt;iterates&gt;</code> function, whose recursive call has nothing to stand for
+            it, so the world that makes it gives up and the function can't be proved. It's
+            inconclusive, as the generators of Part I are, unless another world gives a finding.)
           </p>
           <Run id="verifyRecursion">
             In the world of <code>1 ≤ n</code> the body calls <code>f</code> again. The call gives
@@ -786,10 +807,9 @@ export const verifier: Part = {
             declaration and from nowhere else. Without a range the declaration says nothing about
             it, it may be an integer, a tuple, anything, and <code>n + f[n - 1]</code> has nothing
             to go on. So verify doesn't try: the world that makes the recursive call gives up. So a
-            function that a run calls back while it's still running can't be proved without a range.
-            (In a mutual recursion, that's the function the cycle comes back to; the others on the
-            way are inlined.) If no other world breaks the claim, it is inconclusive, and the reason
-            says so.
+            recursive function can't be proved without a range. (In a mutual recursion, that's the
+            function the cycle comes back to; the others on the way are inlined.) If no other world
+            breaks the claim, it is inconclusive, and the reason says so.
           </p>
           <p>And the range has to say enough. Look at this one</p>
           <Run id="verifyNoRange">
@@ -801,9 +821,9 @@ export const verifier: Part = {
             it's proved.
           </Run>
           <p>
-            In other words, the induction hypothesis is only as strong as the claim. A function that
-            is called back has to declare what it returns, and precisely enough for its own body to
-            go through.
+            In other words, the induction hypothesis is only as strong as the claim. A recursive
+            function has to declare what it returns, and precisely enough for its own body to go
+            through.
           </p>
           <Run id="verifyInduction">
             The domain of a recursive call runs for real too. In the else, <code>n ≥ 1</code>, so{" "}

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { infer } from "./infer.ts";
 import { Machine } from "./machine.ts";
 import { parse } from "./parser.ts";
-import { conditionText, verdicts, whenText } from "./verdicts.ts";
+import { VERDICT_LIMITS, conditionText, verdicts, whenText } from "./verdicts.ts";
 import { inconclusiveText, verify } from "./verify.ts";
 import type { Verdicts } from "./verdicts.ts";
 
@@ -685,5 +685,35 @@ all{
     const [f] = found(source).functions;
     expect(f).toMatchObject({ verdict: "violated", relative: null });
     expect(f?.reliedOn).toEqual([{ name: "f", verdict: "violated", self: true }]);
+  });
+});
+
+describe("unfolding recursion (VerifyLimits.unfoldRecursion)", () => {
+  const source = "f := (n: int)<succeeds> =>\n  if (n < 1) then { 0 } else { n + f[n - 1] };\nf[2]";
+  const reasons = (unfoldRecursion: boolean) =>
+    verdicts(parse(source), { source, limits: { ...VERDICT_LIMITS, unfoldRecursion } }).functions[0]
+      ?.inconclusive;
+
+  it("is off by default: a recursive call with no range gives up its world", () => {
+    expect(reasons(false)).toEqual([
+      "Verify does not unfold recursion, and this recursive function declares no range to take its call by.",
+    ]);
+  });
+
+  it("runs the recursive call instead, splitting again at each level until a budget", () => {
+    expect(reasons(true)).toEqual([
+      `Budget: more than ${VERDICT_LIMITS.assumptions} assumptions on one path.`,
+    ]);
+  });
+
+  it("also replaces the declaration a recursive call is taken by", () => {
+    const declared = source.replace("<succeeds> =>", "<succeeds>: int =>");
+    const found = (unfoldRecursion: boolean) =>
+      verdicts(parse(declared), {
+        source: declared,
+        limits: { ...VERDICT_LIMITS, unfoldRecursion },
+      }).functions[0]?.verdict;
+    expect(found(false)).toBe("proved");
+    expect(found(true)).toBe("inconclusive");
   });
 });

@@ -15,6 +15,8 @@ export interface Snippet {
   readonly inconclusive: readonly string[];
   /** The debugger example closest to it, to step through there. */
   readonly debug?: ExampleId;
+  /** Verify it unfolding recursion, to show why it doesn't (VerifyLimits.unfoldRecursion). */
+  readonly unfoldRecursion?: boolean;
 }
 
 const snippet = (
@@ -272,6 +274,11 @@ f[1]`,
   verifyInline: snippet(
     `g := (n: int) => n + 1;\nf := (x: int)<succeeds> => { g(x) > x; x };\nf[1]`,
     ["1"],
+  ),
+  verifyUnfold: snippet(
+    `f := (n: int)<succeeds> =>\n  if (n < 1) then { 0 } else { n + f[n - 1] };\nf[2]`,
+    ["3"],
+    { inconclusive: ["f"], unfoldRecursion: true },
   ),
   verifyRecursion: snippet(
     `f := (n: int)<succeeds>: int =>\n  if (n < 1) then { 0 } else { n + f[n - 1] };\nf[2]`,

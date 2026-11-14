@@ -7,7 +7,7 @@ import type { Mark } from "./Code.tsx";
 import { run } from "./runner.ts";
 import { RUN_BUDGET } from "./runProgram.ts";
 import { Runtime } from "./Runtime.tsx";
-import type { RunOutcome } from "./runProgram.ts";
+import type { RunOptions, RunOutcome } from "./runProgram.ts";
 import { whenText } from "../verdicts.ts";
 import { snippets } from "./snippets.ts";
 import type { Snippet, SnippetId } from "./snippets.ts";
@@ -27,7 +27,12 @@ const EDIT_DELAY_MS = 250;
  * edit; at once when the change is not the reader typing (`typing` false),
  * such as the example laid out again for a new width.
  */
-export function useOutcome(source: string, typing = true): RunOutcome | null {
+export function useOutcome(
+  source: string,
+  typing = true,
+  options: RunOptions = {},
+): RunOutcome | null {
+  const unfoldRecursion = options.unfoldRecursion === true;
   const [outcome, setOutcome] = useState<RunOutcome | null>(null);
   // The first run starts at once; later ones wait for the typing to pause.
   const ran = useRef(false);
@@ -35,7 +40,7 @@ export function useOutcome(source: string, typing = true): RunOutcome | null {
     let current = true;
     const timer = window.setTimeout(
       () => {
-        void run(source).then((result) => {
+        void run(source, { unfoldRecursion }).then((result) => {
           if (current) setOutcome(result);
         });
       },
@@ -46,7 +51,7 @@ export function useOutcome(source: string, typing = true): RunOutcome | null {
       current = false;
       window.clearTimeout(timer);
     };
-  }, [source, typing]);
+  }, [source, typing, unfoldRecursion]);
   return outcome;
 }
 
@@ -323,7 +328,7 @@ export function Run({ id, children }: { readonly id: SnippetId; readonly childre
   );
   const [draft, setDraft] = useState<string | null>(null);
   const source = draft ?? fitted;
-  const outcome = useOutcome(source, draft !== null);
+  const outcome = useOutcome(source, draft !== null, snippet);
   const captionId = useId();
   const edited = draft !== null && draft !== fitted;
   return (

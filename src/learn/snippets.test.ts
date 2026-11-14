@@ -11,7 +11,7 @@ describe("guide snippets", () => {
   // The prose states each program's answers, so the machine must agree.
   for (const [id, snippet] of Object.entries(snippets)) {
     test(`${id} gives what the guide says`, () => {
-      const outcome = runProgram(snippet.source);
+      const outcome = runProgram(snippet.source, snippet);
       expect(outcome.rejection).toBeNull();
       expect(outcome.status).toBe(snippet.status);
       expect(outcome.answers).toEqual(snippet.answers);

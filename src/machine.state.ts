@@ -139,6 +139,13 @@ export interface VerifyLimits {
    * not depend on which other functions are verified, only its report does.
    */
   readonly only?: Lambda;
+  /**
+   * Inline a recursive call instead of taking it by the function's own
+   * declaration, as the reference rewriter does. Never used to verify: it
+   * shows, in one guide example, why the declaration is needed (the
+   * unfolding splits again at each level, until a budget ends it).
+   */
+  readonly unfoldRecursion?: boolean;
 }
 
 export interface StepEvent {

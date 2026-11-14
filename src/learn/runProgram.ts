@@ -2,7 +2,7 @@ import { Machine } from "../machine.ts";
 import { parse } from "../parser.ts";
 import { ParseError } from "../source.ts";
 import type { SourceRange } from "../source.ts";
-import { verdicts } from "../verdicts.ts";
+import { VERDICT_LIMITS, verdicts } from "../verdicts.ts";
 import type { VerdictDiagnostic } from "../verdicts.ts";
 
 /** What a guide example shows after a run: printable data only, so it can cross a worker. */
@@ -40,12 +40,24 @@ export interface RunOutcome {
 
 export const RUN_BUDGET = 5_000;
 
+/** How an example is verified: as always, or unfolding recursion (VerifyLimits.unfoldRecursion). */
+export interface RunOptions {
+  readonly unfoldRecursion?: boolean;
+}
+
 /** Parse, run with a step budget, and verify. Never throws: a bad source is `rejected`. */
-export function runProgram(source: string, budget = RUN_BUDGET): RunOutcome {
+export function runProgram(
+  source: string,
+  options: RunOptions = {},
+  budget = RUN_BUDGET,
+): RunOutcome {
   try {
     const program = parse(source);
     const result = new Machine(program).run(budget);
-    const found = verdicts(program, { source });
+    const found = verdicts(program, {
+      source,
+      limits: { ...VERDICT_LIMITS, unfoldRecursion: options.unfoldRecursion === true },
+    });
     return {
       status: result.status,
       answers: result.answers.map((answer) => answer.text),

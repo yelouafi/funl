@@ -686,6 +686,7 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
               calls: current.calls,
               domainPending: domainPending(branch, index, current.operation),
               matching: state.matching,
+              unfoldRecursion: state.limits?.unfoldRecursion === true,
             },
           }),
     });

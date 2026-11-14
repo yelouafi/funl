@@ -50,12 +50,15 @@ export interface VerifyContext {
    * being verified (the authors' `u ⇝ at`), not to its checked body.
    */
   readonly matching: boolean;
+  /** Inline a recursive call too (VerifyLimits.unfoldRecursion). */
+  readonly unfoldRecursion: boolean;
 }
 
 export const outsideVerify: VerifyContext = {
   calls: null,
   domainPending: false,
   matching: false,
+  unfoldRecursion: false,
 };
 
 /**
@@ -233,7 +236,8 @@ export function declarationAt(
   const site: Site = { store, callee, lambda, operation, inside };
   const byType = contractAroundSkolem(site);
   if (byType !== "inapplicable") return byType;
-  return onChain(inside.calls, lambda) ? reentrantDeclaration(site) : declaredRange(site);
+  if (!onChain(inside.calls, lambda)) return declaredRange(site);
+  return inside.unfoldRecursion ? null : reentrantDeclaration(site);
 }
 
 /**
