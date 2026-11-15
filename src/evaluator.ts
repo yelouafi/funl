@@ -25,7 +25,9 @@ import type {
   Variable,
   VariableId,
 } from "./runtime.ts";
+import { skolemiseAt } from "./skolemise.ts";
 import {
+  ascriptionOpen,
   callByDeclaration,
   declarationAt,
   finishByDeclaration,
@@ -424,6 +426,17 @@ function evaluateWith(
         destination,
       });
     case "ofType":
+      // A value to forget that cannot be: it is the value as computed.
+      if (expression.position === "forget") {
+        return progress(
+          `Keep the value of ${codeSnippet(expression.value)}: it holds an unknown.`,
+          {
+            kind: "unify",
+            left: destination,
+            right: atomValue(expression.value, environment, reads, inside),
+          },
+        );
+      }
       // Outside a verification the authors' rewriter reduces the assertion
       // `v |> t` to the call t[v] (reduceOfType), ignoring its effect.
       return progress(
@@ -438,6 +451,13 @@ function evaluateWith(
           argument: atomValue(expression.value, environment, reads, inside),
           destination,
         },
+      );
+    case "ascription":
+      // A run, and the function's own verification, check the value
+      // (TOfTypeVR); only a caller's verification skolemises it.
+      return progress(
+        `Ascription :${codeSnippet(expression.type)}: compute the value and check its type.`,
+        { kind: "evaluate", expression: expression.body, environment, destination },
       );
     default:
       return unreachable(expression);
@@ -778,7 +798,12 @@ function apply(
           // An inlined call is on the chain of the work it becomes.
           ...(store.world === null || callee.lambda === undefined
             ? {}
-            : { call: { lambda: callee.lambda } }),
+            : {
+                call: {
+                  lambda: callee.lambda,
+                  inlined: { closure: callee, argument: operation.argument, name: operation.name },
+                },
+              }),
         },
       );
     }
@@ -1142,6 +1167,20 @@ export function executeOperation(
           },
         };
       }
+      const { expression } = operation;
+      // Inside a verification an assertion may be Skolemise's instead.
+      const skolemised =
+        store.world !== null && (expression.kind === "ascription" || expression.kind === "ofType")
+          ? skolemiseAt(
+              store,
+              expression,
+              operation.environment,
+              operation.destination,
+              inside,
+              choiceAllowed,
+            )
+          : null;
+      if (skolemised !== null) return skolemised;
       const transition = evaluate(
         store,
         operation.expression,
@@ -1171,7 +1210,12 @@ export function executeOperation(
     case "assume":
       return {
         kind: "collect",
-        search: { kind: "assume", body: operation.check, callee: operation.callee },
+        search: {
+          kind: "assume",
+          body: operation.check,
+          callee: operation.callee,
+          ...(operation.ruledOutBy === undefined ? {} : { ruledOutBy: operation.ruledOutBy }),
+        },
         environment: operation.environment,
         destination: operation.destination,
       };
@@ -1257,7 +1301,7 @@ function calledBuiltin(
  * Runnable work runs before any later choice, so this is asked of work that
  * waits.
  */
-export function mayChoose(operation: Operation): boolean {
+export function mayChoose(operation: Operation, store: Store | null = null): boolean {
   switch (operation.kind) {
     case "choose":
       return true;
@@ -1294,9 +1338,15 @@ export function mayChoose(operation: Operation): boolean {
     // earlier work, which holds later choices back too; and one that waits
     // for good on its parameter's matches leaves a world that says nothing
     // unless later work fails it, which fails the run as well.
-    case "opaque":
     case "assume":
       return false;
+    // Skolemise's step is a barrier, though, while what it would drop reads
+    // an unknown: that part would have run from where the ascription is,
+    // before any later choice, and a later choice may bind the unknown on
+    // one alternative and not the other (review R2-1). Once nothing it
+    // reads is unknown, nothing will be (review I1: no needless wait).
+    case "opaque":
+      return store !== null && ascriptionOpen(store, operation);
     default:
       return unreachable(operation);
   }
@@ -1392,14 +1442,16 @@ export function assertedCall(
   };
 }
 
-function expressionMayChoose(expression: Expression): boolean {
+export function expressionMayChoose(expression: Expression): boolean {
   switch (expression.kind) {
     case "choice":
       return true;
     case "apply":
       return expression.callee.kind !== "builtin";
     case "ofType":
-      return expressionMayChoose(assertedCall(expression));
+      return expression.position !== "forget" && expressionMayChoose(assertedCall(expression));
+    case "ascription":
+      return expressionMayChoose(expression.body);
     case "exists":
       return expressionMayChoose(expression.body);
     case "var":
@@ -1456,7 +1508,9 @@ function expressionMayUseReferences(expression: Expression): boolean {
           return unreachable(expression.callee);
       }
     case "ofType":
-      return visit(assertedCall(expression));
+      return expression.position !== "forget" && visit(assertedCall(expression));
+    case "ascription":
+      return visit(expression.body);
     case "exists":
     case "one":
     case "all":

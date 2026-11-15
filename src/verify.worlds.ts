@@ -372,7 +372,7 @@ export function assumedInto(
       return {
         kind: "discharge",
         message: `the range ${range} cannot accept this result: its check never finishes on it.`,
-        declaration: `${request.callee}'s declared range`,
+        declaration: request.ruledOutBy ?? `${request.callee}'s declared range`,
       };
     }
     return {
@@ -390,7 +390,7 @@ export function assumedInto(
     return {
       kind: "discharge",
       message: `the range ${range} rejects this result.`,
-      declaration: `${request.callee}'s declared range`,
+      declaration: request.ruledOutBy ?? `${request.callee}'s declared range`,
     };
   }
   if (others.length > 0) {

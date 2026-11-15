@@ -16,10 +16,12 @@ the manual AST examples remain independent references for testing.
 | `exists x, y { expression }`         | Introduce fresh logical variables                                                 |
 | `x := expression; body`              | Introduce `x`, equate it with the expression, then evaluate the body              |
 | `x: t; body`                         | `x := :t`: `exists x, x' { x = t[x']; body }`, x the type's result                |
-| `:t`                                 | An unknown of the type: `exists u { t[u] }`                                       |
+| `:t`                                 | An unknown of the type: `exists u { t[u] }`; no operand, see below                |
 | `type{term}`                         | A type matching its argument against term; a function term wraps it (a contract)  |
 | `(p1, p2) => body`                   | The parameter is a term matched against the argument; see README                  |
 | `(x: any) => body`                   | `(x': any) => exists x { x = any[x']; body }`; a bare name `x` is an occurrence   |
+| `f(p) := body`                       | Verse's definition form: `f := (p => body)`; see Definitions below                |
+| `f(p)<fx>: t := body`                | `f := ((p)<fx> => (body \|> t))`: the function with the declared range `t`        |
 | `e1 where e2`                        | `e1`'s value once `e2` holds; in a parameter, `e2`'s names reach the body         |
 | `var x := expression; body`          | A var: a reference holding the value; plain `x` reads it                          |
 | `set x = expression`                 | Write a var in scope; returns `()`                                                |
@@ -59,9 +61,22 @@ forms the authors' parser gives a parse error on (measured):
 
 - A trailing comma, `(x,)` and `(1, 2,)`. `(x,)` is funl's singleton tuple,
   and how funl prints one; the reference writes it `array{x}`.
-- `:t` after `=`, as in `x = :int`. The reference reads `y := :int`,
-  `(:int) = 3`, `(3, :int)` and `f[:int]`, but not `x = :int`; funl reads `:t`
-  as the same unknown wherever an expression goes.
+- `x = :t`: a statement whose whole right side is `:t`, after a plain
+  operand (no operator outside brackets) and a single `=`, as in
+  `x = :int`, `(x) = :int` or `(y = :int; 1)`. Approved in this extent: a
+  statement is one of the program, of a brace block (including the bodies
+  of `all`, `one`, `exists`, `check`, `type{}`, `then`, `else` and `for`) or
+  of a bracketed group or condition that holds a `;`; and any bracketed
+  left side counts as plain (`(x | 2) = :int`, `{x} = :int`). The reference reads
+  `y := :int`, `(:int) = 3`, `(3, :int)` and `f[:int]`, but not
+  `x = :int`; funl reads `:t` there as the same unknown it is at the start
+  of a statement. Every other `:t` after `=` is rejected at the `:`, as the
+  reference rejects it: in a chain (`x = 1 = :int`, `x = :int = 1`), in a
+  value (`y := 1 = :int`), a condition (`if (x = :int)`), a parameter item,
+  a function's body, a tuple item, a lone bracket (`(x = :int)`), before a
+  `where`, or after an operator (`x | 1 = :int`). The type extends as after
+  any `:`, so `x = :int | 3` is `x = :(int | 3)`, approved with `x = :int`
+  (the reference rejects both at the `:`).
 - A bare block or a `set` as an operand: `x := {1} | 2`, `1 + {2}`,
   `y = set x = 5`. funl's braces only group, so `{1}` is `1`, and a `set`
   gives `()`.
@@ -147,28 +162,165 @@ funl rejects all of these and reads every other chain as the reference does
 `(x: int, y > 7; y: int)`, is one sequence term, `(x: int, y > 7); y: int`. The
 type in `x: t` and `:t` extends through comparisons and choices, as the
 reference's `In` takes a `NotEq`: `:int > 4` is `:(int > 4)`; write
-`(:int) > 4` for an unknown int above 4. A declaration is not an operand:
+`(:int) > 4` for an unknown int above 4. A `:t` itself is not an operand: as
+the reference tries `In` only where a declaration may start (a statement, a
+tuple item, a bracketed argument, a parameter item, a function's body, a
+`where` condition, the value after `:=`, `x: t =`, `:t =` or `set x =`, or the
+type after another `:`), `x | :xs`, `:xs | :ys`, `1 + :int` and
+`x < :int` are errors asking for parentheses, `x | (:xs)`, as the reference
+gives a parse error there (measured). `:xs | x` is `:(xs | x)`, and
+`(:xs) | x` the choice. The one exception is the statement `x = :t`, an
+approved departure (above). A declaration is not an operand:
 `1 | x := 2`, which the reference reads as `(1 | x) := 2`, is an error, as
 there (its desugarer rejects that left side, `Bad LHS to :=`; likewise
 `1 + x := 2`).
+
+After `x: t` or `:t`, as in the reference's `Def`:
+
+- `:=` is `=`: `:t := e` and `x: t := e` are the ascriptions `:t = e` and
+  `x: t = e` (DSTY1/2, DSWILD2 desugar both alike), so `:int := 3` gives
+  `3` and `x: int := (1, 2)` fails.
+- A further `: u` is the reference's infix colon, `e1 : u`, which desugars
+  to `e1 := :u`: `y: int : int` is `y := (:int |> int)`, and `:int : int`
+  is `(:int) |> int`. A chain nests from the right, `y: t : u : w = e`
+  being `y := ((e |> w) |> u) |> t`, the last type giving the value `:w`
+  when no `=` follows. A colon after any other term is an error, as the
+  reference's desugarer rejects it (`3 : int`, `Bad LHS to :=`).
+
+**Functions.** As the reference's `Fun := Def {'=>' Fun}`, funl reads a
+function wherever a declaration starts (a statement, a tuple item, a
+parameter item, a bracketed group or argument, a function's body, the value
+after `:=`) when a `=>` follows outside brackets before the statement ends
+(`;` or a closing bracket) and before a `,`, unless a `where` with a list
+condition came first, whose conditions take commas (after `where {c}` a
+comma is the enclosing list's again). Everything from the declaration's
+start to that `=>` is the parameter, a term matched against the argument:
+
+- `x => e`, `(p) => e`, `x: int => x`, `_: int => 3`, `:t => e`
+  (`(:t) => e`), `1 => 3`, `int[1] => 2`;
+- `:int = 3 => 7`, `:int := 3 => 7`, `y: any = 3 => y`, `x = 1 => 2`,
+  `:int : int => 7`;
+- `1 | x => x`, which is `(1 | x) => x`, and `x: any = (y: int) => y`, which
+  is `(x: any = (y: int)) => y`;
+- `(x: int) where x > 0 => x` and `x where x > 0, x < 5 => 7`: the where is
+  part of the parameter, as inside brackets, and its conditions never start
+  a function at that `=>` (`(x: int) where (x > 0) => x`).
+
+After brackets, `(p) => e` and `(p)<fx> => e` keep funl's meaning; effects
+go only there, so `(x: int)<decides> where c => e` is an error (the
+reference's tester stops with NotImplemented).
+
+**Approved departure: effects on `=>`.** Verse's `=>` takes no effects: its
+parser builds `Lam e1 e2` and the rewriter gives it `<succeeds>`, so
+`f := ((x:int)<decides> => x+1)` stops the tester with NotImplemented;
+Verse writes a function's effects on `function(p)<fx>{e}` or on a
+definition `f(p)<fx> := e`. funl reads `(p)<fx> => e` as that function,
+because the guide and the examples write effects on lambdas throughout and
+funl has no `function(p){…}` syntax.
+
+A `=>` has no range, as in
+Verse, whose parser builds `Lam e1 e2` from `Def '=>' Fun`: a `: t` after
+the brackets is the infix colon on the parameter (`ds (e1 : e2) = defn e1
+(Range e2)`), so `(x: int): int => x` has the parameter `x := (:int |> int)`,
+which ignores the argument, and `f := ((x: int): int => x); f[3]` is stuck.
+After effects a `: t` is an error, as `(x: int)<decides>: int => x` is in
+the reference (NotImplemented). A range is declared in a definition (below).
+Two forms start no function: `x := …` is a definition, whose value may be
+one (the departure below), and `set` and `var` are never parameters.
+
+**Definitions.** funl reads Verse's definition form as the reference's
+rewriter does (`rewriteDef` in `parser/Language/Verse/Rewrite.hs`, then
+`defn` in `FrontEnd/Desugar.hs`, DSFUN and DSTY). A name followed by a
+bracketed group, `f(…)`, is a definition when, after its groups and their
+effects, a `:=` or a `:` follows; otherwise `f(…)` is a call.
+
+- `f(p) := e` is `f := (p => e)`, and `f(p)<fx> := e` is
+  `f := ((p)<fx> => e)`: the group is the parameter, a term as for any
+  function (`f(x: int, y: int)` takes a tuple, `f()` takes `()`, `f(3)`
+  matches 3, and a bare name is an occurrence). The reference makes a
+  definition's function open (`getLamSpecs` defaults to `O`) and a `=>`
+  closed; nothing in its front end uses the difference, and funl's
+  functions are all closed.
+- `f(p)<fx>: t := e` is `f := ((p)<fx> => (e |> t))` (the rewriter's
+  `lam p fx (rhs ofType t)`), the function with the declared range t: in
+  the range `e |> t` is an `ascription` node, whose body is TOfTypeVR
+  (below), and verify takes its calls by declaration. t is in the
+  parameter's scope. `f := ((p)<fx> => (:t = e))` is the same core in the
+  reference, and the same in funl: a function whose body is an ascription
+  (through the names the body declares) has its range, whichever way it is
+  written. An ascription elsewhere in a body's value (after statements, in
+  an if's branches, bound to a name) is the same node, which a caller's
+  verification skolemises (`docs/verify-machine.md`, "Skolemise").
+  Matched against a value, as a parameter `g(f(x: int): int := 3) := …`
+  is (MFUN's contract), its body is that ascription `e |> t`, which ignores
+  the wrapped call's result.
+- `f(p)(q) := e` is curried, `f := (p => (q => e))`, each group with the
+  effects written after it (`f(p)<decides>(q)` puts `<decides>` on the
+  outer function); a range applies to the innermost function.
+- Further colons nest from the right, as for `x: t : u`: `f(p): t : u := e`
+  has the range t and the body `(e |> u) |> t`. Only t is the declared
+  range, whose rejection leaves the call stuck; `e |> u` inside is an
+  ascription computed in the domain, so a value u rejects fails the call
+  (`f(x: int): int : nat := x; f[0 - 3]` fails, as in the reference).
+- `f(p): t = e` defines as `:=` does (the reference's `Def '=' Def` with an
+  infix colon on the left is a definition); `f(p) = e`, with no colon, is
+  an equation with a call.
+- With no value the last type is the value `:t`: `f(p): t` is
+  `f := (p => :t)`, with no range, and `f(p): t : u` is
+  `f := (p => (:u |> t))`. Verify reads `:t` in the function's own body
+  by running t, not by the reference's Skolemise, so it finds such a
+  function stuck where the reference accepts it as a signature (a
+  departure, (b) in `docs/verify-machine.md`, "Skolemise"); a caller's
+  verification skolemises it.
+- `f` is in scope in its body, as for `f := …`, so it may recurse.
+- The definition is no exception to `Fun := Def {'=>' Fun}`: in
+  `f(x: int) := (y: int) => y` the whole definition is the parameter, as in
+  the reference, and `f` is not defined outside it.
+
+Rejected, as the reference rejects them: `f[x] := e` (`Bad LHS to :=`), a
+type with effects after it, `f(p): t<fx> := e` (NotImplemented), an
+effect other than funl's function effects (`SpecError`), and two counts,
+`<decides><succeeds>` (`SplitEffectError`).
+
+**Approved departure: funl's effects on a definition.** They are those of
+`(p)<fx> => e`, so a definition also takes `<iterates>` and the heap
+effects, which the reference's `getLamSpecs` rejects (`SpecError`): the
+approved effect extensions for functions cover the definition form too.
+
+**Approved gaps: forms the reference reads and funl rejects.** Each is an
+error in funl rather than given a meaning, to keep the parser small:
+
+- `<open>`, `<closed>` and `<invariant>` on a definition (the reference
+  runs them; funl's functions are all closed);
+- a bracketed head, `(f)(x) := e`, `(f(x: int)) := e`,
+  `(f(x: int)): int := e` or `(f(x: int): int) := e`, which the reference
+  reads as the unbracketed definition (its `expToPat` sees through
+  brackets);
+- `(): int => 7`, whose parameter the reference reads as `() := :int` (the
+  call then fails); `(x: int, y: int): int => 7` is rejected by both
+  (NotImplemented);
+- a built-in name as a head, `int(x: int) := …` or `tuple(x: any) := 5`,
+  which the reference lets a program shadow (funl reserves the names, as
+  for `int := …`).
+  Measured: DF1 to DF37, DR1 to DR10, G1 to G17 in `src/machine.verse.test.ts`.
 
 **Approved departure: `:=` around a function.** In the reference `=>` is looser
 than `:=`, so `f := (x: int) => x + 1` is `(f := (x: int)) => x + 1`, a function
 whose parameter is the term `f := x: int`, and `f` stays unbound (measured: a
 later `f[2]` is stuck, while `f := ((x: int) => x + 1); f[2]` gives `3`). funl
 reads `f := p => e` as `f := (p => e)`, as the guide and every example write a
-definition: with Verse's reading each one would need parentheses. Otherwise a
-function may start only where the reference reads it the same way: a
-statement, a tuple item, a parameter item, or another function's body.
-Elsewhere it needs brackets: as an operand, as in `f = (x => x)` or
-`1 | x => x` (which the reference reads as `(1 | x) => x`), and after
-`x: t =`, `:t =`, `set x =`, `var x :=` or `where`, where the reference would
-make the whole declaration its parameter. The rule reaches a `:=` nested
-there too: `x := 1 where f := (y: int) => y`, `x: any = f := (y: int) => y`,
-`set x = f := p => e` and `var x := f := p => e` are errors. This is approved
-with the departure above: a program the reference reads differently is
-rejected, never given another meaning. A function's body extends through
-choices and `where`; use braces or parentheses to include a sequence in it.
+definition: with Verse's reading each one would need parentheses. It does so
+for every parameter above (`f := x: int => x` is `f := (x: int => x)`), except
+one with a `where` outside brackets, where the reference makes the whole
+declaration the parameter: `x := 1 where (y: int) => y` and
+`x := 1 where f := (y: int) => y` are errors asking for brackets. So are a
+function as the value of `set x =` or `var x :=`, which the reference would
+also make the parameter. Outside those cases the approved reading does give
+some programs another meaning than the reference's: `x := 3 => x; 5` is
+`x := (3 => x)` in funl, where the reference reads `(x := 3) => x` (both
+give 5, but a later use of x is stuck in the reference). That is the extent
+of the approved departure. A function's body extends through choices and
+`where`; use braces or parentheses to include a sequence in it.
 
 `set x = e` and `var x := e; body` take a declaration's value, as the
 reference's `Var` does: `set x = 1 | 2 where c` sets `x` to
@@ -236,7 +388,7 @@ function type's range it wraps, as in a domain. So the body of
 `(x: any) => (:int, :int)` ends, after the parameter's matches, with MTup on a
 new `'u1`: `'u1 = ('u2, 'u4); 'u3 = 'u2 |> int; 'u5 = 'u4 |> int; ('u3, 'u5)`.
 
-A declared range `(p)<fx>: t => e` is the reference's body `e |> t`
+A declared range, `f(p)<fx>: t := e`, is the reference's body `e |> t`
 (TOfType), which matched in the range is `y := e; check<succeeds>{ t[y] }`
 (TOfTypeVR: the rewriter running verified code, as funl's run compares to
 it): `'u1 = e; check<succeeds> { t['u1] }`, with `e` computed as an
@@ -309,7 +461,9 @@ Verse but definitions (DSTY1/2, DSWILD2): `e |> t` and `x := e |> t`, with the
 effect `<succeeds>` (the rewriter ignores the one written). As the rewriter
 runs verified code, an ascription matched in a domain is TOfTypeVD, `y := e;
 check<succeeds>{ t[y] }; y |> t`, and in a range TOfTypeVR, the same without
-the last assertion; either way its input is not used. Measured C6, E11, E13,
+the last assertion, inside an `ascription` node with the function's effect,
+which a caller's verification skolemises (TOfTypeXR); either way its input is
+not used. Measured C6, E11, E13,
 N6, N7, W5, Y90, Z5 to Z8, AS1 to AS6.
 `x := e` is MDef, `x = (u ⇝ e)` with u new: e computed, as before. Measured: `src/machine.verse.test.ts`, S1 to S26, T1 to T13.
 

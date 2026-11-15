@@ -634,8 +634,8 @@ function readWorlds(made: Made, worlds: readonly WorldOutcome[], standing: Stand
  *
  * A world relative to a callee that does not keep its declaration speaks
  * only of the runs where the callee behaves as declared, and a world its
- * range discharged may be a real run (`g := (n: int)<succeeds>: (r => { n
- * > 0; r }) => n` returns on no n <= 0, as declared; it does in a run).
+ * range discharged may be a real run (`g(n: int)<succeeds>: (r => { n
+ * > 0; r }) := n` returns on no n <= 0, as declared; it does in a run).
  * The function itself is such a callee where it calls itself: a recursive
  * call is taken by induction, which holds only of a function that keeps
  * its declaration. One with a finding does not, so its own range may have
@@ -643,8 +643,8 @@ function readWorlds(made: Made, worlds: readonly WorldOutcome[], standing: Stand
  * The verdict asked is the one of the round before, as for any callee. A
  * function type is the argument's to keep.
  *
- * A callee that is proved speaks the same way of its own callees: `u :=
- * (n: int)<succeeds>: (r => { n > 0; r }) => g[n]` is proved relative to
+ * A callee that is proved speaks the same way of its own callees:
+ * `u(n: int)<succeeds>: (r => { n > 0; r }) := g[n]` is proved relative to
  * that `g`, and returns on n <= 0 as `g` does. So `conditional` asks every
  * function the worlds rest on, through their callees (`restsOn`), and one
  * that does not keep its declaration anywhere down there takes "every"

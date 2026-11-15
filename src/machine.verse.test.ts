@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { Machine } from "./machine.ts";
 import { parse } from "./parser.ts";
+import { ParseError } from "./source.ts";
 import { verify } from "./verify.ts";
 
 /**
@@ -23,8 +24,8 @@ interface Measured {
   readonly budget?: number;
 }
 
-const nats = "nats := (n: int): int => (n | nats[n + 1]); ";
-const up = "up := (n: int): int => (n | (n < 5; up[n + 1])); ";
+const nats = "nats(n: int): int := (n | nats[n + 1]); ";
+const up = "up(n: int): int := (n | (n < 5; up[n + 1])); ";
 const id = "id := (z: any) => z; ";
 const forInt = "f := (r := for (i := 1 | 2) { :int }) => r; ";
 const done = (...answers: string[]): Pick<Measured, "status" | "answers"> => ({
@@ -383,7 +384,7 @@ const measured: readonly Measured[] = [
   { id: "K11", source: "for (i := 1|2; check<succeeds>{ i > 1 }) { i }", ...stuck },
   { id: "K12", source: "f := (x: int) => x > 0; f(0)", ...stuck },
   { id: "K13", source: "f := (x: int) => (x | x); f(1)", ...stuck },
-  { id: "K14", source: "f := (x: any): int => x; f(())", ...stuck },
+  { id: "K14", source: "f(x: any): int := x; f(())", ...stuck },
   { id: "K16", source: "(check<succeeds>{ fail }; 1) | 2", ...stuck },
   { id: "K17", source: "all{ 1 | (check<succeeds>{ fail }; 2) }", ...stuck },
   { id: "K19", source: "x := check<decides>{ 1 | 2 }; 3", ...stuck },
@@ -396,10 +397,10 @@ const measured: readonly Measured[] = [
   { id: "K27", source: "one{ (check<succeeds>{ fail }; fail) | 2 }", ...done("2") },
   { id: "K29", source: "f := (x: int) => x > 0; g := (y: int) => f(y); all{ g[0] }", ...stuck },
   { id: "K30", source: "for (i := 1|2) { f := (x: int) => x > 1; f(i) }", ...stuck },
-  { id: "K31", source: "f := (x: int): int => (x | x); f(1)", ...stuck },
+  { id: "K31", source: "f(x: int): int := (x | x); f(1)", ...stuck },
   {
     id: "K32",
-    source: "f := (x: any): int => x; f(1 | ())",
+    source: "f(x: any): int := x; f(1 | ())",
     status: "stuck",
     answers: ["1"],
   },
@@ -643,7 +644,7 @@ const measured: readonly Measured[] = [
   {
     id: "NR15",
     source:
-      "f := (x: any): any => (y: any; z: any; y = 1; z = 2; x = { 1; (y,) = (z,) }); x: any; all{ f[x] }",
+      "f(x: any): any := (y: any; z: any; y = 1; z = 2; x = { 1; (y,) = (z,) }); x: any; all{ f[x] }",
     ...stuck,
   },
   { id: "NR16", source: "x: any; all{ w := 3; x = (((x,) = w) where 1 = 1); 5 }", ...done("()") },
@@ -1180,28 +1181,28 @@ const measured: readonly Measured[] = [
   // is `e |> t` in the range: check<succeeds>{t[q]}, broken (stuck)
   // when t rejects the result, whatever the effect. A `:t` in a body is the
   // assertion `q |> t`, run as t[q] on the new unknown q.
-  { id: "O1", source: "f := (x: any): int => x; f[()]", ...stuck },
-  { id: "O2", source: "f := (x: any): int => x; f[3]", ...done("3") },
+  { id: "O1", source: "f(x: any): int := x; f[()]", ...stuck },
+  { id: "O2", source: "f(x: any): int := x; f[3]", ...done("3") },
   { id: "O3", source: "f := (x: any) => :int; f[()]", ...stuck },
-  { id: "O8", source: "f := (x: any): int => x; one{ f[()] | 7 }", ...stuck },
-  { id: "O9", source: "f := (x: any): int => (x | 9); all{ f[()] }", ...stuck },
-  { id: "O10", source: "f := (x: any)<decides>: int => x; one{ f[()] | 7 }", ...stuck },
-  { id: "R3", source: "ten := (r: any) => r * 10; f := (n: int): ten => n; f[4]", ...done("40") },
+  { id: "O8", source: "f(x: any): int := x; one{ f[()] | 7 }", ...stuck },
+  { id: "O9", source: "f(x: any): int := (x | 9); all{ f[()] }", ...stuck },
+  { id: "O10", source: "f(x: any)<decides>: int := x; one{ f[()] | 7 }", ...stuck },
+  { id: "R3", source: "ten := (r: any) => r * 10; f(n: int): ten := n; f[4]", ...done("40") },
   {
     id: "R4",
     source:
-      "nat := (k: any) => { k >= 0; k }; f := (n: int)<decides>: nat => n - 5; all{ f[7] | f[3] }",
+      "nat := (k: any) => { k >= 0; k }; f(n: int)<decides>: nat := n - 5; all{ f[7] | f[3] }",
     ...stuck,
   },
   {
     id: "R5",
-    source: "two := (r: any) => (r | r + 1); f := (n: int): two => n; f[4]",
+    source: "two := (r: any) => (r | r + 1); f(n: int): two := n; f[4]",
     ...stuck,
   },
   { id: "R8", source: "f := (x: any) => (:int, :int); f[0]", ...stuck },
   { id: "R9", source: "f := (x: any) => (y: int); f[0]", ...stuck },
-  { id: "R10", source: "f := (x: any): int => (x | 9); f[3]", ...done("3", "9") },
-  { id: "R11", source: "k := 5; f := (n: int): int => k; f[0]", ...done("5") },
+  { id: "R10", source: "f(x: any): int := (x | 9); f[3]", ...done("3", "9") },
+  { id: "R11", source: "k := 5; f(n: int): int := k; f[0]", ...done("5") },
   // No occurs check: an equation that would make a tuple contain itself is
   // one no rule reduces, until its unknown gets a value elsewhere.
   { id: "OC1", source: "x: any; ys := for (i := 1 | 2) { x[0] }; x = (ys,); ys", ...stuck },
@@ -1607,16 +1608,270 @@ describe("Essential Verse's measured results", () => {
     );
   });
 
+  // A `:t` starts a declaration (the reference's `In := ':' (In | NotEq)`,
+  // tried only where a `Def` starts) and is no operand: the reference gives a
+  // parse error at the `:` of each (q2.cmp, q3.cmp), funl asks for brackets.
+  // After `=` funl reads it, an approved departure (T1).
+  it.each([
+    "x | :int",
+    ":int | :int",
+    "x | :int | x",
+    ":int | x | :int",
+    "x = 1 | :int",
+    "x = (1 | :int)",
+    "y := 1 | :int; 1",
+    "int[1 | :int]",
+    "(x | :int)",
+    "g[1] | :int",
+    "1 + :int",
+    "x * :int",
+    "x < :int",
+    "x > :int",
+    "f := ((y: int) => 1 | :int); 1",
+    "f := ((x | :int) => 7); f[1]",
+    "f := ((1 | :int) => 7); f[1]",
+  ])("rejects %s, where :t is an operand", (expression) => {
+    expect(() => parse(`all{ x := 1; g := ((a: int) => a); ${expression} }`)).toThrow(
+      "Put :t in parentheses here: (:t).",
+    );
+  });
+
+  // Where the reference reads `:t`: a choice after it is its type, and in
+  // brackets it is an operand (q5.cmp; xs = (1, 2), ys = (3,)). The last
+  // rows parse in both, and both are stuck on them.
+  it.each([
+    ["all{ (:xs) | ys }", ["(1, 2, (3,))"]],
+    ["all{ ys | (:xs) }", ["((3,), 1, 2)"]],
+    ["all{ (:xs) | (:ys) }", ["(1, 2, 3)"]],
+    ["all{ :xs | ys }", ["(1, 2, 3)"]],
+    ["all{ (:xs | ys) }", ["(1, 2, 3)"]],
+    ["all{ x: (1 | 2) = 2; x }", "stuck"],
+    ["all{ x: int = :int; 1 }", "stuck"],
+    ["all{ y := :int | 7; 1 }", "stuck"],
+    ["all{ ::xs; 1 }", "stuck"],
+    ["all{ x: :xs; x }", "stuck"],
+  ] satisfies [string, string[] | "stuck"][])(
+    "reads %s as the reference",
+    (expression, expected) => {
+      const result = new Machine(parse(`xs := (1, 2); ys := (3,); ${expression}`)).run(20000);
+      if (expected === "stuck") expect(result.status).toBe("stuck");
+      else expect(result.answers.map((answer) => answer.text)).toEqual(expected);
+    },
+  );
+
+  // The approved departure is only `x = :t`, a whole statement after a plain
+  // operand. The reference rejects every `=` row at the `:` (q8.cmp), and so
+  // does funl here; it reads T1, `(x) = :int` and `x = :int | 3` (E1, E11).
+  it.each([
+    "x = 1 = :int; 1",
+    ":int = 1 = :int; 1",
+    "y := 1 = :int; 1",
+    "f := ((a: int, 5 = :int) => a); 1",
+    "if (x = :int) then { 1 } else { 2 }",
+    "x | 1 = :int; 1",
+    "x = :int = 1; 1",
+    "(x = :int)",
+    "x = :int, 1",
+    "f := ((p: any) => p = :int); 1",
+    "x = :int where 1 = 1; 1",
+  ])("rejects %s, where :t is not the approved x = :t", (expression) => {
+    expect(() => parse(`all{ x: any; ${expression} }`)).toThrow(
+      "Put :t in parentheses here: (:t).",
+    );
+  });
+
+  it.each(["x = :int | 3; 1", "(x) = :int; 1", "(x = :int; 1)", "{ x = :int }; 1"])(
+    "reads %s, the approved x = :t",
+    (expression) => {
+      expect(new Machine(parse(`all{ x: any; ${expression} }`)).run(20000).status).toBe("stuck");
+    },
+  );
+
+  // Forms the reference reads that funl once rejected (q7.cmp, measured):
+  // `:t := e` and `x: t := e` (the ascription, DSTY), the infix colon
+  // `e1 : u` after `x: t` or `:t` (`e1 := :u`), a bare `:t` parameter, and a
+  // where after the parameter's brackets (`Fun := Def {'=>' Fun}`).
+  it.each([
+    ["A1", ":int := 3", ["3"]],
+    ["A2", "y := :int := 3; 1", ["1"]],
+    ["A3", ":int := (1, 2)", []],
+    ["A4", "x: int := 3; x", ["3"]],
+    ["A5", "x: int := (1, 2); x", []],
+    ["A7", "(:int := 3) + 1", ["4"]],
+    ["B1", "y: int : int; 1", "stuck"],
+    ["B2", ":int : int; 1", "stuck"],
+    ["B3", ":int:int; 1", "stuck"],
+    ["B4", "y: int : int; y = 3; y", ["3"]],
+    ["B5", "y: int : int : int; y = 3; y", ["3"]],
+    ["B6", "y: int : int = 3; y", ["3"]],
+    ["B9", "(:int : int)", "stuck"],
+    ["B11", "y: int : (1 | 2); y", "stuck"],
+    ["B12", "y: any : int; y = 4; y", ["4"]],
+    ["C1", "f := (:int => 3); f[1]", ["3"]],
+    ["C2", "f := (:int => 3); f[(1, 2)]", []],
+    ["C3", "xs := (1, 2); f := (:xs => 3); f[1]", ["3"]],
+    ["C6", "f := (::int => 3); f[1]", "stuck"],
+    ["C7", "f := (:int where 1 = 1 => 3); f[1]", ["3"]],
+    ["D1", "f := ((x: int) where x > 0 => x); f[3]", ["3"]],
+    ["D2", "f := ((x: int) where x > 0 => x); f[0]", []],
+    ["D3", "f := ((x: int) where y := 2 * x => y); f[3]", ["6"]],
+    ["D4", "f := ((x: int, z: int) where x > z, z > 0 => x + z); f[3, 1]", ["4"]],
+    ["D5", "f := ((x: int) where {x > 0} => x); f[3]", ["3"]],
+    ["D6", "f := ((x: int) where x > 0 where x < 5 => x); f[3] | f[7]", ["3"]],
+    ["D9", "x := 3; f := (x where x > 0 => 7); f[3]", ["7"]],
+  ] satisfies [string, string, string[] | "stuck"][])(
+    "%s: reads %s as the reference",
+    (_id, source, expected) => {
+      const result = new Machine(parse(source)).run(20000);
+      if (expected === "stuck") expect(result.status).toBe("stuck");
+      else {
+        expect(result.status).toBe("complete");
+        expect(result.answers.map((answer) => answer.text)).toEqual(expected);
+      }
+    },
+  );
+
+  // Any declaration followed by `=>` is a parameter (`Fun := Def {'=>'
+  // Fun}`), and a where's conditions stop at the parameter's own arrow
+  // (q15.cmp, q16.cmp, measured; review round 3 L3-L8).
+  it.each([
+    ["M2", "all{ f := (int => 7); f[int] }", ["(7,)"]],
+    ["M3", "all{ f := x: int => x; 1 }", ["(1,)"]],
+    ["M5", "all{ x := 1; g := (1 | x => x); g[1] }", ["(1, 1)"]],
+    ["M6", "all{ x: any = (y: int) => y; 0 }", ["(0,)"]],
+    ["M9", "all{ (1 where {2 = 2}, (y: int) => y)[0] }", ["(1,)"]],
+    ["M10", "all{ f := (x: int => x); f[3] }", ["(3,)"]],
+    ["M11", "all{ f := (_: int => 3); f[3] }", ["(3,)"]],
+    ["M12", "all{ f := (:int = 3 => 7); f[3] }", ["(7,)"]],
+    ["M13", "all{ f := (:int := 3 => 7); f[3] }", ["(7,)"]],
+    ["M14", "all{ f := (1 => 3); f[1] }", ["(3,)"]],
+    ["M15", "all{ f := ((x:int): int where x > 0 => x); f[3] }", "stuck"],
+    ["M17", "all{ x := 1; f := (x = 1 => 2); f[1] }", ["(2,)"]],
+    ["M18", "all{ f := ((x) | 1 => 2); x := 5; f[1] | f[5] | f[6] }", ["(2, 2)"]],
+    ["M19", "all{ f := (int[1] => 2); f[1] }", ["(2,)"]],
+    ["M20", "all{ f := (y: any = 3 => y); f[3] }", ["(3,)"]],
+    ["M21", "all{ f := ((x:int) where (x > 0) => x); f[3] }", ["(3,)"]],
+    ["M22", "all{ ok := 1; f := ((x:int) where ok => x); f[3] }", ["(3,)"]],
+    ["M23", "all{ f := ((x:int) where x > 0, (x < 5) => x); f[3] }", ["(3,)"]],
+    ["M24", "all{ x := 3; f := (x where (x > 0) => 7); f[3] }", ["(7,)"]],
+    ["M25", "all{ x := 3; (x where x > 0, (y: int) => y)[3] }", "stuck"],
+    ["M26", "all{ f := (:int => :int => 3); f[1][2] }", ["(3,)"]],
+    ["M27", "all{ f := (x: int => y: int => x + y); f[1][2] }", ["(3,)"]],
+    ["M28", "all{ f := ((x:int) => (y:int) where y > x => x + y); f[1][2] | f[3][2] }", ["(3,)"]],
+    ["M29", "all{ g := (x: int => x)[4]; g }", ["(4,)"]],
+    ["M30", "all{ f := (x: int where x > 1 => x); f[1] | f[2] }", ["(2,)"]],
+    ["N1", "all{ f := ((x:int): int where x > 0 => x); f[3] }", "stuck"],
+    ["N2", "all{ (x: int) : int; x = 3; x }", ["(3,)"]],
+    ["N3", "all{ (x: int) := 3; x }", ["(3,)"]],
+    ["N4", "all{ (:int) := 3 }", ["(3,)"]],
+    ["N5", "all{ (:int) : int; 1 }", "stuck"],
+    ["N7", "all{ (x: int) := (1, 2); x }", ["()"]],
+  ] satisfies [string, string, string[] | "stuck"][])(
+    "%s: reads %s as the reference",
+    (_id, source, expected) => {
+      const result = new Machine(parse(source)).run(20000);
+      if (expected === "stuck") expect(result.status).toBe("stuck");
+      else {
+        expect(result.status).toBe("complete");
+        expect(result.answers.map((answer) => answer.text)).toEqual(expected);
+      }
+    },
+  );
+
+  // Verse's definition form, `f(p)<fx>: t := e` (the rewriter's rewriteDef,
+  // `lam p fx (e |> t)`), and the `=>` that has no range: `(x: int): int => x`
+  // is the infix colon on the parameter, `x := (:int |> int)` (d2.cmp, d3.cmp,
+  // measured with --assume-verified, as funl runs).
+  it.each([
+    ["DF1", "all{ f(x: int) := x + 1; f[3] }", ["(4,)"]],
+    ["DF2", "all{ f(x: int): int := x + 1; f[3] }", ["(4,)"]],
+    ["DF3", "all{ f(x: int)<decides> := x + 1; f[3] }", ["(4,)"]],
+    ["DF4", "all{ f(x: int)<decides>: int := x > 2; f[3] | f[1] }", ["(3,)"]],
+    ["DF5", "all{ f(x: int)(y: int) := x + y; f[3][4] }", ["(7,)"]],
+    ["DF6", "all{ f(x: int)(y: int): int := x + y; f[3][4] }", ["(7,)"]],
+    ["DF7", "all{ f(x: int)<decides>(y: int) := x + y; f[3][4] }", ["(7,)"]],
+    ["DF8", "all{ f(x: int)(y: int)(z: int): int := x + y + z; f[1][2][3] }", ["(6,)"]],
+    ["DF9", "all{ f(x: int, y: int) := x + y; f(3, 4) }", ["(7,)"]],
+    ["DF10", "all{ f(x: int, y: int): int := x + y; f[(3, 4)] }", ["(7,)"]],
+    ["DF11", "all{ f(): int := 5; f[()] }", ["(5,)"]],
+    ["DF12", "all{ f(:int): int := 5; f[3] }", ["(5,)"]],
+    ["DF13", "all{ f(3) := 4; f[3] | f[2] }", ["(4,)"]],
+    [
+      "DF14",
+      "all{ f(n: int): int := if (n = 0) then { 0 } else { n + f(n - 1) }; f[3] }",
+      ["(6,)"],
+    ],
+    ["DF15", "all{ f(x: int): int = x + 1; f[3] }", ["(4,)"]],
+    ["DF16", "all{ f(x: int): int; f[3] }", "stuck"],
+    ["DF17", "all{ f(x: int): int : int := x; f[3] }", ["(3,)"]],
+    ["DF18", "all{ f(x: int): int := x where x > 0; f[3] }", ["(3,)"]],
+    ["DF19", "all{ g := (f(x: int): int := x + 1; f); g[3] }", ["(4,)"]],
+    ["DF20", "all{ f(x: int): int := g[x]; g(y: int): int := y * 2; f[3] }", ["(6,)"]],
+    ["DF21", "all{ f(x: int) := x; y := 4; f[y] }", ["(4,)"]],
+    ["DF23", "all{ f(x: any): int := x; f[(1, 2)] }", "stuck"],
+    ["DF25", "all{ f(x: int) := ((y: int) => x + y); f[1][2] }", ["(3,)"]],
+    ["DF28", "all{ f(x: int): int : int; f[3] }", "stuck"],
+    ["DF29", "all{ f(x: int): int := 1 | 2; f[3] }", ["(1, 2)"]],
+    ["DF30", "all{ f(x: int)<decides>: int := (x > 2) | 7; f[3] }", ["(3, 7)"]],
+    ["DF31", "all{ f(x: int): int := (1, 2); f[3] }", "stuck"],
+    ["DF32", "all{ f(x: int)(y: int)<decides>: int := x > y; f[3][1] | f[1][3] }", ["(3,)"]],
+    // A ranged definition matched against a value (MFUN) is `e |> t` there.
+    ["DF33", "all{ g(f(x: int): int := 3) := f[1]; g[(y: int) => 4] }", ["(3,)"]],
+    ["DF34", "all{ h := (f(x: int): int := 3 => f[1]); h[(y: int) => 4] }", ["(3,)"]],
+    ["DF35", "all{ f(g(:int): int = 3, z: int): int := g[z]; f[((y: int) => y), 4] }", ["(3,)"]],
+    ["DF36", "all{ f(g(:int): int : int, z: int): int := g[z]; f[((y: int) => y), 4] }", "stuck"],
+    [
+      "DF37",
+      "all{ f(x: int): int : nat := x; nat := (k: int) => { k >= 0; k }; f[0 - 3] }",
+      ["()"],
+    ],
+    ["G1", "all{ f := ((x: int): int => x); f[3] }", "stuck"],
+    ["G2", "all{ f := ((x: int): int => x + 1); f[3] }", "stuck"],
+    ["G6", "all{ f := ((x: int) => (:int = x + 1)); f[3] }", ["(4,)"]],
+    ["G8", "all{ f := ((x: int): int => x); f[(1, 2)] }", "stuck"],
+    ["G9", "all{ f := ((x: any): int => x); f[(1, 2)] }", "stuck"],
+    ["G13", "all{ f := ((x: int): int => 7); f[3] }", "stuck"],
+    ["G14", "all{ f := ((x: int): int => 7); f[(1, 2)] }", "stuck"],
+    ["G15", "all{ ((x: int): int => x)[3] }", "stuck"],
+    ["X1", "all{ x := 3 => x; 5 }", ["(5,)"]],
+  ] satisfies [string, string, string[] | "stuck"][])(
+    "%s: reads %s as the reference",
+    (_id, source, expected) => {
+      const result = new Machine(parse(source)).run(20000);
+      if (expected === "stuck") expect(result.status).toBe("stuck");
+      else {
+        expect(result.status).toBe("complete");
+        expect(result.answers.map((answer) => answer.text)).toEqual(expected);
+      }
+    },
+  );
+
+  // Rejected, as the reference rejects them: `Bad LHS to :=` (DR1, DR8), a
+  // type with effects after it and effects before a `=>` range
+  // (NotImplemented: DR2, DR10, and a tuple parameter with a colon, G17),
+  // and two counts or an unknown effect (SplitEffectError, SpecError).
+  it.each([
+    ["DR1", "all{ f[x: int] := x + 1; f[3] }"],
+    ["DR2", "all{ f(x: int): int<decides> := x + 1; f[3] }"],
+    ["DR3", "all{ f(x: int)<decides><succeeds> := x; f[3] }"],
+    ["DR4", "all{ f(x: int)<maybe> := x; f[3] }"],
+    ["DR8", "all{ g := 5; g[0](x: int) := x + 1; 3 }"],
+    ["DR10", "all{ f := ((x: int)<decides>: int => x); f[3] }"],
+    ["G17", "all{ f := ((x: int, y: int): int => 7); f[(1, 2)] }"],
+  ])("%s: rejects %s", (_id, source) => {
+    expect(() => parse(source)).toThrow(ParseError);
+  });
+
   // Approved: a function starting a value where the reference makes the
   // whole declaration its parameter is rejected (r2.cmp R18-R20: Verse gives
-  // a function there).
-  it.each([
-    "all{ (1 where 2 = 2, (y: int) => y) }",
-    "all{ x := 1 where f := (y: int) => y; x }",
-    "all{ x: any = f := (y: int) => y; x }",
-  ])("rejects the function in %s", (source) => {
-    expect(() => parse(source)).toThrow("Put the function in parentheses");
-  });
+  // a function there). funl reads `(1 where 2 = 2, (y: int) => y)` and
+  // `x: any = (y: int) => y` as the reference does now (q15.cmp M6-M8).
+  it.each(["all{ x := 1 where f := (y: int) => y; x }", "all{ var x := (y: int) => y; 1 }"])(
+    "rejects the function in %s",
+    (source) => {
+      expect(() => parse(source)).toThrow("Put the function in parentheses");
+    },
+  );
 
   for (const entry of measured) {
     it(`${entry.id}: ${entry.source}`, () => {
@@ -1708,6 +1963,114 @@ describe("Essential Verse's verify on broken checks", () => {
     ["V6", "f := (x: int)<succeeds> => 1", "proved"],
   ])("%s: %s", (_, source, verdict) => {
     expect(verify(parse(`${source}; 0`)).functions.at(-1)?.verdict).toBe(verdict);
+  });
+});
+
+describe("Essential Verse's verify on ascriptions (Skolemise)", () => {
+  // Measured with the rewriter's verify (vd.cmp, vd2.cmp, and the rows of
+  // docs/verify-machine.md, "Skolemise"): an assertion `e |> t` a verify
+  // reaches is skolemised, e dropped. A callee's range ascription is,
+  // wherever its body's value comes from it (TOfTypeXR): a declared range,
+  // the end of a block, each branch of an if, a name bound as the whole
+  // body, `:t` alone. The caller's `g(y) > y` is then not proved. The
+  // function's own verify checks a range ascription (TOfTypeVR) and
+  // skolemises a statement `z: t := e` after its check (TOfTypeVD); a
+  // callee's statement is run (TOfTypeXD).
+  it.each([
+    ["VD1", "g(x: int): int := x + 1; f := (y: int)<succeeds> => g(y) > y", "violated"],
+    ["VD2", "g := ((x: int) => (:int = x + 1)); f := (y: int)<succeeds> => g(y) > y", "violated"],
+    ["VD3", "g(x: int)<decides>: int := x > 0; f := (y: int)<decides> => g[y]", "proved"],
+    ["VD4", "g(x: int)<succeeds>: int := x > 0", "violated"],
+    ["VD5", "g(n: int)<succeeds>: int := if (n < 1) then { 0 } else { n + g(n - 1) }", "proved"],
+    ["VD6", "g := ((x: int) => (:int = (x > 0))); f := (y: int)<succeeds> => g(y)", "proved"],
+    [
+      "S1",
+      "g := ((x: int) => (z := x + 1; :int = z)); f := (y: int)<succeeds> => g(y) > y",
+      "violated",
+    ],
+    [
+      "S2",
+      "g := ((x: int) => if (x > 0) then { :int = x + 1 } else { :int = 1 }); f := (y: int)<succeeds> => g(y) > 0",
+      "violated",
+    ],
+    ["S3", "g := ((x: int) => (z: int := x + 1)); f := (y: int)<succeeds> => g(y) > y", "violated"],
+    ["S4", "g := ((x: int) => :int); f := (y: int)<succeeds> => g(y) > y", "violated"],
+    [
+      "S7",
+      "g := ((x: int) => (:int = x + 1) | 5); f := (y: int)<succeeds> => g[y] > y",
+      "violated",
+    ],
+    [
+      "R3-2",
+      "g := ((x: int) => (:int = (z := x + 1; z))); f(y: int)<succeeds> := g(y) > y",
+      "violated",
+    ],
+    [
+      "Q1",
+      "g := ((x: int) => (:int = x + 1) where x > 0); f(y: int)<succeeds> := g[y] > y",
+      "violated",
+    ],
+    ["P12", "g := ((x: int) => (:int, :int)); f(y: int)<succeeds> := g(y)(0) < y", "violated"],
+    [
+      "P14",
+      "g := ((x: int) => (z := x - 1; :int = z)); f(y: int)<succeeds> := g(y) < y",
+      "violated",
+    ],
+    // The ascription's value is dropped, its failure with it: g is
+    // flagged on its own, its caller is not.
+    ["P16", "g := ((x: int) => (:int = (x > 0; x))); f(y: int)<succeeds> := g(y)", "proved"],
+    // A statement of the callee runs (TOfTypeXD).
+    ["P5", "g(x: int) := (z: int := x - 1; z); f(y: int)<succeeds> := g(y) < y", "proved"],
+    // The function's own statement is skolemised (TOfTypeVD) ...
+    ["P1", "f(x: int)<succeeds> := (z: int := x - 1; z < x)", "violated"],
+    ["P2", "f(x: int)<succeeds> := (z := x - 1; z < x)", "proved"],
+    // ... and its own range ascription checked (TOfTypeVR).
+    ["P3", "f(x: int)<succeeds> := (:int = (x < x - 1))", "violated"],
+    // A function made in the body is the body's code: its range is checked.
+    ["P6", "f(y: int)<succeeds> := (g := ((x: int) => (:int = x - 1)); g(y) < y)", "proved"],
+    ["P10", "g := ((n: int) => (:int = (if (n < 1) then { 0 } else { n + g(n - 1) })))", "proved"],
+  ])("%s: %s", (_, source, verdict) => {
+    const verified = verify(parse(`${source}; 0`)).functions;
+    // The first function written is the one the row is about where a function is made in it.
+    const row = source.startsWith("f(") ? verified[0] : verified.at(-1);
+    expect(row?.verdict).toBe(verdict);
+  });
+
+  // Matched since departure (d) was decided: a function made inside the
+  // verification by a callee's code, and a contract's wrapper made there,
+  // runs, and its ascription's value is then forgotten. The rewriter, which
+  // verifies such a function where it is made and skolemises, rejects each
+  // f too (measured: R3-1 both spellings, P7, P8).
+  it.each([
+    ["R3-1", "g(x: int)(w: int): int := x + w; f := (y: int)<succeeds> => g(y)(1) > y"],
+    [
+      "R3-1b",
+      "g := ((x: int) => (w: int) => (:int = x + w)); f := (y: int)<succeeds> => g(y)(1) > y",
+    ],
+    ["P7", "mk(n: int) := ((x: int) => (:int = x - n)); f(y: int)<succeeds> := mk(1)(y) < y"],
+    [
+      "P8",
+      "gg(x: int) := x - 1; h := (k: type{(:int)<succeeds> => :int}, x: int) => k(x); m(y: int)<succeeds> := h(gg, y) < y",
+    ],
+  ])("%s: %s", (_, source) => {
+    expect(verify(parse(`${source}; 0`)).functions.at(-1)?.verdict).toBe("violated");
+  });
+
+  // A curried definition with no range has nothing to forget: proved, as the rewriter.
+  it("P7c: g(x: int)(w: int) := w - x; f(y: int)<succeeds> := g(1)(y) < y", () => {
+    const source = "g(x: int)(w: int) := w - x; f(y: int)<succeeds> := g(1)(y) < y; 0";
+    expect(verify(parse(source)).functions.at(-1)?.verdict).toBe("proved");
+  });
+
+  // Not matched (A1): the rewriter skolemises a statement's value that
+  // holds an unknown, and accepts f, whose calls give two results.
+  it("departs on a statement's value with an unknown (A1)", () => {
+    const source = "f(x: int)<decides> := (z: any := _; z = (1 | 2)); 0";
+    expect(verify(parse(source)).functions[0]?.verdict).toBe("violated");
+  });
+
+  it("departs on the function's own `:t` (S4's g)", () => {
+    expect(verify(parse("g := ((x: int) => :int); 0")).functions[0]?.verdict).toBe("stuck");
   });
 });
 

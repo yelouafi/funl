@@ -303,7 +303,7 @@ describe("if, check and for terms", () => {
     );
     // check<iterates>{t} is t's block, computed: an equation, not a contract.
     expect(core("(check<iterates>{ (:int) => :int }) => 0")).toMatch(
-      /^\(\('1: any\) => \{\n {2}exists '2 \{\n {4}exists 'u2 \{\n {6}'1 = /,
+      /^\(\('1: any\) => \{\n {2}exists '4 \{\n {4}exists 'u2 \{\n {6}'1 = /,
     );
   });
 

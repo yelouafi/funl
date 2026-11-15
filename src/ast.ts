@@ -118,15 +118,18 @@ export interface DeclaredEffect extends Effects {
 }
 
 /**
- * A function's declared range, `(p)<fx>: t => e`, as Verse writes
- * `f(p)<fx>:t := e`. Essential Verse desugars it to the body `e |> t`, which
- * matched in the range is `y := e; check<succeeds>{ t[y] }` (TOfTypeVR): the
- * call gives t's result for y, and a result t rejects breaks the check, an
- * error, whatever the effect (the rewriter is stuck there). t is in the
- * parameters' scope, so it may mention them. check is `t[input]` on its own,
- * for verify to run on an unknown result where a call is taken by its
- * declaration; domain counts the parameter's match statements at the start
- * of the body.
+ * A function's declared range, from Verse's definition form `f(p)<fx>: t :=
+ * e`, or from `(p)<fx> => (:t = e)`, the same core: Essential Verse
+ * desugars either to `function(p)<fx>{ e |> t }`, the body `e |> t` (an
+ * ascription node), which matched in the range is `y := e;
+ * check<succeeds>{ t[y] }` (TOfTypeVR): the call gives t's result for y, and
+ * a result t rejects breaks the check, an error, whatever the effect (the
+ * rewriter is stuck there). A function has one when its body, after the
+ * parameter's matches and through the names it declares, is an ascription.
+ * t is in the parameters' scope, so it may mention them. check is
+ * `t[input]` on its own, for verify to run on an unknown result where a
+ * call is taken by its declaration; domain counts the parameter's match
+ * statements at the start of the body.
  */
 export interface DeclaredRange {
   readonly input: string;
@@ -402,18 +405,49 @@ export type Expression = SourceNode &
         readonly typeCheck?: true;
       }
     /**
-     * Essential Verse's assertion `value |><effect> type` (OfType): what
-     * `:t` becomes where it is matched in a function's range, its body or a
-     * function type's result (Mcolon1), effect being the function's. The
+     * Essential Verse's assertion `value |><effect> type` (OfType). The
      * assertion is that value has type t. Outside a verification the
      * authors' rewriter runs it as the call t[value] (reduceOfType), and so
-     * does funl.
+     * does funl. Inside one it is Skolemise's (see the ascription
+     * expression and src/skolemise.ts), and where it came from decides
+     * which verification stands behind it:
+     *
+     * - "range": `:t` matched in a function's range, its body or a function
+     *   type's result (Mcolon1), effect being the function's; value is the
+     *   matched input, which nothing else binds.
+     * - "domain": the end of an ascription matched in a domain, a statement
+     *   `z: t := e` (TOfTypeVD), after the check that t accepts value;
+     *   effect is <succeeds>.
+     * - "forget": made by verify, never by the parser: the value of an
+     *   ascription of a function made inside the verification, already
+     *   computed and checked, which is to be forgotten (src/skolemise.ts).
+     *   Run, it is the value itself.
      */
     | {
         readonly kind: "ofType";
         readonly value: Atom;
         readonly type: Atom;
         readonly effect: CheckEffect;
+        readonly position: "range" | "domain" | "forget";
+      }
+    /**
+     * Essential Verse's `e |><effect> t` matched in a function's range: a
+     * declared range `f(p)<fx>: t := e`, and an ascription `:t = e` or
+     * `z: t := e` where the body's value comes from (the end of a block, an
+     * if's branches, a choice's alternatives). effect is the function's
+     * (Verse's `Succeeds ∩ fx`, TOfTypeXR). body is what the function's own
+     * verification and a run do with it, TOfTypeVR: `y := e;
+     * check<succeeds>{ t[y] }`, whose check applies this same type atom
+     * (so the type is a part of the body, not a part of its own). A
+     * caller's verification that runs the function's body skolemises it
+     * instead (Skolemise): the value is an unknown t accepts, and e is not
+     * run (src/skolemise.ts).
+     */
+    | {
+        readonly kind: "ascription";
+        readonly type: Atom;
+        readonly effect: CheckEffect;
+        readonly body: Expression;
       }
   );
 
@@ -617,9 +651,27 @@ export function typeCheck(type: Atom, argument: Atom): Expression {
   return { kind: "apply", callee: type, argument, typeCheck: true };
 }
 
+/**
+ * Essential Verse's `e |><effect> t` in a function's range: see the
+ * ascription expression. checked is `y := e; check<succeeds>{ t[y] }`,
+ * whose check applies this same type atom.
+ */
+export function ascription(
+  type: Atom,
+  checked: Expression,
+  effect: CheckEffect = "succeeds",
+): Expression {
+  return { kind: "ascription", type, effect, body: checked };
+}
+
 /** Essential Verse's assertion `value |><effect> type`: see the ofType expression. */
-export function ofType(value: Atom, type: Atom, effect: CheckEffect = "succeeds"): Expression {
-  return { kind: "ofType", value, type, effect };
+export function ofType(
+  value: Atom,
+  type: Atom,
+  effect: CheckEffect = "succeeds",
+  position: "range" | "domain" | "forget" = "range",
+): Expression {
+  return { kind: "ofType", value, type, effect, position };
 }
 
 /**
@@ -771,6 +823,8 @@ export function mentionsReferences(expression: Expression): boolean {
       return visit(expression.callee) || visit(expression.argument);
     case "ofType":
       return visit(expression.value) || visit(expression.type);
+    case "ascription":
+      return visit(expression.type) || visit(expression.body);
     default:
       return unreachable(expression);
   }
@@ -858,6 +912,10 @@ export function visitFreeVariables(
         visit(node.value, bound);
         visit(node.type, bound);
         return;
+      case "ascription":
+        visit(node.type, bound);
+        visit(node.body, bound);
+        return;
       default:
         return unreachable(node);
     }
@@ -922,6 +980,9 @@ export function subexpressions(node: Expression): readonly Expression[] {
       return [node.callee, node.argument];
     case "ofType":
       return [node.value, node.type];
+    case "ascription":
+      // The type is the atom the body's check applies: a part of the body.
+      return [node.body];
     default:
       return unreachable(node);
   }

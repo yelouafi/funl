@@ -131,6 +131,15 @@ type Voucher =
 
 const byVerification: Voucher = { kind: "verification" };
 
+/** Where the hypotheses are established: the call's store, callee and argument. */
+interface Hypothesised {
+  readonly store: Store;
+  readonly callee: Closure;
+  readonly argument: Value;
+  /** The call was reached with an unknown (`apply.late`). */
+  readonly late: boolean;
+}
+
 /** A hypothesis the call site cannot establish, and why, completing "this function …". */
 interface Gap {
   readonly hypothesis: Hypothesis;
@@ -146,7 +155,7 @@ interface Gap {
  */
 function discharge(
   hypothesis: Hypothesis,
-  { store, callee, operation }: Site,
+  { store, callee, argument, late }: Hypothesised,
   vouched: Voucher,
   domain: number,
 ): Gap | null {
@@ -180,9 +189,7 @@ function discharge(
       // the function captures, directly or by calling a function passed in;
       // no declaration says so. Where it may fork, see finishByDeclaration:
       // the step taken for the call waits as a choice does.
-      return operation.late === true ||
-        reachesUnknown(store, callee) ||
-        reachesUnknown(store, operation.argument)
+      return late || reachesUnknown(store, callee) || reachesUnknown(store, argument)
         ? gap("holds an unknown, in its argument or in what it captures", true)
         : null;
     case "domain":
@@ -191,7 +198,7 @@ function discharge(
       // function type is not: its match only wraps the argument, and the
       // function's own verification assumed the argument keeps the type.
       // Nothing here shows that it does, so the call is not taken.
-      return mayWrapArgument(store, callee, operation.argument, domain)
+      return mayWrapArgument(store, callee, argument, domain)
         ? gap(
             "takes a parameter that may have a function type, which nothing here shows the argument keeps",
           )
@@ -214,11 +221,33 @@ function discharge(
 }
 
 function firstGap(site: Site, vouched: Voucher, domain: number): Gap | null {
+  const { store, callee, operation } = site;
+  const at = { store, callee, argument: operation.argument, late: operation.late === true };
+  return firstGapAt(at, vouched, domain);
+}
+
+function firstGapAt(at: Hypothesised, vouched: Voucher, domain: number): Gap | null {
   for (const hypothesis of hypotheses) {
-    const gap = discharge(hypothesis, site, vouched, domain);
+    const gap = discharge(hypothesis, at, vouched, domain);
     if (gap !== null) return gap;
   }
   return null;
+}
+
+/**
+ * Whether the verification of the function an inlined call runs stands
+ * behind what that call's body asserts, as it stands behind a declared
+ * range: the hypotheses of a declaration, established now, for this call.
+ * An ascription the body ends in is then skolemised (src/skolemise.ts).
+ * The matches have run already, for real; the domain hypothesis still asks
+ * whether they may have wrapped part of the argument in a contract, which
+ * the function's verification assumed the argument keeps.
+ */
+export function inlinedCallVouched(store: Store, call: Call): boolean {
+  const { inlined, lambda } = call;
+  if (inlined === undefined) return false;
+  const at = { store, callee: inlined.closure, argument: inlined.argument, late: false };
+  return firstGapAt(at, byVerification, lambda.declared?.domain ?? 0) === null;
 }
 
 /**
@@ -529,6 +558,50 @@ export function holdsContract(expression: Expression): boolean {
 }
 
 /**
+ * Whether what Skolemise's step would drop reads an unknown now: a name of
+ * its value or type, or the call's argument or captures. While it does,
+ * the step is a barrier to later choices (mayChoose), which could bind
+ * such a name on one alternative only; once none does, none will.
+ */
+export function ascriptionOpen(
+  store: Store,
+  operation: Extract<Operation, { kind: "opaque" }>,
+): boolean {
+  const { unlessOpen } = operation;
+  if (unlessOpen === undefined) return false;
+  const read = unlessOpen.reads.some((name) => {
+    const id = operation.environment.get(name);
+    return id !== undefined && reachesUnknown(store, { kind: "variable", id });
+  });
+  return read || !inlinedCallVouched(store, operation.call);
+}
+
+/**
+ * Skolemise's step, once the work before it is done: the assertion runs as
+ * written when what its dropped part reads, or the call's argument or
+ * captures, hold an unknown it might bind (src/skolemise.ts). Null to go on.
+ */
+function openAscription(
+  store: Store,
+  operation: Extract<Operation, { kind: "opaque" }>,
+): Transition | null {
+  const { unlessOpen } = operation;
+  if (unlessOpen === undefined || !ascriptionOpen(store, operation)) return null;
+  return {
+    kind: "progress",
+    message: `The ascription :${operation.ascribed ?? "…"} runs as written: what it ascribes may bind an unknown.`,
+    operations: [
+      {
+        kind: "evaluate",
+        expression: unlessOpen.body,
+        environment: operation.environment,
+        destination: operation.destination,
+      },
+    ],
+  };
+}
+
+/**
  * The rest of a call taken by declaration. It waits for the parameter's
  * matches, so that a call outside the domain fails as it would, before the
  * declaration is used. Then it fails or returns as declared:
@@ -557,12 +630,18 @@ export function finishByDeclaration(
   // name goes into the path condition, so a callee the source does not name
   // (the parser's `$3` for `(h | h)[n]`) is left out: `…[n]`.
   const name = callLabel(store, { ...operation, name: partName(operation.name) ?? "…" });
+  // Skolemise of an ascription the body ends in reads as the ascription.
+  const what =
+    operation.ascribed === undefined ? name : `The ascription :${operation.ascribed} in ${name}`;
   if (inside.domainPending) {
     return {
       kind: "blocked",
       blocker: {
         reason: "unknown",
-        message: `${name} is taken by its declaration once its parameter's matches are done.`,
+        message:
+          operation.ascribed === undefined
+            ? `${name} is taken by its declaration once its parameter's matches are done.`
+            : `${what} is skolemised once the work before it in the call is done.`,
         variables: [],
       },
     };
@@ -572,23 +651,34 @@ export function finishByDeclaration(
       kind: "blocked",
       blocker: {
         reason: "choice-order",
-        message: `${name} is taken by its declaration, and waits as its body may: an earlier computation may still introduce a choice.`,
+        message: `${operation.ascribed === undefined ? `${name} is taken by its declaration` : `${what} is skolemised`}, and waits as its body may: an earlier computation may still introduce a choice.`,
         variables: [],
       },
     };
   }
   const callee = operation.call.lambda;
+  const open = operation.result === null ? openAscription(store, operation) : null;
+  if (open !== null) return open;
   if (declaration.effect === "fails") {
     holder.current = relying(holder.current, callee);
     // No finished run of the callee has a result: it is declared so.
-    return { kind: "failure", message: `${name} fails: its function gives no result.` };
+    return {
+      kind: "failure",
+      message:
+        operation.ascribed === undefined
+          ? `${name} fails: its function gives no result.`
+          : `${what} fails: its function is <fails>.`,
+    };
   }
   if (operation.result === null) {
     const [world, result] = resultSkolem(holder.current, name, callee);
     holder.current = world;
     return {
       kind: "progress",
-      message: `${name} is not run: its result, if it has one, is an unknown its declaration describes.`,
+      message:
+        operation.ascribed === undefined
+          ? `${name} is not run: its result, if it has one, is an unknown its declaration describes.`
+          : `${what} is not run: its value, if it has one, is an unknown its type describes.`,
       operations: [{ ...operation, result }],
     };
   }
@@ -597,7 +687,7 @@ export function finishByDeclaration(
     const answer = ask(holder.current, question);
     if (answer === "unknown") return { kind: "assume", question };
     if (answer === "false") {
-      return { kind: "failure", message: `${name} fails here, as <decides> allows.` };
+      return { kind: "failure", message: `${what} fails here, as <decides> allows.` };
     }
   }
   const result: Value = { kind: "skolem", id: operation.result, offset: 0n };
@@ -605,12 +695,18 @@ export function finishByDeclaration(
   bindVariable(store, input, result);
   return {
     kind: "progress",
-    message: `${name} returns as declared: its range holds of the unknown result.`,
+    message:
+      operation.ascribed === undefined
+        ? `${name} returns as declared: its range holds of the unknown result.`
+        : `${what} gives an unknown value: its type holds of it.`,
     operations: [
       {
         kind: "assume",
         check: declaration.range.check,
         callee: operation.name,
+        ...(operation.ascribed === undefined
+          ? {}
+          : { ruledOutBy: `the ascription :${operation.ascribed} in ${operation.name}` }),
         environment: new Map(operation.environment).set(declaration.range.input, input.id),
         destination: operation.destination,
       },

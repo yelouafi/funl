@@ -214,6 +214,10 @@ class Writer {
         this.atom(expression.value, depth);
         this.write(expression.effect === "succeeds" ? " |> " : ` |><${expression.effect}> `);
         return this.atom(expression.type, depth);
+      case "ascription":
+        // What a run does with it (TOfTypeVR); a caller's verification
+        // skolemises it, which the trace says.
+        return this.expression(expression.body, depth);
       default:
         return unreachable(expression);
     }
@@ -384,6 +388,8 @@ function hasBlock(expression: Expression): boolean {
       return hasBlock(expression.callee) || hasBlock(expression.argument);
     case "ofType":
       return hasBlock(expression.value) || hasBlock(expression.type);
+    case "ascription":
+      return hasBlock(expression.body);
     default:
       return unreachable(expression);
   }

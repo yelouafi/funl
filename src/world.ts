@@ -108,6 +108,14 @@ export interface World {
    * A contract's wrapper stands for the parameter's function type.
    */
   readonly relies: ReadonlySet<Lambda>;
+  /**
+   * The skolems that stand for the value of an ascription the
+   * verification's own body checked (`z: int := e`, TOfTypeVD), as the
+   * authors' Skolemise has it: the value is forgotten, all that is kept is
+   * that t accepted it. Nothing is relied on, but no argument determines
+   * them either, so a world with one has no witness.
+   */
+  readonly ascribed: ReadonlySet<SkolemId>;
 }
 
 /**
@@ -132,6 +140,7 @@ export function newWorld(argumentName: string): World {
     computed: new Map(),
     results: new Map(),
     relies: new Set(),
+    ascribed: new Set(),
   };
 }
 
@@ -297,6 +306,20 @@ export function resultSkolem(world: World, name: string, callee: Lambda): [World
       next: id + 1,
       results: new Map(world.results).set(id, callee),
       relies: new Set(world.relies).add(callee),
+    },
+    id,
+  ];
+}
+
+/** A new skolem for an ascription's value (World.ascribed). */
+export function ascribedSkolem(world: World, name: string): [World, SkolemId] {
+  const id = world.next;
+  return [
+    {
+      ...world,
+      skolems: new Map(world.skolems).set(id, unknownSkolem(name)),
+      next: id + 1,
+      ascribed: new Set(world.ascribed).add(id),
     },
     id,
   ];
@@ -605,6 +628,9 @@ export function witnesses(world: World, wanted = WITNESSES): Witnesses {
   // own <fails>, which f breaks, gave a witness whose run is stuck.
   if (world.relies.size > 0) {
     return { kind: "none", reason: "its path takes a call by a declaration" };
+  }
+  if (world.ascribed.size > 0) {
+    return { kind: "none", reason: "its path forgets the value of an ascription" };
   }
   const found: string[] = [];
   let reason = "no integers satisfying its facts were found";

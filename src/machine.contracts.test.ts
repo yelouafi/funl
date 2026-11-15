@@ -35,6 +35,13 @@ describe("function contracts", () => {
       `hi := (h: type{(f: ${intToInt}) => :int}) => h[((n: any) => n * 10)]; hi[((k: any) => k[2] + 1)]`,
       ["21"],
     ],
+    // A function term as a parameter item: its wrapper calls the argument,
+    // not its own parameter (the wrapper once captured the part's name '1).
+    ["f := (((1) => 3) => 7); f[(n: int) => n + 2]", ["7"]],
+    ["f := ((x: int, ((1) => 3)) => 7); f[(1, (n: int) => n + 2)]", ["7"]],
+    ["f := (g := (((1) => 3) => 7)) => g[(n: int) => n + 2]; f[(k: any) => { k[1]; 7 }]", ["7"]],
+    ["f := (g := (((1) => 3) => 7)) => g[(n: int) => n + 1]; f[(k: any) => { k[1]; 7 }]", []],
+    ["f := (((1) => 3) => 7) => 9; f[(h: any) => h[(n: int) => n + 2]]", ["9"]],
     [
       `hi := (h: type{(f: ${intToInt}) => :int}) => h[((n: any) => (n,))]; hi[((k: any) => k[2])]`,
       [],
@@ -86,7 +93,7 @@ describe("type{t}", () => {
     ["T := type{((:int) => :int,)}; w := T[(((n: any) => n + 1),)]; w[0][3]", ["4"]],
     ["T := type{((:int) => :int,)}; w := T[(((n: any) => (n,)),)]; w[0][3]", []],
     // A choice of terms matches either.
-    ["T := type{0 | :tuple}; T[0] | T[1] | T[(1,)]", ["0", "(1,)"]],
+    ["T := type{0 | (:tuple)}; T[0] | T[1] | T[(1,)]", ["0", "(1,)"]],
     // A range annotation keeps its meaning when it declares names.
     [
       "inc := (n: any) => n + 1; T := type{(x: int) => :{t := inc; t}}; T[((n: any) => n)][3]",

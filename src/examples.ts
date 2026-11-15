@@ -296,6 +296,12 @@ export const reverseIndex: Expression = ast.exists(
   ),
 );
 
+/** The rewrite slides' BETA-T example: an unknown index offers every position. */
+export const tupleNarrowing: Expression = ast.exists(
+  "x",
+  ast.apply(ast.tuple(ast.integer(4), ast.integer(1), ast.integer(7)), x),
+);
+
 /** The stuck call f[0] is choice-free: b's choice splits first, then each branch binds f. */
 export const delayedFunctionChoice: Expression = ast.exists(
   ["f", "a", "b"],
@@ -484,9 +490,9 @@ export const patternMismatch: Expression = ast.letIn(
   ),
 );
 /**
- * `(n: int): range => result`: the body is Essential Verse's `result |> range`,
- * whose match in the range checks the result, named `'u1`:
- * `check<succeeds>{ range['u1] }`.
+ * `f(n: int): range := result`'s function: the body is Essential Verse's `result |> range`,
+ * the ascription node, whose match in the range checks the result, named `'u1`:
+ * `'u1 = result; check<succeeds>{ range['u1] }`.
  */
 const rangedInt = (result: Expression, range: Atom, out = "'u1"): Atom =>
   ast.lambda(
@@ -496,8 +502,13 @@ const rangedInt = (result: Expression, range: Atom, out = "'u1"): Atom =>
       ast.sequence(
         ast.typed("n", ast.builtin("int")),
         ast.equal(ast.variable("'1"), n),
-        ast.equal(ast.variable(out), result),
-        ast.check("succeeds", ast.typeCheck(range, ast.variable(out))),
+        ast.ascription(
+          range,
+          ast.sequence(
+            ast.equal(ast.variable(out), result),
+            ast.check("succeeds", ast.typeCheck(range, ast.variable(out))),
+          ),
+        ),
       ),
     ),
   );
@@ -798,6 +809,22 @@ export const annotDeclare: Expression = ast.letIn(
   "xs",
   ast.tuple(int(3n), int(7n), int(4n)),
   ast.declare("i", intType, ast.sequence(ast.compare(">", i, int(0n)), ast.apply(xs, i))),
+);
+
+// The program the rewrite slides reduce step by step: y > 5 waits until
+// y = x + 3 binds y, as their rewriting does.
+export const rewriteTrace: Expression = ast.letIn(
+  "x",
+  int(6n),
+  ast.declare(
+    "y",
+    intType,
+    ast.letIn(
+      "r",
+      ast.tuple(y, int(77n)),
+      ast.sequence(ast.compare(">", y, int(5n)), ast.equal(y, ast.arithmetic("+", x, int(3n))), r),
+    ),
+  ),
 );
 const succ = ast.variable("succ");
 export const annotParameter: Expression = ast.letIn(
@@ -1136,8 +1163,13 @@ const ranged = (result: Expression, range: Atom, out = "'u1"): Atom =>
       ast.sequence(
         ast.typed("n", intType),
         ast.equal(ast.variable("'1"), n),
-        ast.equal(ast.variable(out), result),
-        ast.check("succeeds", ast.typeCheck(range, ast.variable(out))),
+        ast.ascription(
+          range,
+          ast.sequence(
+            ast.equal(ast.variable(out), result),
+            ast.check("succeeds", ast.typeCheck(range, ast.variable(out))),
+          ),
+        ),
       ),
     ),
   );
@@ -1208,6 +1240,7 @@ export const examples = {
   checkedCall,
   tupleIndex,
   reverseIndex,
+  tupleNarrowing,
   constrainedSum,
   delayedFunctionChoice,
   collectResults,
@@ -1255,6 +1288,7 @@ export const examples = {
   refEffectOrder,
   refAllWrites,
   annotDeclare,
+  rewriteTrace,
   annotParameter,
   annotUserType,
   annotTypeParameter,

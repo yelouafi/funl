@@ -80,6 +80,8 @@ function printExpression(expression: Expression, depth: number): string {
       return callText(expression, show, "[", "]");
     case "ofType":
       return assertionText(expression, show);
+    case "ascription":
+      return show(expression.body);
     case "fail":
       return "fail";
   }

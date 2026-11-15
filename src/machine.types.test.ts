@@ -113,7 +113,7 @@ describe("types as checks", () => {
     );
   });
 
-  it.each([["int := 3; int"], ["f := int => int; f(1)"]])("reserves the names in %s", (source) => {
+  it.each([["int := 3; int"], ["int: any; 1"]])("reserves the names in %s", (source) => {
     expect(() => parse(source)).toThrow();
   });
 

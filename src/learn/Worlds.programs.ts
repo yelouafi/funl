@@ -47,7 +47,7 @@ f[2]`,
   },
   declared: {
     title: "Taken by declaration",
-    source: `g := (n: int)<succeeds>: ((r: int)<decides> => { r > n; r }) =>
+    source: `g(n: int)<succeeds>: ((r: int)<decides> => { r > n; r }) :=
   n + 1;
 f := (x: int)<succeeds> => { g[x] > x; 0 };
 f[4]`,
@@ -57,7 +57,7 @@ f[4]`,
   },
   discharged: {
     title: "Relative to a broken callee",
-    source: `g := (n: int)<succeeds>: ((r: int)<decides> => { n > 0; r }) =>
+    source: `g(n: int)<succeeds>: ((r: int)<decides> => { n > 0; r }) :=
   n;
 f := (x: int)<succeeds> => g[x];
 f[1]`,
@@ -67,7 +67,7 @@ f[1]`,
   },
   recursion: {
     title: "A recursive call",
-    source: `f := (n: int)<succeeds>: int =>
+    source: `f(n: int)<succeeds>: int :=
   if (n < 1) then { 0 } else { n + f[n - 1] };
 f[2]`,
     verdicts: ["proved"],
@@ -82,7 +82,7 @@ f := (n: int)<succeeds> =>
 f[2]`,
     verdicts: ["proved", "inconclusive"],
     watch:
-      "Every run of this `f` keeps its effect, and yet verify can't say so. The recursive call can only be taken by the declaration of `f`, and without a range that declaration says nothing of the result, so the verdict is inconclusive. Now write `<succeeds>: nat =>`: the result is a skolem that is at least 0, `f[n - 1] >= 0` holds, and `f` is proved.",
+      "Every run of this `f` keeps its effect, and yet verify can't say so. The recursive call can only be taken by the declaration of `f`, and without a range that declaration says nothing of the result, so the verdict is inconclusive. Now define it with a range, `f(n: int)<succeeds>: nat := …`: the result is a skolem that is at least 0, `f[n - 1] >= 0` holds, and `f` is proved.",
   },
 } satisfies Record<string, WorldsProgram>;
 

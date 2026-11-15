@@ -85,6 +85,8 @@ export type SearchRequest =
       readonly body: Expression;
       /** How the source names the callee whose range this is: `g`. */
       readonly callee: string;
+      /** What rules a world out when the range rejects: by default `g's declared range`. */
+      readonly ruledOutBy?: string;
     };
 
 /**
@@ -93,6 +95,17 @@ export type SearchRequest =
  */
 export interface Call {
   readonly lambda: Lambda;
+  /**
+   * An inlined call: the closure called, its argument and how the source
+   * names the callee. An ascription its body ends in is skolemised only
+   * with these (src/skolemise.ts). Absent for the verification's own
+   * function, and for the matches of a call taken by declaration.
+   */
+  readonly inlined?: {
+    readonly closure: Extract<Value, { readonly kind: "closure" }>;
+    readonly argument: Value;
+    readonly name: string;
+  };
 }
 
 /**
@@ -273,6 +286,20 @@ export type Operation =
       readonly destination: Value;
       /** The result's skolem, once the step that makes it has run. */
       readonly result: SkolemId | null;
+      /**
+       * Skolemise of an ascription the inlined call's body ends in, not a
+       * call taken by declaration: how the ascription's type is written,
+       * `int`, for the trace.
+       */
+      readonly ascribed?: string;
+      /**
+       * For Skolemise: what the assertion runs as instead, and the names
+       * whose cells its dropped part reads. Once the work before it is
+       * done, a name holding an unknown, or an argument or capture of the
+       * call that does, means the dropped part might bind it: then this
+       * runs as written (src/skolemise.ts).
+       */
+      readonly unlessOpen?: { readonly body: Expression; readonly reads: readonly string[] };
     }
   | {
       /** Verify mode only: run a declared range on a call's unknown result. */
@@ -280,6 +307,8 @@ export type Operation =
       readonly check: Expression;
       /** How the source names the callee whose range this is: `g`. */
       readonly callee: string;
+      /** As for the assume search. */
+      readonly ruledOutBy?: string;
       readonly environment: Environment;
       readonly destination: Value;
     }

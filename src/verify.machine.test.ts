@@ -39,6 +39,7 @@ import { declaredFunctions, inconclusiveText, verify, verifyingMachine } from ".
  */
 
 const BY_DECLARATION = "its path takes a call by its declaration";
+const FORGETS = "its path forgets the value of an ascription";
 const NO_WITNESS = "no integers satisfying its facts were found";
 const WAITS_ON_DECLARATION = "it waits on a call taken by its declaration";
 const HELD_UNREAD =
@@ -47,7 +48,14 @@ const HELD_UNREAD =
 function checked(definitions: string, unreplayed: readonly string[] = []) {
   const { report, mismatches, skipped } = replay(definitions, "f");
   expect(mismatches).toEqual([]);
-  expect(skipped.map((world) => world.reason)).toEqual(unreplayed);
+  // A world that forgets an ascription's value has no witness. Since a
+  // contract's wrapper made inside the verification is forgotten too
+  // (departure (d)), such worlds are listed only by the tests about them,
+  // those that name the reason.
+  const forgets = unreplayed.includes(FORGETS);
+  expect(
+    skipped.map((world) => world.reason).filter((reason) => forgets || reason !== FORGETS),
+  ).toEqual(unreplayed);
   expect(grid(definitions, "f").violations).toEqual([]);
   return report;
 }
@@ -244,7 +252,7 @@ describe("verify, machine mode: stuck worlds", () => {
 
   it("reports a comparison on an argument that need not be an integer (Rec2)", () => {
     const report = checked(
-      "f := (n: any)<succeeds>: int => if (0 < n) then { n + f(n - 1) } else { 0 }",
+      "f(n: any)<succeeds>: int := if (0 < n) then { n + f(n - 1) } else { 0 }",
       [BY_DECLARATION],
     );
     expect(report.verdict).toBe("stuck");
@@ -310,7 +318,7 @@ describe("verify, machine mode: stuck worlds", () => {
     const STUCK = "may get stuck: >= only accepts integers.";
     // The range takes anything, so it does not rescue a tuple: nat is stuck
     // on one, and f is proved relative to nat's declaration.
-    const open = "nat := (n: any)<decides>: any => { n >= 0; n }; f := (x: nat)<succeeds> => 1";
+    const open = "nat(n: any)<decides>: any := { n >= 0; n }; f := (x: nat)<succeeds> => 1";
     expect(reports(open)).toEqual([
       ["stuck", [], [`declared <decides>, but this function ${STUCK}`]],
       ["proved", ["stuck"], []],
@@ -320,8 +328,7 @@ describe("verify, machine mode: stuck worlds", () => {
     // A range that rejects the tuple breaks its check while >= waits: both
     // are stuck, whatever nat declares (Essential Verse's `e |> t` in a
     // range is check<succeeds>{t[q]}; its verifier rejects nat too).
-    const closed =
-      "nat := (n: any)<decides>: int => { n >= 0; n }; f := (x: nat)<succeeds> => x + 1";
+    const closed = "nat(n: any)<decides>: int := { n >= 0; n }; f := (x: nat)<succeeds> => x + 1";
     expect(reports(closed)).toEqual([
       [
         "stuck",
@@ -349,7 +356,7 @@ describe("verify, machine mode: stuck worlds", () => {
     // so is the run, and nat's range rejects the tuple, which leaves the
     // range's check stuck too.
     const source =
-      "other := ((n: any) => { n >= 0; n }); nat := (n: other)<decides>: int => n; f := (x: nat)<succeeds> => 1";
+      "other := ((n: any) => { n >= 0; n }); nat(n: other)<decides>: int := n; f := (x: nat)<succeeds> => 1";
     const report = checked(source, [BY_DECLARATION, BY_DECLARATION, WAITS_ON_DECLARATION]);
     expect(report.verdict).toBe("inconclusive");
     expect(report.findings).toEqual([]);
@@ -727,8 +734,8 @@ describe("verify, machine mode: arithmetic keeps the bounds its operands give", 
     // its path condition (y is a tuple of 2) says nothing of what f[y]
     // really does. Its witness (0, (0, 0)) is a call stuck elsewhere, in
     // `100 * y`, not in h(y).
-    const definitions = `h := (n: int)<succeeds>: int => n;
-f := (x: int, y: any)<fails>: int => one{ (100 * y >= f[y]; 1) | h(y) }`;
+    const definitions = `h(n: int)<succeeds>: int := n;
+f(x: int, y: any)<fails>: int := one{ (100 * y >= f[y]; 1) | h(y) }`;
     expect(ending(`${definitions}; f[(0, (0, 0))]`)).toBe("stuck");
     const program = parse(`${definitions}; 0`);
     const f = definitionOf(program, "f");
@@ -810,15 +817,13 @@ f := (x: int)<decides> => (1 | g(x));
     // argument determines the callee's result. Running the function finds
     // one, and what it runs is the function: a stuck run for a stuck finding.
     const [, stuck] = verify(
-      parse("g := (n: int)<succeeds>: int => n; f := (x: int)<succeeds> => { g[x]; () + 1 }; 0"),
+      parse("g(n: int)<succeeds>: int := n; f := (x: int)<succeeds> => { g[x]; () + 1 }; 0"),
     ).functions;
     expect(stuck?.findings).toMatchObject([
       { kind: "stuck", witness: "0", searched: true, unconfirmed: false },
     ]);
     const [, fails] = verify(
-      parse(
-        "g := (n: int)<succeeds>: int => n; f := (x: int)<succeeds> => { r := g[x]; r > 2; 1 }; 0",
-      ),
+      parse("g(n: int)<succeeds>: int := n; f := (x: int)<succeeds> => { r := g[x]; r > 2; 1 }; 0"),
     ).functions;
     // f[0] fails, f[3] does not: the example is the first that does what the finding says.
     expect(fails?.findings).toMatchObject([
@@ -832,7 +837,7 @@ f := (x: int)<decides> => (1 | g(x));
     ]);
     const several = verify(
       parse(
-        "g := (n: int)<succeeds>: int => n; f := (x: int)<decides> => { r := g[x]; (r > 2; 1) | (r > 4; 2) }; 0",
+        "g(n: int)<succeeds>: int := n; f := (x: int)<decides> => { r := g[x]; (r > 2; 1) | (r > 4; 2) }; 0",
       ),
     ).functions[1];
     expect(several?.findings).toMatchObject([
@@ -840,7 +845,7 @@ f := (x: int)<decides> => (1 | g(x));
     ]);
     // With the search off, the same finding has no example.
     const [, off] = verify(
-      parse("g := (n: int)<succeeds>: int => n; f := (x: int)<succeeds> => { g[x]; fail }; 0"),
+      parse("g(n: int)<succeeds>: int := n; f := (x: int)<succeeds> => { g[x]; fail }; 0"),
       { exampleSteps: 0 },
     ).functions;
     expect(off?.findings.map((finding) => [finding.message, finding.unconfirmed])).toEqual([
@@ -965,7 +970,7 @@ describe("verify, machine mode: a call taken by its declaration", () => {
   const nat = "nat := ((n: any)<decides> => { n >= 0; n }); ";
 
   it("takes a declared range for the body, and discharges results the range rejects", () => {
-    const source = `${nat}g := (n: int)<succeeds>: nat => n * n; f := (x: int)<succeeds> => { g(x) >= 0; 1 }`;
+    const source = `${nat}g(n: int)<succeeds>: nat := n * n; f := (x: int)<succeeds> => { g(x) >= 0; 1 }`;
     const report = checked(source, [BY_DECLARATION]);
     expect(report.verdict).toBe("proved");
     expect(report.worlds.map((world) => [world.dropped, world.assumptions])).toEqual([
@@ -979,7 +984,7 @@ describe("verify, machine mode: a call taken by its declaration", () => {
   });
 
   it("passes relative to the declaration even when the callee breaks it", () => {
-    const source = `${nat}g := (n: int)<succeeds>: nat => n - 5; f := (x: int)<succeeds> => { g(x) >= 0; 1 }`;
+    const source = `${nat}g(n: int)<succeeds>: nat := n - 5; f := (x: int)<succeeds> => { g(x) >= 0; 1 }`;
     const [g, f] = reportsNamed(`${source}; 0`, "g", "f");
     expect(g?.verdict).toBe("stuck");
     expect(f?.verdict).toBe("proved");
@@ -990,7 +995,7 @@ describe("verify, machine mode: a call taken by its declaration", () => {
 
   it("still runs the parameter's matches, before the declaration is used", () => {
     const outside = checked(
-      `${nat}half := (n: nat)<succeeds>: nat => n; f := (x: int)<succeeds> => half(x)`,
+      `${nat}half(n: nat)<succeeds>: nat := n; f := (x: int)<succeeds> => half(x)`,
       [BY_DECLARATION],
     );
     expect(outside.verdict).toBe("stuck");
@@ -999,14 +1004,14 @@ describe("verify, machine mode: a call taken by its declaration", () => {
     // call outside the domain, which fails as it would in a run (and leaves
     // g(x) stuck).
     const never = checked(
-      `${nat}g := (n: nat)<succeeds>: ((r: any) => fail) => n; f := (x: int)<succeeds> => g(x)`,
+      `${nat}g(n: nat)<succeeds>: ((r: any) => fail) := n; f := (x: int)<succeeds> => g(x)`,
     );
     expect(never.verdict).toBe("stuck");
     expect(never.findings[0]?.assumptions).toEqual(["x is an integer", "x < 0"]);
   });
 
   it("splits the world on whether a <decides> call returns", () => {
-    const g = `${nat}g := (n: int)<decides>: nat => { n > 0; n }; `;
+    const g = `${nat}g(n: int)<decides>: nat := { n > 0; n }; `;
     const both = checked(
       `${g}f := (x: int)<succeeds> => if (y := g[x]) then { y >= 0; 1 } else { 2 }`,
       [BY_DECLARATION, BY_DECLARATION],
@@ -1021,13 +1026,13 @@ describe("verify, machine mode: a call taken by its declaration", () => {
   it("uses the range's result, not its input, and what the range captured", () => {
     // range-shift: the range checks k > 0 and returns k - 10.
     const shifted = checked(
-      "t := ((k: any) => { k > 0; k - 10 }); g := (n: int)<succeeds>: t => 5; f := (x: int)<succeeds> => { y := g(x); y > 0; y }",
+      "t := ((k: any) => { k > 0; k - 10 }); g(n: int)<succeeds>: t := 5; f := (x: int)<succeeds> => { y := g(x); y > 0; y }",
       [BY_DECLARATION, BY_DECLARATION],
     );
     expect(shifted.verdict).toBe("violated");
     // A range that mentions the parameter relates the result to the argument.
     const related = checked(
-      "g := (n: int)<succeeds>: ((r: any) => { r > n; r }) => n + 1; f := (x: int)<succeeds> => { g(x) > x; 0 }",
+      "g(n: int)<succeeds>: ((r: any) => { r > n; r }) := n + 1; f := (x: int)<succeeds> => { g(x) > x; 0 }",
       [BY_DECLARATION],
     );
     expect(related.verdict).toBe("proved");
@@ -1035,7 +1040,7 @@ describe("verify, machine mode: a call taken by its declaration", () => {
 
   it("runs the body instead when the argument holds an unknown", () => {
     // The body of g could bind y, which no declaration says: the call is inlined.
-    const g = `${nat}g := (n: any)<succeeds>: nat => 1; `;
+    const g = `${nat}g(n: any)<succeeds>: nat := 1; `;
     for (const body of ["exists y { g[y] }", "exists y { r := g[y]; y = x; r }"]) {
       const report = checked(`${g}f := (x: int)<succeeds> => ${body}`);
       expect(report.verdict).toBe("proved");
@@ -1043,7 +1048,7 @@ describe("verify, machine mode: a call taken by its declaration", () => {
     }
     // Here it does bind it: y is 5 when `y = 6` runs, in a run and in the world.
     const binds = checked(
-      "g := (n: any)<succeeds>: int => { n = 5; 1 }; f := (x: int)<succeeds> => exists y { g[y]; y = 6; 1 }",
+      "g(n: any)<succeeds>: int := { n = 5; 1 }; f := (x: int)<succeeds> => exists y { g[y]; y = 6; 1 }",
     );
     expect(binds.findings.map((finding) => finding.message)).toEqual([
       "declared <succeeds>, but this function fails",
@@ -1053,7 +1058,7 @@ describe("verify, machine mode: a call taken by its declaration", () => {
   it("runs the body when a tuple in the argument holds an unknown", () => {
     // g binds the second item of its argument: y is 7 when `y = 8` runs.
     const source =
-      "g := (a: any, b: any)<succeeds>: int => { b = 7; a }; f := (x: int)<succeeds> => exists y { g[x, y]; y = 8; 1 }";
+      "g(a: any, b: any)<succeeds>: int := { b = 7; a }; f := (x: int)<succeeds> => exists y { g[x, y]; y = 8; 1 }";
     const report = checked(source);
     expect(report.findings.map((finding) => finding.message)).toEqual([
       "declared <succeeds>, but this function fails",
@@ -1063,7 +1068,7 @@ describe("verify, machine mode: a call taken by its declaration", () => {
     // A result that holds an unknown inside a tuple is not a known value either.
     const [g, f] = verify(
       parse(
-        "g := (a: int)<succeeds>: ((r: any) => r) => exists y { (a, y) }; f := (x: int)<decides> => { r := g[x]; (r = (x, 1); 10) | (r = (x, 2); 20) }; 0",
+        "g(a: int)<succeeds>: ((r: any) => r) := exists y { (a, y) }; f := (x: int)<decides> => { r := g[x]; (r = (x, 1); 10) | (r = (x, 2); 20) }; 0",
       ),
     ).functions;
     expect([g?.verdict, g?.knownResults]).toEqual(["proved", false]);
@@ -1073,7 +1078,7 @@ describe("verify, machine mode: a call taken by its declaration", () => {
   it("runs the body when a function in the argument captures an unknown", () => {
     // g calls k, which binds the caller's y: an effect a declaration does not show.
     const source =
-      "g := (k: type{(:int)<succeeds> => :int})<succeeds>: int => { k[0]; 1 }; f := (x: int)<succeeds> => exists y { g[((q: any) => { y = 5; q })]; y = 6; 1 }";
+      "g(k: type{(:int)<succeeds> => :int})<succeeds>: int := { k[0]; 1 }; f := (x: int)<succeeds> => exists y { g[((q: any) => { y = 5; q })]; y = 6; 1 }";
     const report = checked(source);
     expect(report.verdict).toBe("violated");
     expect(ending(`${source}; f(0)`)).toBe("stuck");
@@ -1082,13 +1087,13 @@ describe("verify, machine mode: a call taken by its declaration", () => {
   it("never takes a closure made inside the verification by its term's declaration", () => {
     // No verification checks such a closure. Its declaration may be false…
     const inner = checked(
-      "f := (x: int)<succeeds> => { g := (a: int)<succeeds>: ((r: int)<decides> => { r > x; r }) => a; g[x] > x; 1 }",
+      "f := (x: int)<succeeds> => { g(a: int)<succeeds>: ((r: int)<decides> => { r > x; r }) := a; g[x] > x; 1 }",
     );
     // (g's range rejects g's own result, so a call is stuck on its check.)
     expect(inner.verdict).toBe("stuck");
     // …or true of the closures the program made, and not of this one.
     const factory =
-      "mk := ((c: any) => (n: int)<succeeds>: int => { c = 5; 1 }); h := mk[5]; f := (x: int)<succeeds> => (mk[6])[x]";
+      "mk(c: any)(n: int)<succeeds>: int := { c = 5; 1 }; h := mk[5]; f := (x: int)<succeeds> => (mk[6])[x]";
     expect(checked(factory).verdict).toBe("violated");
     const [, made] = verify(
       parse(
@@ -1102,7 +1107,7 @@ describe("verify, machine mode: a call taken by its declaration", () => {
   it("is unknown when what it relies on has results that hold unknowns, or no verdict", () => {
     // g gives one result, an unknown: f's two alternatives both match it.
     const open =
-      "g := (a: int)<succeeds>: any => exists y { y }; f := (x: int)<decides> => { r := g[x]; (r = 1; 10) | (r = 2; 20) }";
+      "g(a: int)<succeeds>: any := exists y { y }; f := (x: int)<decides> => { r := g[x]; (r = 1; 10) | (r = 2; 20) }";
     const [g, f] = reportsNamed(`${open}; 0`, "g", "f");
     expect([g?.verdict, g?.knownResults]).toEqual(["proved", false]);
     expect(f?.verdict).toBe("inconclusive");
@@ -1112,15 +1117,13 @@ describe("verify, machine mode: a call taken by its declaration", () => {
     expect(runsOver(open, "f", ["0"]).violations).toHaveLength(1);
     // The same through recursion: the function relies on itself.
     const recursive = checked(
-      "f := (n: int)<decides>: any => if (n = 0) then { exists y { y } } else { r := f[n - 1]; (r = 1; 10) | (r = 2; 20) }",
+      "f(n: int)<decides>: any := if (n = 0) then { exists y { y } } else { r := f[n - 1]; (r = 1; 10) | (r = 2; 20) }",
       Array.from({ length: 5 }, () => BY_DECLARATION),
     );
     expect(recursive.verdict).toBe("inconclusive");
     // And a callee verify gives up on: nothing establishes its declaration.
     const [, caller] = verify(
-      parse(
-        "g := (a: int)<succeeds>: int => { var c := a; c }; f := (x: int)<succeeds> => g(x); 0",
-      ),
+      parse("g(a: int)<succeeds>: int := { var c := a; c }; f := (x: int)<succeeds> => g(x); 0"),
     ).functions;
     expect(caller?.inconclusive.map(inconclusiveText)).toEqual([
       "It takes a call by a declaration that no verification establishes.",
@@ -1131,7 +1134,7 @@ describe("verify, machine mode: a call taken by its declaration", () => {
     // g's one result is an unknown, which both alternatives of f bind: two
     // results. The world where it is a known value other than 1 and 2 is no run.
     const source =
-      "g := (n: int)<succeeds>: any => exists y { y }; f := (x: int)<succeeds> => { r := g[x]; ((r = 1) | (r = 2)) }";
+      "g(n: int)<succeeds>: any := exists y { y }; f := (x: int)<succeeds> => { r := g[x]; ((r = 1) | (r = 2)) }";
     const [g, f] = reportsNamed(`${source}; 0`, "g", "f");
     expect(g?.knownResults).toBe(false);
     expect(f?.verdict).toBe("inconclusive");
@@ -1143,7 +1146,7 @@ describe("verify, machine mode: a call taken by its declaration", () => {
     expect(answers.map((answer) => answer.text)).toEqual(["(1, 2)"]);
     // A finding that does not rest on the callee stands.
     const [mixed] = reportsNamed(
-      "g := (n: int)<succeeds>: any => exists y { y }; f := (x: int)<succeeds> => if (x > 0) then { r := g[x]; ((r = 1) | (r = 2)) } else { fail }; 0",
+      "g(n: int)<succeeds>: any := exists y { y }; f := (x: int)<succeeds> => if (x > 0) then { r := g[x]; ((r = 1) | (r = 2)) } else { fail }; 0",
       "f",
     );
     expect(mixed?.verdict).toBe("violated");
@@ -1153,9 +1156,7 @@ describe("verify, machine mode: a call taken by its declaration", () => {
     // A function's own recursive calls are taken by induction, whatever
     // else is unknown of it: its worlds are not given up for relying on itself.
     const [recursive] = verify(
-      parse(
-        "f := (n: int)<succeeds>: int => if (n = 0) then { var c := 1; c } else { f(n - 1) }; 0",
-      ),
+      parse("f(n: int)<succeeds>: int := if (n = 0) then { var c := 1; c } else { f(n - 1) }; 0"),
     ).functions;
     expect(recursive?.verdict).toBe("inconclusive");
     expect(recursive?.inconclusive.map(inconclusiveText)).toEqual([
@@ -1163,7 +1164,7 @@ describe("verify, machine mode: a call taken by its declaration", () => {
     ]);
     // Nor does a finding stand on a callee nothing is reported of.
     const [, caller] = verify(
-      parse("g := (a: int)<decides>: int => { var c := a; c }; f := (x: int)<succeeds> => g[x]; 0"),
+      parse("g(a: int)<decides>: int := { var c := a; c }; f := (x: int)<succeeds> => g[x]; 0"),
     ).functions;
     expect(caller?.verdict).toBe("inconclusive");
     expect(caller?.findings).toEqual([]);
@@ -1173,7 +1174,7 @@ describe("verify, machine mode: a call taken by its declaration", () => {
     // The range gives r and r + 1 for one result r. Taking the first alone
     // would prove f, which gives two results on every integer.
     const source =
-      "g := (n: int)<succeeds>: ((r: any)<iterates> => (r | r + 1)) => n; f := (x: int)<succeeds> => g[x]";
+      "g(n: int)<succeeds>: ((r: any)<iterates> => (r | r + 1)) := n; f := (x: int)<succeeds> => g[x]";
     const [g, f] = reportsNamed(`${source}; 0`, "g", "f");
     // The range's check gets two results, and is stuck.
     expect(g?.verdict).toBe("stuck");
@@ -1185,7 +1186,7 @@ describe("verify, machine mode: a call taken by its declaration", () => {
   });
 
   it("inlines an <iterates> function: one result does not stand for any number of them", () => {
-    const source = "g := (a: int)<iterates>: int => (a | a); f := (x: int)<decides> => g[x]";
+    const source = "g(a: int)<iterates>: int := (a | a); f := (x: int)<decides> => g[x]";
     const report = checked(source);
     expect(report.verdict).toBe("violated");
     expect(report.relies).toEqual([]);
@@ -1194,7 +1195,7 @@ describe("verify, machine mode: a call taken by its declaration", () => {
 
   it("takes a function with a range and no count written by its declaration: it is <succeeds>", () => {
     // As in Verse, g is <succeeds>, which it breaks; f is proved relative to it.
-    const source = "g := (a: int): int => (a | a); f := (x: int)<decides> => g[x]";
+    const source = "g(a: int): int := (a | a); f := (x: int)<decides> => g[x]";
     const [g, f] = reportsNamed(`${source}; 0`, "g", "f");
     expect(g?.verdict).toBe("violated");
     expect(g?.findings.map((finding) => finding.message)).toEqual([
@@ -1207,7 +1208,7 @@ describe("verify, machine mode: a call taken by its declaration", () => {
 
 describe("verify, machine mode: recursion is not unfolded", () => {
   it("takes a recursive call by the declared effect and range", () => {
-    const source = "f := (n: int)<succeeds>: int => if (n < 1) then { 0 } else { n + f(n - 1) }";
+    const source = "f(n: int)<succeeds>: int := if (n < 1) then { 0 } else { n + f(n - 1) }";
     const report = checked(source, [BY_DECLARATION]);
     expect(report.verdict).toBe("proved");
     // The range says the result is an integer, so `n + …` is not stuck on it:
@@ -1238,7 +1239,7 @@ describe("verify, machine mode: recursion is not unfolded", () => {
   it("names a re-entered function type's wrapper as such, not as a function with no range", () => {
     // The wrapper keeps its range in its body (contractCall), not in `range`.
     const source =
-      "m := (f: type{(:int)<succeeds> => :int}, n: int)<succeeds>: int =>\n  if (n <= 0) then { f[n] } else { m[f, n - 1] };\nm[((x: any) => x), 2]";
+      "m(f: type{(:int)<succeeds> => :int}, n: int)<succeeds>: int :=\n  if (n <= 0) then { f[n] } else { m[f, n - 1] };\nm[((x: any) => x), 2]";
     const wrapper = verdicts(parse(source), { source }).functions.find(
       (found) => found.name === "(:int)<succeeds> => :int",
     );
@@ -1250,7 +1251,7 @@ describe("verify, machine mode: recursion is not unfolded", () => {
 
   it("takes no more of the range than it says: a result of any kind may not be an integer", () => {
     const source =
-      "f := (p: any, n: int)<succeeds>: any => if (n < 1) then { p } else { r := f(p, n - 1); r + 0; r }";
+      "f(p: any, n: int)<succeeds>: any := if (n < 1) then { p } else { r := f(p, n - 1); r + 0; r }";
     const report = checked(source, [BY_DECLARATION, BY_DECLARATION]);
     expect(report.verdict).toBe("stuck");
     expect(report.findings[0]?.assumptions.at(-1)).toBe("f[p, n - 1] is not an integer");
@@ -1259,7 +1260,7 @@ describe("verify, machine mode: recursion is not unfolded", () => {
 
   it("still finds the recursive function that breaks its effect", () => {
     const fails = checked(
-      "f := (n: int)<succeeds>: int => if (n = 0) then { fail } else { f(n - 1) }",
+      "f(n: int)<succeeds>: int := if (n = 0) then { fail } else { f(n - 1) }",
       [BY_DECLARATION],
     );
     expect(fails.findings.map((finding) => finding.message)).toEqual([
@@ -1267,7 +1268,7 @@ describe("verify, machine mode: recursion is not unfolded", () => {
     ]);
     // down-not: the recursive call leaves the domain.
     const leaves = checked(
-      "nat := ((n: any) => { n >= 0; n }); f := (n: nat)<succeeds>: int => if (n < 0) then { 0 } else { f(n - 1) }",
+      "nat := ((n: any) => { n >= 0; n }); f(n: nat)<succeeds>: int := if (n < 0) then { 0 } else { f(n - 1) }",
       [BY_DECLARATION],
     );
     // f(n - 1) on -1 has no result, so the check is stuck.
@@ -1276,10 +1277,7 @@ describe("verify, machine mode: recursion is not unfolded", () => {
 
   it("is proved, vacuously, when no run finishes", () => {
     // Partial correctness: f[n] never ends, so no finished run breaks the effect.
-    for (const source of [
-      "f := (n: int)<succeeds>: int => f(n)",
-      "f := (n: int)<fails>: int => f[n]",
-    ]) {
+    for (const source of ["f(n: int)<succeeds>: int := f(n)", "f(n: int)<fails>: int := f[n]"]) {
       const { report, mismatches } = replay(source, "f");
       expect(report.verdict).toBe("proved");
       expect(mismatches).toEqual([]);
@@ -1288,7 +1286,7 @@ describe("verify, machine mode: recursion is not unfolded", () => {
 
   it("goes through other functions: mutual recursion", () => {
     const source =
-      "nat := (n: int)<decides> => { n >= 0; n }; even := (n: nat)<succeeds>: int => if (n = 0) then { 1 } else { odd(n - 1) }; odd := (n: nat)<succeeds>: int => if (n = 0) then { 0 } else { even(n - 1) }; f := (x: nat)<succeeds> => even(x)";
+      "nat := (n: int)<decides> => { n >= 0; n }; even(n: nat)<succeeds>: int := if (n = 0) then { 1 } else { odd(n - 1) }; odd(n: nat)<succeeds>: int := if (n = 0) then { 0 } else { even(n - 1) }; f := (x: nat)<succeeds> => even(x)";
     expect(checked(source, [BY_DECLARATION]).verdict).toBe("proved");
     expect(inferred(source)).toEqual(["may get stuck: its body gives 0 to 1 results"]);
     const functions = verify(parse(`${source}; 0`)).functions;
@@ -1339,7 +1337,7 @@ describe("verify, machine mode: recursion is not unfolded", () => {
     ]);
     // An <iterates> one is not taken by its declaration even with a range.
     const iterating = checked(
-      "loop := (n: int)<iterates>: int => if (n < 1) then { 0 } else { loop[n - 1] | n }; f := (x: int)<iterates> => loop[x]",
+      "loop(n: int)<iterates>: int := if (n < 1) then { 0 } else { loop[n - 1] | n }; f := (x: int)<iterates> => loop[x]",
     );
     expect(iterating.verdict).toBe("inconclusive");
     expect(iterating.inconclusive.map(inconclusiveText)).toEqual([
@@ -1474,7 +1472,7 @@ describe("verify, machine mode: a parameter that is a type", () => {
 describe("verify, machine mode: a declaration is used only with its hypotheses established", () => {
   const type = "type{(:int)<succeeds> => :int}";
   // g is proved for arguments that keep the type of h, which its match only wraps.
-  const g = `g := (h: ${type}, n: int)<succeeds>: int => h[n]; `;
+  const g = `g(h: ${type}, n: int)<succeeds>: int := h[n]; `;
 
   it.each([
     ["a function with two results", "(x: int)<succeeds> => g(((y: any) => (y | y)), x)", "1"],
@@ -1528,11 +1526,11 @@ describe("verify, machine mode: a declaration is used only with its hypotheses e
     expect(checked(called).verdict).toBe("inconclusive");
     expect(runsOver(called, "f", [`(${two}, 1)`]).violations).toHaveLength(1);
     // Made by a type, but around the result of a call, which is no part of the argument.
-    const result = `T := ${type}; g := (n: int)<succeeds>: ((r: any) => r) => ${two}; f := (x: int, h: ((q: any) => T[g(x)]))<succeeds> => h[x]`;
+    const result = `T := ${type}; g(n: int)<succeeds>: ((r: any) => r) := ${two}; f := (x: int, h: ((q: any) => T[g(x)]))<succeeds> => h[x]`;
     expect(checked(result).verdict).toBe("inconclusive");
     expect(runsOver(result, "f", ["(1, 0)"]).violations).toHaveLength(1);
     // A named type is the parameter's own match all the same, for g and for its caller.
-    const named = `t := ${type}; g := (h: t, n: int)<succeeds>: int => h[n]; `;
+    const named = `t := ${type}; g(h: t, n: int)<succeeds>: int := h[n]; `;
     const [proved] = verify(parse(`${named}0`)).functions;
     expect(proved?.verdict).toBe("proved");
     expect(checked(`${named}f := (x: int)<succeeds> => g(${two}, x)`).verdict).toBe("stuck");
@@ -1541,13 +1539,13 @@ describe("verify, machine mode: a declaration is used only with its hypotheses e
   it("finds a contract a parameter's match reaches through what a type captures, or through the argument", () => {
     const two = "((y: any) => (y | y))";
     // t holds no contract itself: it calls T, which it captures.
-    const captured = `T := ${type}; t := ((q: any) => T[q]); g := (h: t, n: int)<succeeds>: int => h[n]; `;
+    const captured = `T := ${type}; t := ((q: any) => T[q]); g(h: t, n: int)<succeeds>: int := h[n]; `;
     expect(verify(parse(`${captured}0`)).functions[0]?.verdict).toBe("proved");
     expect(checked(`${captured}f := (x: int)<succeeds> => g(${two}, x)`).verdict).toBe("stuck");
     // The type is itself a parameter: the contract comes in with the argument.
     // (g is unknown, an unknown value being applied in its matches; run
     // instead of taken by that, the call shows what f does.)
-    const passed = `T := ${type}; g := (t: any, h: t, n: int)<succeeds>: int => h[n]; f := (x: int)<succeeds> => g(T, ${two}, x)`;
+    const passed = `T := ${type}; g(t: any, h: t, n: int)<succeeds>: int := h[n]; f := (x: int)<succeeds> => g(T, ${two}, x)`;
     expect(checked(passed).verdict).toBe("stuck");
   });
 
@@ -1555,7 +1553,7 @@ describe("verify, machine mode: a declaration is used only with its hypotheses e
     // g returns n, though its range says only above 0: for n <= 0 the
     // range's check breaks, and is stuck. The world of f where x <= 0 is
     // discharged by g's range, and stands for the run f[0], which is stuck.
-    const g = "g := (n: int)<succeeds>: ((r: any)<decides> => { n > 0; r }) => n; ";
+    const g = "g(n: int)<succeeds>: ((r: any)<decides> => { n > 0; r }) := n; ";
     const source = `${g}f := (x: int)<succeeds> => { one{ g[x] | 1 }; x <= 0 }`;
     const [callee, f] = reportsNamed(`${source}; 0`, "g", "f");
     expect(callee?.verdict).toBe("stuck");
@@ -1579,7 +1577,7 @@ describe("verify, machine mode: a declaration is used only with its hypotheses e
     // With a callee that keeps its declaration the claim is definite, and
     // a function's own recursive calls do not weaken it.
     const kept = verify(
-      parse("g := (n: int)<succeeds>: int => n; f := (x: int)<succeeds> => { g[x]; fail }; 0"),
+      parse("g(n: int)<succeeds>: int := n; f := (x: int)<succeeds> => { g[x]; fail }; 0"),
     ).functions[1];
     expect(kept?.findings.map((finding) => finding.message)).toEqual([
       "declared <succeeds>, but this function fails",
@@ -1596,7 +1594,7 @@ describe("verify, machine mode: a declaration is used only with its hypotheses e
     // discharged by that range at f[n - 1], and stands for runs stuck on
     // that check, as f[1] is. So "fails" would be false.
     const source =
-      "f := (n: int)<succeeds>: ((r: any) => { n > 0; r }) => if (n < -3) then { 5 } else { one{ f[n - 1] | 1 }; n <= 1 }";
+      "f(n: int)<succeeds>: ((r: any) => { n > 0; r }) := if (n < -3) then { 5 } else { one{ f[n - 1] | 1 }; n <= 1 }";
     const [f] = verify(parse(`${source}; 0`)).functions;
     expect(f?.verdict).toBe("violated");
     expect(f?.findings.map((finding) => finding.message)).toEqual([
@@ -1609,7 +1607,7 @@ describe("verify, machine mode: a declaration is used only with its hypotheses e
     expect(new Machine(parse(`${source}; all{f[1]}`)).run().status).toBe("stuck");
     // A recursive function with no finding is proved by induction, as before,
     // and one that never calls itself may still be said to fail on every call.
-    const down = "f := (n: int)<succeeds>: int => if (n < 1) then { 0 } else { f[n - 1] }";
+    const down = "f(n: int)<succeeds>: int := if (n < 1) then { 0 } else { f[n - 1] }";
     expect(checked(down, [BY_DECLARATION]).verdict).toBe("proved");
     expect(
       checked("f := (n: int)<succeeds> => { n > 0; n < 0 }").findings.map(
@@ -1646,7 +1644,7 @@ describe("verify, machine mode: a declaration is used only with its hypotheses e
     // tuple: the call is stuck (as Verse measured). Failing at once, as
     // <fails> says, would end the world.
     const stuck =
-      "g := (n: any)<fails>: int => { (fail | fail) }; f := (x: any)<decides> => { one{ x > 0 }; g[x] }";
+      "g(n: any)<fails>: int := { (fail | fail) }; f := (x: any)<decides> => { one{ x > 0 }; g[x] }";
     const report = checked(stuck, [BY_DECLARATION, WAITS_ON_DECLARATION]);
     expect(report.verdict).toBe("inconclusive");
     expect(report.inconclusive.map(inconclusiveText)).toEqual([
@@ -1654,12 +1652,11 @@ describe("verify, machine mode: a declaration is used only with its hypotheses e
     ]);
     expect(ending(`${stuck}; f[()]`)).toBe("stuck");
     // Not "stuck" either: a body that fails without a choice fails the run.
-    const fails =
-      "g := (n: any)<fails>: int => fail; f := (x: any)<decides> => { one{ x > 0 }; g[x] }";
+    const fails = "g(n: any)<fails>: int := fail; f := (x: any)<decides> => { one{ x > 0 }; g[x] }";
     expect(checked(fails, [BY_DECLARATION, WAITS_ON_DECLARATION]).verdict).toBe("inconclusive");
     expect(ending(`${fails}; f[()]`)).toBe("complete");
     // With nothing waiting ahead of it, the call is taken at once.
-    const free = "g := (n: any)<fails>: int => { (fail | fail) }; f := (x: any)<decides> => g[x]";
+    const free = "g(n: any)<fails>: int := { (fail | fail) }; f := (x: any)<decides> => g[x]";
     expect(checked(free, [BY_DECLARATION]).verdict).toBe("proved");
   });
 
@@ -1667,7 +1664,7 @@ describe("verify, machine mode: a declaration is used only with its hypotheses e
     // On a tuple g's parameter match waits for good, and `(10, 20)[x]` fails
     // at each position: the world fails, as the run does whatever g's body is.
     const source =
-      "nat := ((n: any) => { n >= 0; n }); g := (n: nat)<succeeds>: int => (1 | fail); f := (x: any)<decides> => { g[x]; (10, 20)[x] }";
+      "nat := ((n: any) => { n >= 0; n }); g(n: nat)<succeeds>: int := (1 | fail); f := (x: any)<decides> => { g[x]; (10, 20)[x] }";
     const report = checked(source, [BY_DECLARATION, BY_DECLARATION, BY_DECLARATION]);
     expect(report.verdict).toBe("proved");
     expect(report.worlds.at(-1)?.status).toBe("failed");
@@ -1677,7 +1674,7 @@ describe("verify, machine mode: a declaration is used only with its hypotheses e
   it("says nothing of a world where a call waits on its parameter's matches for good (R2)", () => {
     // In a run the body starts whatever the matches do, and here it fails the call.
     const source =
-      "nat := ((n: any) => { n >= 0; n }); g := (n: nat)<fails>: int => fail; f := (x: any)<decides> => g[x]";
+      "nat := ((n: any) => { n >= 0; n }); g(n: nat)<fails>: int := fail; f := (x: any)<decides> => g[x]";
     const report = checked(source, [BY_DECLARATION, WAITS_ON_DECLARATION]);
     expect(report.verdict).toBe("inconclusive");
     expect(report.findings).toEqual([]);
@@ -2096,7 +2093,7 @@ f := (x: nat)<decides> => 1`;
   });
 
   it("finds its examples by counting steps, never by a clock (confirmation 3)", () => {
-    const source = `g := (n: int)<succeeds>: int => n;
+    const source = `g(n: int)<succeeds>: int := n;
 f := (x: int)<succeeds> => { g[x]; fail };
 h := (x: int)<succeeds> => { y := x * x; if (y < 0) then { () + 1 } else { 1 } };
 0`;
@@ -2181,8 +2178,8 @@ h := (x: int)<succeeds> => { y := x * x; if (y < 0) then { () + 1 } else { 1 } }
 
   it("carries an unknown callee through every caller that relies on it (M4)", () => {
     // h is unknown (a reference); g takes h by its declaration, and f takes g by its.
-    const source = `h := (x: int)<succeeds>: int => { var c := x; c };
-g := (x: int)<succeeds>: int => h[x];
+    const source = `h(x: int)<succeeds>: int := { var c := x; c };
+g(x: int)<succeeds>: int := h[x];
 f := (x: int)<succeeds> => g[x];
 0`;
     const [h, g, f] = reports(source);
@@ -2214,7 +2211,7 @@ f := (x: int)<succeeds> => g[x];
     // g waits for c, which nothing binds. Taken by its declaration, g[x]
     // would return, and f be proved relative to g.
     const source = `exists c {
-  g := (u: int)<succeeds>: int => { c > 0; u };
+  g(u: int)<succeeds>: int := { c > 0; u };
   f := (x: int)<succeeds> => g[x];
   0
 }`;
@@ -2230,7 +2227,7 @@ f := (x: int)<succeeds> => g[x];
     // On a tuple the range's first alternative waits for good (>= on a
     // tuple) and its second on a variable: not known to be for good, so the
     // world is not discharged, and f has no verdict.
-    const source = `g := (n: int)<succeeds>: ((r: any)<iterates> => { (r >= 0; r) | (tuple[r]; exists y { y > 0; r }) }) => n;
+    const source = `g(n: int)<succeeds>: ((r: any)<iterates> => { (r >= 0; r) | (tuple[r]; exists y { y > 0; r }) }) := n;
 f := (x: int)<succeeds> => { g[x]; 1 };
 0`;
     const [f] = reportsNamed(source, "f");
@@ -2246,7 +2243,7 @@ f := (x: int)<succeeds> => { g[x]; 1 };
     // stuck: a "may get stuck" no run shows, since every finished run
     // returns 0. A run on 60 nests past the machine's limit, which is an
     // error of the machine's, not an example.
-    const source = `count := (n: int)<decides>: int => if (n < 1) then { 0 } else { one{ one{ one{ count(n - 1) } } } };
+    const source = `count(n: int)<decides>: int := if (n < 1) then { 0 } else { one{ one{ one{ count(n - 1) } } } };
 bound := 60;
 0`;
     const program = parse(source);
@@ -2439,8 +2436,8 @@ f := (x: t)<succeeds> => if (x = 0) then { 1 } else { check<succeeds>{ fail } }`
     // g returns n <= 0 against its range, which leaves its check stuck; u
     // is proved relative to g, and its range discharges f's world of x <= 0,
     // which stands for the run f[0], stuck.
-    const source = `g := (n: int)<succeeds>: ((r: any)<decides> => { n > 0; r }) => n;
-u := (n: int)<succeeds>: ((r: any)<decides> => { n > 0; r }) => g[n];
+    const source = `g(n: int)<succeeds>: ((r: any)<decides> => { n > 0; r }) := n;
+u(n: int)<succeeds>: ((r: any)<decides> => { n > 0; r }) := g[n];
 f := (x: int)<succeeds> => { one{ u[x] | 1 }; x <= 0 }`;
     expect(run(source, "0")).toBe("stuck");
     const [g, u, f] = reportsNamed(`${source}; 0`, "g", "u", "f");
@@ -2453,8 +2450,8 @@ f := (x: int)<succeeds> => { one{ u[x] | 1 }; x <= 0 }`;
       },
     ]);
     // Where every callee down the chain keeps its declaration, "every call" is said.
-    const kept = `g := (n: int)<decides>: ((r: any)<decides> => { n > 0; r }) => { n > 0; n };
-u := (n: int)<decides>: ((r: any)<decides> => { n > 0; r }) => g[n];
+    const kept = `g(n: int)<decides>: ((r: any)<decides> => { n > 0; r }) := { n > 0; n };
+u(n: int)<decides>: ((r: any)<decides> => { n > 0; r }) := g[n];
 f := (x: int)<succeeds> => { u[x]; x <= 0 }`;
     const keeps = reportsNamed(`${kept}; 0`, "g", "u", "f");
     expect(keeps.map((report) => report?.verdict)).toEqual(["proved", "proved", "violated"]);
@@ -2927,5 +2924,147 @@ describe("verify, machine mode: <iterates>", () => {
     // …and a stuck one, whatever comes before it.
     const stuck = checked("f := (x: any)<iterates> => (1 | x + 1)");
     expect(stuck.verdict).toBe("stuck");
+  });
+});
+
+describe("verify, machine mode: Skolemise of the ascriptions a verification reaches", () => {
+  const ASCRIBED = FORGETS;
+
+  it("takes a callee's range ascription for an unknown, after the statements before it", () => {
+    const source =
+      "g := ((x: int) => (z := x + 1; z > 0; :int = z)); f := (y: int)<succeeds> => { g(y) > y; 1 }";
+    const report = checked(source, [BY_DECLARATION, BY_DECLARATION]);
+    expect(report.verdict).toBe("violated");
+    // The statements run, z > 0 among them; z itself is forgotten.
+    expect(report.worlds.map((world) => [world.dropped, world.assumptions])).toEqual([
+      [null, ["y is an integer", "0 < y + 1", "g[y] is an integer", "y < g[y]"]],
+      [null, ["y is an integer", "0 < y + 1", "g[y] is an integer", "g[y] <= y"]],
+      ["discharged", ["y is an integer", "0 < y + 1", "g[y] is not an integer"]],
+      [null, ["y is an integer", "y + 1 <= 0"]],
+      [null, ["y is not an integer"]],
+    ]);
+    expect(report.relies).toHaveLength(1);
+  });
+
+  it("forks a <decides> function's ascription, and fails a <fails> one's", () => {
+    const decides =
+      "g := (n: int)<decides> => if (n > 0) then { :int = (n > 3; n) } else { :int = 1 }; f := (x: int)<succeeds> => { g[x]; x }";
+    const report = checked(decides, Array<string>(4).fill(BY_DECLARATION));
+    expect(report.verdict).toBe("violated");
+    expect(report.findings.map((finding) => finding.assumptions)).toEqual([
+      ["x is an integer", "0 < x", "g[x] fails"],
+    ]);
+    const fails =
+      "g := (n: int)<fails> => (n > -5; :int = n); f := (x: int)<decides> => { g[x]; x }";
+    expect(reportsNamed(`${fails}; 0`, "f")[0]?.verdict).toBe("proved");
+  });
+
+  it("runs an <iterates> function's ascription, whose results one unknown cannot stand for", () => {
+    const source =
+      "g := (n: any)<iterates> => (n = 1; :int = (n | n + 1)); f := (x: int)<decides> => g[x]";
+    expect(checked(source).verdict).toBe("violated");
+  });
+
+  it("runs the ascription of a call holding an unknown, which its value may bind", () => {
+    const source =
+      "g := (n: any)<decides> => (:int = (n = (1 | 2); n)); f := (x: int)<decides> => { u := _; g[u] }";
+    expect(checked(source).verdict).toBe("violated");
+  });
+
+  it("runs the ascription of a function made inside the verification, then forgets its value", () => {
+    // Departure (d), approved: nothing verifies mk's result, so its
+    // ascription runs as written (exact), and its value is then forgotten.
+    const source =
+      "mk := (m: int) => ((n: int) => (:int = n - m)); f := (y: int)<succeeds> => { mk(1)(y) < y; 1 }";
+    expect(checked(source, [FORGETS, FORGETS]).verdict).toBe("violated");
+    // Run first: a value the type rejects fails the call, as in a run.
+    const rejected =
+      "mk := (m: int) => ((n: int) => (:int = (n, m))); f := (y: int)<succeeds> => { mk(1)(y); 1 }";
+    expect(checked(rejected).verdict).not.toBe("proved");
+  });
+
+  it("checks the function's own range ascription, and forgets its own statement's value", () => {
+    expect(checked("f := (x: int)<succeeds> => (:int = (x < x - 1))").verdict).toBe("violated");
+    const statement = checked("f := (x: int)<succeeds> => { z: int := x - 1; z < x }", [
+      ASCRIBED,
+      ASCRIBED,
+    ]);
+    expect(statement.verdict).toBe("violated");
+    expect(statement.findings[0]?.assumptions).toEqual([
+      "x is an integer",
+      ":int is an integer",
+      "x <= :int",
+    ]);
+    // A callee's statement runs as written (TOfTypeXD).
+    expect(
+      checked("g := (x: int) => { z: int := x - 1; z }; f := (y: int)<succeeds> => { g(y) < y; 1 }")
+        .verdict,
+    ).toBe("proved");
+  });
+
+  it("does not forget a value that holds an unknown", () => {
+    // z = (1 | 2) binds the unknown on each alternative: two results.
+    const source = "f := (x: int)<decides> => { z: any := _; z = (1 | 2) }";
+    expect(checked(source).verdict).toBe("violated");
+  });
+
+  it("splits an ascription that is one alternative of several (review: F1)", () => {
+    // g's count is the sum over its alternatives: one ascription's count is
+    // only at most one, so it splits as <decides>.
+    const choice =
+      "g := ((x: int) => (:int = (x > 0; x)) | (:int = (x <= 0; 0))); f(y: int)<succeeds> := (t := all{g[y]}; t[1])";
+    expect(reportsNamed(`${choice}; 0`, "g", "f").map((report) => report?.verdict)).toEqual([
+      "proved",
+      "violated",
+    ]);
+    const earlier =
+      "g := ((x: int) => (a := (1 | 2); 1 = 1; :int = (a = 1; x))); f(y: int)<succeeds> := (t := all{g[y]}; t[1])";
+    expect(reportsNamed(`${earlier}; 0`, "f")[0]?.verdict).toBe("violated");
+  });
+
+  it("runs an ascription whose value binds an unknown of the callee's (review: F2)", () => {
+    const source =
+      "g := ((x: int) => (w: any; (:int = (w = 5; x), w))); f(y: int)<succeeds> := (g(y)[1] = 7)";
+    expect(reportsNamed(`${source}; 0`, "f")[0]?.verdict).toBe("violated");
+  });
+
+  it("holds later choices back until the ascription's step has read its names (review: R2-1)", () => {
+    // a > 0 holds the step back; the choice after it would bind a on one
+    // alternative only, where a run's dropped value saw it unknown.
+    const source =
+      "g := ((x: int) => (a: any; a > 0; (r: int := (a = 1; x)) where a = (1 | 2))); f(y: int)<succeeds> := (t := all{g[y]}; t[1])";
+    expect(reportsNamed(`${source}; 0`, "f")[0]?.verdict).toBe("inconclusive");
+  });
+
+  it("runs an ascription whose type is unknown when its step fires (review: R3-1)", () => {
+    const source =
+      "g := ((x: int) => (a: any; t: any; (r: t := (a = 1; x)) where (a = (1 | 2); t = int))); f(y: int)<succeeds> := (k := all{g[y]}; k[1])";
+    expect(reportsNamed(`${source}; 0`, "f")[0]?.verdict).toBe("violated");
+  });
+
+  it("holds no choice back once nothing the step drops is unknown (review: I1)", () => {
+    const source =
+      "g := ((x: int) => (a: any; a > 0; (r: int := x) where a = (1 | 0))); f(y: int)<succeeds> := g(y)";
+    expect(checked(source, [BY_DECLARATION]).verdict).toBe("proved");
+  });
+
+  it("runs a statement before an ascription, which is no range (review: D2)", () => {
+    const source =
+      "g(x: int)<decides> := (a := (x > 0; x); :int = a); f(y: int)<fails> := (y < 0; g[y])";
+    expect(reportsNamed(`${source}; 0`, "f")[0]?.verdict).toBe("proved");
+  });
+
+  it("runs the function's own `:t`, as a run does", () => {
+    // The authors skolemise it and accept g; a run of g is stuck.
+    expect(checked("f := (x: int)<succeeds> => :int").verdict).toBe("stuck");
+  });
+
+  it("inlines an unfolded recursive call and ends at its range ascription", () => {
+    const source = "f(n: int)<succeeds>: int := if (n < 1) then { 0 } else { n + f(n - 1) }";
+    const program = parse(`${source}; 0`);
+    const report = verify(program, {
+      limits: { ...DEFAULT_VERIFY_LIMITS, unfoldRecursion: true },
+    }).functions[0];
+    expect(report?.verdict).toBe("proved");
   });
 });

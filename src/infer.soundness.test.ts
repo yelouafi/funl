@@ -334,9 +334,9 @@ const factsPrelude =
   "r := (k: nat)<succeeds> => if (k < 1) then { 0 } else { r(k - 1) }; " +
   "q := (k: nat)<decides> => if (k = 0) then { 0 } else { q[k - 2] }; " +
   "g := (a: int)<decides> => { a > 2; a }; " +
-  "rn := (k: int)<decides>: nat => { k >= 0; k }; dn := (k: nat)<succeeds>: int => if (k = 0) then { 0 } else { dn(k - 1) }; " +
-  "up := (k: int)<succeeds>: ((u: int)<decides> => { u > k; u }) => k + 1; " +
-  "sh := (k: int)<succeeds>: ((u: int)<decides> => { u > 2; u - 3 }) => if (k > 2) then { k } else { 3 }; ";
+  "rn(k: int)<decides>: nat := { k >= 0; k }; dn(k: nat)<succeeds>: int := if (k = 0) then { 0 } else { dn(k - 1) }; " +
+  "up(k: int)<succeeds>: ((u: int)<decides> => { u > k; u }) := k + 1; " +
+  "sh(k: int)<succeeds>: ((u: int)<decides> => { u > 2; u - 3 }) := if (k > 2) then { k } else { 3 }; ";
 
 describe("verify soundness on facts against the Machine", () => {
   const grid = [-2, -1, 0, 1, 2, 3, 4, 5, 6];

@@ -34,8 +34,9 @@ running the program on a skolem, an unknown constant:
   predicates, and Bellman–Ford over difference constraints `a - b ≤ k`. It
   handles `x + k` and `x - k` for literal `k` only; nothing for `*` or `/`.
 - A function with a declared range is opaque: a call to it inside a verify
-  returns a fresh skolem assumed to satisfy the range (`Skolemise`, 1772-1785),
-  and its own verify checks its body. A function without a range is inlined.
+  returns a fresh skolem assumed to satisfy the range (`Skolemise`, 1771-1789),
+  and its own verify checks its body. A function without a range is inlined,
+  and an ascription its value comes from is skolemised the same way.
   So recursion needs no invariant inference: the range is the invariant.
   Divergence is not checked (`f(n:int):int := f[n]` passes).
 - `tests/verify.versetest` holds about 200 `pass`/`fail` verdicts. About ten
@@ -136,8 +137,9 @@ to a join.
    sequence, two-vars, alias, disequal, tuple, choice-in, join), and two more
    traps guard it (else-equal, join-identity): 57 rows in all.
    Before 6a, 26 rows were right. The authors' rewriter rejects
-   `offset`, `nat` and `down-equal` from ours: the first two are a gap in
-   its `+` handling (it accepts `x - 1 < x`), the last needs sharpening.
+   `offset`, `nat` and `down-equal` from ours: the first two from an
+   overflow in its solver (it accepts `x - 1 < x`; see verify-machine.md,
+   the note under "Three-way comparison"), the last needs sharpening.
 
 3. ✅ The solver, `src/solver.ts`: facts `x + k ≤ y + k'`, `<`, `=` as a
    closed difference-bound matrix, `≠` used to refute and to sharpen, with
@@ -183,7 +185,7 @@ to a join.
    body, so its writes are in the heap whatever it declares; an unknown
    function's writes are covered by the whole-program heap, so verify no
    longer needs "touches no state" as an assumption for its counts.
-7. ✅ **6c:** declared ranges, `(p)<fx>: t => e` as Verse's `f(p)<fx>:t := e`.
+7. ✅ **6c:** declared ranges, in Verse's definition form `f(p)<fx>: t := e`.
    The body ends `q := e; t[q]`, so a result outside the range fails the
    call, and every call that returns satisfies it. A caller therefore
    assumes it without a proof: after following the body as before, the

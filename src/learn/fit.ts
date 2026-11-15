@@ -12,8 +12,9 @@
  * is laid out again, starting at its own indentation:
  * - a bracket is a group: `{ a; b }` breaks after `{`, after each `;` and
  *   before `}`; `(a, b)` and `[a, b]` likewise at `,` and `;`;
- * - inside one item, it breaks after `=>`, then after `|`, then before
- *   `then` and `else`, each indented by 2.
+ * - inside one item, it breaks after `=>` (or the `:=` of a definition
+ *   `f(p): t := e`), then after `|`, then before `then` and `else`, each
+ *   indented by 2.
  * A group stays on one line when it fits, and the outermost group breaks
  * first. A line that holds a comment is kept as written.
  */
@@ -221,12 +222,23 @@ function flatText(written: string, nodes: readonly Node[]): string {
 
 /**
  * One item: a definition whose function head can't fit breaks after `:=`;
- * then it splits after `=>` (unless the body is a block), then after `|`,
- * then before `then` and `else`.
+ * then it splits after `=>` (unless the body is a block), or after the `:=`
+ * of a function definition `f(p): t := e`, then after `|`, then before
+ * `then` and `else`.
  */
 function itemDoc(written: string, nodes: readonly Node[], room: number | null): Doc {
   const define = nodes.findIndex((node) => isToken(node, ":="));
-  const arrow = nodes.findIndex((node) => isToken(node, "=>"));
+  const [name, group] = nodes;
+  // Verse's definition form: a name, then its parameter's brackets.
+  const definesFunction =
+    define > 1 &&
+    name?.kind === "token" &&
+    name.token.kind === "identifier" &&
+    group?.kind === "bracket" &&
+    group.open.text === "(";
+  const writtenArrow = nodes.findIndex((node) => isToken(node, "=>"));
+  const arrow =
+    definesFunction && (writtenArrow < 0 || writtenArrow > define) ? define : writtenArrow;
   if (room !== null && define >= 0 && arrow > define) {
     if (flatText(written, nodes.slice(0, arrow + 1)).length > room) {
       return split(written, [nodes.slice(0, define + 1), nodes.slice(define + 1)], (part) =>

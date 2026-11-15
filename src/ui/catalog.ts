@@ -269,6 +269,18 @@ positive[5] | positive[-1] | positive(-1)`,
     expectedAnswers: ["0", "2"],
   },
   {
+    id: "tupleNarrowing",
+    group: "Putting it together",
+    title: "Index with an unknown",
+    concept: "Narrowing",
+    description: "Index a tuple with an index nobody gave.",
+    source: "exists x { (4, 1, 7)[x] }",
+    insight:
+      "The rewrite slides call this rule BETA-T: an unknown index becomes a choice of every position, (x = 0; 4) | (x = 1; 1) | (x = 2; 7). Step to watch the fork: each branch binds x and gives one element.",
+    expectedStatus: "complete",
+    expectedAnswers: ["4", "1", "7"],
+  },
+  {
     id: "constrainedSum",
     group: "Putting it together",
     title: "Constrained sum",
@@ -630,7 +642,7 @@ add[p]`,
     title: "Recursion with if",
     concept: "Each call has its own variables",
     description: "A function that calls itself until its condition holds.",
-    source: `fact := (n: int): int => if (n = 0) then { 1 } else {
+    source: `fact(n: int): int := if (n = 0) then { 1 } else {
   m := n - 1;
   r := fact(m);
   n * r
@@ -960,6 +972,23 @@ xs[i]`,
     expectedAnswers: ["7", "4"],
   },
   {
+    id: "rewriteTrace",
+    group: "Type annotations",
+    title: "The rewrite slides' example",
+    concept: "Waiting until y is known",
+    description: "The program the rewrite slides reduce step by step, with their heap.",
+    source: `x := 6;
+y: int;
+r := (y, 77);
+y > 5;
+y = x + 3;
+r`,
+    insight:
+      "Compare with the slides' heap: x and r get their values first, while int's check and y > 5 wait on y. Then y = x + 3 binds y to 9, the waiting work wakes up, and r is (9, 77).",
+    expectedStatus: "complete",
+    expectedAnswers: ["(9, 77)"],
+  },
+  {
     id: "annotParameter",
     group: "Type annotations",
     title: "A typed parameter",
@@ -1178,7 +1207,7 @@ h[1]`,
     title: "A discharged world",
     concept: "Proved relative to a callee",
     description: "A callee's range rules out a world; the callee itself is broken.",
-    source: `g := (n: int)<succeeds>: ((r: any)<decides> => { n > 0; r }) => n;
+    source: `g(n: int)<succeeds>: ((r: any)<decides> => { n > 0; r }) := n;
 f := (x: int)<succeeds> => g[x];
 f[1]`,
     insight:
@@ -1193,7 +1222,7 @@ f[1]`,
     title: "A call taken by its declaration",
     concept: "Declared ranges",
     description: "What a caller knows of a result is the callee's range.",
-    source: `g := (n: int)<succeeds>: ((r: int)<decides> => { r > n; r }) => n + 1;
+    source: `g(n: int)<succeeds>: ((r: int)<decides> => { r > n; r }) := n + 1;
 f := (x: int)<succeeds> => { g[x] > x; 0 };
 f[4]`,
     insight:
@@ -1208,7 +1237,7 @@ f[4]`,
     title: "Recursion by induction",
     concept: "A recursive call is not unfolded",
     description: "The recursive call is taken by the function's own declaration.",
-    source: `f := (n: int)<succeeds>: int => if (n < 1) then { 0 } else { n + f[n - 1] };
+    source: `f(n: int)<succeeds>: int := if (n < 1) then { 0 } else { n + f[n - 1] };
 f[2]`,
     insight:
       "In the world n >= 1 the body calls f again. Verify does not unfold it: by induction the call has the declared count, and its result is an unknown that the declared range :int describes. So n + f[n - 1] has an integer to add. Both worlds return once: proved, relying on f itself. Without the range nothing would say what the result is, and f would be unknown.",

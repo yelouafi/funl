@@ -52,6 +52,8 @@ function children(expression: Expression): readonly Expression[] {
       return [expression.callee, expression.argument];
     case "ofType":
       return [expression.value, expression.type];
+    case "ascription":
+      return [expression.body];
     case "if":
       return [expression.condition, expression.thenBody, expression.elseBody];
     case "for":
@@ -222,6 +224,45 @@ describe("parsed programs", () => {
   });
 });
 
+describe("unnamed parameter parts", () => {
+  const core = (source: string) => printCore(parse(source)).text;
+
+  it("numbers a function term's parts after the item it is matched against", () => {
+    // The wrapper for (1) => 3 calls the outer part '1 from inside a lambda
+    // that declares the inner function's parts, so those start at '2, and
+    // the outer function's later parts ('4) come after them.
+    expect(core("((1) => 3) => 7")).toBe(
+      [
+        "(('1: any) => {",
+        "  exists '4 {",
+        "    exists 'u3 {",
+        "      '4 = (('2: any) => {",
+        "        exists '3 {",
+        "          exists 'u2 {",
+        "            '2 = 1;",
+        "            '3 = '2;",
+        "            'u2 = '1['3];",
+        "            'u2 = 3;",
+        "            'u2",
+        "          }",
+        "        }",
+        "      });",
+        "      'u3 = 7;",
+        "      'u3",
+        "    }",
+        "  }",
+        "})",
+      ].join("\n"),
+    );
+    // In a tuple, the item's part is '1, after x's x'.
+    expect(core("(x: int, ((1) => 3)) => 7")).toContain("'u2 = '1['3];");
+    // Nested twice: each wrapper calls the part of the item it was matched against.
+    const nested = core("(((1) => 3) => 7) => 9");
+    expect(nested).toContain("'u2 = '2['4];");
+    expect(nested).toContain("'u4 = '1['5];");
+  });
+});
+
 describe("source origins", () => {
   it.each(catalog)("retains nested, nonempty ranges on every node of $id", ({ source }) => {
     function visit(expression: Expression): void {
@@ -310,15 +351,12 @@ describe("parse errors", () => {
     "(x =>)",
     "(x: any, x: any) => x",
     "(x: int, x: any) => x",
-    "f := 1 => 1; f",
     "(x, y => x",
     "-x",
     "1 | x := 2",
-    "1 | x => x",
     // A function needs brackets where the reference would make the whole
-    // declaration its parameter.
-    "x: any = (y: int) => y; 0",
-    ":any = (y: int) => y",
+    // declaration its parameter and funl cannot: a `:=` value with a where,
+    // a var, a set.
     "x := 1 where (y: int) => y; x",
     "var f := (x: int) => x; f[1]",
     "var f := 0; set f = (x: int) => x; 0",
@@ -327,7 +365,6 @@ describe("parse errors", () => {
     "x: any; x = 1 where {2 = 2} = 1; x",
     // A nested := in those positions too.
     "x := 1 where f := (y: int) => y; x",
-    "x: any = f := (y: int) => y; x",
     "var x := 0; set x = f := (y: int) => y; 0",
     "var x := f := (y: int) => y; 0",
     // Where the reference reads < … > as a specifier.
@@ -576,20 +613,18 @@ describe("declared effects", () => {
     // result outside the range breaks the check, whatever the effect (the
     // rewriter is stuck on `nat(k:any) := {k >= 0; k}; f(n:int)<decides>:nat
     // := n - 5; f[3]`), and t's one result is the call's.
-    expect(run(`${nat}f := (n: int)<decides>: nat => n - 5; all{ f[7] }`)).toEqual(["(2,)"]);
-    const broken = new Machine(parse(`${nat}f := (n: int)<decides>: nat => n - 5; f[3]`)).run();
+    expect(run(`${nat}f(n: int)<decides>: nat := n - 5; all{ f[7] }`)).toEqual(["(2,)"]);
+    const broken = new Machine(parse(`${nat}f(n: int)<decides>: nat := n - 5; f[3]`)).run();
     expect(broken.status).toBe("stuck");
-    expect(printCore(parse(`${nat}f := (n: int): nat => n; f`)).text).toContain(
+    expect(printCore(parse(`${nat}f(n: int): nat := n; f`)).text).toContain(
       "check<succeeds> { nat['u2] }",
     );
-    expect(run(`${nat}f := (n: int): nat => n; f[4]`)).toEqual(["4"]);
-    expect(run("g := (n: int)<succeeds>: ((r: any) => { r > n; r }) => n + 1; g(4)")).toEqual([
-      "5",
-    ]);
+    expect(run(`${nat}f(n: int): nat := n; f[4]`)).toEqual(["4"]);
+    expect(run("g(n: int)<succeeds>: ((r: any) => { r > n; r }) := n + 1; g(4)")).toEqual(["5"]);
     // A range that changes the value gives what it returns.
-    expect(run("f := (n: int): ((r: any) => r * 10) => n; f[4]")).toEqual(["40"]);
+    expect(run("f(n: int): ((r: any) => r * 10) := n; f[4]")).toEqual(["40"]);
     // The range's domain is the parameter's matches: n = any[n'], then MFun's '1 = n.
-    expect(lambdaOf(`f := (n: any)<decides>: int => n; f`).range?.domain).toBe(2);
+    expect(lambdaOf(`f(n: any)<decides>: int := n; f`).range?.domain).toBe(2);
     expect(lambdaOf(`f := (n: any) => n; f`).range).toBeUndefined();
   });
 
@@ -602,8 +637,23 @@ describe("declared effects", () => {
     "f := (n)<computes><reads> => n; f",
     "f := (n)<writes><transacts> => n; f",
     "f := (n)<pure> => n; f",
-    // A function type's range is after its arrow.
+    // A function type's range is after its arrow, and no `=>` has a range
+    // after its effects (the reference's tester stops with NotImplemented).
     "f := (h: type{(:int)<succeeds>: int => :int}) => h; 0",
+    "f := (n: int)<decides>: int => n; f",
+    // The type has no effects after it (NotImplemented in the reference).
+    "f(n: int): int<decides> := n; f",
+    // Bad LHS to := in the reference's desugarer.
+    "f[n: int] := n; f",
+    "f(n: int)<maybe> := n; f",
+    // Approved gaps: forms the reference reads and funl rejects.
+    "f(n: int)<closed> := n; f",
+    "f(n: int)<open> := n; f",
+    "(f)(n: int) := n; f",
+    "(f(n: int)) := n; f",
+    "(f(n: int)): int := n; f",
+    "h := ((): int => 7); h",
+    "int(n: int) := n; 0",
   ])("rejects %s", (source) => {
     expect(() => parse(source)).toThrow(ParseError);
   });

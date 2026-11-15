@@ -985,6 +985,9 @@ class Analysis {
         const value = this.analyze(expression.value, environment);
         return this.call(expression, type.term, value.term);
       }
+      case "ascription":
+        // As a run does it: the value is computed and its type checked.
+        return this.analyze(expression.body, environment);
       default:
         return unreachable(expression);
     }
@@ -3529,6 +3532,8 @@ function sameContext(node: Expression): readonly Expression[] {
     case "apply":
     case "ofType":
       return [];
+    case "ascription":
+      return [node.body];
     default:
       return unreachable(node);
   }

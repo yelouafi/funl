@@ -50,11 +50,15 @@ Core in the debugger.
   becomes a pair of fresh skolems, or fails (`VBinOp-Arr`).
 - A copy whose assumptions are unsat is discharged (`VUnsat`); a copy that
   reaches a value passes (`VVal`). A stuck copy rejects the function.
-- A call to a function with a declared range does not run its body: the
-  result is `z = range[sk]` for a fresh skolem, placed at the top of the
-  verify, outside every check, so a copy where the range rejects `sk`
-  vanishes (`Skolemise`, 1772-1785). `<decides>` forks a failing copy as well.
-  A function without a range is inlined; a recursive one never ends.
+- An assertion `e |><fx> t` that a verify reaches is not run: once t is a
+  value, the result is `z = t[sk]` for a fresh skolem, placed at the top of
+  the verify, outside every check, so a copy where t rejects `sk` vanishes
+  (`Skolemise`, 1771-1789). `<decides>` forks a failing copy as well. A
+  callee's body is inlined, and the assertion its range makes of a
+  declared range, or of an ascription its value comes from, is skolemised
+  there: a call to a function with a declared range does not run its
+  body. A recursive call is inlined too, and ends only where its body's
+  value is ascribed. See "Skolemise" for the exact rule.
 - A skolem applied as a function gives a fresh skolem (`VSkolApply`).
 
 ## Decisions
@@ -231,7 +235,7 @@ answers follows the rule for calls:
 - a type that declares its effect and range is taken by its declaration,
   like such a callee: it is verified on its own and blamed itself, and the
   function is proved relative to it (row nat-declared, whose type asks for
-  an integer first and is proved; `nat := (n)<decides>: (r => r) => { n >=
+  an integer first and is proved; `nat(n)<decides>: (r => r) := { n >=
   0; n }` is stuck itself, and `f := (x: nat)<succeeds> => 1` is proved
   relative to it).
 
@@ -339,6 +343,7 @@ calls `f` inside `all{ … }`, where `c` is rigid as in the check.
 | Callee                                                          | Inside a verify                                                                                             |
 | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | declared range and a count other than `<iterates>`              | taken by declaration ("opaque"), as the authors' Skolemise                                                  |
+| inlined, its body reaching an ascription of its value           | from the ascription on, taken by declaration: the authors' Skolemise ("Skolemise")                          |
 | contract wrapper around a skolem function                       | taken by declaration: the type's count and range                                                            |
 | anything else, not already being run on this work's call chain  | inlined, as the authors'                                                                                    |
 | already being run (re-entrant), with a declared count and range | taken by declaration: the declared count (induction), the result a skolem the declared range accepts        |
@@ -436,7 +441,7 @@ has a count the effect allows, broke no check, and is not stuck. That is P
 of ρ.
 
 P is used only of strictly shorter runs, and never to conclude that a run
-ends. Hence `f := (n: int)<succeeds>: int => f(n)` is proved: no run of
+ends. Hence `f(n: int)<succeeds>: int := f(n)` is proved: no run of
 it ends. Mutual recursion needs nothing more: verifying
 `even` inlines `odd` (not on the chain) and takes the call back to `even`
 by `even`'s declaration.
@@ -470,9 +475,16 @@ verdicts and the authors', for comparison.
 declared range, as the authors', even when the callee's own verify fails;
 the callee is the one reported.
 
-**Functions made inside a verify are not verified there** (decided), as the
-authors'. Each closure the program's own run makes of a declared function is
-verified, and a function's report joins them. A declared function the run
+**Functions made inside a verify are not verified there** (decided). Each
+closure the program's own run makes of a declared function is verified, and
+a function's report joins them. (The authors' rewriter verifies a function
+made inside a verify by a callee's code where it is made, `fun_verify` in
+the lambda's body; one made from the verified function's own code gets no
+verify, as here.) What funl does instead with such a function's
+ascriptions is decided too (departure (d), "Skolemise"): a call to it is
+run, and an ascription its value comes from is run as written, then its
+value is forgotten, so a caller relies on its type only, as the authors'
+skolem gives. A declared function the run
 makes no closure of (one made only inside another function's body, or on a
 path the run does not take) still has a report: its verdict is inconclusive, with
 the reason `no-closure` (a cut run has the reason `run-cut` for every
@@ -591,21 +603,22 @@ ref-read). The other 47 agree. No replay mismatch.
 
 ## As built (stage 2)
 
-| File                           | What                                                                                                                                                                                                                      |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/runtime.ts`               | `closure.lambda` (the function term, optional: a hand-built closure declares nothing); `Call`, `CallChain`; `Declaration`; the `opaque` and `assume` operations; the `assume` search kind; the `discharge` transition     |
-| `src/ast.ts`                   | `bodySpine` (the parameter's match statements and the names the spine declares), `contractCall` (a contract wrapper taken apart: wrapped callee, result name, range match)                                                |
-| `src/declaration.ts`           | calls taken by declaration: the three policies (`contractAroundSkolem`, `declaredRange`, `reentrantDeclaration`), the hypotheses and `discharge`, `callByDeclaration`, `finishByDeclaration`, `VerifyContext`             |
-| `src/evaluator.ts`             | `apply` asks `declarationAt`; a closure records where in a verification it was made (`closure.inside`)                                                                                                                    |
-| `src/machine.ts`               | `Task.calls`, `domainPending`, the `discharge` request, `SearchState.matching/obligation`; a branch left with only verifications succeeds                                                                                 |
-| `src/verify.worlds.ts`         | a verification read from the machine's state: `WorldOutcome`, `Waiting`, `Verification`, `verificationsIn`, `worldOutcome`, `waitingWork`, and the ends of the verify and assume searches (`verifiedInto`, `assumedInto`) |
-| `src/world.ts`                 | `computed` as a map to each computation, `impliedBounds`, `withBounds`, `results`, `relies`, the `returns` question, `resultSkolem`, `isArgumentPart`, `witnesses`                                                        |
-| `src/solver.ts`                | `difference`: the bounds the zone gives on `left - right`                                                                                                                                                                 |
-| `src/verify.ts`                | `stuckBy`; `FunctionReport.relies`; `relative`, which holds each world to the reports of what it relied on                                                                                                                |
-| `src/testing/replay.oracle.ts` | several witnesses per world, `skipped` with reasons                                                                                                                                                                       |
-| `src/testing/grid.oracle.ts`   | the grid oracle: `grid`, `runsOver`, `declaredNames`, `boundaryArguments`; it runs the product's `checkedCallOf` and `boundedRun` (`src/verify.examples.ts`)                                                              |
-| `src/verify.machine.test.ts`   | the mode's tests, one group per finding and per kind of call                                                                                                                                                              |
-| `src/verify.table.test.ts`     | the `machine` column, replay with the unreplayed worlds listed per row, the grid over every top-level declared function of every row, and the counted coverage                                                            |
+| File                           | What                                                                                                                                                                                                                                |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/runtime.ts`               | `closure.lambda` (the function term, optional: a hand-built closure declares nothing); `Call`, `CallChain`; `Declaration`; the `opaque` and `assume` operations; the `assume` search kind; the `discharge` transition               |
+| `src/ast.ts`                   | `bodySpine` (the parameter's match statements and the names the spine declares), `contractCall` (a contract wrapper taken apart: wrapped callee, result name, range match)                                                          |
+| `src/declaration.ts`           | calls taken by declaration: the three policies (`contractAroundSkolem`, `declaredRange`, `reentrantDeclaration`), the hypotheses and `discharge`, `callByDeclaration`, `finishByDeclaration`, `VerifyContext`; `inlinedCallVouched` |
+| `src/skolemise.ts`             | Skolemise of the ascriptions a verification reaches ("Skolemise"): `skolemiseAt`, which a step evaluating an `ascription` or `ofType` asks first                                                                                    |
+| `src/evaluator.ts`             | `apply` asks `declarationAt`; a closure records where in a verification it was made (`closure.inside`)                                                                                                                              |
+| `src/machine.ts`               | `Task.calls`, `domainPending`, the `discharge` request, `SearchState.matching/obligation`; a branch left with only verifications succeeds                                                                                           |
+| `src/verify.worlds.ts`         | a verification read from the machine's state: `WorldOutcome`, `Waiting`, `Verification`, `verificationsIn`, `worldOutcome`, `waitingWork`, and the ends of the verify and assume searches (`verifiedInto`, `assumedInto`)           |
+| `src/world.ts`                 | `computed` as a map to each computation, `impliedBounds`, `withBounds`, `results`, `relies`, the `returns` question, `resultSkolem`, `isArgumentPart`, `witnesses`                                                                  |
+| `src/solver.ts`                | `difference`: the bounds the zone gives on `left - right`                                                                                                                                                                           |
+| `src/verify.ts`                | `stuckBy`; `FunctionReport.relies`; `relative`, which holds each world to the reports of what it relied on                                                                                                                          |
+| `src/testing/replay.oracle.ts` | several witnesses per world, `skipped` with reasons                                                                                                                                                                                 |
+| `src/testing/grid.oracle.ts`   | the grid oracle: `grid`, `runsOver`, `declaredNames`, `boundaryArguments`; it runs the product's `checkedCallOf` and `boundedRun` (`src/verify.examples.ts`)                                                                        |
+| `src/verify.machine.test.ts`   | the mode's tests, one group per finding and per kind of call                                                                                                                                                                        |
+| `src/verify.table.test.ts`     | the `machine` column, replay with the unreplayed worlds listed per row, the grid over every top-level declared function of every row, and the counted coverage                                                                      |
 
 How a call is taken by declaration. `apply` on a closure inside a
 verification asks `declarationAt`. If it answers, the step becomes: the
@@ -613,7 +626,7 @@ parameter's unification, the body's first `domain` statements as ordinary
 work that carries the call's `Call` object, and an `opaque` operation. The
 `opaque` work waits while any work to its left carries its `Call`
 (`domainPending`): the domain is checked before the declaration is used, so
-`g := (n: nat)<succeeds>: ((r: any) => fail) => n` called on a negative argument is
+`g(n: nat)<succeeds>: ((r: any) => fail) := n` called on a negative argument is
 still a failed call, not a discharged world. It also waits, as a choice
 does, while earlier waiting work may still make a choice (R2 in the log). Then:
 `<fails>` fails; otherwise a result skolem is made (`resultSkolem`, which also records
@@ -640,11 +653,11 @@ verification: an ordinary run never sets `evaluate.call`.
 Decisions made while building, to review:
 
 - **An `<iterates>` function is not taken by declaration.** Nothing bounds
-  the number of results of `g := (a: int)<iterates>: t => …`, and a call
+  the number of results of `g(a: int)<iterates>: t := …`, and a call
   taken by declaration stands for one unknown result, or none: the call is
   inlined, and a recursive one, or a function type's, is inconclusive. (Before
   the default count, this was "a range without a count effect"; with the
-  default, `g := (a: int): t => …` is `<succeeds>` and taken by its
+  default, `g(a: int): t := …` is `<succeeds>` and taken by its
   declaration.) Authors: untested.
 - **A declaration is used only where a verification stands behind it**
   (from the stage 2 review; each was a wrong "proved"). A declaration is
@@ -691,7 +704,7 @@ Decisions made while building, to review:
   waiting was a finding where something else waited for good; a body that
   fails at once made that a false "may get stuck", and a replay mismatch.
   The declared step is asked first for the same reason: `other := (n => {
-  n >= 0; n }); nat := (n: other)<decides>: int => n; f := (x:
+  n >= 0; n }); nat(n: other)<decides>: int := n; f := (x:
   nat)<succeeds> => 1` leaves a world waiting in `other` behind the step
   for `nat[x]`, while the run of `f[()]` is stuck in `other` (and nat's
   range would reject the tuple, which leaves its check stuck).
@@ -833,6 +846,260 @@ declared function's call between it and the verified function on the call
 chain (a type may be a function that builds the contract; a declared
 function called from a type wraps for itself); `"body"` anywhere else in a
 verification.
+
+## Skolemise
+
+Decided by the user: verify follows the authors' Skolemise for every
+ascription it reaches (it used to, for declared ranges only). This section
+is the rule as `reduction/Red.hs` has it, how funl matches it
+(`src/skolemise.ts`), where it does not, and what was measured.
+
+### The rule in the rewriter
+
+`reduceOfType` (1771-1791) reduces an assertion `OfType e1 fx e2`, `e1
+|><fx> e2`:
+
+- **Where it fires.** Inside a verify, once `e2` is a value with no free
+  variable bound inside the verify (`skolValue`, 1304-1313), it becomes
+  `z = e2[sk]` for a fresh skolem sk, floated with sk to the innermost
+  `verify` (`FloatFlexi`, put at the top of its block, outside every check,
+  by `wrap_ver`, 1817-1820), and the assertion's value is z. Outside a
+  verify it is the call `e2[e1]`, its effect ignored (1787-1788). Inside a
+  verify with `e2` not yet such a value it waits (1790-1791), and the
+  search reduces inside `e1` meanwhile (`find_recursive`, 1087-1088).
+  `find_step`, which holds `reduceOfType` (1192), is tried before the
+  search goes into the parts (1031-1042), and a part to the left first
+  (`find2`, 1200-1203): so whatever is to its left reduces first, but
+  nothing inside `e1` does once `e2` is a value. It does not ask whether
+  the context to its left may still choose (`leftCF`), as a choice does.
+- **What becomes of e1.** It is dropped, with whatever it would still do:
+  its statements, a failure, a choice, a stuck part. Statements before the
+  assertion are not in `e1` (`MSemi`, `t1; t2` is `matchTop t1 :> Match x
+  t2`), so they run.
+- **fx.** `<succeeds>` gives the copy with z; `<decides>` that copy and a
+  failing one (`NoVerFloats Fail`), `<fails>` only the failing one
+  (1781-1784). `<iterates>` is an error (1785), never reached from source.
+  Which fx an assertion has is decided where it is made (below): an
+  ascription's is `Succeeds ∩ fx` with fx the function's, and
+  `intersectEffect Succeeds _ = Succeeds` (`Core/Expr.hs` 818; the
+  ascription's own `|>` is read as `<succeeds>`, `Red.hs` 565-567 and the
+  hack at 1557), so a range ascription always gives the one copy, even in
+  a `<decides>` function; `:t` (Mcolon1) has the function's fx itself, and
+  splits there.
+- **A choice inside the ascription** is in `e1`, so it is dropped: one
+  skolem stands for it. A choice whose branches each ascribe (`(:int = e)
+  | 5`, an if's branches) is outside: the branches run, each with its own
+  assertion.
+
+Which assertions a verify reaches is decided where the code is matched
+against its term (`matchOfType`, 1567-1592, `Mcolon1`/`MColon2`,
+1497-1501, the effect intersection `intersectEffect` in `Core/Expr.hs`,
+811-818):
+
+| Term                       | in a range                                                     | in a domain (a statement, an operand: `matchTop`, 200-211) |
+| -------------------------- | -------------------------------------------------------------- | ---------------------------------------------------------- |
+| `e \|> t` outside a verify | TOfTypeXR: `(x ⇝ e) \|><Succeeds ∩ fx> t`, always `<succeeds>` | TOfTypeXD: `x = t[e]`, no assertion                        |
+| `e \|> t` inside a verify  | TOfTypeVR: `y = e; check<succeeds>{ t[y] }`, no assertion      | TOfTypeVD: `y = e; check<succeeds>{ t[y] }; y \|><fx> t`   |
+| `:t`                       | Mcolon1: `x \|><fx> t`, on the matched input                   | MColon2: `t[x]`                                            |
+
+`e |> t` is what a declared range (`f(p): t := e`), `:t = e` and `x: t :=
+e` desugar to; a range is the function's body and what its value comes
+from (the end of a block, an if's branches, a choice's alternatives, a
+where's left side, a name bound as the body). A function's term is matched
+twice (`matchFun`, 1594-1643): its verify's copy inside a verify, the
+lambda the program calls outside one (at top level). A lambda's body is
+not reduced, except for matches, until it is called (`find_rec_matches`, 1107-1125). So:
+
+- **The function's own verify** checks a range ascription (VR, exact),
+  skolemises a statement `z: t := e` after its check (VD), and skolemises
+  `:t` in its range (Mcolon1).
+- **A caller's verify** that calls the function runs the lambda's body:
+  statements run (XD), a range ascription is skolemised (XR), `e` dropped,
+  and `:t` too. A recursive call is the same lambda, inlined, so a range
+  ends the unfolding.
+- **A function made inside a verify** from the verified function's own code
+  gets the inside forms (VR, VD) and no verify; one made by a callee's code
+  (a factory, a curried definition) gets the outside forms and a verify of
+  its own, where it is made.
+
+### In funl
+
+funl keeps one body for a run, the function's verification and its callers'
+verifications: the inside forms, as before (a run is the authors' "verified
+code"). The parser marks the two assertions (`src/ast.ts`):
+
+- `ascription`, Verse's `e |> t` in a range: its body is VR's `y := e;
+  check<succeeds>{ t[y] }`, which a run and the function's own verification
+  run; the declared range `f(p): t := e` is one, and so is `:t = e` or `x:
+  t := e` wherever a body's value comes from it. A function whose body is
+  one, through the names it declares, has its range (`lambda.range`), for
+  both spellings alike: the parser no longer lowers `(p) => (:t = e)` to a
+  definition.
+- `ofType`, Verse's assertion, `position: "range"` for `:t` in a range, and
+  `"domain"` for the end of VD.
+
+`skolemiseAt` decides, at the step, by whose code the work runs (the
+innermost call on the chain):
+
+| Reached                                                                 | Rewriter                            | funl                                                                              |
+| ----------------------------------------------------------------------- | ----------------------------------- | --------------------------------------------------------------------------------- |
+| own body, range ascription                                              | VR, checked                         | the same                                                                          |
+| own body, statement `z: t := e`                                         | VD, skolemised                      | the same, after the check; run (t[y]) where y holds an unknown (a)                |
+| own body, `:t` in the range                                             | skolemised                          | **run**, t on the unknown input: stuck (b)                                        |
+| body of an inlined callee the program made, range ascription or `:t`    | XR, skolemised                      | the same: from the assertion on the call is taken by the callee's declaration (c) |
+| body of an inlined callee, statement                                    | XD, `t[e]`                          | `y := e; check{ t[y] }; t[y]` run, as in a run                                    |
+| function made in the verification from its own code                     | VR, VD                              | the same (range checked; statement skolemised)                                    |
+| function made in the verification by a callee's code (factory, curried) | XR, skolemised, verified where made | **run, then forgotten** (d)                                                       |
+| a contract's wrapper: made by the program's run / in the verification   | Mcolon1, skolemised                 | the same / **run, then forgotten** (d)                                            |
+| an `<iterates>` function's ascription                                   | (no source syntax)                  | **run** (e)                                                                       |
+
+(c) The step is the `opaque` work of a call taken by declaration
+(`finishByDeclaration`): it relies on the callee (`World.relies`, so the
+caller is proved relative to it, and a callee with open results makes it
+inconclusive), it fails, returns, or splits on "returns" by the assertion's
+effect, and the result is a skolem run through t in an `assume` search. It
+is held to the hypotheses of a declaration, established at the assertion
+for the call it ends (`inlinedCallVouched`): the closure is one the program
+made, the call's argument and captures hold no unknown, and its matches
+made no contract. Where one is open the assertion runs as written, as a
+call with an open hypothesis is inlined. Two more conditions, from the
+first review, since the hypotheses were written for a whole call and
+this is a part of one (each a departure, (g) and (h) below): the effect is
+the function's only where the function's count is the assertion's own
+(`countAt`), and, once the work before it is done, nothing the dropped
+part reads may hold an unknown (`openAscription`). It waits, as a call taken by
+declaration does, for the work before it in the same call and as a choice
+does, and, unlike such a call, it is a barrier to later choices
+(`mayChoose`, `ascriptionOpen`) while something it reads is still unknown:
+a later choice could otherwise bind a name it reads on one alternative,
+where a run's dropped part started with it unknown (review rounds 2 and 3,
+R2-1, I1). A type still unknown is such a name: the step does not wait
+for it, as the rewriter does, but runs as written if it is unknown when
+the step fires (R3-1), a departure, where the rewriter waits for the type and then skolemises. Otherwise the rewriter fires at once.
+
+Not as the rewriter, each a departure the user has approved (each runs the
+assertion, which is exact, splits it, or runs it before forgetting its
+value, where the rewriter skolemises; (a), (b), (d), (e), (f), (g) and (h)
+make verify prove less than the rewriter, and only (g)'s `for` body more,
+where funl runs what it skolemises):
+
+- ⚠ Approved. (a) A statement's value that holds an unknown (`z: any := _; z = (1 |
+  2)`): one skolem would stand for a value the alternatives bind
+  differently, and the function would be proved where a run gives two
+  results. The rewriter skolemises it, and accepts that function as
+  `<decides>` (measured, A1, also with `w: any; z: any := w`).
+- ⚠ Approved. (b) `:t` in the function's own range: nothing checks it, and a run of
+  `(x: int) => :int` is stuck. The rewriter accepts it (S4's g, P12's g,
+  and `f(x:any) := :never`, whose call fails). funl reports it stuck; its
+  callers are skolemised by (c), relative to it.
+- ⚠ Approved (decided by the user, changed from "run"). (d) A function
+  made inside the verification by a callee's code, and a contract's
+  wrapper made there: funl does not verify functions where they are made
+  ("Functions made inside a verify are not verified there"), so nothing
+  stands behind their ascription. The rewriter verifies them where they
+  are made (`fun_verify` in a lambda's body, with the outer assumptions)
+  and skolemises without running. funl runs the ascription as written
+  (exact: its count, failures and bindings are the run's), then forgets
+  each value it gives, as the function's own statement's value is
+  forgotten (`forgetAfterRunning`, `checkedAscription` in
+  `src/skolemise.ts`; a value that holds an unknown is kept, as in (a)).
+  That proves less than running it, never more, so no hypothesis is
+  needed. It agrees with the rewriter on R3-1 (`g(x: int)(w: int): int :=
+  x + w; f(y: int)<succeeds> := g(y)(1) > y`, both spellings), P7 (a
+  factory) and P8 (a wrapper around a known function), all rejected. Where
+  the wrapped function breaks the type it differs, soundly: the run fails
+  or is stuck before anything is forgotten, so `main` of the authors' HO15
+  (`gg := (x: int) => ()` through `type{(:int)<succeeds> => :int}`) is
+  stuck in funl, where the rewriter accepts it and a run fails (H15). A made-inside function whose range is `:t` alone runs it
+  too, t on an unknown input, which is stuck, as (b): `mk(n: int) :=
+  ((x: int) => :int); f(y: int)<succeeds> := (mk(1)(y); 1)` is stuck in
+  funl, accepted by the rewriter (J1).
+- ⚠ Approved. (e) An `<iterates>` function's ascription: one skolem cannot stand for
+  any number of results (the rewriter would give it `Succeeds ∩ Iterates`,
+  one). As before, for declared ranges.
+- ⚠ Approved. (f) The effect of an ascription in a `<decides>` function is
+  `<decides>`: it splits on whether it returns. The rewriter gives it
+  `Succeeds` and accepts a `<succeeds>` caller that a run fails
+  (`g(x:int)<decides> := (:int = (x > 0; x)); f(y:int)<succeeds> :=
+  g[y]`, rows D2 to D4 of the review; for a declared range this predates
+  the change). Here funl proves less than the rewriter.
+- ⚠ Approved. (g) A `<succeeds>` function's count is the sum over its alternatives,
+  so it says how many results one ascription gives only where no
+  alternative is made on the way to it: before it in its block, or around
+  it (a choice). Where one is, the ascription splits as `<decides>`; in a
+  `for` body, a search, a condition or another ascription's value it runs.
+  The rewriter skolemises with the function's count and proves callers a
+  run breaks: `g := ((x:int) => (:int = (x > 0; x)) | (:int = (x <= 0;
+  0))); f(y:int)<succeeds> := (t := all{g[y]}; t[1])`, accepted, while
+  `f[-1]` fails (review F1, also through `one`, `for`, and an earlier
+  statement `a := (1 | 2)`).
+- ⚠ Approved. (h) The dropped part may bind an unknown of the callee's own that later
+  work reads: `g := ((x:int) => (w:any; (:int = (w = 5; x), w)));
+  f(y:int)<succeeds> := (g(y)[1] = 7)` is accepted by the rewriter, and
+  every run fails (review F2). funl runs the ascription when, the work
+  before it done, a name its dropped part reads (or the call's argument or
+  captures) holds an unknown; until then later choices wait for it
+  (R2-1), so no alternative binds such a name first. A type still unknown when the step fires is such a name: the ascription runs as written, where the rewriter waits for the type and skolemises (R3-1).
+
+(f), (g) and (h) close soundness holes where Verse's own rule proves
+callers whose runs fail, consistent with the approved choice to keep
+funl's verify sound (the soundness statement under "Decisions").
+
+- Conservative, and not the rewriter's: a recursion through an ascription
+  in a branch, `g(n:int)<succeeds> := if (n < 1) then {0} else {:int =
+  g(n-1)}`, has no range (its body is not one ascription), so the
+  recursive call is not taken by declaration: inconclusive, where the
+  rewriter, which unfolds it, accepts g (E1). A function made in the body
+  whose range is `:t` alone is run as (b) (E10). A statement `z: any := (x,
+  1)` forgets a tuple, and indexing an unknown tuple is not modelled:
+  inconclusive, where it was proved (E15; the rewriter rejects).
+
+Also changed with it: a declared range whose type is not a name evaluates
+the type before the body, as it must be known to skolemise without running
+the body (it was evaluated after). And `<fails>` intersected with
+`<succeeds>` is an error in the rewriter; funl's `<fails>` ascription fails.
+
+### Measured
+
+The tester's verify mode at `d0eabab` (`scratchpad/sk/meas.cmp`), against
+funl before and after. "rejects" is the rewriter's remaining verify of the
+caller.
+
+| Row       | Program (caller `f`, callee `g`)                                                       | Rewriter             | funl before            | funl now                                               |
+| --------- | -------------------------------------------------------------------------------------- | -------------------- | ---------------------- | ------------------------------------------------------ |
+| S1        | `g := (x: int) => (z := x + 1; :int = z)`, `f(y) := g(y) > y`                          | rejects f            | proved                 | violated                                               |
+| S2        | an ascription in each branch of an if                                                  | rejects f            | proved                 | violated                                               |
+| S3        | `g := (x: int) => (z: int := x + 1)`                                                   | rejects f            | proved                 | violated                                               |
+| S4        | `g := (x: int) => :int`                                                                | accepts g, rejects f | g stuck, f stuck       | g stuck (b), f violated                                |
+| S7        | `(:int = x + 1) \| 5`                                                                  | rejects g, f         | g, f violated          | the same                                               |
+| R3-1      | curried, `g(y)(1) > y`, both spellings                                                 | rejects f            | proved                 | violated (d)                                           |
+| R3-2      | `g := (x: int) => (:int = (z := x + 1; z))`                                            | rejects f            | proved                 | violated                                               |
+| VD1-VD6   | declared ranges, `:t = e` bodies                                                       | as pinned            | agree                  | agree                                                  |
+| inc5/inc7 | slides 4-5                                                                             | rejects f5 and f7    | f5 violated, f7 proved | the same (f7: their solver's overflow)                 |
+| P1        | `f(x: int) := (z: int := x - 1; z < x)`                                                | rejects f            | proved                 | violated                                               |
+| P5        | the same statement in a callee, `g(y) < y`                                             | accepts              | proved                 | proved                                                 |
+| P5c       | `g := (x: int) => (z: int := x - 1)` as the whole body                                 | rejects f            | proved                 | violated                                               |
+| P6        | the range ascription of a function made in f's body                                    | accepts              | proved                 | proved                                                 |
+| P7, P8    | a factory's function; a wrapper around a known function                                | rejects f            | proved                 | violated (d)                                           |
+| H15       | the authors' HO15: a wrapper around `gg := (x: int) => ()`                             | accepts m; runs fail | stuck                  | stuck (d)                                              |
+| P12       | `g := (x: int) => (:int, :int)`                                                        | accepts g, rejects f | g, f stuck             | g stuck (b), f violated                                |
+| P14       | `(z := x - 1; :int = z)`, `g(y) < y`                                                   | rejects f            | proved                 | violated                                               |
+| P16       | `(:int = (x > 0; x))`: the failure is dropped                                          | rejects g, accepts f | the same               | the same                                               |
+| A1        | `f(x: int)<decides> := (z: any := _; z = (1 \| 2))`                                    | accepts f            | violated               | violated (a)                                           |
+| F1        | ascriptions in a choice's branches, `all{g[y]}[1]`                                     | accepts f; runs fail | violated               | violated (g)                                           |
+| F2        | the dropped part binds g's own `w`                                                     | accepts f; runs fail | violated               | violated (h)                                           |
+| D2        | `g(x:int)<decides> := (:int = (x > 0; x)); f(y:int)<succeeds> := g[y]`                 | accepts f; runs fail | violated               | violated (f)                                           |
+| G1        | `g(x:int)<decides> := (a := (x > 0; x); :int = a)`, `f(y:int)<fails> := (y < 0; g[y])` | accepts f            | proved (inlined)       | proved (after the review; violated in the first round) |
+
+Pinned where they agree, and the departures as such, in
+`src/machine.verse.test.ts` ("Essential Verse's verify on ascriptions").
+The soundness fuzz `src/verify.ascription.soundness.test.ts` generates
+callees with these shapes (ascribed values that fail, choose, are not of
+the type, or bind an unknown argument; declared ranges, curried
+definitions, factories, every effect) and callers that use them, replays
+every world and holds every proved function to the grid; it catches each of
+four planted bugs (the effect ignored, the hypotheses skipped, a value with
+an unknown skolemised, `<iterates>` skolemised).
 
 ## An example for every finding
 
@@ -1136,13 +1403,13 @@ result, so the machine's `pass` is right on all of them.
   exclusive: a case split, which a join cannot make. unbound: a comparison
   woken by a later binding, which the analysis reads in evaluation order.
 - **With the analysis** (offset, nat, down-equal, range-down, call-range).
-  offset, nat, call-range: the authors' solver draws nothing from `+`
-  (`x + 1 > x` is rejected, `x - 1 < x` accepted); call-range passes there
-  with `n - 1` and `r < n`. down-equal, range-down: `n >= 0` and `n <> 0`
+  offset, nat, call-range: the authors' solver fails on `x + 1 > x`
+  (`x - 1 < x` is accepted), from an overflow in it (see the note below);
+  call-range passes there with `n - 1` and `r < n`. down-equal, range-down: `n >= 0` and `n <> 0`
   do not give `n >= 1` in their solver; range-down passes there with
   `n < 1` as the test.
 - **Machine alone** (call-result, range-sum, mult, mutual). call-result:
-  both verifiers inline the callee; the authors fail on the same `+` gap,
+  both verifiers inline the callee; the authors fail on the same overflow,
   the analysis has no fact across the call. range-sum, mult: bounds on a
   sum and a product, which neither other verifier keeps (the authors
   reject `x + y >= 0` for two naturals, and `x * 2 >= x` in four
@@ -1163,12 +1430,47 @@ that are right but worth knowing:
 
 - `f := (n: int)<succeeds> => f(n)` was proved (by the analysis too): no
   run ends, so the claim holds of none. It is inconclusive now, with no range;
-  `f := (n: int)<succeeds>: int => f(n)` is proved.
+  `f(n: int)<succeeds>: int := f(n)` is proved.
 - `f := (n: int)<succeeds> => if (n < 1) then { 0 } else { f(n - 1) >= 0; 1 }`
   was violated though every run keeps the effect: the recursive result had
   a kind and no bound. It is inconclusive now; with `: nat` it is proved.
 
 The table's recorded `authors` column (`src/verify.table.test.ts`) now holds the measured values on the three rows where it differed: mult (was pass, measured fail), range-shift (was n/a, measured fail, with a control that passes) and mutual (was n/a, measured timeout as written). For the recursive rows it records the verdict with a range added (note 1).
+
+**Note: the authors' solver overflows on `x + 1 > x`.** This is not a
+departure. funl proves `x + 1 > x`, and the slides' f7 (slides 4-5:
+`inc7(x:int) := x+1; f7(x:int)<succeeds> := inc7(x)>x`, "Accept f7"),
+as the slides intend. The authors' rewriter fails both, and the cause is a
+bug, not a rule (measured at `d0eabab`, 2026-11-15):
+
+- The call is not the cause. Inside verify the rewriter applies a known
+  closure: f7's remaining verify holds `r1 = intAdd$[<u1, 1>]`, inc7's body.
+  `reduceVerifyApp` makes only a skolem function opaque (VSkolApply), and
+  only an ascription is opaque (Skolemise), so f5 (`inc5(x:int):int`)
+  is rightly rejected, with a skolem `sk`. f7 written with no call at all,
+  `(x+1) > x`, fails the same way.
+- The facts are refutable. `not(r1 > u1)` and `r1 = u1 + 1` give a
+  negative cycle in the difference constraints `Core/Solver.hs` builds
+  (`defEdges` reads `x = y + k`). But `Epic/BellmanFord.hs` gives a vertex
+  it has not reached the distance `maxBound`, and `shrinkEdge` computes
+  `du + w` with no guard: across an edge of weight +1 out of such a vertex
+  that wraps to `minBound`, and the poisoned distances hide the cycle.
+  Whether a case is hit depends on the order of the vertices, so the
+  result looks arbitrary: `x - 1 < x`, `x > x - 1` and `x + (-1) < x`
+  pass; `x + 1 > x`, `x < x + 1`, `1 + x > x`, `x + 2 > x`,
+  `x - (-1) > x` and `{ y := x + 1; y > x }` fail. The variable's name
+  makes no difference.
+- Confirmed on a private patched copy of the tester (the shared one is
+  untouched): with `shrinkEdge` relaxing only from a vertex already
+  reached, f7 is proved in 275 steps, f5 is still rejected, `x + 1 > x`
+  and every spelling above pass, and the rows offset, nat, call-result
+  and call-range pass. All 204 verdicts of the authors'
+  `tests/verify.versetest` are unchanged by the patch. down-equal,
+  range-down, range-sum and mult still fail there: they need other
+  reasoning (sharpening, bounds on sums and products), and the
+  departures below stay as recorded.
+
+The guide's verifyOpacity example keeps f7 as proved, the slides' verdict.
 
 ## Decision
 
@@ -1220,14 +1522,23 @@ does not reduce is rejected; here that is the verdict `inconclusive`.
   failing path, is not verified there either). Ours lists the others as
   inconclusive; theirs says nothing.
 - Rangeless recursion is inconclusive instead of diverging.
-- Offsets and disequality sharpening come from our solver (rows offset, nat,
-  down-equal, which their rewriter rejects).
+- Disequality sharpening comes from our solver (row down-equal, which their
+  rewriter rejects). Offsets, `x + 1 > x` (rows offset, nat): their
+  rewriter rejects them too, but from an overflow in its solver, so funl
+  follows the slides there (the note under "Three-way comparison").
 - A call is taken by declaration only once its parameter's matches are done
   and no earlier work may still choose, only for a closure the program
   made, only if its argument and captures hold no unknown when it is
   reached, and only if its parameter's matches make no contract; theirs
   fires where the rewriter reaches it.
-- An `<iterates>` callee is inlined, not taken by declaration.
+- An `<iterates>` callee is inlined, not taken by declaration, and its
+  ascriptions are run.
+- Skolemise is held to the hypotheses of a declaration, waits as a call
+  taken by declaration does, and is not applied to the function's own `:t`
+  or to a statement's value with an unknown; the ascriptions of functions
+  made inside the verification by a callee's code run before their value
+  is forgotten; and a `<decides>` or alternative ascription splits (see
+  "Skolemise": (a), (b), (d) to (h), each ⚠ Approved).
 - A computed integer keeps the bounds its operands give (sums, differences,
   products); theirs is a fresh unknown.
 - Budgets and "inconclusive"; theirs times out.
@@ -1298,8 +1609,9 @@ recorded operations are checked against `<reads>`, `<writes>`,
 
 - No join inside a body, no SMT, no invariant inference beyond the analysis's
   shapes.
-- Functions made inside a verify are not verified there (as the authors');
-  they are inconclusive where the program's own run does not make them.
+- Functions made inside a verify are not verified there; they are
+  inconclusive where the program's own run does not make them, and their
+  ascriptions run before their values are forgotten (departure (d)).
 - Each closure made outside a verify is verified; nothing bounds how many but
   the run's steps.
 - Unknown-length tuples, skolem references and function equality on skolems
@@ -1307,22 +1619,9 @@ recorded operations are checked against `<reads>`, `<writes>`,
 
 ## Open questions
 
-- An assertion `q |><fx> t`, the core's `ofType` for `:t` in a range (a
-  function's body, a function type's result), runs in verify as it runs in
-  the program: as the call `t[q]`. The authors' verify reduces it by
-  Skolemise instead (`reduceOfType`): it ignores `q` and gives `z = t[sk]`
-  for a fresh skolem, at the top of the verify, and for `<decides>` a
-  failing copy as well. Measured, their verifier then accepts
-  `f(x:any)<closed> := :int` and `(:int, :int)` bodies, which funl's
-  finds stuck (a run is stuck too), and also
-  `never(x:any)<closed><decides> := fail; f(x:any)<closed> := :never`,
-  whose call fails in a run, and a function type's range that a known
-  function breaks (`gg(x:int)<closed> := (); f(h(:int)<closed>:int,
-  x:int)<closed> := h[x]; main()<closed> := f[gg, 3]`, against their own
-  test HO15, whose `main` fails in a run). Skolemising as they do would
-  make verify claim effects that finished runs break, which the soundness
-  oracles here forbid. Keep running the assertion, or skolemise and report
-  such verdicts relative to the assertion?
+- (Decided by the user: follow Skolemise for every ascription verify
+  reaches, with the departures (a), (b), (d) to (h) approved; see
+  "Skolemise". For (d) the user chose to run, then forget.)
 
 - (Decided.) A world stuck in the parameter's matches was a note, not a
   finding. It is a call now, blamed as with a callee, and so is one whose

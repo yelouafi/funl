@@ -3,6 +3,11 @@ import type { Part } from "./parts.tsx";
 import { Run } from "./Runnable.tsx";
 import { T } from "./Term.tsx";
 
+/** The authors' slides and Simon Peyton Jones's lecture notes, kept in the repository. */
+const tasteOfVerse =
+  "https://github.com/yelouafi/funl/blob/main/docs/verse/SPJ_Verse-Slide%201.pdf";
+const lecture1 = "https://github.com/yelouafi/funl/blob/main/docs/verse/SPJ_lecture1_Notes.pdf";
+
 export const tour: Part = {
   id: "tour",
   kicker: "Part I",
@@ -90,9 +95,33 @@ export const tour: Part = {
             the meaning. As we'll see below, <code>one</code> and <code>if</code> depend on which
             answer comes first.
           </p>
+          <p>
+            Before we go on, here's a small puzzle from the authors' slides,{" "}
+            <a href={tasteOfVerse}>
+              <em>A taste of Verse</em>
+            </a>{" "}
+            (slide 14). What does <code>0 &lt; x &lt; 20</code> do?
+          </p>
+          <Run id="chain">
+            <code>&lt;</code> groups to the right, so this is <code>0 &lt; (x &lt; 20)</code>. The
+            inner comparison gives <code>x</code> when <code>x &lt; 20</code>, and the outer one
+            then gives 0 when <code>0 &lt; x</code>. So the chain gives 0, its leftmost operand, and
+            only for the <code>x</code> that lie between the bounds.
+          </Run>
           <Run id="pairs">
             Two choices in sequence multiply. Now delete the <code>y</code> line and return{" "}
             <code>(x, x)</code>: we get 2 answers, not 4. A variable is one value per branch.
+          </Run>
+          <p>
+            A choice doesn't need a name to fork. It can sit anywhere in an expression, inside a
+            tuple for example, and so can a failure (slide 19):
+          </p>
+          <Run id="tupleChoice">
+            Here we have 2 choices again, so 4 tuples, in the same order as with <code>x</code> and{" "}
+            <code>y</code> above. Now replace <code>(1 | 2)</code> with <code>fail</code>: a tuple
+            with a failing item has no value at all, however deep the item is. The{" "}
+            <a href={lecture1}>notes of Simon Peyton Jones's first lecture</a> on Verse (§1.3) have{" "}
+            <code>(1, 2, 3, (1, 2, 3, (1, 2, 3, fail)))</code>, which fails too.
           </Run>
           <Aside label="theory">
             In the VC paper's denotational reading, an expression is a function from environments to
@@ -115,6 +144,21 @@ export const tour: Part = {
             <code>x + 1</code> can't run when we reach it. It <T k="suspension">suspends</T> until{" "}
             <code>x</code> is known, then resumes.
           </Run>
+          <p>
+            A forward reference also works with choice. This example comes from the lecture notes
+            (§1.1):
+          </p>
+          <Run id="forwardChoice">
+            Let's see why the answers come in this order. The choice of <code>y</code> is the first
+            in the source, so it forks first. Its first alternative is <code>z</code> itself,
+            whatever <code>z</code> turns out to be, and only then does <code>z</code> fork into 3
+            and 4. Then comes the second alternative, <code>y = 2</code>, again with both values of{" "}
+            <code>z</code>.
+          </Run>
+          <p>
+            In other words, the order of the answers follows the choices as they're written, not the
+            order in which the variables get their values.
+          </p>
           <p>
             Arithmetic and comparisons wait for their operands. But they don't solve backwards:{" "}
             <code>x + 1 = 3</code> won't find <code>x</code> for us. What if the operand never
@@ -307,6 +351,34 @@ export const tour: Part = {
             <code>i</code> and <code>y</code> carry into the body.
           </Run>
           <p>
+            Since a condition is just an expression, choice and sequence give us "or" and "and" for
+            free (an idea from slide 16). A choice succeeds when either side does:
+          </p>
+          <Run id="orCondition">
+            <code>x = 5</code> passes the left side, <code>x = -1</code> the right one, and 2
+            neither. And a sequence succeeds only when both sides do, so{" "}
+            <code>if (x &gt; 3; x &lt; 100)</code> is "and".
+          </Run>
+          <p>Note the parentheses around the comparisons. Let's see what happens without them:</p>
+          <Run id="orTrap">Every answer is 0.</Run>
+          <p>
+            <code>|</code> binds tighter than the comparisons, so funl reads the condition like
+            this:
+          </p>
+          <Pair
+            left={{ label: "what we write", code: "x > 3 | x < 0" }}
+            right={{ label: "what it means", code: "(x > (3 | x)) < 0" }}
+          />
+          <p>
+            That asks for an <code>x</code> above 3 (or above itself) that is also below 0, and
+            there's no such <code>x</code>.
+          </p>
+          <Aside label="in Verse">
+            Slide 16 writes this condition without the parentheses. Verse's parser also binds{" "}
+            <code>|</code> tighter than the comparisons, so as written it never holds in Verse
+            either.
+          </Aside>
+          <p>
             <code>for</code> runs its body once per success of the condition and collects the values
             of the bodies. The failing alternatives of the condition are skipped, so the condition
             is both the generator and the filter.
@@ -343,10 +415,19 @@ export const tour: Part = {
           <p>Recursion works as you'd expect:</p>
           <Run id="fact">
             A function calls itself through the name it's bound to. The recursive call is{" "}
-            <code>fact(n - 1)</code>, i.e. we expect exactly one result. The <code>: int</code>{" "}
-            after the parameter is the <em>range</em> of <code>fact</code>, what its calls return.
-            Verify needs it to check a recursive function (we'll see why in Part III).
+            <code>fact(n - 1)</code>, i.e. we expect exactly one result. This time we wrote the
+            function with Verse's definition syntax, <code>fact(n: int): int := …</code>. Without
+            the <code>: int</code> it means <code>fact := (n: int) =&gt; …</code>. The{" "}
+            <code>: int</code> after the parameter is the <em>range</em> of <code>fact</code>, what
+            its calls return. Verify needs it to check a recursive function (we'll see why in Part
+            III).
           </Run>
+          <Aside label="no range on =>">
+            A range can only be declared this way. In <code>(x: int): int =&gt; x</code> the second{" "}
+            <code>: int</code> belongs to the parameter, not to the result, and it makes{" "}
+            <code>x</code> a fresh integer, unrelated to the argument. So{" "}
+            <code>((x: int): int =&gt; x)[3]</code> is stuck.
+          </Aside>
           <p>
             The interesting stuff happens when we mix recursion with choice. We get generators:
             functions that return a sequence by offering a value <em>or</em> recursing.
@@ -378,14 +459,107 @@ export const tour: Part = {
       ),
     },
     {
+      id: "arrays",
+      title: "Arrays are tuples",
+      body: (
+        <>
+          <p>
+            Nested pairs are handy for relations like <code>append</code>, but funl's array is
+            simply the tuple. As we saw in the section on functions, a tuple is also something we
+            can call. In fact an array <em>is</em> a function, with a finite domain: its positions.
+            This section follows slides 18 to 39 of <em>A taste of Verse</em>.
+          </p>
+          <Run id="arrayIndex">
+            The domain of <code>a</code> is {"{0, 1, 2}"}, so <code>a[5]</code> calls it outside its
+            domain, and like any such call, it fails. It's not an error.
+          </Run>
+          <p>
+            Remember that an unknown index offers every position. funl has a short way to write
+            that, <code>:a</code>:
+          </p>
+          <Run id="colon">
+            Wrap it in <code>all {"{ … }"}</code> and we get <code>a</code> back.
+          </Run>
+          <p>
+            In general <code>:t</code> passes an unknown to <code>t</code>, it's{" "}
+            <code>exists u {"{ t[u] }"}</code>. Here <code>t</code> is an array, so we get{" "}
+            <code>a[u]</code> with <code>u</code> unknown, i.e. the choice of the elements. This is
+            what functional logic programming calls <T k="narrowing" />. So <code>:</code> turns an
+            array into a choice, and <code>all</code> turns a choice back into an array.
+          </p>
+          <Aside label="in Verse">
+            The slides write <code>all {"{ e }"}</code> as a <code>for</code> with one part,{" "}
+            <code>for {"{ e }"}</code>. funl only has the <code>for</code> with a condition.
+          </Aside>
+          <p>
+            This also tells us what <code>x: a</code> means. A declaration <code>x: t</code> is just{" "}
+            <code>x := :t</code>, so <code>x: a</code> declares <code>x</code> as one of the
+            elements of <code>a</code> (it's also what <code>x: int</code> means, as we'll see in
+            the section on types). And that's how <code>for</code> iterates over an array:
+          </p>
+          <Run id="forMap">
+            One body per element, collected in order. In other words, <code>for (x: a)</code> is{" "}
+            <code>map</code>.
+          </Run>
+          <p>
+            What if a body fails? The condition of a <code>for</code> filters, but its body doesn't:
+            if one body fails, the whole <code>for</code> fails. So we can ask whether every element
+            of an array is even:
+          </p>
+          <Run id="forAll">
+            <code>even</code> gives back an even natural and fails on anything else (it's recursive,
+            so it declares a range). The body fails for 1, and so does the <code>for</code>. Change
+            the 1 to 6 and we get <code>(4, 6, 2)</code>.
+          </Run>
+          <p>
+            So <code>for (x: a) {"{ even[x] }"}</code> reads like ∀x ∈ a. even(x). And the condition
+            limits what we test:
+          </p>
+          <Run id="forVacuous">
+            No element is above 100, so no body runs, and we get <code>()</code>. The ∀ holds
+            because there's nothing to test, as in maths.
+          </Run>
+          <p>
+            Since an index out of range fails, an <code>if</code> can test the bounds, and keep the
+            element when there is one:
+          </p>
+          <Run id="boundsTest">
+            The condition binds <code>x</code>, so <code>then</code> can use it. Try{" "}
+            <code>a[7]</code> and we get 0. Note that <code>else</code> can't use <code>x</code>,
+            it's only in scope in <code>then</code>.
+          </Run>
+          <p>To finish, here are a few small functions on arrays, taken from slide 39:</p>
+          <Run id="arrayFunctions">
+            <code>head</code> is index 0, so it fails on <code>()</code>. <code>tail</code> checks
+            that there is a first element, then collects every later one. <code>cons</code> and{" "}
+            <code>snoc</code> build a choice of the elements and collect it. And we don't need an{" "}
+            <code>append</code>, since <code>+</code> appends 2 tuples.
+          </Run>
+          <p>
+            Observe the parentheses around <code>:xs</code> in <code>snoc</code>. The type after{" "}
+            <code>:</code> extends over a choice, so <code>:xs | x</code> is <code>:(xs | x)</code>,
+            the elements of <code>xs</code> or of <code>x</code>, and <code>x</code> is not an
+            array. Remove them and the run is stuck. In <code>cons</code> they are needed too:{" "}
+            <code>:t</code> can't follow a <code>|</code>, so <code>x | :xs</code> is a parse error.
+          </p>
+          <Aside label="in Verse">
+            Slide 39 writes these functions without the parentheses, as{" "}
+            <code>for {"{ :xs | x }"}</code> and so on. Verse's parser reads <code>:xs | x</code> as{" "}
+            <code>:(xs | x)</code> too, and rejects <code>x | :xs</code> and <code>:xs | :ys</code>,
+            so the slide's definitions don't work in Verse either.
+          </Aside>
+        </>
+      ),
+    },
+    {
       id: "types",
       title: "Types are functions",
       body: (
         <>
           <p>
-            First thing to know: funl has no type language. A type is an ordinary function, more
-            precisely a <T k="partialIdentity" />: it returns its argument if the argument belongs
-            to the type, and fails otherwise. <code>int</code>, <code>tuple</code>, <code>any</code>{" "}
+            First thing to know: funl has no type language. A type is an ordinary function, most
+            often a <T k="partialIdentity" />: it returns its argument if the argument belongs to
+            the type, and fails otherwise. <code>int</code>, <code>tuple</code>, <code>any</code>{" "}
             and <code>type</code> are built in (<code>any</code> accepts every value, and{" "}
             <code>type</code> every function, so every type).
           </p>
@@ -402,7 +576,7 @@ export const tour: Part = {
             take one as an argument.
           </p>
           <Run id="keep">
-            <code>nat</code> checks its argument and returns it, or fails, so like every type it is{" "}
+            <code>nat</code> checks its argument and returns it, or fails, so like most types it is{" "}
             <code>&lt;decides&gt;</code>. <code>keep</code> filters a tuple by whatever type we hand
             it, and <code>t: type</code> says that <code>t</code> is one.
           </Run>
@@ -436,6 +610,41 @@ export const tour: Part = {
             <code>double(-1)</code> it would be stuck).
           </Run>
           <p>
+            But nothing says that a type must give its argument back. Since <code>x</code> is the
+            result of <code>t</code>, a type may also change the value it checks. The next examples
+            come from slides 44 to 50 of <em>A taste of Verse</em>.
+          </p>
+          <Run id="abs">
+            <code>abs</code> accepts every integer and returns its absolute value, so both calls add
+            1 to 5. (funl has no unary minus on a name, hence the <code>0 - n</code>.)
+          </Run>
+          <p>
+            A type with a finite domain is also a generator. As we saw with arrays, <code>:t</code>{" "}
+            passes an unknown to <code>t</code>, so on a type that only accepts 1 and 2 we get
+            exactly those:
+          </p>
+          <Run id="oneOrTwo">
+            The parameter <code>x := (1 | 2)</code> matches the argument against a choice, so on an
+            unknown argument it offers both (like <code>(1 | 2) =&gt; 77</code> in the section on
+            functions).
+          </Run>
+          <p>
+            Types can also be dependent. Here is <code>grPair</code>, the type of the pairs whose
+            second component is below the first. In other words, the type of <code>q</code> depends
+            on the value of <code>p</code>:
+          </p>
+          <Run id="grPair">
+            <code>gap</code> only accepts such pairs, so <code>gap[3, 5]</code> fails.
+          </Run>
+          <p>
+            And a function can be polymorphic. A type is a value, so it can be a parameter, and the
+            parameters after it can use it:
+          </p>
+          <Run id="swap">
+            <code>x: t</code> and <code>y: t</code> use the <code>t</code> of the first item. With{" "}
+            <code>t = int</code>, the second call passes a tuple for <code>y</code>, so it fails.
+          </Run>
+          <p>
             But there is one kind of type we can't check when the value arrives. Does a function map
             integers to integers? We'll only know when it's called. So a function type is a{" "}
             <T k="contract" />: matching a function against it wraps the function, and the wrapper
@@ -451,6 +660,140 @@ export const tour: Part = {
             Verse checks all of this statically as well. In funl the run-time checks <em>are</em>{" "}
             the semantics, and the static half is verify, which reports and never rejects.
           </Aside>
+          <p>
+            Finally, a function can return a function, so it can also return a type. That's a type
+            constructor:
+          </p>
+          <Run id="arrayType">
+            <code>array[nat]</code> is the type of the arrays of naturals. It checks that{" "}
+            <code>a</code> is a tuple, then checks each element with the ∀ of the section on arrays:
+            one element outside <code>t</code> fails the whole type. The slides define a{" "}
+            <code>pair</code> of 2 types the same way.
+          </Run>
+          <p>
+            Now here's the nice part. <code>t[x]</code> is the element that <code>t</code> returns,
+            so with a type like <code>abs</code>, <code>array</code> does more than check:
+          </p>
+          <Run id="arrayMap">
+            <code>array[abs]</code> maps <code>abs</code> over the tuple. So <code>array</code> is
+            both a type constructor and its <code>map</code>.
+          </Run>
+          <Aside label="in Haskell terms">
+            We'd need a type constructor <code>Array</code> and its <code>fmap</code>. Here they're
+            the same function, a point slide 50 makes.
+          </Aside>
+        </>
+      ),
+    },
+    {
+      id: "patterns",
+      title: "Patterns are expressions",
+      body: (
+        <>
+          <p>
+            We said in the section on functions that a parameter is a term, matched against the
+            argument, and that it can be any expression, even a choice. Slides 51 to 72 of{" "}
+            <em>A taste of Verse</em> push this idea further, and in this section we'll go through
+            their examples. Let's start with a declaration that has a value:
+          </p>
+          <Run id="matchValue">
+            The argument must be 3, and <code>x</code> is the argument. So <code>f[4]</code> fails.
+          </Run>
+          <p>
+            How does it work? The slides write <code>i ~&gt; e</code> for "match the value{" "}
+            <code>i</code> against the term <code>e</code>", and a function{" "}
+            <code>p =&gt; body</code> takes its argument <code>i</code>, matches{" "}
+            <code>i ~&gt; p</code>, then runs the body. Each kind of term has its own rule. A
+            declaration passes the match to its value, <code>i ~&gt; (x := e)</code> is{" "}
+            <code>x := (i ~&gt; e)</code>, and matching against a number is just an equation,{" "}
+            <code>i ~&gt; 3</code> is <code>i = 3</code> (slides 54 to 60). So our parameter amounts
+            to <code>x := (i = 3)</code>.
+          </p>
+          <Aside label="in Verse">
+            The slides write a function as <code>function(p){"{ e }"}</code>, and a definition as{" "}
+            <code>f(p) := e</code>. Verse also has <code>p =&gt; e</code>, but it reads{" "}
+            <code>f := p =&gt; e</code> as <code>(f := p) =&gt; e</code>, so a definition needs
+            parentheses there, <code>f := (p =&gt; e)</code>. Here funl departs from Verse, and
+            reads <code>f := p =&gt; e</code> as a definition.
+          </Aside>
+          <p>
+            A choice is a choice of matches: <code>i ~&gt; (3 | 4)</code> is{" "}
+            <code>(i ~&gt; 3) | (i ~&gt; 4)</code>. That's why a call on an unknown argument
+            narrows, as we saw with <code>(1 | 2) =&gt; 77</code> and <code>:oneOrTwo</code>. The
+            argument doesn't even need to be declared first:
+          </p>
+          <Run id="matchChoice">
+            <code>n: int</code> declares <code>n</code> right in the argument of the call, and the
+            call gives a result for each value of its domain.
+          </Run>
+          <Aside label="in Verse">
+            The slides mark such a function <code>&lt;closed&gt;</code>. funl has no{" "}
+            <code>&lt;closed&gt;</code>: every function fails outside its domain.
+          </Aside>
+          <p>
+            A sequence runs its first part for its success, and only the last part meets the
+            argument:
+          </p>
+          <Run id="matchSequence">
+            The domain of <code>f</code> is the integers above 7. Notice that <code>x &gt; 7</code>{" "}
+            comes before <code>x: int</code> declares <code>x</code>, which is fine, since a
+            declaration scopes over its whole block, parameters included.
+          </Run>
+          <p>
+            A call, on the other hand, isn't matched inside. It's computed, then compared:{" "}
+            <code>i ~&gt; f[x]</code> is <code>i = f[x]</code>.
+          </p>
+          <Run id="matchCall">
+            <code>f</code> accepts exactly 6. Compare with <code>:int</code>, which passes the
+            argument to <code>int</code>: <code>(int[3]) =&gt; …</code> accepts only 3, and{" "}
+            <code>(:int) =&gt; …</code> every integer.
+          </Run>
+          <p>
+            A condition written before its declaration reads a bit backwards. <code>where</code> is
+            the convenience for that: <code>p where c</code> matches <code>p</code>, then runs{" "}
+            <code>c</code>, whose names reach the body. And it works across items:
+          </p>
+          <Run id="matchWhere">
+            The condition of the second item uses the <code>x</code> of the first one. With a single
+            item, <code>(x: int where x &gt; 7)</code> is the domain of the previous example, in
+            reading order.
+          </Run>
+          <p>
+            Even <code>if</code> and <code>for</code> can be parameters. An <code>if</code> matches
+            the argument against the branch its condition picks, and a <code>for</code> matches a
+            tuple with one item per success of its condition:
+          </p>
+          <Run id="matchIf">
+            The second item is an integer when <code>x</code> is positive, and a tuple otherwise.
+            That's a dependent pair again, with no separate type.
+          </Run>
+          <Run id="matchFor">
+            This parameter behaves like <code>(:int, :int, :int)</code>.
+          </Run>
+          <p>
+            Now the big one, a function as a pattern (slide 66). What should{" "}
+            <code>g := ((1) =&gt; 3)</code> accept? The slides presume it's only the functions that
+            map 1 to 3. Let's see:
+          </p>
+          <Run id="matchFunctionCall">
+            <code>n + 2</code> maps 1 to 3, so the first call gives 3. <code>n * 2</code> gives 2,
+            and the call fails. But look at the last call: 5 isn't a function at all, and still it
+            gets through the match. The run is stuck only when <code>g[1]</code> tries to apply it.
+          </Run>
+          <p>
+            Why does 5 get through? The rule for a function term is the <T k="contract" /> of the
+            section on types. The match doesn't test the argument, it wraps it. Each call of the
+            wrapper matches its argument against 1, calls the original, and matches the result
+            against 3. So the check happens only when the wrapper is called, maybe much later, or
+            never. Verify reports it instead: <code>(1) =&gt; 3</code> has no effect, so like any
+            function type it claims exactly one result per call, and a function of this type may
+            fail, or get stuck.
+          </p>
+          <Aside label="in Verse">
+            Verse's verifier makes this check before the run, and rejects a program where it may not
+            hold (slide 71). In funl, verify reports and never rejects.
+          </Aside>
+          <p>Part II lists these matching rules in one table, next to the Core view.</p>
         </>
       ),
     },
@@ -487,11 +830,12 @@ export const tour: Part = {
             holds, so <code>x &gt; 3</code> can't fail. Now change the 3 to a 7.
           </Run>
           <p>
-            We met a range on <code>fact</code>. It comes after the effects, and at run time the
-            result of the body is checked against it, the way <code>f(x)</code> checks a call: the
-            range must give exactly one result. So a result outside the range leaves the call stuck,
-            not failed, whatever the effects say. A range is a promise, not a filter, and the
-            callers (including the function itself) may rely on it.
+            We met a range on <code>fact</code>. It comes after the effects, as in{" "}
+            <code>down(n: nat)&lt;succeeds&gt;: nat := …</code> below, and at run time the result of
+            the body is checked against it, the way <code>f(x)</code> checks a call: the range must
+            give exactly one result. So a result outside the range leaves the call stuck, not
+            failed, whatever the effects say. A range is a promise, not a filter, and the callers
+            (including the function itself) may rely on it.
           </p>
           <Run id="ranges">
             <code>down(n - 1)</code> needs <code>n - 1</code> to be a <code>nat</code>. In the else,{" "}
@@ -565,10 +909,9 @@ export const tour: Part = {
             <code>LogicT (State s)</code>, where the writes of a failed alternative would survive.
           </Aside>
           <p>
-            Voilà, that's the language. What you won't find here: classes, strings, maps,
-            concurrency, and <code>for (x : xs)</code>. Any of the examples above can be opened in
-            the debugger with <em>step it</em>, where you can watch the tasks and branches behind
-            each answer.
+            Voilà, that's the language. What you won't find here: classes, strings, maps and
+            concurrency. Most of the examples above can be opened in the debugger with{" "}
+            <em>step it</em>, where you can watch the tasks and branches behind each answer.
           </p>
           <Aside label="in shipped Verse">You will find all of these in shipped Verse.</Aside>
           <Listing
@@ -580,6 +923,8 @@ export const tour: Part = {
     | p => e
     | x := e                      // declare, annotate
     | x: t
+    | :t                          // an unknown of type t
+    | e where e                   // e, once a condition holds
     | exists x { e }
     | e = e                       // equate
     | e; e                        // sequence
@@ -594,7 +939,8 @@ export const tour: Part = {
     | for (e) { e }
     | var x := e                  // state
     | set x = e
-    | (p)<fx>: t => e             // effects and range
+    | (p)<fx> => e                // effects
+    | f(p)<fx>: t := e            // define, with a range
     | type{t}
     | check<fx> { e }`}
           />

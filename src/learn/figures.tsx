@@ -6,7 +6,7 @@ interface AnatomyLine {
   readonly tone: "plain" | "domain" | "check" | "body";
 }
 
-/** The check verify makes for `f := (n: nat)<succeeds>: nat => body`, line by line. */
+/** The check verify makes for `f(n: nat)<succeeds>: nat := body`, line by line. */
 const definition: readonly AnatomyLine[] = [
   {
     code: "verify(u) {",
@@ -55,12 +55,12 @@ const call: readonly AnatomyLine[] = [
 const sides = {
   definition: {
     label: "for the definition",
-    term: "f := (n: nat)<succeeds>: nat => body",
+    term: "f(n: nat)<succeeds>: nat := body",
     lines: definition,
   },
   call: {
     label: "for a call taken by its declaration",
-    term: "f[a], with f := (n: nat)<succeeds>: nat => body",
+    term: "f[a], with f(n: nat)<succeeds>: nat := body",
     lines: call,
   },
 } as const;

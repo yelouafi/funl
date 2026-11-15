@@ -18,7 +18,7 @@ the text says.
 
 ## Browser debugger
 
-The React debugger uses CSS Modules. Choose from 81 numbered examples, then Step
+The React debugger uses CSS Modules. Choose from 83 numbered examples, then Step
 through execution or Run with a bounded step budget. It starts with a single
 value and builds toward suspension and ordered search. Collapsed **Example notes**
 give a teaching point and expected answers without crowding the workspace.
@@ -192,18 +192,30 @@ Departure (approved): in the reference `=>` is looser than `:=`, so
 `f := (x: int) => x + 1` is `(f := (x: int)) => x + 1`, a function whose
 parameter defines `f`, and `f` stays unbound. funl reads it as
 `f := ((x: int) => x + 1)`, so that a definition does not need parentheses
-around its function. Where the reference would read a function differently
-and funl has no such reason (as an operand, so `1 | x => x`, which the
-reference reads as `(1 | x) => x`; after `x: t =`, `set x =`, `var x :=`, in a
-`where` condition, and a `:=` nested there), it needs brackets: funl rejects
-such a program rather than give it another meaning.
+around its function. Otherwise any declaration before a `=>` is the
+parameter, as in the reference's `Fun := Def {'=>' Fun}`: `1 | x => x` is
+`(1 | x) => x`, `x: int => x` and `:int = 3 => 7` are functions, and
+`(x: int) where x > 0 => x` takes the where into its parameter. Where the
+reference would make the whole declaration the parameter and funl cannot
+(the value of `set x =` or `var x :=`, and a `:=` value whose parameter has a
+`where` outside brackets, as `x := 1 where (y: int) => y`), it needs
+brackets: funl rejects such a program. Elsewhere the reading does change a
+program's meaning: `x := 3 => x` defines x in funl, where the reference reads
+`(x := 3) => x` and leaves x unbound.
 
 Departures (approved), where funl accepts syntax the authors' parser rejects:
 
-- `:t` is an expression after `=` too: `x: any; x = :int; x = 3; x` gives
-  `3`. The reference reads `y := :int`, `(:int) = 3`, `(3, :int)` and
-  `f[:int]`, but gives a parse error on `x = :int`; funl reads `:t` as the
-  same unknown of type `t` wherever an expression goes.
+- `x = :t`, a statement whose whole right side is `:t` after a plain
+  operand: `x: any; x = :int; x = 3; x` gives `3`. The reference reads
+  `y := :int`, `(:int) = 3`, `(3, :int)` and `f[:int]`, but gives a parse
+  error on `x = :int`; funl reads `:t` there as the same unknown of type
+  `t`, and `x = :int | 3` as `x = :(int | 3)`. A statement here is one of
+  the program, of a brace block (keyword bodies included) or of a bracketed
+  group holding a `;`, and a bracketed left side counts as plain. Anywhere
+  else after `=` (`x = 1 = :int`, `y := 1 = :int`,
+  `if (x = :int)`, `x | 1 = :int`) and after any other operator
+  (`x | :xs`, `1 + :int`) `:t` is a parse error, as in the reference;
+  write `x | (:xs)`.
 - A trailing comma is allowed, and makes the singleton tuple: `(x,)` is the
   tuple of one item, and funl prints it so. The reference rejects `(x,)` and
   `(1, 2,)`, and writes the singleton `array{x}`; funl needs a spelling for
@@ -212,6 +224,22 @@ Departures (approved), where funl accepts syntax the authors' parser rejects:
   `y = set x = 5` are accepted, where the reference rejects them. funl's
   braces only group, so a braced expression is an expression like any other,
   and `set` gives `()`.
+- Effects on a lambda, `(p)<fx> => e`. Verse's `=>` takes none (its parser
+  builds `Lam e1 e2`, and `f := ((x:int)<decides> => x+1)` stops the tester
+  with NotImplemented); Verse writes effects on `function(p)<fx>{e}` or a
+  definition `f(p)<fx> := e`. funl has no `function(p){…}`, and its guide
+  and examples write effects on lambdas, so it reads `(p)<fx> => e` as that
+  function. The definition form takes funl's whole effect set, `<iterates>`
+  and the heap effects included, which the reference's `getLamSpecs` rejects
+  (`SpecError`), as the extensions below allow on any function.
+
+Gaps (approved), where the reference reads a form and funl rejects it with an
+error: `<open>`, `<closed>` and `<invariant>` on a definition (funl's
+functions are all closed); a bracketed definition head, `(f)(x) := e`,
+`(f(x: int)) := e` or `(f(x: int)): int := e`, which the reference reads as
+`f(x…) := e`; `(): int => 7` (the reference matches `()` against `:int`); and
+a built-in name as a definition's head, `int(x: int) := …`, which the
+reference lets a program shadow.
 
 ### Blocks and scope
 
@@ -569,7 +597,7 @@ would let its bindings wake earlier work, such as a waiting search, with values
 the alternatives never give it. VC's rewrite rules may apply in any order, so
 this is an admissible strategy, but it departs from Essential Verse's rewriter,
 which takes the leftmost redex first and has no such check: with
-`nats := (n: int): int => (n | nats[n + 1])`,
+`nats(n: int): int := (n | nats[n + 1])`,
 `one{ a := nats[0]; b := nats[0]; (1, 0) = (a, b) }` runs out of steps there,
 trying every `b` with `a = 0`, while funl cuts the `a = 0` branch and gives
 `(1, 0)`.
@@ -696,7 +724,10 @@ Running backwards), and
 comparing two different functions is unsupported (`int = int` holds).
 Departures: Verse also checks types statically and rejects a program that
 fails the check; funl's verify checks the types a function declares, and
-reports findings without rejecting the program. The names `int`, `tuple`, `any` and `type` are reserved. `any` is the type of
+reports findings without rejecting the program. The names `int`, `tuple`, `any` and `type` are reserved.
+Departure (approved): `tuple` is a funl built-in, as `type` is. The
+authors' tester has none, so `tuple[3]` is stuck there and
+`y: tuple; y = 3` is stuck where funl fails. `any` is the type of
 every value, as Essential Verse's prelude `any(x:any) := x`: `any[v]` returns
 `v` at once, known or not, and never fails or waits.
 
@@ -925,8 +956,9 @@ one meets it. `->` notation is not written yet.
 As in the reference parser, `:=` and `:` declare at the level of a
 statement: in tuple items, call arguments, parameters, a `:=`'s value and a
 function's body. Inside an operator they need parentheses: `1 + (x := 2)`.
-Typed definitions `x: t := e` are not supported; a function's range is (see
-"Calls and declared ranges"). `x: t = e` is `(x: t) = e`, an ascription.
+`x: t = e` is `(x: t) = e`, an ascription, and so is `x: t := e`, as in
+Essential Verse (DSTY); a function's range is written after its parameter
+(see "Calls and declared ranges").
 
 Inside a parameter's parentheses, as anywhere, `,` binds tighter than `;`
 (`List := Commas {; Commas}`), so `(x: int, y > 7; y: int)` is the one term
@@ -1139,20 +1171,25 @@ column, as they do not end in the authors' rewriter either. What each review of 
 ### Calls and declared ranges
 
 ```text
-down := (n: nat)<succeeds>: nat => if (n = 0) then { 0 } else { down(n - 1) };
-g := (n: int)<succeeds>: ((r: any) => { r > n; r }) => n + 1;
+down(n: nat)<succeeds>: nat := if (n = 0) then { 0 } else { down(n - 1) };
+g(n: int)<succeeds>: ((r: any) => { r > n; r }) := n + 1;
 f := (x: nat)<succeeds> => { y := down(x); y >= 0; g(y) > y; y }
 ```
 
-A function may declare its range after its effects, as Verse writes
-`f(p)<fx>:t := e`. Essential Verse desugars it to the body `e |> t`, the
+A function declares its range where it is defined, with Verse's definition
+form: `f(p) := e` is `f := (p => e)`, and `f(p)<fx>: t := e` adds the range
+`t` after the effects (curried, `f(p)(q): t := e`, the range is the innermost
+function's). A `=>` has no range: in `(x: int): int => x` the second `: int`
+is the infix colon on the parameter, as in Verse, so the parameter is a new
+integer and `((x: int): int => x)[3]` is stuck. Essential Verse desugars the
+definition to the body `e |> t`, the
 assertion that `e`'s result has type `t`, and matching that body in the range
 makes it a check (the rewriter's TOfTypeVR, as it runs verified code):
-`(n)<fx>: t => e` runs `q := e; check<succeeds> { t[q] }`. The call gives
+`f(n)<fx>: t := e` runs `q := e; check<succeeds> { t[q] }`. The call gives
 what `t` returns for `q`, and `t` must give exactly one result: a result
 outside the range leaves the check stuck, whatever `fx` says, not a failure
 of the call. With `nat := (k: int)<decides> => { k >= 0; k }`,
-`f := (n: int)<decides>: nat => n - 5` gives `2` for `f[7]`, and `f[3]` is
+`f(n: int)<decides>: nat := n - 5` gives `2` for `f[7]`, and `f[3]` is
 stuck on `nat('u2) gave no result, but its results must be exactly one`
 (`'u2` is the result), as the rewriter is. A range is a
 promise, not a filter: a function that may return outside it is violated,
@@ -1172,19 +1209,44 @@ Inside a verification a call is handled in one of three ways:
   rejects its result.
 - **Inlined**, when the callee declares no range, or is `<iterates>`: one
   unknown result cannot stand for any number of them. Its body runs on the
-  unknowns.
+  unknowns. Where the body's value comes from an ascription (`z := x + 1;
+  :int = z`, or `:int = …` in each branch of an if), that value is taken
+  as the range's would be, as the authors' Skolemise does: the statements
+  before it run, and the ascribed value is a new unknown the type accepts.
 - **By induction**, when the call re-enters a function being run. The
   recursive call has the count the function declares, and its result is an
   unknown its declared range accepts, as the authors' Skolemise does. With
   no range, or with `<iterates>`, nothing stands for the call, and the verdict is inconclusive: so
-  `f := (n: nat)<succeeds>: int => if (n < 1) then { 0 } else { f(n - 1) }`
+  `f(n: nat)<succeeds>: int := if (n < 1) then { 0 } else { f(n - 1) }`
   is proved, and the same `f` without `: int` is inconclusive. This is partial
   correctness: a call that never returns is not a violation.
 
 A declaration is used only for a closure the program's own run made, called
 on an argument that holds no unknown logic variable; otherwise the call is
 inlined, or the verdict is inconclusive. A function made inside another is
-verified where a run makes it, not inside the other's verification.
+verified where a run makes it, not inside the other's verification. When
+such a function, made inside a verification by a callee's code (a
+factory's result, a curried definition's inner function, a contract's
+wrapper), reaches an ascription, the ascription runs as written and its
+value is then forgotten: only that the type accepts it is kept.
+
+Departures from the authors' Skolemise (docs/verify-machine.md,
+"Skolemise"), each ⚠ Approved:
+
+- (a) A statement whose value holds an unknown is not forgotten in the
+  function's own verification.
+- (b) The function's own bare `:t` runs (t on an unknown, which is stuck);
+  the rewriter accepts it.
+- (d) An ascription of a function made inside the verification by a
+  callee's code runs before its value is forgotten; the rewriter verifies
+  such a function where it is made and skolemises without running.
+- (e) An `<iterates>` function's ascription runs.
+- (f) A `<decides>` function's ascription splits on whether it returns;
+  (g) one that is one alternative of several splits the same way, or runs;
+  (h) one whose dropped part reads an unknown runs, and later choices wait
+  for it. These three close soundness holes where Verse's own rule proves
+  callers whose runs fail, consistent with the approved choice to keep
+  funl's verify sound.
 
 ### Heap effects
 

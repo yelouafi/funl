@@ -110,7 +110,13 @@ export const glossary = {
     term: "partial identity",
     means:
       "A function that either returns its argument unchanged or doesn't return: `λx. if P(x) then x else fail`. In other words, a predicate packaged as a function.",
-    also: "Every funl type is one. `int[3]` is `3`; `int[(1, 2)]` fails.",
+    also: "funl's built-in types are. `int[3]` is `3`; `int[(1, 2)]` fails. A type you write needn't be one: `abs` returns the absolute value.",
+  },
+  narrowing: {
+    term: "narrowing",
+    means:
+      "Calling a function on an unknown argument by trying each value its domain allows, so the call binds the argument as well as giving a result.",
+    also: "In funl, `xs[i]` with `i` unknown forks over the positions of `xs`, and so does a call to `(x := (1 | 2)) => …` over 1 and 2. A domain like `int` doesn't narrow: its check just waits.",
   },
   refinementType: {
     term: "refinement type",
@@ -196,7 +202,13 @@ export const glossary = {
     term: "taken by declaration",
     means:
       "Using what a function declares in place of running its body: the call gives the count its effect says, and its result is a fresh skolem that its range accepts.",
-    also: "Verify does it for a callee with a range (unless it's `<iterates>`), for the function skolem behind a function type, and for a recursive call (by induction, on the same condition). The caller is then proved relative to that declaration.",
+    also: "Verify does it for a callee with a range (unless it's `<iterates>`), for an ascribed value an inlined callee's body gives (`:int = z`), for the function skolem behind a function type, and for a recursive call (by induction, on the same condition). The caller is then proved relative to that declaration.",
+  },
+  opaque: {
+    term: "opaque",
+    means:
+      "Said of a callee whose body a caller's verification doesn't look at: only its declaration counts. The authors' slides call the other kind transparent.",
+    also: "In funl a callee with a range is opaque (unless it's `<iterates>`), its calls are taken by declaration. One with no range is transparent, its calls are inlined, but a value it ascribes (`:int = z` at the end of its body) is opaque too.",
   },
   differenceConstraint: {
     term: "difference constraint",

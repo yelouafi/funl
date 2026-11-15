@@ -143,9 +143,8 @@ describe("type annotations", () => {
   });
 
   it.each([
-    ["f := x: int => x; 1", "Put a typed parameter in parentheses"],
     ["x := 1; x: int; x", "x is already declared in this block."],
-    ["f(1): int", "A type annotation x: t declares the name x"],
+    ["f[1]: int", "A type annotation x: t declares the name x"],
   ])("rejects %s", (source, message) => {
     expect(() => parse(source)).toThrow(message);
   });

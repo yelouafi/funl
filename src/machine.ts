@@ -641,7 +641,7 @@ function stepBranch(state: SearchState, branch: Branch): StepEvent {
   let effectAllowed = true;
   // Waiting work keeps later choices and reference operations in program order.
   const passWaiting = (operation: Operation): void => {
-    choiceAllowed = choiceAllowed && !mayChoose(operation);
+    choiceAllowed = choiceAllowed && !mayChoose(operation, branch.store);
     effectAllowed =
       effectAllowed && !(state.references && mayUseReferences(branch.store, operation));
   };

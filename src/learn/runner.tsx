@@ -123,6 +123,80 @@ expression ::= atom
             statement included. Matching against a new unknown is the same as computing, except for
             an equation, whose 2 sides are matched against the same value.
           </Aside>
+          <p>
+            Here are the rules we met in Part I for parameters, in the notation of the slides, where{" "}
+            <code>i ~&gt; e</code> matches the value <code>i</code> against the term <code>e</code>.
+            Open a function example in the debugger with the Core view on, and you'll find its
+            parameter's matches at the start of the body.
+          </p>
+          <Table
+            head={["Matching i against", "Is"]}
+            rows={[
+              [<code key="a">3</code>, <code key="b">i = 3</code>],
+              [<code key="a">x := e</code>, <code key="b">x := (i ~&gt; e)</code>],
+              [<code key="a">:t</code>, <code key="b">t[i]</code>],
+              [
+                <code key="a">(e1, e2)</code>,
+                <code key="b">exists j, k {"{ i = (j, k); j ~> e1; k ~> e2 }"}</code>,
+              ],
+              [<code key="a">e1 | e2</code>, <code key="b">(i ~&gt; e1) | (i ~&gt; e2)</code>],
+              [
+                <code key="a">e1; e2</code>,
+                <span key="b">
+                  run <code>e1</code>, then <code>i ~&gt; e2</code>
+                </span>,
+              ],
+              [<code key="a">f[x]</code>, <code key="b">i = f[x]</code>],
+              [
+                <code key="a">e1 where e2</code>,
+                <span key="b">
+                  <code>i ~&gt; e1</code>, then run <code>e2</code>
+                </span>,
+              ],
+              [
+                <code key="a">(p) =&gt; e</code>,
+                <span key="b">
+                  a wrapper of <code>i</code> that matches each argument against <code>p</code> and
+                  each result against <code>e</code> (<T k="mfun" />)
+                </span>,
+              ],
+            ]}
+          />
+          <p>
+            Let's look at the Core of a whole program. The authors' slides{" "}
+            <a href="https://github.com/yelouafi/funl/blob/main/docs/verse/SPJ_Verse_rewrite_semantics.pdf">
+              <em>Verse rewriting semantics</em>
+            </a>{" "}
+            reduce this one step by step, with a heap on the side (slides 10 to 17):
+          </p>
+          <Run id="rewriteTrace">
+            Step it in the debugger with the Core view on, and compare it with the slides.
+          </Run>
+          <p>
+            The Core is almost the slides' starting point. They write{" "}
+            <code>∃xyr. x=6; isInt[y]; r=(y,77); y&gt;5; y=x+3; r</code>, and funl's Core has the
+            same equations, with <code>y = int[y']</code> for <code>isInt[y]</code>. The 2
+            reductions also agree on what matters: <code>x</code> and <code>r</code> get their
+            values right away, but <code>y &gt; 5</code> can't go on until <code>y = x + 3</code>{" "}
+            gives <code>y</code> the value 9. The slides' heap plays the part of the branch's store,
+            and where the slides leave <code>y &gt; 5</code> in place and rewrite what comes after
+            it, funl keeps a task waiting.
+          </p>
+          <p>
+            The same slides give the rule for indexing with an unknown, which they call BETA-T
+            (slide 30). An unknown index becomes a choice of every position:
+          </p>
+          <Pair
+            left={{ label: "the slides' example", code: "exists x { (4, 1, 7)[x] }" }}
+            right={{
+              label: "becomes",
+              code: "exists x {\n  (x = 0; 4) |\n  (x = 1; 1) |\n  (x = 2; 7)\n}",
+            }}
+          />
+          <Run id="tupleNarrowing">
+            funl's machine forks the same way, one branch per position, and each branch binds{" "}
+            <code>x</code>.
+          </Run>
         </>
       ),
     },

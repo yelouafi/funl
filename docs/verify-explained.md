@@ -225,12 +225,15 @@ sum(n:int)<closed>:int := if (n < 1) then { 0 } else { n + sum(n-1) }     # Rec1
 ```
 
 The `:int` after the parameters is a _range_: what the function promises to
-return. Inside a verify, a call to a function with a range does not run its
-body. The call is replaced by a fresh skolem `sk`, with `z = int[sk]` placed
-at the top of the verify, outside every check (`Skolemise`, `Red.hs`
-1772-1785 and 1817-1820). The copy where `sk` is not an int fails there and
-vanishes, which is how "assumed to be an int" is implemented. Outside a
-verify, the range is checked by running the body (1787-1788).
+return. The body is the assertion `body |> int`. Inside a verify, a call to
+`sum` is inlined, and the assertion it reaches is not run: it is replaced by
+a fresh skolem `sk`, with `z = int[sk]` placed at the top of the verify,
+outside every check (`Skolemise`, `Red.hs` 1771-1789 and 1817-1820), so the
+body does not run. The copy where `sk` is not an int fails there and
+vanishes, which is how "assumed to be an int" is implemented. Any
+ascription a callee's value comes from is taken the same way (`:int = e` at
+the end of a block, in an if's branches). Outside a verify, the range is
+checked by running the body (1787-1788).
 
 `sum(n-1)` is `check<succeeds>{sum[n-1]}` (`Desugar.hs` 76-82). In the
 `else` copy:
@@ -289,10 +292,10 @@ Our reading of these tests: a range is a choice. It gives modular
 verification (callers rely only on the promise, as in example 6), at the
 price of what the body could have shown. This is the trade 6c faces.
 
-**funl today:** funl has ranges now (`(x: int)<succeeds>: int => …`), and
+**funl today:** funl has ranges now (`f(x: int)<succeeds>: int := …`), and
 reads them as the public rewriter does, not as the test file intends: a
 range hides a body only inside a verification. Guard11's and Guard11b's
-programs (`f := (x: int)<succeeds>: int => 3; y := f[y]; y`, and the same
+programs (`f(x: int)<succeeds>: int := 3; y := f[y]; y`, and the same
 without `: int`) run to `3` with no diagnostic. Guard10's is stuck when
 run, also with no diagnostic: `f` itself is proved, and nothing verifies a
 call at top level that passes an unknown.

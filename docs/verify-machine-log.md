@@ -32,8 +32,7 @@ were when it was written; the sixth round moved some (its "Restructured").
 
 ## Stage 2, second review round: findings as fixed
 
-- **R1, a callee with a function-typed parameter** (wrong "proved"). `g :=
-  (h: type{(:int)<succeeds> => :int}, n: int)<succeeds>: int => h[n]` was
+- **R1, a callee with a function-typed parameter** (wrong "proved"). `g(h: type{(:int)<succeeds> => :int}, n: int)<succeeds>: int := h[n]` was
   taken by declaration whatever was passed for `h`: `g(((y: any) => (y | y)), x)`,
   `g(5, x)`, `g((7, 8, 9), x)`, an untyped parameter passed on, a parameter
   of a weaker type passed on. All were proved; all break on the machine.
@@ -56,14 +55,12 @@ were when it was written; the sixth round moved some (its "Restructured").
   parameter to the grid", "does not take a recursive call whose parameter
   has a function type".
 - **R2, the kind of step** (wrong "proved"; decided: schedule like the
-  call, and say nothing of a world where that step waits). `g :=
-  (n)<fails>: int => { (fail | fail) }` and `f := (x)<decides> => { r :=
+  call, and say nothing of a world where that step waits). `g(n)<fails>: int := { (fail | fail) }` and `f := (x)<decides> => { r :=
   all{ x > 0 }; r[0]; g[x] }`: on `()` the body's choice waits behind
   `r[0]` for good and the run is stuck; the opaque call failed at once, so
   the world failed and `f` was proved. The `opaque` step now needs what a
   choice needs (`choiceAllowed`). The body it stands for may also not fork at
-  all, and then the run does not wait where the world does: with `g :=
-  (n)<fails>: int => fail` the same `f[()]` fails. So a stuck world with
+  all, and then the run does not wait where the world does: with `g(n)<fails>: int := fail` the same `f[()]` fails. So a stuck world with
   such a step waiting is unknown, not "stuck", whatever else waits
   (`stuckBy`); here `f` is unknown in both cases. That also fixes a replay
   mismatch that was there before (a callee's parameter match waiting for
@@ -94,8 +91,8 @@ were when it was written; the sixth round moved some (its "Restructured").
 - **Mutations.** Dropping a sign guard of "times at least 1" and swapping
   the ends of the `-` bound survived; "gives a product and a difference the
   right end of each bound" kills each (checked by planting them).
-- **Round 3.** No wrong "proved". A: `g := (n: int)<succeeds>: (r => { n >
-  0; r }) => n` is violated, and `f := (x: int)<succeeds> => { one{ g[x] |
+- **Round 3.** No wrong "proved". A: `g(n: int)<succeeds>: (r => { n >
+  0; r }) := n` is violated, and `f := (x: int)<succeeds> => { one{ g[x] |
   1 }; x <= 0 }` took `g[x]` by its declaration, so the world `x <= 0` was
   discharged by `g`'s range and the one left made the finding "this
   function fails"; `f[0]` gives a result. "fails" and "succeeds" (the only
@@ -121,8 +118,8 @@ were when it was written; the sixth round moved some (its "Restructured").
 
 No wrong "proved" was found. What was:
 
-- **A′, the self exemption** (a false definite claim). `f := (n:
-  int)<succeeds>: (r => { n > 0; r }) => if (n < -3) then { 5 } else {
+- **A′, the self exemption** (a false definite claim). `f(n:
+  int)<succeeds>: (r => { n > 0; r }) := if (n < -3) then { 5 } else {
   one{ f[n - 1] | 1 }; n <= 1 }` was "this function fails", and `f[1]`
   gives a result. The world of `-3 <= n <= 1` is discharged at `f[n - 1]`
   by f's own range, which f does not keep (it returns 5 below -3), and
@@ -367,7 +364,7 @@ regression, and these.
   before the sixth round; no verdict, example or message of any of them
   changed.
 - **4, a note that said "may get stuck"** of an argument on which the run
-  fails or errors (`f := (x: nat)<decides>: int => k(5, x)` on `()`). A
+  fails or errors (`f(x: nat)<decides>: int := k(5, x)` on `()`). A
   world whose check is held is noted as "The parameter's matches do not
   finish on some arguments, which are then not calls: …". Test: "does not
   take a check that ends while a parameter's match waits for a call (B)".
@@ -395,7 +392,7 @@ authors. Now the type is treated as the callee it is.
   "takes a parameter type that declares effect and range by its
   declaration: the type answers for itself".
 - **`stuckBy` asks for a declared step first.** With the matches asked
-  first, `other := (n => { n >= 0; n }); nat := (n: other)<decides>: int =>
+  first, `other := (n => { n >= 0; n }); nat(n: other)<decides>: int :=
   n; f := (x: nat)<succeeds> => 1` would read "may get stuck", where the
   run of `f[()]` fails. Test: "says nothing of a world where a declared
   type waits on its own parameter's matches".
@@ -647,7 +644,7 @@ Tests: the last two of "the check is verify's, the ending is the run's" in
   - the same under `<decides>`: proved → unknown.
   - `f := (x: nat)<decides> => { tuple[x]; (check<succeeds>{ fail } | 1)
     }`: violated, "may error" with `f[()]` → unknown.
-  - `other := ((n: any) => { n >= 0; n }); nat := (n: other)<decides>: int => n`:
+  - `other := ((n: any) => { n >= 0; n }); nat(n: other)<decides>: int := n`:
     `nat` is unknown, so `f := (x: nat)<succeeds> => 1`, unknown before
     (`declaration-waits`), also lists `unverified-callee`.
   - `runsOver` for `f := (x: nat)<succeeds> => fail` on `()`: one

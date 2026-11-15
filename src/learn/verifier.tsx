@@ -762,8 +762,51 @@ export const verifier: Part = {
           </p>
           <p>
             A function with no range has no contract to use, so a call to it is inlined, as in the
-            first example (<code>g</code> there declares no range).
+            first example (<code>g</code> there declares no range). The authors' slides{" "}
+            <a href="https://github.com/yelouafi/funl/blob/main/docs/verse/SPJ_Verse_verification.pdf">
+              <em>Verifying Verse</em>
+            </a>{" "}
+            make the same point with a pair of functions (slides 4 and 5):
           </p>
+          <Run id="verifyOpacity">
+            <code>inc5</code> and <code>inc7</code> have the same body. But <code>inc5</code>{" "}
+            declares the range <code>int</code>, so all <code>f5</code> knows of{" "}
+            <code>inc5(x)</code> is that it's an integer, and <code>inc5(x) &gt; x</code> may fail.{" "}
+            <code>inc7</code> declares no range, so its call is inlined, and <code>f7</code> is
+            proved.
+          </Run>
+          <p>
+            The slides call <code>inc5</code> <T k="opaque" /> and <code>inc7</code> transparent,
+            and they want both kinds. Opacity is what makes verification modular, since a caller
+            then doesn't depend on a body that may be large, or recursive, or change later. But a
+            function like <code>nat</code>, or <code>inc7</code>, is only useful if its callers can
+            see through it.
+          </p>
+          <p>
+            A range can also be written in the body, as an ascription. Write the body of{" "}
+            <code>inc7</code> as <code>:int = x + 1</code> and it has the range <code>int</code>, as{" "}
+            <code>inc5</code> does, so <code>f7</code> is flagged too. An ascription further in
+            works the same way, a little range of its own. Take{" "}
+            <code>g := (x: int) =&gt; {"{ z := x + 1; :int = z }"}</code>. A caller runs the body up
+            to the ascription, and the ascribed value is taken as a declaration would be: it's a
+            fresh skolem that <code>int</code> accepts, so <code>g(y) &gt; y</code> may fail. The
+            same goes for an ascription in each branch of an <code>if</code>. In the verification of{" "}
+            <code>g</code> itself, the ascription is just checked.
+          </p>
+          <p>
+            A statement works the other way round. In a caller it runs as written, but in the
+            function's own verification it is checked, and then only its type is kept. So{" "}
+            <code>f(x: int)&lt;succeeds&gt; := {"{ z: int := x - 1; z < x }"}</code> is flagged: all{" "}
+            <code>f</code> knows of <code>z</code> is that it's an integer.
+          </p>
+          <Aside label="in Verse">
+            Verse does the same (the rule is called Skolemise), with a few differences. It also
+            takes a <code>:int</code> on its own, as the body of the function being verified, for a
+            fresh skolem, and accepts the function. funl runs that one, since nothing checks it, and
+            a run of <code>(x: int) =&gt; :int</code> is stuck. And Verse takes an ascription in a{" "}
+            <code>&lt;decides&gt;</code> function to return, where funl splits on it, as on the
+            function's call.
+          </Aside>
           <p>
             <strong>
               What about a call to an <code>&lt;iterates&gt;</code> function?
@@ -807,9 +850,9 @@ export const verifier: Part = {
             Proved.
           </Run>
           <Aside label="termination">
-            <code>f := (n: int)&lt;succeeds&gt;: int =&gt; f(n)</code> is proved. No run of it ends,
-            so no run gives a wrong number of results. Verse makes the same choice for a function
-            with a range.
+            <code>f(n: int)&lt;succeeds&gt;: int := f(n)</code> is proved. No run of it ends, so no
+            run gives a wrong number of results. Verse makes the same choice for a function with a
+            range.
           </Aside>
           <p>
             If this looks like an <T k="inductionHypothesis" />, it's because it is one. We assume
@@ -839,11 +882,11 @@ export const verifier: Part = {
           <p>And the range has to say enough. Look at this one</p>
           <Run id="verifyNoRange">
             Every run of this <code>f</code> keeps its effect, and it's inconclusive, because{" "}
-            <code>f</code> declares no range. Write <code>&lt;succeeds&gt;: int =&gt;</code> and
-            it's flagged, because now the result is an integer, but nothing says that{" "}
-            <code>f[n - 1]</code> is at least 0 (it's conservative, not wrong, and the message
-            admits that no example was found). Write <code>&lt;succeeds&gt;: nat =&gt;</code> and
-            it's proved.
+            <code>f</code> declares no range. Define it with one,{" "}
+            <code>f(n: int)&lt;succeeds&gt;: int := …</code>, and it's flagged, because now the
+            result is an integer, but nothing says that <code>f[n - 1]</code> is at least 0 (it's
+            conservative, not wrong, and the message admits that no example was found). Make the
+            range <code>nat</code> and it's proved.
           </Run>
           <p>
             In other words, the induction hypothesis is only as strong as the claim. A recursive
@@ -895,8 +938,13 @@ export const verifier: Part = {
                 "a fresh skolem that the range accepts",
               ],
               [
+                "a function with no range",
+                "inlined",
+                "whatever its body gives, a fresh skolem where its value is ascribed",
+              ],
+              [
                 <>
-                  a function with no range, or an <code>&lt;iterates&gt;</code> one
+                  an <code>&lt;iterates&gt;</code> function
                 </>,
                 "inlined",
                 "whatever its body gives",
@@ -1035,8 +1083,8 @@ export const verifier: Part = {
           </p>
           <p>
             <strong>The run ends.</strong> We saw that{" "}
-            <code>f := (n: int)&lt;succeeds&gt;: int =&gt; f(n)</code> is proved. The claim is about
-            the runs that end (<T k="partialCorrectness" />
+            <code>f(n: int)&lt;succeeds&gt;: int := f(n)</code> is proved. The claim is about the
+            runs that end (<T k="partialCorrectness" />
             ), so a run that diverges is not covered by it. Neither is a run that the machine cuts
             at its nesting limit (the cap on how deep searches may nest inside each other, a bit
             like the limit of a call stack).
@@ -1180,7 +1228,7 @@ export const verifier: Part = {
           </p>
           <Aside label="propositions as types">
             The <T k="curryHoward">Curry–Howard</T> reading survives, in a weak form. A signature
-            like <code>(n: nat)&lt;succeeds&gt;: nat</code> is a proposition, but the body is not a
+            like <code>f(n: nat)&lt;succeeds&gt;: nat</code> is a proposition, but the body is not a
             proof term: the verifier searches for a proof, it doesn't check one.
           </Aside>
           <p>

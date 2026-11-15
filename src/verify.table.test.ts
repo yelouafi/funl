@@ -534,7 +534,7 @@ const rows: readonly Row[] = [
     // `strict(n:any)<closed><decides>:nat := { n >= 0; n }`).
     id: "nat-declared",
     source:
-      "strict := (n: any)<decides>: nat => { int[n]; n >= 0; n }; f := (x: strict)<succeeds> => { x >= 0; x }",
+      "strict(n: any)<decides>: nat := { int[n]; n >= 0; n }; f := (x: strict)<succeeds> => { x >= 0; x }",
     effect: "succeeds",
     expected: "pass",
     today: "pass",
@@ -809,7 +809,7 @@ const rows: readonly Row[] = [
   {
     id: "range-down",
     source:
-      "down := (n: nat)<succeeds>: nat => if (n = 0) then { 0 } else { down(n - 1) }; f := (x: nat)<succeeds> => { y := down(x); y >= 0; y }",
+      "down(n: nat)<succeeds>: nat := if (n = 0) then { 0 } else { down(n - 1) }; f := (x: nat)<succeeds> => { y := down(x); y >= 0; y }",
     effect: "succeeds",
     expected: "pass",
     // The analysis does not carry what nat's declaration says across the
@@ -825,7 +825,7 @@ const rows: readonly Row[] = [
   {
     id: "call-range",
     source:
-      "g := (n: int)<succeeds>: ((r: int)<decides> => { r > n; r }) => n + 1; f := (x: int)<succeeds> => { g(x) > x; 0 }",
+      "g(n: int)<succeeds>: ((r: int)<decides> => { r > n; r }) := n + 1; f := (x: int)<succeeds> => { g(x) > x; 0 }",
     // The range is a function term, so it is verified too; the run makes it
     // only inside g, so g is called for its closure to be verified.
     use: "f(1)",
@@ -840,7 +840,7 @@ const rows: readonly Row[] = [
   },
   {
     id: "range-bad",
-    source: "f := (n: int)<succeeds>: nat => n - 5",
+    source: "f(n: int)<succeeds>: nat := n - 5",
     effect: "succeeds",
     expected: "stuck",
     today: "fail",
@@ -854,7 +854,7 @@ const rows: readonly Row[] = [
   {
     id: "range-shift",
     source:
-      "t := ((k: any) => { k > 0; k - 10 }); g := (n: int)<succeeds>: t => 5; f := (x: int)<succeeds> => { y := g(x); y > 0; y }",
+      "t := ((k: any) => { k > 0; k - 10 }); g(n: int)<succeeds>: t := 5; f := (x: int)<succeeds> => { y := g(x); y > 0; y }",
     effect: "succeeds",
     expected: "fail",
     today: "fail",
@@ -867,7 +867,7 @@ const rows: readonly Row[] = [
   {
     id: "range-captured",
     source:
-      "f := (x: int, y: int)<fails> => { g := (a: int): ((r: any) => { r > 0; y }) => a; g[x]; y <= 0; 1 }",
+      "f := (x: int, y: int)<fails> => { g(a: int): ((r: any) => { r > 0; y }) := a; g[x]; y <= 0; 1 }",
     effect: "fails",
     expected: "fail",
     today: "fail",
@@ -881,7 +881,7 @@ const rows: readonly Row[] = [
   {
     id: "range-dispatch",
     source:
-      "f := (x: int, y: int)<fails> => { g := (a: int): ((r: any) => if (int[r]) then { r > 0; r } else { y }) => (a, a); g[x]; y <= 0; 1 }",
+      "f := (x: int, y: int)<fails> => { g(a: int): ((r: any) => if (int[r]) then { r > 0; r } else { y }) := (a, a); g[x]; y <= 0; 1 }",
     effect: "fails",
     expected: "fail",
     today: "fail",
@@ -894,7 +894,7 @@ const rows: readonly Row[] = [
   // A range on a sum: n + f(n - 1) is beyond difference constraints.
   {
     id: "range-sum",
-    source: "f := (n: nat)<succeeds>: nat => if (n = 0) then { 0 } else { n + f(n - 1) }",
+    source: "f(n: nat)<succeeds>: nat := if (n = 0) then { 0 } else { n + f(n - 1) }",
     effect: "succeeds",
     expected: "pass",
     today: "fail",
