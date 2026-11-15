@@ -78,17 +78,17 @@ export const snippets = {
   // 4. Functions
   dup: snippet(`dup := (x: any) => (x, x);\ndup[3]`, ["(3, 3)"], { debug: "functionCall" }),
   calls: snippet(
-    `positive := (n: int)<decides> => { n > 0; n };
+    `positive(n: int)<decides> := { n > 0; n };
 positive[5] | positive[-1] | positive(-1)`,
     ["5"],
     { status: "stuck", debug: "checkedCall" },
   ),
-  occurrence: snippet(`x := 3;\nf := (x) => x + 1;\nf[3] | f[5]`, ["4"]),
-  backwards: snippet(`f := (x: any)<decides> => { x = 7; x };\nexists y { f[y]; y }`, ["7"]),
-  backwardsChecked: snippet(`f := (x: any)<decides> => { x = 7; x };\nexists y { f(y); y }`, [], {
+  occurrence: snippet(`x := 3;\nf(x) := x + 1;\nf[3] | f[5]`, ["4"]),
+  backwards: snippet(`f(x: any)<decides> := { x = 7; x };\nexists y { f[y]; y }`, ["7"]),
+  backwardsChecked: snippet(`f(x: any)<decides> := { x = 7; x };\nexists y { f(y); y }`, [], {
     status: "stuck",
   }),
-  choiceDomain: snippet(`f := (1 | 2) => 77;\nexists y { f[y]; y }`, ["1", "2"]),
+  choiceDomain: snippet(`f(1 | 2) := 77;\nexists y { f[y]; y }`, ["1", "2"]),
   indexAll: snippet(`xs := (3, 8, 9);\nexists i { (i, xs[i]) }`, ["(0, 3)", "(1, 8)", "(2, 9)"], {
     debug: "tupleIndex",
   }),
@@ -142,20 +142,20 @@ fact(5)`,
     { debug: "recursiveFactorial" },
   ),
   range: snippet(
-    `range := (lo: int, hi: int)<iterates> =>
+    `range(lo: int, hi: int)<iterates> :=
   (lo <= hi; lo | range[lo + 1, hi]);
 all { range[1, 3] }`,
     ["(1, 2, 3)"],
     { inconclusive: ["range"], debug: "recursiveRange" },
   ),
   from: snippet(
-    `from := (n: int)<iterates> => (n | from[n + 1]);
+    `from(n: int)<iterates> := (n | from[n + 1]);
 one { x := from[1]; x * x > 50; x }`,
     ["8"],
     { inconclusive: ["from"], debug: "infiniteFirst" },
   ),
   append: snippet(
-    `append := (xs: any, ys: any)<iterates> =>
+    `append(xs: any, ys: any)<iterates> :=
   (xs = (); ys) |
   (exists h, t { xs = (h, t); (h, append[t, ys]) });
 w := (1, (2, ()));
@@ -185,11 +185,11 @@ for (x: a; x > 100) { even[x] }`,
   ),
   boundsTest: snippet(`a := (5, 2, 99);\nif (x := a[1]) then { x + 1 } else { 0 }`, ["3"]),
   arrayFunctions: snippet(
-    `head := (xs: tuple)<decides> => xs[0];
-tail := (xs: tuple)<decides> =>
+    `head(xs: tuple)<decides> := xs[0];
+tail(xs: tuple)<decides> :=
   { xs[0]; all { i: int; i > 0; xs[i] } };
-cons := (x: any, xs: tuple) => all { x | (:xs) };
-snoc := (xs: tuple, x: any) => all { (:xs) | x };
+cons(x: any, xs: tuple) := all { x | (:xs) };
+snoc(xs: tuple, x: any) := all { (:xs) | x };
 xs := (1, 2, 3);
 (head[xs], tail[xs], cons[0, xs], snoc[xs, 4], xs + xs)`,
     ["(1, (2, 3), (0, 1, 2, 3), (1, 2, 3, 4), (1, 2, 3, 1, 2, 3))"],
@@ -202,8 +202,8 @@ xs := (1, 2, 3);
     debug: "typeWaits",
   }),
   keep: snippet(
-    `nat := (n: int)<decides> => { n >= 0; n };
-keep := (t: type, xs: tuple) =>
+    `nat(n: int)<decides> := { n >= 0; n };
+keep(t: type, xs: tuple) :=
   for (exists i, x { x = xs[i]; t[x] }) { x };
 mixed := (3, (1, 2), -1, 5);
 keep(int, mixed) | keep(nat, mixed)`,
@@ -214,71 +214,71 @@ keep(int, mixed) | keep(nat, mixed)`,
     debug: "annotDeclare",
   }),
   userType: snippet(
-    `nat := (n: int)<decides> => { n >= 0; n };
-double := (k: nat) => k * 2;
+    `nat(n: int)<decides> := { n >= 0; n };
+double(k: nat) := k * 2;
 double[4] | double[-1] | double[(1, 2)]`,
     ["8"],
     { debug: "annotUserType" },
   ),
   abs: snippet(
-    `abs := (n: int) => if (n < 0) then { 0 - n } else { n };
-f := (x: abs) => x + 1;
+    `abs(n: int) := if (n < 0) then { 0 - n } else { n };
+f(x: abs) := x + 1;
 f[-5] | f[5]`,
     ["6", "6"],
   ),
-  oneOrTwo: snippet(`oneOrTwo := (x := (1 | 2)) => x;\n:oneOrTwo`, ["1", "2"]),
+  oneOrTwo: snippet(`oneOrTwo(x := (1 | 2)) := x;\n:oneOrTwo`, ["1", "2"]),
   grPair: snippet(
-    `grPair := (p: int, q: int)<decides> => { p > q; (p, q) };
-gap := (x: grPair) => x[0] - x[1];
+    `grPair(p: int, q: int)<decides> := { p > q; (p, q) };
+gap(x: grPair) := x[0] - x[1];
 gap[5, 3] | gap[3, 5]`,
     ["2"],
   ),
   swap: snippet(
-    `swap := (t: type, x: t, y: t) => (y, x);\nswap[int, 3, 7] | swap[int, 3, (1, 2)]`,
+    `swap(t: type, x: t, y: t) := (y, x);\nswap[int, 3, 7] | swap[int, 3, (1, 2)]`,
     ["(7, 3)"],
     { inconclusive: ["swap"] },
   ),
   contract: snippet(
-    `twice := (f: type{(:int) => :int}, x: int) => f[f[x]];
+    `twice(f: type{(:int) => :int}, x: int) := f[f[x]];
 twice[((n: int) => n + 1), 3] | twice[((n: int) => (n, n)), 3]`,
     ["5"],
     { diagnostics: 1, inconclusive: ["function at line 2"], debug: "annotFunction" },
   ),
   arrayType: snippet(
-    `array := (t: type) => (a: tuple)<decides> =>
-  for (x: a) { t[x] };
-nat := (n: int)<decides> => { n >= 0; n };
+    `array(t: type) := ((a: tuple)<decides> =>
+  for (x: a) { t[x] });
+nat(n: int)<decides> := { n >= 0; n };
 array[nat][(1, 2)] | array[nat][(1, -2)] | array[int][5]`,
     ["(1, 2)"],
     { inconclusive: ["function at line 1"] },
   ),
   arrayMap: snippet(
-    `array := (t: type) => (a: tuple)<decides> =>
-  for (x: a) { t[x] };
-abs := (n: int) => if (n < 0) then { 0 - n } else { n };
+    `array(t: type) := ((a: tuple)<decides> =>
+  for (x: a) { t[x] });
+abs(n: int) := if (n < 0) then { 0 - n } else { n };
 array[abs][(-1, 2, -3)]`,
     ["(1, 2, 3)"],
     { inconclusive: ["function at line 1"] },
   ),
 
   // 9. Patterns
-  matchValue: snippet(`f := (x := 3) => x + 1;\nf[3] | f[4]`, ["4"]),
-  matchChoice: snippet(`f := (x := (3 | 4)) => x + 1;\nall { y := f[n: int]; (n, y) }`, [
+  matchValue: snippet(`f(x := 3) := x + 1;\nf[3] | f[4]`, ["4"]),
+  matchChoice: snippet(`f(x := (3 | 4)) := x + 1;\nall { y := f[n: int]; (n, y) }`, [
     "((3, 4), (4, 5))",
   ]),
-  matchSequence: snippet(`f := (x > 7; x: int) => x + 1;\nf[10] | f[5]`, ["11"]),
-  matchCall: snippet(`double := (n: int) => n * 2;\nf := (double[3]) => 1;\nf[6] | f[7]`, ["1"]),
-  matchWhere: snippet(`f := (x: int, y: int where x > y) => x - y;\nf[5, 3] | f[3, 5]`, ["2"]),
+  matchSequence: snippet(`f(x > 7; x: int) := x + 1;\nf[10] | f[5]`, ["11"]),
+  matchCall: snippet(`double(n: int) := n * 2;\nf(double[3]) := 1;\nf[6] | f[7]`, ["1"]),
+  matchWhere: snippet(`f(x: int, y: int where x > y) := x - y;\nf[5, 3] | f[3, 5]`, ["2"]),
   matchIf: snippet(
-    `f := (x: int, if (x > 0) then { :int } else { :tuple }) => x;
+    `f(x: int, if (x > 0) then { :int } else { :tuple }) := x;
 f[1, 5] | f[1, (2,)] | f[-1, (2,)] | f[-1, 5]`,
     ["1", "-1"],
   ),
-  matchFor: snippet(`f := (for (1 | 2 | 3) { :int }) => 1;\nf[1, 2, 3] | f[1, 2] | f[1, (2,), 3]`, [
+  matchFor: snippet(`f(for (1 | 2 | 3) { :int }) := 1;\nf[1, 2, 3] | f[1, 2] | f[1, (2,), 3]`, [
     "1",
   ]),
   matchFunctionCall: snippet(
-    `f := (g := ((1) => 3)) => g[1];
+    `f(g := ((1) => 3)) := g[1];
 f[(n: int) => n + 2] | f[(n: int) => n * 2] | f[5]`,
     ["3"],
     { status: "stuck", diagnostics: 2, inconclusive: ["function at line 2"] },
@@ -286,17 +286,15 @@ f[(n: int) => n + 2] | f[(n: int) => n * 2] | f[5]`,
 
   // 10. Effects and verify
   effects: snippet(
-    `positive := (n: int)<decides> => { n > 0; n };
-safe := (n: int)<succeeds> => { n > 0; n };
+    `positive(n: int)<decides> := { n > 0; n };
+safe(n: int)<succeeds> := { n > 0; n };
 positive[-1] | safe[3]`,
     ["3"],
     { diagnostics: 1, debug: "effectDeclared" },
   ),
-  facts: snippet(`g := (x: int)<succeeds> =>\n  if (x > 5) then { x > 3; x } else { 0 };\ng[7]`, [
-    "7",
-  ]),
+  facts: snippet(`g(x: int)<succeeds> :=\n  if (x > 5) then { x > 3; x } else { 0 };\ng[7]`, ["7"]),
   ranges: snippet(
-    `nat := (n: int)<decides> => { n >= 0; n };
+    `nat(n: int)<decides> := { n >= 0; n };
 down(n: nat)<succeeds>: nat :=
   if (n = 0) then { 0 } else { down(n - 1) };
 down(3)`,
@@ -304,9 +302,9 @@ down(3)`,
   ),
   heapEffects: snippet(
     `var total := 0;
-count := (n: int)<succeeds><computes> =>
+count(n: int)<succeeds><computes> :=
   { var t := 0; set t = t + n; t };
-add := (n: int)<succeeds><writes> =>
+add(n: int)<succeeds><writes> :=
   { set total = total + n; total };
 a := count(2);
 b := add(3);
@@ -343,7 +341,7 @@ a + b`,
 
   // The verifier chapters: each is a verdict the prose states.
   verifyJoin: snippet(
-    `h := (x: int)<succeeds> => {
+    `h(x: int)<succeeds> := {
   y := if (x > 0) then { x } else { 1 };
   y >= 1;
   y
@@ -352,7 +350,7 @@ h[3]`,
     ["3"],
   ),
   verifyEscape: snippet(
-    `k := (x: int)<succeeds> => {
+    `k(x: int)<succeeds> := {
   all { x > 5; x };
   x > 3;
   x
@@ -361,24 +359,22 @@ k[9]`,
     ["9"],
     { diagnostics: 1 },
   ),
-  verifyCover: snippet(
-    `h := (x: int)<succeeds> => one { (x > 5; 1) | (x <= 5; 2) };\nh[1]`,
-    ["2"],
-    { debug: "verifyCover" },
-  ),
+  verifyCover: snippet(`h(x: int)<succeeds> := one { (x > 5; 1) | (x <= 5; 2) };\nh[1]`, ["2"], {
+    debug: "verifyCover",
+  }),
   verifySplit: snippet(
-    `sign := (x: int)<succeeds> =>\n  if (x > 0) then { 1 } else { 0 - 1 };\nsign[3]`,
+    `sign(x: int)<succeeds> :=\n  if (x > 0) then { 1 } else { 0 - 1 };\nsign[3]`,
     ["1"],
     { debug: "verifySplit" },
   ),
-  verifyStuck: snippet(`f := (x: any)<succeeds> => x + 1;\nf[2]`, ["3"], {
+  verifyStuck: snippet(`f(x: any)<succeeds> := x + 1;\nf[2]`, ["3"], {
     diagnostics: 1,
     debug: "verifyStuck",
   }),
   verifyDeclared: snippet(
     `g(n: int)<succeeds>: ((r: int)<decides> => { r > n; r }) :=
   n + 1;
-f := (x: int)<succeeds> => { g[x] > x; 0 };
+f(x: int)<succeeds> := { g[x] > x; 0 };
 f[4]`,
     ["0"],
     { debug: "verifyDeclared" },
@@ -386,26 +382,25 @@ f[4]`,
   verifyDischarged: snippet(
     `g(n: int)<succeeds>: ((r: int)<decides> => { n > 0; r }) :=
   n;
-f := (x: int)<succeeds> => g[x];
+f(x: int)<succeeds> := g[x];
 f[1]`,
     ["1"],
     { diagnostics: 1, debug: "verifyDischarged" },
   ),
-  verifyInline: snippet(
-    `g := (n: int) => n + 1;\nf := (x: int)<succeeds> => { g(x) > x; x };\nf[1]`,
-    ["1"],
-  ),
+  verifyInline: snippet(`g(n: int) := n + 1;\nf(x: int)<succeeds> := { g(x) > x; x };\nf[1]`, [
+    "1",
+  ]),
   verifyOpacity: snippet(
     `inc5(x: int): int := x + 1;
-f5 := (x: int)<succeeds> => inc5(x) > x;
-inc7 := (x: int) => x + 1;
-f7 := (x: int)<succeeds> => inc7(x) > x;
+f5(x: int)<succeeds> := inc5(x) > x;
+inc7(x: int) := x + 1;
+f7(x: int)<succeeds> := inc7(x) > x;
 f5[1] | f7[1]`,
     ["2", "2"],
     { diagnostics: 1 },
   ),
   verifyUnfold: snippet(
-    `f := (n: int)<succeeds> =>\n  if (n < 1) then { 0 } else { n + f[n - 1] };\nf[2]`,
+    `f(n: int)<succeeds> :=\n  if (n < 1) then { 0 } else { n + f[n - 1] };\nf[2]`,
     ["3"],
     { inconclusive: ["f"], unfoldRecursion: true },
   ),
@@ -415,15 +410,15 @@ f5[1] | f7[1]`,
     { debug: "verifyRecursion" },
   ),
   verifyNoRange: snippet(
-    `nat := (n: int)<decides> => { n >= 0; n };
-f := (n: int)<succeeds> =>
+    `nat(n: int)<decides> := { n >= 0; n };
+f(n: int)<succeeds> :=
   if (n < 1) then { 0 } else { f[n - 1] >= 0; 1 };
 f[2]`,
     ["1"],
     { inconclusive: ["f"] },
   ),
   verifyNoExample: snippet(
-    `f := (x: int)<succeeds> => {
+    `f(x: int)<succeeds> := {
   y := x * x;
   if (y < 0) then { () + 1 } else { 1 }
 };
@@ -433,8 +428,8 @@ f[2]`,
   ),
   verifyLate: snippet(
     `exists c {
-  g := (u: int)<succeeds> => (1, c);
-  f := (x: int)<succeeds> => {
+  g(u: int)<succeeds> := (1, c);
+  f(x: int)<succeeds> := {
     r := g[x];
     ((r = (1, 2)) | (r = (1, 3)));
     1
@@ -444,65 +439,65 @@ f[2]`,
     ["1", "1"],
     { inconclusive: ["g", "f"] },
   ),
-  verifyReference: snippet(`var c := 5;\nf := (x: int)<succeeds> => { c > 3; x };\nf[1]`, ["1"], {
+  verifyReference: snippet(`var c := 5;\nf(x: int)<succeeds> := { c > 3; x };\nf[1]`, ["1"], {
     inconclusive: ["f"],
   }),
   verifyTypeStuck: snippet(
-    `nat := (n: any)<decides> => { n >= 0; n };\nf := (x: nat)<succeeds> => x + 1;\nf[(1, 2)]`,
+    `nat(n: any)<decides> := { n >= 0; n };\nf(x: nat)<succeeds> := x + 1;\nf[(1, 2)]`,
     [],
     { status: "stuck", diagnostics: 2 },
   ),
-  verifyCapture: snippet(`k := 3;\nf := (x: int)<succeeds> => { k > 0; x };\nf[5]`, ["5"]),
+  verifyCapture: snippet(`k := 3;\nf(x: int)<succeeds> := { k > 0; x };\nf[5]`, ["5"]),
   verifyNeverMade: snippet(
     `if (0 > 1) then {
-  f := (x: int)<succeeds> => { x > 0; x };
+  f(x: int)<succeeds> := { x > 0; x };
   0
 } else { 1 }`,
     ["1"],
     { inconclusive: ["f"] },
   ),
   verifyNested: snippet(
-    `g := (u: int)<succeeds> => {
-  h := (v: int)<succeeds> => v;
+    `g(u: int)<succeeds> := {
+  h(v: int)<succeeds> := v;
   h[u]
 };
 0`,
     ["0"],
     { inconclusive: ["h"] },
   ),
-  verifyRigid: snippet(`f := (x: int)<succeeds> => { x = 3 };\nf[3]`, ["3"], { diagnostics: 1 }),
+  verifyRigid: snippet(`f(x: int)<succeeds> := { x = 3 };\nf[3]`, ["3"], { diagnostics: 1 }),
   verifyDomain: snippet(
-    `three := (n: any)<decides> => { n = 3; n };\nf := (x: three)<succeeds> => { x = 3 };\nf[3]`,
+    `three(n: any)<decides> := { n = 3; n };\nf(x: three)<succeeds> := { x = 3 };\nf[3]`,
     ["3"],
   ),
   verifyContext: snippet(
-    `safe := (n: int)<succeeds> =>
+    `safe(n: int)<succeeds> :=
   if (n > 0) then { n } else { 0 };
-first := (n: int)<succeeds> => one { n > 0; n };
+first(n: int)<succeeds> := one { n > 0; n };
 safe[3] | first[3]`,
     ["3", "3"],
     { diagnostics: 1 },
   ),
-  verifyGround: snippet(`f := (i: int)<decides> => (3, 7)[i];\nexists i { f[i] }`, ["3", "7"]),
+  verifyGround: snippet(`f(i: int)<decides> := (3, 7)[i];\nexists i { f[i] }`, ["3", "7"]),
   verifyInduction: snippet(
-    `nat := (n: int)<decides> => { n >= 0; n };
+    `nat(n: int)<decides> := { n >= 0; n };
 f(n: nat)<succeeds>: nat :=
   if (n < 1) then { 0 } else { f(n - 1) };
 f(4)`,
     ["0"],
   ),
   verifyHigherOrder: snippet(
-    `apply := (f: type{(:int)<succeeds> => :int}, x: int)<succeeds> =>
+    `apply(f: type{(:int)<succeeds> => :int}, x: int)<succeeds> :=
   f[f[x]];
-nat := (n: int)<decides> => { n >= 0; n };
-gg := (x: nat) => 1;
+nat(n: int)<decides> := { n >= 0; n };
+gg(x: nat) := 1;
 apply[gg, 2]`,
     ["1"],
     { diagnostics: 1 },
   ),
   verifyMult: snippet(
-    `nat := (n: int)<decides> => { n >= 0; n };
-f := (x: nat)<succeeds> => { x * 2 >= 0; x };
+    `nat(n: int)<decides> := { n >= 0; n };
+f(x: nat)<succeeds> := { x * 2 >= 0; x };
 f[1]`,
     ["1"],
   ),

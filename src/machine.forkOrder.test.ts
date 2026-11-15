@@ -8,7 +8,7 @@ function run(source: string, budget = 2000) {
 }
 
 const append =
-  "append := (xs: any, ys: any) => (xs = (); ys) | (exists h, t { xs = (h, t); r := append(t, ys); (h, r) });";
+  "append(xs: any, ys: any) := (xs = (); ys) | (exists h, t { xs = (h, t); r := append(t, ys); (h, r) });";
 
 describe("checking ahead of a fork", () => {
   it("runs a function backwards to completion", () => {
@@ -67,7 +67,7 @@ describe("checking ahead of a fork", () => {
   it("does not feed a waiting search a value it checks ahead", () => {
     // As measured on Essential Verse, which fails it too.
     const result = run(
-      "f := (n: any) => if (n = 1) then { f(n) } else { 7 }; exists x { a := all { f(x) }; x = (0 | 2); x = 1; a }",
+      "f(n: any) := if (n = 1) then { f(n) } else { 7 }; exists x { a := all { f(x) }; x = (0 | 2); x = 1; a }",
     );
     expect(result.status).toBe("complete");
     expect(result.answers).toEqual([]);
@@ -79,10 +79,10 @@ describe("functions in unification", () => {
     // A function never equals data, whichever unification runs first. VC's
     // u-fail is stuck here instead, so its outcome depends on order (§4.1.1).
     "exists x, y { x = ((n: any) => n); y = x; y = (y,) }",
-    "f := (n: any) => n; exists y { f = ((1 | 2); y = all { y }) }",
+    "f(n: any) := n; exists y { f = ((1 | 2); y = all { y }) }",
     "exists x, y { ((x = ((n: any) => n); y = (y,)) | fail); y = x }",
     "exists y { y = (((n: any) => n) | 1); y = (y,) }",
-    "f := (n: any) => n; f = 1",
+    "f(n: any) := n; f = 1",
   ])("fails %s", (source) => {
     const result = run(source);
     expect(result.status).toBe("complete");
@@ -91,18 +91,18 @@ describe("functions in unification", () => {
 
   it("lets if fall back when a function meets data", () => {
     const result = run(
-      "f := (n: any) => n; if (exists y { f = ((1 | 2); y = all { y }) }) then { 7 } else { 9 }",
+      "f(n: any) := n; if (exists y { f = ((1 | 2); y = all { y }) }) then { 7 } else { 9 }",
     );
     expect(result.answers.map((answer) => answer.text)).toEqual(["9"]);
   });
 
   it("still waits when comparing two functions", () => {
-    const result = run("f := (n: any) => n; g := (n: any) => n; f = g");
+    const result = run("f(n: any) := n; g(n: any) := n; f = g");
     expect(result.status).toBe("stuck");
   });
 
   it("says which kind of data a function failed to match", () => {
-    const result = run("f := (n: any) => n; f = (1, 2)");
+    const result = run("f(n: any) := n; f = (1, 2)");
     expect(result.events.at(-1)?.message).toMatch(/: a function is not a tuple\.$/);
   });
 });

@@ -463,7 +463,7 @@ const ROUND_LIMIT = 8;
 const HEAP_ROUNDS = 8;
 /**
  * Walks through terms stop this deep: a term can share its parts, as the
- * argument of `f := x => f[(x, x)]` does, so its tree grows exponentially.
+ * argument of `f(x) := f[(x, x)]` does, so its tree grows exponentially.
  * Past the limit a term counts as any shape that may hide unknowns.
  */
 const TERM_DEPTH = 6;
@@ -2783,7 +2783,7 @@ class Analysis {
     const declared = lambda.declared;
     if (declared !== undefined && !this.verifying && (!this.speculative || this.lost)) {
       // A definition binds its name after making the closure, as in
-      // `f := (n) => … f[n - 1] …`: one that captures an unknown waits for
+      // `f(n) := … f[n - 1] …`: one that captures an unknown waits for
       // the end of the pass, its path's store having bound it by then.
       const waits = this.unknownCaptures(closure);
       if (waits.size > 0) {

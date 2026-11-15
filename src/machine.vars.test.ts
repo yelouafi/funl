@@ -36,7 +36,7 @@ describe("var and set", () => {
     // The initial value is evaluated outside the var's scope.
     ["var x := 1; r := one { var x := x + 1; x }; r", ["2"]],
     // Other binders shadow a var, and the shadowing name reads nothing.
-    ["var x := 0; f := (x: any) => x + 1; f(7)", ["8"]],
+    ["var x := 0; f(x: any) := x + 1; f(7)", ["8"]],
     ["var x := 0; r := one { x := 5; x }; (r, x)", ["(5, 0)"]],
     ["var x := 3; if (x := 1; x > 0) then { x } else { 0 }", ["1"]],
     // A var holds any value, including one with unknowns.
@@ -56,10 +56,7 @@ describe("var and set", () => {
     ["var x := 5; all { x | 2 }", ["(5, 2)"]],
     ["var lo := 1; for (i := (0 | 1 | 2); i > lo) { i }", ["(2,)"]],
     // A function captures the var, not its value.
-    [
-      "var c := 0; inc := () => { set c = c + 1; c }; a := inc(); b := inc(); (a, b, c)",
-      ["(1, 2, 2)"],
-    ],
+    ["var c := 0; inc() := { set c = c + 1; c }; a := inc(); b := inc(); (a, b, c)", ["(1, 2, 2)"]],
     // A var created inside one survives the commit.
     ["one { var x := 1; set x = x + 1; x }", ["2"]],
   ] satisfies [string, string[]][])("runs %s", (source, expected) => {
@@ -105,7 +102,7 @@ describe("var and set", () => {
   it.each([
     ["set y = 1", "set y needs a var y in scope."],
     ["y := 1; set y = 2", "set y needs a var y in scope."],
-    ["var x := 0; f := ((x: any) => set x = 1); 1", "set x needs a var x in scope."],
+    ["var x := 0; f(x: any) := set x = 1; 1", "set x needs a var x in scope."],
     ["var x := 0;", "A var needs code after it that uses it."],
     ["var := 1; 2", "Expected a variable name."],
   ])("rejects %s", (source, message) => {
@@ -113,7 +110,7 @@ describe("var and set", () => {
   });
 
   it("resolves a var's uses to reads", () => {
-    const parsed = parse("var x := 0; f := () => x; (x, f)");
+    const parsed = parse("var x := 0; f() := x; (x, f)");
     const expected = ast.declareVar(
       "x",
       ast.integer(0),

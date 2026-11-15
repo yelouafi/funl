@@ -67,7 +67,7 @@ describe("search tree rendering", () => {
     expect(range["1.0"]).toBe(range["1.1"]);
     const generator = rowDepths(
       renderTree(
-        "range := (lo: any, hi: any) => (lo <= hi; next := lo + 1; lo | range[next, hi]); range[1, 3]",
+        "range(lo: any, hi: any) := (lo <= hi; next := lo + 1; lo | range[next, hi]); range[1, 3]",
       ),
     );
     expect(generator["0"]).toBe(generator["1.0"]);

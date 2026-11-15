@@ -174,9 +174,9 @@ export const verifier: Part = {
         <>
           <p>
             When does all this happen? A typechecker works on <em>function definitions</em>, the{" "}
-            <code>f := (x: int) =&gt; …</code> in the source: it checks each one once, before
-            anything runs. Verify works on <T k="closure">closures</T>, the values a run creates
-            when it evaluates a definition. One definition may create many closures, or none.
+            <code>f(x: int) := …</code> in the source: it checks each one once, before anything
+            runs. Verify works on <T k="closure">closures</T>, the values a run creates when it
+            evaluates a definition. One definition may create many closures, or none.
           </p>
           <p>
             To verify a program, funl runs it once more with verify switched on: the{" "}
@@ -367,8 +367,8 @@ export const verifier: Part = {
             The run is stuck in <code>nat</code>, because <code>n &gt;= 0</code> has no rule for a
             tuple. <code>nat</code> is flagged for it, but so is <code>f</code>, "may get stuck",
             with <code>f[()]</code> as the example and <code>n &gt;= 0</code> among the culprits.
-            Now write <code>nat := (n: int)&lt;decides&gt; =&gt; …</code>. The tuple is then
-            rejected by the match, the call simply fails, and both findings are gone.
+            Now write <code>nat(n: int)&lt;decides&gt; := …</code>. The tuple is then rejected by
+            the match, the call simply fails, and both findings are gone.
           </Run>
           <p>
             Why is <code>f</code> flagged, when the comparison is written in <code>nat</code>?
@@ -787,10 +787,10 @@ export const verifier: Part = {
             <code>inc7</code> as <code>:int = x + 1</code> and it has the range <code>int</code>, as{" "}
             <code>inc5</code> does, so <code>f7</code> is flagged too. An ascription further in
             works the same way, a little range of its own. Take{" "}
-            <code>g := (x: int) =&gt; {"{ z := x + 1; :int = z }"}</code>. A caller runs the body up
-            to the ascription, and the ascribed value is taken as a declaration would be: it's a
-            fresh skolem that <code>int</code> accepts, so <code>g(y) &gt; y</code> may fail. The
-            same goes for an ascription in each branch of an <code>if</code>. In the verification of{" "}
+            <code>g(x: int) := {"{ z := x + 1; :int = z }"}</code>. A caller runs the body up to the
+            ascription, and the ascribed value is taken as a declaration would be: it's a fresh
+            skolem that <code>int</code> accepts, so <code>g(y) &gt; y</code> may fail. The same
+            goes for an ascription in each branch of an <code>if</code>. In the verification of{" "}
             <code>g</code> itself, the ascription is just checked.
           </p>
           <p>
@@ -1101,9 +1101,9 @@ export const verifier: Part = {
           </blockquote>
           <Aside label="once per alternative">
             If the parameter's match itself makes a choice, as with a type{" "}
-            <code>t := (n: any)&lt;iterates&gt; =&gt; (n | n)</code>, each alternative is a world
-            and the effect is checked for each one on its own. So a call gives the body's results
-            once per alternative. It's the same in Verse.
+            <code>t(n: any)&lt;iterates&gt; := (n | n)</code>, each alternative is a world and the
+            effect is checked for each one on its own. So a call gives the body's results once per
+            alternative. It's the same in Verse.
           </Aside>
           <p>
             Now, what is the status of all this? The verifier is <T k="sound" /> by intent. A split

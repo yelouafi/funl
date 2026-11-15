@@ -45,19 +45,16 @@ describe("types as checks", () => {
     ["t := int; exists i { t[i]; (8, 4, 7)[i] }", ["8", "4", "7"]],
     ["t := int; for (exists i { t[i]; (8, 4, 7)[i] }) { i }", ["(0, 1, 2)"]],
     ["t := int; one { exists i { t[i]; (8, 4, 7)[i] } }", ["8"]],
-    [
-      "keep := (t: any, xs: any) => all { exists i { t[i]; xs[i] } }; keep(int, (8, 4))",
-      ["(8, 4)"],
-    ],
+    ["keep(t: any, xs: any) := all { exists i { t[i]; xs[i] } }; keep(int, (8, 4))", ["(8, 4)"]],
     // A named type's failure is seen ahead of a fork too, so the recursion is cut short.
-    ["loop := () => (loop[] | 1); t := int; loop[]; t[()]", []],
+    ["loop() := (loop[] | 1); t := int; loop[]; t[()]", []],
     // Even when only later work reveals that the callee is a type.
-    ["loop := () => (loop[] | 1); exists t { loop[]; t[()]; t = int }", []],
-    ["loop := () => (loop[] | 1); one { (exists t { loop[]; t[()]; t = int }) | 9 }", ["9"]],
+    ["loop() := (loop[] | 1); exists t { loop[]; t[()]; t = int }", []],
+    ["loop() := (loop[] | 1); one { (exists t { loop[]; t[()]; t = int }) | 9 }", ["9"]],
     // Types are values: passed, bound and applied like any function.
-    ["is := (t: any, v: any) => t[v]; is[int, 3] | is[tuple, 3]", ["3"]],
+    ["is(t: any, v: any) := t[v]; is[int, 3] | is[tuple, 3]", ["3"]],
     ["t := tuple; t[(1,)]", ["(1,)"]],
-    ["nat := (n: any) => { int[n]; n >= 0 }; nat[3] | nat[-1] | nat[(1,)]", ["3"]],
+    ["nat(n: any) := { int[n]; n >= 0 }; nat[3] | nat[-1] | nat[(1,)]", ["3"]],
     // Inside searches, a failed check is an ordinary failed alternative.
     ["for (x := (1 | (2, 3) | 4); int[x]) { x * 10 }", ["(10, 40)"]],
     ["one { int[(1, 2)] | 7 }", ["7"]],
@@ -153,18 +150,18 @@ describe("type, the type of types", () => {
     ["t: type; t = int; t[5]", ["5"]],
     ["(t: type) = tuple; t[(1,)] | t[1]", ["(1,)"]],
     [
-      "id := (t: type, x: any) => t[x]; id[int, 5] | id[int, (1, 2)] | id[tuple, (1, 2)]",
+      "id(t: type, x: any) := t[x]; id[int, 5] | id[int, (1, 2)] | id[tuple, (1, 2)]",
       ["5", "(1, 2)"],
     ],
-    ["id := (t: type, x: any) => t[x]; id[3, 5]", []],
+    ["id(t: type, x: any) := t[x]; id[3, 5]", []],
     [
-      "nat := type{ n: int; n >= 0; n }; id := (t: type, x: any) => t[x]; id[nat, 3] | id[nat, -1]",
+      "nat := type{ n: int; n >= 0; n }; id(t: type, x: any) := t[x]; id[nat, 3] | id[nat, -1]",
       ["3"],
     ],
     // Run backwards: an unknown is returned at once, and the check waits for it.
     ["exists x { y := type[x]; x = int; y[4] }", ["4"]],
     ["exists x { type[x]; x = 3 }", []],
-    ["id := (t: type, x: any) => t[x]; t: any; r := id[t, 3]; t = int; r", ["3"]],
+    ["id(t: type, x: any) := t[x]; t: any; r := id[t, 3]; t = int; r", ["3"]],
     // A contract whose domain is :type.
     ["f: type{(:type) => :int} = ((t: type) => t[3]); f(int) | f[3]", ["3"]],
     ["f: type{(:type) => :type} = ((t: type) => t); g := f(int); g[2]", ["2"]],
@@ -193,7 +190,7 @@ describe("type, the type of types", () => {
 describe("the fork check ahead", () => {
   it("never runs a call ahead whose callee turns out to be an ordinary function", () => {
     const result = run(
-      "loop := () => (loop[] | 1); exists t { loop[]; t[()]; t = ((u: any) => u) }",
+      "loop() := (loop[] | 1); exists t { loop[]; t[()]; t = ((u: any) => u) }",
       200,
     );
     expect(result.status).toBe("limited");

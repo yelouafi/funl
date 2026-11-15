@@ -10,19 +10,19 @@ function run(source: string, budget = 2000) {
 
 describe("parameter patterns", () => {
   it.each([
-    ["add := (a: any, b: any) => a + b; add(2, 3)", ["5"]],
-    ["swap := (a: any, b: any) => (b, a); swap(1, 2)", ["(2, 1)"]],
-    ["f := ((a: any, b: any), c: any) => (a, b, c); f((1, 2), 3)", ["(1, 2, 3)"]],
-    ["f := (x: any) => x + 1; f(1)", ["2"]],
-    ["f := (x: any,) => x + 1; f((4,))", ["5"]],
-    ["f := () => 9; f()", ["9"]],
+    ["add(a: any, b: any) := a + b; add(2, 3)", ["5"]],
+    ["swap(a: any, b: any) := (b, a); swap(1, 2)", ["(2, 1)"]],
+    ["f((a: any, b: any), c: any) := (a, b, c); f((1, 2), 3)", ["(1, 2, 3)"]],
+    ["f(x: any) := x + 1; f(1)", ["2"]],
+    ["f(x: any,) := x + 1; f((4,))", ["5"]],
+    ["f() := 9; f()", ["9"]],
     // The argument is unified with the pattern: another shape fails the call.
-    ["add := (a: any, b: any) => a + b; add[1, 2, 3]", []],
-    ["add := (a: any, b: any) => a + b; add[7]", []],
-    ["add := (a: any, b: any) => a + b; p := ((1, 2) | (3, 4)); add(p)", ["3", "7"]],
+    ["add(a: any, b: any) := a + b; add[1, 2, 3]", []],
+    ["add(a: any, b: any) := a + b; add[7]", []],
+    ["add(a: any, b: any) := a + b; p := ((1, 2) | (3, 4)); add(p)", ["3", "7"]],
     // An unknown argument receives the pattern's shape, and its parts are filled in later.
     ["exists p { s := ((a: any, b: any) => a + b)(p); p = (1, 2); s }", ["3"]],
-    ["exists p { first := (a: any, b: any) => a; x := first(p); p = (5, 6); x }", ["5"]],
+    ["exists p { first(a: any, b: any) := a; x := first(p); p = (5, 6); x }", ["5"]],
   ] satisfies [string, string[]][])("runs %s", (source, answers) => {
     const result = run(source);
     expect(result.status).toBe("complete");
@@ -30,15 +30,13 @@ describe("parameter patterns", () => {
   });
 
   it("names the parameter in the call, and splits a tuple by MTup", () => {
-    const messages = run("add := (a: any, b: any) => a + b; add[2, 3]").events.map(
-      (e) => e.message,
-    );
+    const messages = run("add(a: any, b: any) := a + b; add[2, 3]").events.map((e) => e.message);
     // The core pattern is one name; the tuple is its match, '1 = (a', b').
     expect(messages.find((message) => message.startsWith("Call function"))).toMatch(
       /^Call function '1 => …: create parameter \?'1#\d+\.$/,
     );
     expect(messages).toContain("Match (2, 3) with (?a'#6, ?b'#7) element by element.");
-    const unit = run("f := () => 9; f[]").events.map((e) => e.message);
+    const unit = run("f() := 9; f[]").events.map((e) => e.message);
     expect(unit).toContain("Equation '1 = (): evaluate () into '1.");
   });
 
@@ -63,7 +61,7 @@ describe("parameter patterns", () => {
 
   // Plain calls f[x] keep each call's work in this branch, where frames stack up;
   // f(x) runs each call in a check of its own (see machine.check.test.ts).
-  const factorial = `fact := (n: any) => if (n = 0) then { 1 } else {
+  const factorial = `fact(n: any) := if (n = 0) then { 1 } else {
   m := n - 1;
   r := fact[m];
   n * r
@@ -93,14 +91,14 @@ fact[3]`;
     expect(framesOf("fact")).toEqual([null]);
     // Pattern parameters too.
     const pair =
-      run("add := (a: any, b: any) => a + b; add[1, 2]").snapshot.branches[0]?.bindings ?? [];
+      run("add(a: any, b: any) := a + b; add[1, 2]").snapshot.branches[0]?.bindings ?? [];
     expect(pair.filter((binding) => binding.name === "a").map((binding) => binding.frame)).toEqual([
       "add[1, 2]",
     ]);
   });
 
   it("prints a call with a tuple argument between the brackets", () => {
-    const result = run("add := (a: any, b: any) => (a, b); add[1, 2]");
+    const result = run("add(a: any, b: any) := (a, b); add[1, 2]");
     const call = result.events.find((event) => event.message.startsWith("Call function"));
     expect(call).toBeDefined();
     expect(result.events.some((event) => event.frame === "add[1, 2]")).toBe(true);
@@ -118,43 +116,43 @@ describe("parameters as terms", () => {
 
   it.each([
     // A name is an occurrence: f's domain is the value of the outer x.
-    ["x := 3; f := (x) => x + 1; f[3]", ["complete", "4"]],
-    ["x := 3; f := (x) => x + 1; f[5]", ["complete"]],
+    ["x := 3; f(x) := x + 1; f[3]", ["complete", "4"]],
+    ["x := 3; f(x) := x + 1; f[5]", ["complete"]],
     ["x := 3; f := x => 7; f[3] | f[4]", ["complete", "7"]],
     // The outer name may be declared after the function, anywhere in its block.
-    ["f := (x) => 1; x := 2; f[2] | f[3]", ["complete", "1"]],
+    ["f(x) := 1; x := 2; f[2] | f[3]", ["complete", "1"]],
     // An occurrence inside a tuple, beside a binder.
-    ["x := 3; f := (x, y: int) => y; f[3, 4] | f[4, 4]", ["complete", "4"]],
+    ["x := 3; f(x, y: int) := y; f[3, 4] | f[4, 4]", ["complete", "4"]],
     // A name the parameter binds is in scope in the rest of it.
-    ["f := (x: any, x) => x; f[3, 3] | f[3, 4]", ["complete", "3"]],
+    ["f(x: any, x) := x; f[3, 3] | f[3, 4]", ["complete", "3"]],
     // A choice: the argument must match one alternative.
-    ["f := (1 | 2) => 77; f[1] | f[2] | f[3]", ["complete", "77", "77"]],
-    ["f2 := (1 | 2) => 77; all{ y: int; f2[y]; y }", ["complete", "(1, 2)"]],
+    ["f(1 | 2) := 77; f[1] | f[2] | f[3]", ["complete", "77", "77"]],
+    ["f2(1 | 2) := 77; all{ y: int; f2[y]; y }", ["complete", "(1, 2)"]],
     // A sequence: x > 7 runs as it is, and the argument matches x: int.
-    ["f := (x > 7; x: int) => x + 1; f[9]", ["complete", "10"]],
-    ["f := (x > 7; x: int) => x + 1; f[5]", ["complete"]],
+    ["f(x > 7; x: int) := x + 1; f[9]", ["complete", "10"]],
+    ["f(x > 7; x: int) := x + 1; f[5]", ["complete"]],
     // where: the condition runs after the match, and its names reach the body.
-    ["f := (x: int where y := 2 * x) => y; f[3]", ["complete", "6"]],
-    ["f := (x: int where x > 0) => x; f[3] | f[-1]", ["complete", "3"]],
-    ["f := ((a: any, b: any) where a > b) => a; f[3, 1] | f[1, 3]", ["complete", "3"]],
+    ["f(x: int where y := 2 * x) := y; f[3]", ["complete", "6"]],
+    ["f(x: int where x > 0) := x; f[3] | f[-1]", ["complete", "3"]],
+    ["f((a: any, b: any) where a > b) := a; f[3, 1] | f[1, 3]", ["complete", "3"]],
     // As an expression, e1 where e2 is e1's value, once e2 holds.
     ["x := 1 | 2 where x > 1; x", ["complete", "2"]],
     ["(1 where 2 = 3) | 4", ["complete", "4"]],
     // any accepts every value and returns it.
     ["any[3] | any[(1, 2)] | any[(n: any) => n][5]", ["complete", "3", "(1, 2)", "5"]],
-    ["f := (x: any) => x; f[(1, 2)]", ["complete", "(1, 2)"]],
-    ["f := (:any) => 1; f[()]", ["complete", "1"]],
+    ["f(x: any) := x; f[(1, 2)]", ["complete", "(1, 2)"]],
+    ["f(:any) := 1; f[()]", ["complete", "1"]],
     ["exists u { v := any[u]; v = 4; u }", ["complete", "4"]],
     // _ matches anything and binds nothing (MWild).
-    ["f := (_) => 1; f[(2, 3)]", ["complete", "1"]],
-    ["f := (_, y: int) => y; f[(), 4] | f[5]", ["complete", "4"]],
+    ["f(_) := 1; f[(2, 3)]", ["complete", "1"]],
+    ["f(_, y: int) := y; f[(), 4] | f[5]", ["complete", "4"]],
     ["f := _ => 1; f[2]", ["complete", "1"]],
     // _: t is :t (DSWILD2): checked, nothing bound.
-    ["f := (_: int) => 1; f[2] | f[()]", ["complete", "1"]],
-    ["f := (_: any, y: int) => y; f[(), 3]", ["complete", "3"]],
-    ["f := (y := _) => y; f[4]", ["complete", "4"]],
+    ["f(_: int) := 1; f[2] | f[()]", ["complete", "1"]],
+    ["f(_: any, y: int) := y; f[(), 3]", ["complete", "3"]],
+    ["f(y := _) := y; f[4]", ["complete", "4"]],
     // A choice of tuples matches either shape.
-    ["f := ((_, _) | (_, _, _)) => 1; f[1, 2] | f[1, 2, 3] | f[1]", ["complete", "1", "1"]],
+    ["f((_, _) | (_, _, _)) := 1; f[1, 2] | f[1, 2, 3] | f[1]", ["complete", "1", "1"]],
   ] satisfies [string, string[]][])("runs %s", (source, expected) => {
     expect(answers(source)).toEqual(expected);
   });
@@ -181,11 +179,11 @@ describe("parameters as terms", () => {
 
   it("lowers x: any and :any as any x: t and :t, by MDef and MColon2", () => {
     const core = (source: string) => printCore(parse(source)).text;
-    expect(core("f := (x: any, :any) => x; 0")).toBe(
+    expect(core("f(x: any, :any) := x; 0")).toBe(
       "exists f {\n  f = (('3: any) => {\n    exists x {\n      exists x' {\n        exists '1 {\n          exists '2 {\n            exists '4 {\n              exists 'u1 {\n                '3 = (x', '1);\n                x = any[x'];\n                '2 = any['1];\n                '4 = (x, '2);\n                'u1 = x;\n                'u1\n              }\n            }\n          }\n        }\n      }\n    }\n  });\n  0\n}",
     );
     // An occurrence is an equation at the start of the body, part of the domain.
-    expect(core("x := 3; f := (x) => 1; 0")).toBe(
+    expect(core("x := 3; f(x) := 1; 0")).toBe(
       "exists x {\n  x = 3;\n  exists f {\n    f = (('1: any) => {\n      exists '2 {\n        exists 'u1 {\n          '1 = x;\n          '2 = '1;\n          'u1 = 1;\n          'u1\n        }\n      }\n    });\n    0\n  }\n}",
     );
   });
@@ -201,66 +199,57 @@ describe("if, check and for terms", () => {
   it.each([
     // MIf: a function term in a branch is a contract, not a value to equal.
     [
-      "f := (g := if (1 = 1) then { (:int) => :int } else { 0 }) => g[3]; f[(x: int) => x + 1]",
+      "f(g := if (1 = 1) then { (:int) => :int } else { 0 }) := g[3]; f[(x: int) => x + 1]",
       ["complete", "4"],
     ],
-    [
-      "f := (g := if (1 = 2) then { (:int) => :int } else { 0 }) => g; f[0] | f[1]",
-      ["complete", "0"],
-    ],
+    ["f(g := if (1 = 2) then { (:int) => :int } else { 0 }) := g; f[0] | f[1]", ["complete", "0"]],
     // The condition's names scope over the then branch, and its first success commits.
-    [
-      "f := (y := if (z := 1 | 2; z > 1) then { z } else { 0 }) => y; f[2] | f[1]",
-      ["complete", "2"],
-    ],
+    ["f(y := if (z := 1 | 2; z > 1) then { z } else { 0 }) := y; f[2] | f[1]", ["complete", "2"]],
     // Each branch is matched: a tuple term item by item.
     [
-      "f := (if (1 = 2) then { :int } else { (n: int, 0) }) => 9; f[(4, 0)] | f[(4, 1)] | f[4]",
+      "f(if (1 = 2) then { :int } else { (n: int, 0) }) := 9; f[(4, 0)] | f[(4, 1)] | f[4]",
       ["complete", "9"],
     ],
     // MCheck: the argument equals the check's value, its body computed.
-    ["f := (x := check<decides>{ 1 }) => x; f[1] | f[2]", ["complete", "1"]],
-    ["f := (x := check<iterates>{ 1 | 2 }) => x; f[2] | f[3]", ["complete", "2"]],
+    ["f(x := check<decides>{ 1 }) := x; f[1] | f[2]", ["complete", "1"]],
+    ["f(x := check<iterates>{ 1 | 2 }) := x; f[2] | f[3]", ["complete", "2"]],
     // check<iterates> is its block, but as a term it is still an equation:
     // equating a function with a function waits, it is not a contract.
-    ["f := (check<iterates>{ (:int) => :int }) => 0; f[(n: int) => n]", ["stuck"]],
+    ["f(check<iterates>{ (:int) => :int }) := 0; f[(n: int) => n]", ["stuck"]],
     // Mfail: nothing matches fail.
-    ["f := (fail) => 1; f[1]", ["complete"]],
+    ["f(fail) := 1; f[1]", ["complete"]],
     // MFor: one item per success of the condition, each matched against the body.
     [
-      "f := (gs := for (1 | 2) { (:int) => :int }) => gs[1][3]; f[((x: int) => x + 1, (x: int) => x * 2)]",
+      "f(gs := for (1 | 2) { (:int) => :int }) := gs[1][3]; f[((x: int) => x + 1, (x: int) => x * 2)]",
       ["complete", "6"],
     ],
     // A tuple of the wrong length, or not a tuple, fails.
-    ["f := (gs := for (1 | 2) { (:int) => :int }) => 0; f[((x: int) => x,)]", ["complete"]],
-    ["f := (gs := for (1 | 2) { (:int) => :int }) => 0; f[3]", ["complete"]],
-    [
-      "f := (xs := for (y := 1 | 2) { :int }) => xs; f[(5, 6)] | f[(5, ())]",
-      ["complete", "(5, 6)"],
-    ],
+    ["f(gs := for (1 | 2) { (:int) => :int }) := 0; f[((x: int) => x,)]", ["complete"]],
+    ["f(gs := for (1 | 2) { (:int) => :int }) := 0; f[3]", ["complete"]],
+    ["f(xs := for (y := 1 | 2) { :int }) := xs; f[(5, 6)] | f[(5, ())]", ["complete", "(5, 6)"]],
     // Each item is matched in the context of its success.
-    ["f := (for (y := 1 | 2) { z := y }) => 0; f[(1, 2)] | f[(1, 3)]", ["complete", "0"]],
-    ["f := (xs := for (y := 1 | 2; y > 5) { :int }) => xs; f[()]", ["complete", "()"]],
+    ["f(for (y := 1 | 2) { z := y }) := 0; f[(1, 2)] | f[(1, 3)]", ["complete", "0"]],
+    ["f(xs := for (y := 1 | 2; y > 5) { :int }) := xs; f[()]", ["complete", "()"]],
     // MAll: a name as the body is all{t0; i}.
-    ["f := (xs := for (y := 1 | 2) { y }) => xs; f[(1, 2)] | f[(2, 1)]", ["complete", "(1, 2)"]],
+    ["f(xs := for (y := 1 | 2) { y }) := xs; f[(1, 2)] | f[(2, 1)]", ["complete", "(1, 2)"]],
     // On an unknown argument the match narrows: a tuple of t0's length, the
     // choices of its items in order, left to right.
     [
-      "f := (xs := for (y := 1 | 2) { 0 | 1 }) => xs; exists x { f[x] }",
+      "f(xs := for (y := 1 | 2) { 0 | 1 }) := xs; exists x { f[x] }",
       ["complete", "(0, 0)", "(0, 1)", "(1, 0)", "(1, 1)"],
     ],
     [
-      "f := (xs := for (y := 1 | 2) { :int }) => xs; exists x { r := f[x]; x = (3, 4); r }",
+      "f(xs := for (y := 1 | 2) { :int }) := xs; exists x { r := f[x]; x = (3, 4); r }",
       ["complete", "(3, 4)"],
     ],
-    ["f := (for (y := 1 | 2) { y }) => 0; exists x { f[x]; x }", ["complete", "(1, 2)"]],
+    ["f(for (y := 1 | 2) { y }) := 0; exists x { f[x]; x }", ["complete", "(1, 2)"]],
     // Through an if: the then branch's :int waits for the argument.
     [
-      "f := (y := if (z := 1 | 2) then { :int } else { 0 }) => y; exists x { r := f[x]; x = 5; r }",
+      "f(y := if (z := 1 | 2) then { :int } else { 0 }) := y; exists x { r := f[x]; x = 5; r }",
       ["complete", "5"],
     ],
     [
-      "f := (if (z := 1 | 2) then { (1 | 2) } else { 0 }) => 0; all { exists x { f[x]; x } }",
+      "f(if (z := 1 | 2) then { (1 | 2) } else { 0 }) := 0; all { exists x { f[x]; x } }",
       ["complete", "(1, 2)"],
     ],
   ] satisfies [string, string[]][])("runs %s", (source, expected) => {
@@ -288,12 +277,12 @@ describe("if, check and for terms", () => {
     expect(core("(one{1 | 2}) => 7")).toBe(
       "(('1: any) => {\n  exists '2 {\n    exists 'u2 {\n      '2 = if (\n        exists 'u1 { 'u1 = (1 | 2) }\n      ) then {\n        '1 = 'u1;\n        '1\n      } else { fail };\n      'u2 = 7;\n      'u2\n    }\n  }\n})",
     );
-    expect(answers("f := (one{1 | 2}) => 7; f[1] | f[2]")).toEqual(["complete", "7"]);
-    expect(answers("f := (x := one{ y: int; y = 1 | 2; y }) => x; f[1] | f[2]")).toEqual([
+    expect(answers("f(one{1 | 2}) := 7; f[1] | f[2]")).toEqual(["complete", "7"]);
+    expect(answers("f(x := one{ y: int; y = 1 | 2; y }) := x; f[1] | f[2]")).toEqual([
       "complete",
       "1",
     ]);
-    expect(answers("f := (one{fail}) => 7; f[1]")).toEqual(["complete"]);
+    expect(answers("f(one{fail}) := 7; f[1]")).toEqual(["complete"]);
   });
 
   it("equates the argument with a check", () => {
@@ -333,13 +322,14 @@ describe("if, check and for terms", () => {
 
   it("matches each item in its round, before the condition's next success", () => {
     // Round 1's match binds q, which the condition's second success waits for.
-    expect(answers("exists q { f := (for (1 | (q > 0; 2)) { (q = 3) }) => 0; f[(3, 3)] }")).toEqual(
-      ["complete", "0"],
-    );
+    expect(answers("exists q { f(for (1 | (q > 0; 2)) { (q = 3) }) := 0; f[(3, 3)] }")).toEqual([
+      "complete",
+      "0",
+    ]);
     // Effects interleave as in an expression for: condition, item, condition, item.
     expect(
       answers(
-        "var c := 0; f := (xs := for (y := 1 | 2; set c = c + y) { (set c = c * 10; c) }) => (xs, c); exists a { f[a] }",
+        "var c := 0; f(xs := for (y := 1 | 2; set c = c + y) { (set c = c * 10; c) }) := (xs, c); exists a { f[a] }",
       ),
     ).toEqual(["complete", "((10, 120), 120)"]);
   });

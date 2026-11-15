@@ -86,7 +86,7 @@ export interface WorldOutcome {
   readonly checkHeld: boolean;
   /**
    * Whether the body has waited to bind an unknown the parameter's matches
-   * made and the world never bound (`t := (n: int) => exists y { y >= 0; y
+   * made and the world never bound (`t(n: int) := exists y { y >= 0; y
    * }` gives `x: t` such a `y`, and the body's `x = 0` binds it). Only the
    * verification makes that wait: it runs the body inside the function's
    * `check<fx>`, a search, which may read the unknowns around it and not

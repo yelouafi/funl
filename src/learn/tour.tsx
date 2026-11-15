@@ -212,7 +212,19 @@ export const tour: Part = {
             <code>x</code> to 3, and gives the value of the body.
           </Run>
           <p>
-            Why not just <code>(x) =&gt; (x, x)</code>? Because a parameter is not a list of names
+            Since we'll name a lot of functions, we'll use a shorter way to write them, Verse's{" "}
+            <em>definition form</em>: <code>f(p) := e</code> means <code>f := (p =&gt; e)</code>. So{" "}
+            <code>dup</code> is just <code>dup(x: any) := (x, x)</code>. It looks like a call, but
+            the <code>:=</code> after it makes it a definition. We'll use this form from now on.
+          </p>
+          <Aside label="departure">
+            Verse reads <code>f := p =&gt; e</code> as <code>(f := p) =&gt; e</code>, so there{" "}
+            <code>dup</code> needs parentheses, <code>dup := ((x: any) =&gt; (x, x))</code>. Here
+            funl departs from Verse, and reads <code>dup</code>, the way we wrote it, as a
+            definition.
+          </Aside>
+          <p>
+            Why not just <code>dup(x) := (x, x)</code>? Because a parameter is not a list of names
             to declare. It's a term matched against the argument, like one side of an equation. A
             bare name in it is an <em>occurrence</em> of a variable already in scope, and only{" "}
             <code>x: t</code> (or <code>x := e</code>) declares a new one.
@@ -307,7 +319,7 @@ export const tour: Part = {
             And this is how we search: constrain the element, then read off the index.
           </Run>
           <Aside label="patterns">
-            A parameter can also be a tuple, <code>(lo: int, hi: int) =&gt; …</code>. Several
+            A parameter can also be a tuple, <code>f(lo: int, hi: int) := …</code>. Several
             arguments are just one tuple: <code>f[a, b]</code>. An argument of the wrong shape fails
             the call.
           </Aside>
@@ -415,12 +427,10 @@ export const tour: Part = {
           <p>Recursion works as you'd expect:</p>
           <Run id="fact">
             A function calls itself through the name it's bound to. The recursive call is{" "}
-            <code>fact(n - 1)</code>, i.e. we expect exactly one result. This time we wrote the
-            function with Verse's definition syntax, <code>fact(n: int): int := …</code>. Without
-            the <code>: int</code> it means <code>fact := (n: int) =&gt; …</code>. The{" "}
-            <code>: int</code> after the parameter is the <em>range</em> of <code>fact</code>, what
-            its calls return. Verify needs it to check a recursive function (we'll see why in Part
-            III).
+            <code>fact(n - 1)</code>, i.e. we expect exactly one result. Notice the new{" "}
+            <code>: int</code> between the parameter and the <code>:=</code>. It's the{" "}
+            <em>range</em> of <code>fact</code>, what its calls return. Verify needs it to check a
+            recursive function (we'll see why in Part III).
           </Run>
           <Aside label="no range on =>">
             A range can only be declared this way. In <code>(x: int): int =&gt; x</code> the second{" "}
@@ -591,10 +601,10 @@ export const tour: Part = {
             <code>t</code> to a fresh unknown.
           </p>
           <Pair
-            left={{ label: "what we write", code: "succ := (x: int) => x + 1" }}
+            left={{ label: "what we write", code: "succ(x: int) := x + 1" }}
             right={{
               label: "what it means",
-              code: "succ := (x': any) => exists x {\n  x = int[x'];\n  x + 1\n}",
+              code: "succ(x': any) := exists x {\n  x = int[x'];\n  x + 1\n}",
             }}
           />
           <p>
@@ -625,7 +635,7 @@ export const tour: Part = {
           </p>
           <Run id="oneOrTwo">
             The parameter <code>x := (1 | 2)</code> matches the argument against a choice, so on an
-            unknown argument it offers both (like <code>(1 | 2) =&gt; 77</code> in the section on
+            unknown argument it offers both (like <code>f(1 | 2) := 77</code> in the section on
             functions).
           </Run>
           <p>
@@ -662,7 +672,8 @@ export const tour: Part = {
           </Aside>
           <p>
             Finally, a function can return a function, so it can also return a type. That's a type
-            constructor:
+            constructor (note the parentheses around the function it returns, without them funl
+            rejects the program):
           </p>
           <Run id="arrayType">
             <code>array[nat]</code> is the type of the arrays of naturals. It checks that{" "}
@@ -711,15 +722,13 @@ export const tour: Part = {
           </p>
           <Aside label="in Verse">
             The slides write a function as <code>function(p){"{ e }"}</code>, and a definition as{" "}
-            <code>f(p) := e</code>. Verse also has <code>p =&gt; e</code>, but it reads{" "}
-            <code>f := p =&gt; e</code> as <code>(f := p) =&gt; e</code>, so a definition needs
-            parentheses there, <code>f := (p =&gt; e)</code>. Here funl departs from Verse, and
-            reads <code>f := p =&gt; e</code> as a definition.
+            <code>f(p) := e</code>, as we do. Verse also has <code>p =&gt; e</code>, which needs
+            parentheses in a definition, as we saw with <code>dup</code>.
           </Aside>
           <p>
             A choice is a choice of matches: <code>i ~&gt; (3 | 4)</code> is{" "}
             <code>(i ~&gt; 3) | (i ~&gt; 4)</code>. That's why a call on an unknown argument
-            narrows, as we saw with <code>(1 | 2) =&gt; 77</code> and <code>:oneOrTwo</code>. The
+            narrows, as we saw with <code>f(1 | 2) := 77</code> and <code>:oneOrTwo</code>. The
             argument doesn't even need to be declared first:
           </p>
           <Run id="matchChoice">
@@ -745,8 +754,8 @@ export const tour: Part = {
           </p>
           <Run id="matchCall">
             <code>f</code> accepts exactly 6. Compare with <code>:int</code>, which passes the
-            argument to <code>int</code>: <code>(int[3]) =&gt; …</code> accepts only 3, and{" "}
-            <code>(:int) =&gt; …</code> every integer.
+            argument to <code>int</code>: <code>f(int[3]) := …</code> accepts only 3, and{" "}
+            <code>f(:int) := …</code> every integer.
           </Run>
           <p>
             A condition written before its declaration reads a bit backwards. <code>where</code> is
@@ -940,6 +949,7 @@ export const tour: Part = {
     | var x := e                  // state
     | set x = e
     | (p)<fx> => e                // effects
+    | f(p)<fx> := e               // define
     | f(p)<fx>: t := e            // define, with a range
     | type{t}
     | check<fx> { e }`}

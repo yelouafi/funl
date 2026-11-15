@@ -23,16 +23,14 @@ describe("guide snippets", () => {
   test("a function running can't decide is listed apart from the findings", () => {
     // The mode does not model the reference: not a diagnostic, and not
     // proved (f[()] waits for good).
-    const outcome = runProgram("f := (x: any)<decides> => { var c := 0; x > 0; 1 }; f[1]");
+    const outcome = runProgram("f(x: any)<decides> := { var c := 0; x > 0; 1 }; f[1]");
     expect(outcome.diagnostics).toEqual([]);
     expect(outcome.inconclusive).toEqual([
       { name: "f", reasons: ["Verify does not model references yet."] },
     ]);
     expect(outcome.verified).toBe(true);
     // A function made only inside another one is not verified on its own.
-    const nested = runProgram(
-      "g := (u: int)<succeeds> => { h := (v: int)<succeeds> => v; h[u] }; 0",
-    );
+    const nested = runProgram("g(u: int)<succeeds> := { h(v: int)<succeeds> := v; h[u] }; 0");
     expect(nested.inconclusive).toEqual([
       {
         name: "h",

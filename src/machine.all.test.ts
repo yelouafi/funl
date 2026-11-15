@@ -84,7 +84,7 @@ describe("closed all searches", () => {
   });
 
   it("can interrupt a divergent inner search", () => {
-    const machine = new Machine(parse("all { f := ((x: any) => x(x)); f(f) }"));
+    const machine = new Machine(parse("all { f(x: any) := x(x); f(f) }"));
     expect(machine.run(40).status).toBe("limited");
     const next = machine.run(10);
     expect(next.status).toBe("limited");
@@ -113,9 +113,7 @@ describe("closed all searches", () => {
   });
 
   it("copies a closure that captures its own binding without looping", () => {
-    const result = run(
-      "functions := all { f := ((ignored: any) => f); f }; g := functions[0]; g()",
-    );
+    const result = run("functions := all { f(ignored: any) := f; f }; g := functions[0]; g()");
     expect(result.status).toBe("complete");
     expect(result.answers.map((answer) => answer.text)).toEqual(["<function ignored>"]);
   });

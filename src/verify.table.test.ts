@@ -96,15 +96,14 @@ interface Row {
  * asking is stuck on a tuple, and a run stuck in a parameter's type is the
  * function's (rows nat-loose and nat-declared).
  */
-const prelude =
-  "nat := (n: int)<decides> => { n >= 0; n }; three := ((n: any)<decides> => { n = 3; n }); ";
+const prelude = "nat(n: int)<decides> := { n >= 0; n }; three(n: any)<decides> := { n = 3; n }; ";
 const pairs = ["(1, 2)", "(0, 0)", "(-1, 5)"];
 
 const rows: readonly Row[] = [
   // ---- the authors' tests
   {
     id: "T3",
-    source: "f := (x: int)<succeeds> => x + 1",
+    source: "f(x: int)<succeeds> := x + 1",
     effect: "succeeds",
     expected: "pass",
     today: "pass",
@@ -115,7 +114,7 @@ const rows: readonly Row[] = [
   {
     // Adding a tuple gets stuck in funl; verify reports it already.
     id: "T4",
-    source: "f := (x: int)<succeeds> => x + ()",
+    source: "f(x: int)<succeeds> := x + ()",
     effect: "succeeds",
     expected: "stuck",
     today: "fail",
@@ -126,7 +125,7 @@ const rows: readonly Row[] = [
   },
   {
     id: "T15",
-    source: "f := (x: int, y: int)<decides> => x > 0",
+    source: "f(x: int, y: int)<decides> := x > 0",
     effect: "decides",
     expected: "pass",
     today: "pass",
@@ -137,7 +136,7 @@ const rows: readonly Row[] = [
   },
   {
     id: "T16",
-    source: "f := (x: int, y: int)<succeeds> => if (x > 0) then { 1 } else { 2 }",
+    source: "f(x: int, y: int)<succeeds> := if (x > 0) then { 1 } else { 2 }",
     effect: "succeeds",
     expected: "pass",
     today: "pass",
@@ -148,7 +147,7 @@ const rows: readonly Row[] = [
   },
   {
     id: "T39",
-    source: "f := (x: int)<succeeds> => if (0 <= x) then { 1 } else { 2 }",
+    source: "f(x: int)<succeeds> := if (0 <= x) then { 1 } else { 2 }",
     effect: "succeeds",
     expected: "pass",
     today: "pass",
@@ -158,8 +157,7 @@ const rows: readonly Row[] = [
   },
   {
     id: "T43",
-    source:
-      "f := (x: int)<succeeds> => { exists y { if (x > 1) then { y = 1 } else { y = 2 }; y } }",
+    source: "f(x: int)<succeeds> := { exists y { if (x > 1) then { y = 1 } else { y = 2 }; y } }",
     effect: "succeeds",
     expected: "pass",
     today: "pass",
@@ -169,8 +167,7 @@ const rows: readonly Row[] = [
   },
   {
     id: "T44",
-    source:
-      "f := (x: int)<succeeds> => { exists y { if (y > 1) then { y = 1 } else { y = 2 }; y } }",
+    source: "f(x: int)<succeeds> := { exists y { if (y > 1) then { y = 1 } else { y = 2 }; y } }",
     effect: "succeeds",
     expected: "stuck",
     today: "pass",
@@ -180,7 +177,7 @@ const rows: readonly Row[] = [
   },
   {
     id: "T49",
-    source: "f := (x: int)<succeeds> => { x = 3 }",
+    source: "f(x: int)<succeeds> := { x = 3 }",
     effect: "succeeds",
     expected: "fail",
     today: "fail",
@@ -192,7 +189,7 @@ const rows: readonly Row[] = [
   {
     // `where x=3` in the original; a user type says the same.
     id: "T50",
-    source: "f := (x: three)<succeeds> => { x = 3 }",
+    source: "f(x: three)<succeeds> := { x = 3 }",
     effect: "succeeds",
     expected: "pass",
     today: "pass",
@@ -203,7 +200,7 @@ const rows: readonly Row[] = [
   },
   {
     id: "Rec1",
-    source: "f := (n: int)<succeeds> => if (n < 1) then { 0 } else { n + f(n - 1) }",
+    source: "f(n: int)<succeeds> := if (n < 1) then { 0 } else { n + f(n - 1) }",
     effect: "succeeds",
     expected: "pass",
     today: "pass",
@@ -213,7 +210,7 @@ const rows: readonly Row[] = [
   },
   {
     id: "Rec2",
-    source: "f := (n: any)<succeeds> => if (0 < n) then { n + f(n - 1) } else { 0 }",
+    source: "f(n: any)<succeeds> := if (0 < n) then { n + f(n - 1) } else { 0 }",
     effect: "succeeds",
     expected: "stuck",
     today: "pass",
@@ -224,7 +221,7 @@ const rows: readonly Row[] = [
   },
   {
     id: "Rec3",
-    source: "f := (n: int)<succeeds> => if (0 < n) then { n + f(n - 1) } else { n }",
+    source: "f(n: int)<succeeds> := if (0 < n) then { n + f(n - 1) } else { n }",
     effect: "succeeds",
     expected: "pass",
     today: "pass",
@@ -234,7 +231,7 @@ const rows: readonly Row[] = [
   },
   {
     id: "Dec11",
-    source: "g := (x: int)<decides> => 2; f := (y: int)<succeeds> => g[y]",
+    source: "g(x: int)<decides> := 2; f(y: int)<succeeds> := g[y]",
     effect: "succeeds",
     expected: "pass",
     today: "pass",
@@ -245,7 +242,7 @@ const rows: readonly Row[] = [
   {
     // A tuple where the original passes a character.
     id: "FO20-suc",
-    source: "g := (x: int)<succeeds> => x; f := (u: any)<succeeds> => g[(1, 2)]",
+    source: "g(x: int)<succeeds> := x; f(u: any)<succeeds> := g[(1, 2)]",
     effect: "succeeds",
     expected: "fail",
     today: "fail",
@@ -257,7 +254,7 @@ const rows: readonly Row[] = [
   },
   {
     id: "FO20-dec",
-    source: "g := (x: int)<succeeds> => x; f := (u: any)<decides> => g[(1, 2)]",
+    source: "g(x: int)<succeeds> := x; f(u: any)<decides> := g[(1, 2)]",
     effect: "decides",
     expected: "pass",
     today: "pass",
@@ -271,7 +268,7 @@ const rows: readonly Row[] = [
     // solver knows: this needs the rule that a value the facts fix to a
     // constant is that constant, so the subtraction can be computed.
     id: "Dec8a",
-    source: "g := (x: int)<decides> => { x = 666; x }; f := (z: g)<succeeds> => { 708 - z = 42 }",
+    source: "g(x: int)<decides> := { x = 666; x }; f(z: g)<succeeds> := { 708 - z = 42 }",
     effect: "succeeds",
     expected: "pass",
     today: "pass",
@@ -282,7 +279,7 @@ const rows: readonly Row[] = [
   },
   {
     id: "Fin2b",
-    source: "f := (y: three)<succeeds> => if (y = 3) then { 1 } else { fail }",
+    source: "f(y: three)<succeeds> := if (y = 3) then { 1 } else { fail }",
     effect: "succeeds",
     expected: "pass",
     today: "pass",
@@ -293,7 +290,7 @@ const rows: readonly Row[] = [
   },
   {
     id: "HO1",
-    source: "f := (g: type{(:int)<succeeds> => :int})<succeeds> => g(3)",
+    source: "f(g: type{(:int)<succeeds> => :int})<succeeds> := g(3)",
     effect: "succeeds",
     expected: "pass",
     today: "pass",
@@ -304,7 +301,7 @@ const rows: readonly Row[] = [
   },
   {
     id: "HO2",
-    source: "f := (g: type{(:int)<succeeds> => :int})<succeeds> => g(())",
+    source: "f(g: type{(:int)<succeeds> => :int})<succeeds> := g(())",
     effect: "succeeds",
     expected: "stuck",
     today: "fail",
@@ -321,7 +318,7 @@ const rows: readonly Row[] = [
     // where f is used, and f may call it on a negative int.
     id: "HO13-arg",
     source:
-      "gg := (x: nat)<succeeds> => 1; f := (h: type{(:int)<succeeds> => :int}, x: int)<succeeds> => h(x)",
+      "gg(x: nat)<succeeds> := 1; f(h: type{(:int)<succeeds> => :int}, x: int)<succeeds> := h(x)",
     effect: "succeeds",
     expected: "stuck",
     today: "fail",
@@ -335,7 +332,7 @@ const rows: readonly Row[] = [
   {
     id: "HO14-arg",
     source:
-      "gg := (x: any)<succeeds> => 1; f := (h: type{(:int)<succeeds> => :int}, x: int)<succeeds> => h(x)",
+      "gg(x: any)<succeeds> := 1; f(h: type{(:int)<succeeds> => :int}, x: int)<succeeds> := h(x)",
     effect: "succeeds",
     expected: "pass",
     today: "pass",
@@ -349,7 +346,7 @@ const rows: readonly Row[] = [
     // Like HO13-arg: gg does not return an int.
     id: "HO15-arg",
     source:
-      "gg := (x: int)<succeeds> => (); f := (h: type{(:int)<succeeds> => :int}, x: int)<succeeds> => h(x)",
+      "gg(x: int)<succeeds> := (); f(h: type{(:int)<succeeds> => :int}, x: int)<succeeds> := h(x)",
     effect: "succeeds",
     expected: "stuck",
     today: "fail",
@@ -363,7 +360,7 @@ const rows: readonly Row[] = [
   // ---- ours: facts on a path (6a)
   {
     id: "implied",
-    source: "f := (x: int)<succeeds> => if (x > 5) then { x > 3; x } else { 0 }",
+    source: "f(x: int)<succeeds> := if (x > 5) then { x > 3; x } else { 0 }",
     effect: "succeeds",
     expected: "pass",
     today: "pass",
@@ -373,7 +370,7 @@ const rows: readonly Row[] = [
   },
   {
     id: "not-implied",
-    source: "f := (x: int)<succeeds> => if (x > 5) then { x > 6; x } else { 0 }",
+    source: "f(x: int)<succeeds> := if (x > 5) then { x > 6; x } else { 0 }",
     effect: "succeeds",
     expected: "fail",
     today: "fail",
@@ -384,7 +381,7 @@ const rows: readonly Row[] = [
   },
   {
     id: "else",
-    source: "f := (x: int)<succeeds> => if (x > 5) then { 0 } else { 5 >= x; x }",
+    source: "f(x: int)<succeeds> := if (x > 5) then { 0 } else { 5 >= x; x }",
     effect: "succeeds",
     expected: "pass",
     today: "pass",
@@ -397,7 +394,7 @@ const rows: readonly Row[] = [
     // `x - 1 < x`: its `+` edges do not take effect, an implementation gap
     // rather than a design verdict.
     id: "offset",
-    source: "f := (x: int)<succeeds> => { x + 1 > x; x }",
+    source: "f(x: int)<succeeds> := { x + 1 > x; x }",
     effect: "succeeds",
     expected: "pass",
     today: "pass",
@@ -407,7 +404,7 @@ const rows: readonly Row[] = [
   },
   {
     id: "equal",
-    source: "f := (x: int)<succeeds> => if (x = 3) then { x > 2; x } else { 0 }",
+    source: "f(x: int)<succeeds> := if (x = 3) then { x > 2; x } else { 0 }",
     effect: "succeeds",
     expected: "pass",
     today: "pass",
@@ -417,7 +414,7 @@ const rows: readonly Row[] = [
   },
   {
     id: "join",
-    source: "f := (x: int)<succeeds> => { y := if (x > 0) then { x } else { 1 }; y > 0; y }",
+    source: "f(x: int)<succeeds> := { y := if (x > 0) then { x } else { 1 }; y > 0; y }",
     effect: "succeeds",
     expected: "pass",
     today: "pass",
@@ -428,7 +425,7 @@ const rows: readonly Row[] = [
   // ---- ours: facts from domains, in the body and at calls (6b)
   {
     id: "nat",
-    source: "f := (x: nat)<succeeds> => { x + 1 > 0; x }",
+    source: "f(x: nat)<succeeds> := { x + 1 > 0; x }",
     effect: "succeeds",
     expected: "pass",
     today: "pass",
@@ -439,7 +436,7 @@ const rows: readonly Row[] = [
   },
   {
     id: "nat-not",
-    source: "f := (x: nat)<succeeds> => { x > 0; x }",
+    source: "f(x: nat)<succeeds> := { x > 0; x }",
     effect: "succeeds",
     expected: "fail",
     today: "fail",
@@ -452,7 +449,7 @@ const rows: readonly Row[] = [
   {
     id: "call",
     source:
-      "half := (n: nat)<succeeds> => n; f := (x: int)<succeeds> => if (x >= 0) then { half(x) } else { 0 }",
+      "half(n: nat)<succeeds> := n; f(x: int)<succeeds> := if (x >= 0) then { half(x) } else { 0 }",
     effect: "succeeds",
     expected: "pass",
     today: "pass",
@@ -462,7 +459,7 @@ const rows: readonly Row[] = [
   },
   {
     id: "call-not",
-    source: "half := (n: nat)<succeeds> => n; f := (x: int)<succeeds> => half(x)",
+    source: "half(n: nat)<succeeds> := n; f(x: int)<succeeds> := half(x)",
     effect: "succeeds",
     expected: "stuck",
     today: "fail",
@@ -473,7 +470,7 @@ const rows: readonly Row[] = [
   },
   {
     id: "down",
-    source: "f := (n: nat)<succeeds> => if (n < 1) then { 0 } else { f(n - 1) }",
+    source: "f(n: nat)<succeeds> := if (n < 1) then { 0 } else { f(n - 1) }",
     effect: "succeeds",
     expected: "pass",
     today: "pass",
@@ -487,7 +484,7 @@ const rows: readonly Row[] = [
     // sharpening a bound with a disequality, which the rewriter's solver
     // does not do: here funl goes beyond the authors.
     id: "down-equal",
-    source: "f := (n: nat)<succeeds> => if (n = 0) then { 0 } else { f(n - 1) }",
+    source: "f(n: nat)<succeeds> := if (n = 0) then { 0 } else { f(n - 1) }",
     effect: "succeeds",
     expected: "pass",
     today: "pass",
@@ -498,7 +495,7 @@ const rows: readonly Row[] = [
   },
   {
     id: "down-not",
-    source: "f := (n: nat)<succeeds> => if (n < 0) then { 0 } else { f(n - 1) }",
+    source: "f(n: nat)<succeeds> := if (n < 0) then { 0 } else { f(n - 1) }",
     effect: "succeeds",
     expected: "stuck",
     today: "fail",
@@ -515,8 +512,7 @@ const rows: readonly Row[] = [
   // named `<closed><decides>` type (fail, and the type is rejected too).
   {
     id: "nat-loose",
-    source:
-      "loose := (n: any)<decides> => { n >= 0; n }; f := (x: loose)<succeeds> => { x >= 0; x }",
+    source: "loose(n: any)<decides> := { n >= 0; n }; f(x: loose)<succeeds> := { x >= 0; x }",
     effect: "succeeds",
     expected: "stuck",
     today: "pass",
@@ -534,7 +530,7 @@ const rows: readonly Row[] = [
     // `strict(n:any)<closed><decides>:nat := { n >= 0; n }`).
     id: "nat-declared",
     source:
-      "strict(n: any)<decides>: nat := { int[n]; n >= 0; n }; f := (x: strict)<succeeds> => { x >= 0; x }",
+      "strict(n: any)<decides>: nat := { int[n]; n >= 0; n }; f(x: strict)<succeeds> := { x >= 0; x }",
     effect: "succeeds",
     expected: "pass",
     today: "pass",
@@ -546,7 +542,7 @@ const rows: readonly Row[] = [
   // ---- ours, from review: more facts (6a, 6b)
   {
     id: "nat-ge",
-    source: "f := (x: nat)<succeeds> => { x >= 0; x }",
+    source: "f(x: nat)<succeeds> := { x >= 0; x }",
     effect: "succeeds",
     expected: "pass",
     today: "pass",
@@ -557,7 +553,7 @@ const rows: readonly Row[] = [
   },
   {
     id: "minus",
-    source: "f := (x: int)<succeeds> => { x - 1 < x; x }",
+    source: "f(x: int)<succeeds> := { x - 1 < x; x }",
     effect: "succeeds",
     expected: "pass",
     today: "pass",
@@ -567,7 +563,7 @@ const rows: readonly Row[] = [
   },
   {
     id: "sequence",
-    source: "f := (x: int)<decides> => { x > 5; check<succeeds>{ x > 3 }; x }",
+    source: "f(x: int)<decides> := { x > 5; check<succeeds>{ x > 3 }; x }",
     effect: "decides",
     expected: "pass",
     today: "pass",
@@ -577,7 +573,7 @@ const rows: readonly Row[] = [
   },
   {
     id: "two-vars",
-    source: "f := (x: int, y: int)<succeeds> => if (x < y) then { y > x; 0 } else { 0 }",
+    source: "f(x: int, y: int)<succeeds> := if (x < y) then { y > x; 0 } else { 0 }",
     effect: "succeeds",
     expected: "pass",
     today: "pass",
@@ -588,8 +584,7 @@ const rows: readonly Row[] = [
   },
   {
     id: "alias",
-    source:
-      "f := (x: int)<succeeds> => exists y { y = x; if (y > 5) then { x > 3; x } else { 0 } }",
+    source: "f(x: int)<succeeds> := exists y { y = x; if (y > 5) then { x > 3; x } else { 0 } }",
     effect: "succeeds",
     expected: "pass",
     today: "pass",
@@ -600,7 +595,7 @@ const rows: readonly Row[] = [
   {
     id: "disequal",
     source:
-      "f := (x: int)<succeeds> => if (x = 3) then { 0 } else { if (x = 3) then { fail } else { 0 } }",
+      "f(x: int)<succeeds> := if (x = 3) then { 0 } else { if (x = 3) then { fail } else { 0 } }",
     effect: "succeeds",
     expected: "pass",
     today: "pass",
@@ -610,8 +605,7 @@ const rows: readonly Row[] = [
   },
   {
     id: "tuple",
-    source:
-      "f := (x: int)<succeeds> => { t := (x, 7); if (x > 0) then { t[0] > 0; 0 } else { 0 } }",
+    source: "f(x: int)<succeeds> := { t := (x, 7); if (x > 0) then { t[0] > 0; 0 } else { 0 } }",
     effect: "succeeds",
     expected: "pass",
     today: "pass",
@@ -621,7 +615,7 @@ const rows: readonly Row[] = [
   },
   {
     id: "down-gt",
-    source: "f := (n: nat)<succeeds> => if (n > 0) then { f(n - 1) } else { 0 }",
+    source: "f(n: nat)<succeeds> := if (n > 0) then { f(n - 1) } else { 0 }",
     effect: "succeeds",
     expected: "pass",
     today: "pass",
@@ -632,8 +626,7 @@ const rows: readonly Row[] = [
   },
   {
     id: "choice-in",
-    source:
-      "f := (x: int)<succeeds> => if (x > 5) then { one{ (x > 9; 1) | (x > 3; 2) } } else { 0 }",
+    source: "f(x: int)<succeeds> := if (x > 5) then { one{ (x > 9; 1) | (x > 3; 2) } } else { 0 }",
     effect: "succeeds",
     expected: "pass",
     today: "pass",
@@ -646,7 +639,7 @@ const rows: readonly Row[] = [
   {
     // The else of a compound condition is not the negation of each part.
     id: "compound-else",
-    source: "f := (x: int)<succeeds> => if (x > 5; x < 10) then { 0 } else { x <= 5; x }",
+    source: "f(x: int)<succeeds> := if (x > 5; x < 10) then { 0 } else { x <= 5; x }",
     effect: "succeeds",
     expected: "fail",
     today: "fail",
@@ -659,7 +652,7 @@ const rows: readonly Row[] = [
   {
     // Facts inside all{} do not hold after it.
     id: "all-escape",
-    source: "f := (x: int)<succeeds> => { all{ x > 5 }; x > 3; x }",
+    source: "f(x: int)<succeeds> := { all{ x > 5 }; x > 3; x }",
     effect: "succeeds",
     expected: "fail",
     today: "fail",
@@ -672,7 +665,7 @@ const rows: readonly Row[] = [
     // A fact about a cell's value does not survive a write to it.
     id: "ref-write",
     source:
-      "f := (x: int)<succeeds> => { var c := x; if (c > 5) then { set c = 0; c > 3; 0 } else { 0 } }",
+      "f(x: int)<succeeds> := { var c := x; if (c > 5) then { set c = 0; c > 3; 0 } else { 0 } }",
     effect: "succeeds",
     expected: "fail",
     today: "fail",
@@ -684,8 +677,7 @@ const rows: readonly Row[] = [
   {
     // A comparison on an unbound variable waits, and records nothing.
     id: "unbound-bad",
-    source:
-      "f := (x: int)<succeeds> => exists y { if (x > 5) then { y > 9; y = x; 0 } else { 0 } }",
+    source: "f(x: int)<succeeds> := exists y { if (x > 5) then { y > 9; y = x; 0 } else { 0 } }",
     effect: "succeeds",
     expected: "fail",
     today: "fail",
@@ -697,7 +689,7 @@ const rows: readonly Row[] = [
   {
     // The else of an equation knows only that the sides differ.
     id: "else-equal",
-    source: "f := (x: int)<succeeds> => if (x = 3) then { 0 } else { x = 3; 0 }",
+    source: "f(x: int)<succeeds> := if (x = 3) then { 0 } else { x = 3; 0 }",
     effect: "succeeds",
     expected: "fail",
     today: "fail",
@@ -709,7 +701,7 @@ const rows: readonly Row[] = [
   {
     // A value joined from two paths is each path's own value there.
     id: "join-identity",
-    source: "f := (x: int)<succeeds> => { y := if (x > 0) then { x } else { x + 5 }; y = x; 0 }",
+    source: "f(x: int)<succeeds> := { y := if (x > 0) then { x } else { x + 5 }; y = x; 0 }",
     effect: "succeeds",
     expected: "fail",
     today: "fail",
@@ -721,7 +713,7 @@ const rows: readonly Row[] = [
   {
     // A declared effect verify has not proved is not a summary: bad may fail.
     id: "unproved",
-    source: "bad := (a: int)<succeeds> => { a > 2; a }; f := (x: int)<succeeds> => { bad[x]; 0 }",
+    source: "bad(a: int)<succeeds> := { a > 2; a }; f(x: int)<succeeds> := { bad[x]; 0 }",
     effect: "succeeds",
     expected: "fail",
     today: "fail",
@@ -733,7 +725,7 @@ const rows: readonly Row[] = [
   {
     // Alternatives are not exclusive: both may succeed.
     id: "not-exclusive",
-    source: "f := (x: int)<decides> => { (x > 5; 1) | (x > 3; 2) }",
+    source: "f(x: int)<decides> := { (x > 5; 1) | (x > 3; 2) }",
     effect: "decides",
     expected: "fail",
     today: "fail",
@@ -747,7 +739,7 @@ const rows: readonly Row[] = [
     // Counting across alternatives needs a case split, which the authors'
     // forking does and joining facts does not: a known cost of design A.
     id: "one-cover",
-    source: "f := (x: int)<succeeds> => one{ (x > 5; 1) | (x <= 5; 2) }",
+    source: "f(x: int)<succeeds> := one{ (x > 5; 1) | (x <= 5; 2) }",
     effect: "succeeds",
     expected: "pass",
     today: "fail",
@@ -758,7 +750,7 @@ const rows: readonly Row[] = [
   },
   {
     id: "exclusive",
-    source: "f := (x: int)<decides> => { (x > 5; 1) | (x < 3; 2) }",
+    source: "f(x: int)<decides> := { (x > 5; 1) | (x < 3; 2) }",
     effect: "decides",
     expected: "pass",
     today: "fail",
@@ -770,8 +762,7 @@ const rows: readonly Row[] = [
   {
     // y is unbound when y > 3 runs, so its fact is not recorded.
     id: "unbound",
-    source:
-      "f := (x: int)<succeeds> => exists y { if (x > 5) then { y > 3; y = x; 0 } else { 0 } }",
+    source: "f(x: int)<succeeds> := exists y { if (x > 5) then { y > 3; y = x; 0 } else { 0 } }",
     effect: "succeeds",
     expected: "pass",
     today: "fail",
@@ -783,7 +774,7 @@ const rows: readonly Row[] = [
   {
     // A read gives a fresh value with no facts.
     id: "ref-read",
-    source: "f := (x: int)<succeeds> => { var c := x; if (c > 5) then { c > 3; 0 } else { 0 } }",
+    source: "f(x: int)<succeeds> := { var c := x; if (c > 5) then { c > 3; 0 } else { 0 } }",
     effect: "succeeds",
     expected: "pass",
     today: "fail",
@@ -794,7 +785,7 @@ const rows: readonly Row[] = [
   },
   {
     id: "call-result",
-    source: "g := (n: int)<succeeds> => n + 1; f := (x: int)<succeeds> => { g(x) > x; 0 }",
+    source: "g(n: int)<succeeds> := n + 1; f(x: int)<succeeds> := { g(x) > x; 0 }",
     effect: "succeeds",
     expected: "pass",
     today: "fail",
@@ -809,7 +800,7 @@ const rows: readonly Row[] = [
   {
     id: "range-down",
     source:
-      "down(n: nat)<succeeds>: nat := if (n = 0) then { 0 } else { down(n - 1) }; f := (x: nat)<succeeds> => { y := down(x); y >= 0; y }",
+      "down(n: nat)<succeeds>: nat := if (n = 0) then { 0 } else { down(n - 1) }; f(x: nat)<succeeds> := { y := down(x); y >= 0; y }",
     effect: "succeeds",
     expected: "pass",
     // The analysis does not carry what nat's declaration says across the
@@ -825,7 +816,7 @@ const rows: readonly Row[] = [
   {
     id: "call-range",
     source:
-      "g(n: int)<succeeds>: ((r: int)<decides> => { r > n; r }) := n + 1; f := (x: int)<succeeds> => { g(x) > x; 0 }",
+      "g(n: int)<succeeds>: ((r: int)<decides> => { r > n; r }) := n + 1; f(x: int)<succeeds> := { g(x) > x; 0 }",
     // The range is a function term, so it is verified too; the run makes it
     // only inside g, so g is called for its closure to be verified.
     use: "f(1)",
@@ -854,7 +845,7 @@ const rows: readonly Row[] = [
   {
     id: "range-shift",
     source:
-      "t := ((k: any) => { k > 0; k - 10 }); g(n: int)<succeeds>: t := 5; f := (x: int)<succeeds> => { y := g(x); y > 0; y }",
+      "t(k: any) := { k > 0; k - 10 }; g(n: int)<succeeds>: t := 5; f(x: int)<succeeds> := { y := g(x); y > 0; y }",
     effect: "succeeds",
     expected: "fail",
     today: "fail",
@@ -867,7 +858,7 @@ const rows: readonly Row[] = [
   {
     id: "range-captured",
     source:
-      "f := (x: int, y: int)<fails> => { g(a: int): ((r: any) => { r > 0; y }) := a; g[x]; y <= 0; 1 }",
+      "f(x: int, y: int)<fails> := { g(a: int): ((r: any) => { r > 0; y }) := a; g[x]; y <= 0; 1 }",
     effect: "fails",
     expected: "fail",
     today: "fail",
@@ -881,7 +872,7 @@ const rows: readonly Row[] = [
   {
     id: "range-dispatch",
     source:
-      "f := (x: int, y: int)<fails> => { g(a: int): ((r: any) => if (int[r]) then { r > 0; r } else { y }) := (a, a); g[x]; y <= 0; 1 }",
+      "f(x: int, y: int)<fails> := { g(a: int): ((r: any) => if (int[r]) then { r > 0; r } else { y }) := (a, a); g[x]; y <= 0; 1 }",
     effect: "fails",
     expected: "fail",
     today: "fail",
@@ -906,7 +897,7 @@ const rows: readonly Row[] = [
   },
   {
     id: "mult",
-    source: "f := (x: nat)<succeeds> => { x * 2 >= x; x }",
+    source: "f(x: nat)<succeeds> := { x * 2 >= x; x }",
     effect: "succeeds",
     expected: "pass",
     today: "fail",
@@ -922,7 +913,7 @@ const rows: readonly Row[] = [
   {
     id: "mutual",
     source:
-      "even := (n: nat)<succeeds> => if (n = 0) then { 1 } else { odd(n - 1) }; odd := (n: nat)<succeeds> => if (n = 0) then { 0 } else { even(n - 1) }; f := (x: nat)<succeeds> => even(x)",
+      "even(n: nat)<succeeds> := if (n = 0) then { 1 } else { odd(n - 1) }; odd(n: nat)<succeeds> := if (n = 0) then { 0 } else { even(n - 1) }; f(x: nat)<succeeds> := even(x)",
     effect: "succeeds",
     expected: "pass",
     today: "fail",

@@ -27,7 +27,7 @@ describe("for", () => {
     // Each outer alternative iterates separately.
     ["n := (1 | 2); for (x := (0 | 1); x < n) { x }", ["(0,)", "(0, 1)"]],
     // Inside a function, with the call's parameter in the condition.
-    ["upto := (n: any) => for (x := (1 | 2 | 3); x <= n) { x * x }; upto(2)", ["(1, 4)"]],
+    ["upto(n: any) := for (x := (1 | 2 | 3); x <= n) { x * x }; upto(2)", ["(1, 4)"]],
   ] satisfies [string, string[]][])("runs %s", (source, answers) => {
     const result = run(source);
     expect(result.status).toBe("complete");
@@ -68,7 +68,7 @@ describe("for", () => {
 
   it("nests a round's label inside its call", () => {
     // (With a name as the body, the body's match is MAll: an all, with no rounds.)
-    const result = run("f := (n: any) => for (x := (n | 5)) { x + 1 }; f[1]");
+    const result = run("f(n: any) := for (x := (n | 5)) { x + 1 }; f[1]");
     const bindings = result.snapshot.branches[0]?.bindings ?? [];
     expect(
       bindings.filter((binding) => binding.name === "x").map((binding) => binding.frame),

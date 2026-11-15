@@ -413,8 +413,8 @@ export function stuckBy(world: WorldOutcome): "matches" | "declaration" | "run" 
  * - "stuck": the body counted results. Each waits on the matches in a run,
  *   whatever else the run does, and the matches never finish: stuck.
  * - "inconclusive": the body gave no result. The verification
- *   does not say how a call then ends (`t := (n => if (n >= 0) then { (1 |
- *   2) } else { 0 })`, `f := (x: t)<decides> => (fail | fail)`: the world
+ *   does not say how a call then ends (`t(n) := if (n >= 0) then { (1 |
+ *   2) } else { 0 }`, `f(x: t)<decides> := (fail | fail)`: the world
  *   fails, and `f[()]` is stuck before the body's choice).
  *
  * Null for any other world.

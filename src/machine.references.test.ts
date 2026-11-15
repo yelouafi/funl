@@ -142,7 +142,7 @@ describe("references", () => {
       ],
       // A handed-on closure keeps the captures of the branch that wrote it.
       [
-        "exists x { y := x; f := () => y; r := alloc(()); x = (1 | 2); old := read(r); write(r, f); if (tuple[old]) then { 0 } else { old() } }",
+        "exists x { y := x; f() := y; r := alloc(()); x = (1 | 2); old := read(r); write(r, f); if (tuple[old]) then { 0 } else { old() } }",
         ["0", "1"],
       ],
       // A search that wrote before the fork commits only in its turn, keeping
@@ -165,7 +165,7 @@ describe("references", () => {
     it("holds back only heap operations, not work that merely might use references", () => {
       // As without references: the search runs the loop until the budget ends.
       const source =
-        "loop := () => loop(); exists y { c := all { (y = 1; 1) | (one { loop() }; fail) }; y = 1; c }";
+        "loop() := loop(); exists y { c := all { (y = 1; 1) | (one { loop() }; fail) }; y = 1; c }";
       expect(run(source, 300).status).toBe("limited");
     });
 
@@ -174,13 +174,13 @@ describe("references", () => {
       // for g, which never comes; the second, where the condition fails and
       // the loop would run, never starts.
       const source =
-        "loop := () => loop(); exists g { r := alloc(0); all { exists f { a := for (write(r, 0); f = 0) { 0 }; f = (g | 1); if (a = ()) then { one { loop() } } else { 0 } } } }";
+        "loop() := loop(); exists g { r := alloc(0); all { exists f { a := for (write(r, 0); f = 0) { 0 }; f = (g | 1); if (a = ()) then { one { loop() } } else { 0 } } } }";
       expect(run(source, 400).status).toBe("stuck");
     });
 
     it("compares shared closure captures in linear time", () => {
-      const chain = Array.from({ length: 40 }, (_, k) => `f${k + 1} := () => f${k}();`).join(" ");
-      expect(answers(`f0 := () => 0; ${chain} r := alloc(f40); (1 | 2); 0`)).toEqual(["0", "0"]);
+      const chain = Array.from({ length: 40 }, (_, k) => `f${k + 1}() := f${k}();`).join(" ");
+      expect(answers(`f0() := 0; ${chain} r := alloc(f40); (1 | 2); 0`)).toEqual(["0", "0"]);
     });
 
     it("says when all keeps the writes", () => {

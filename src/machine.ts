@@ -385,7 +385,7 @@ function createSearch(
  * the program's own run makes is such a run only if the captures already
  * have those values. Where one is still unknown, the call differs: it may
  * bind the unknown itself, as a world cannot, and differently in each of its
- * alternatives (`g := (u: int)<succeeds> => (1, c)` and a caller matching
+ * alternatives (`g(u: int)<succeeds> := (1, c)` and a caller matching
  * its result against `(1, 2) | (1, 3)`: one result in every world, two in
  * the run that binds c). So a declared function the run calls while it
  * reaches an unknown through what it captures is recorded, and nothing is

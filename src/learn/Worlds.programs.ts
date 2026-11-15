@@ -12,7 +12,7 @@ export interface WorldsProgram {
 export const worlds = {
   split: {
     title: "A split",
-    source: `sign := (x: int)<succeeds> =>
+    source: `sign(x: int)<succeeds> :=
   if (x > 0) then { 1 } else { 0 - 1 };
 sign[3]`,
     verdicts: ["proved"],
@@ -21,7 +21,7 @@ sign[3]`,
   },
   implied: {
     title: "A question already answered",
-    source: `g := (x: int)<succeeds> =>
+    source: `g(x: int)<succeeds> :=
   if (x > 5) then { x > 3; x } else { 0 };
 g[7]`,
     verdicts: ["proved"],
@@ -30,7 +30,7 @@ g[7]`,
   },
   cover: {
     title: "Two cases that cover",
-    source: `h := (x: int)<succeeds> =>
+    source: `h(x: int)<succeeds> :=
   one { (x > 5; 1) | (x <= 5; 2) };
 h[1]`,
     verdicts: ["proved"],
@@ -39,7 +39,7 @@ h[1]`,
   },
   stuck: {
     title: "A world that can't finish",
-    source: `f := (x: any)<succeeds> => x + 1;
+    source: `f(x: any)<succeeds> := x + 1;
 f[2]`,
     verdicts: ["stuck"],
     watch:
@@ -49,7 +49,7 @@ f[2]`,
     title: "Taken by declaration",
     source: `g(n: int)<succeeds>: ((r: int)<decides> => { r > n; r }) :=
   n + 1;
-f := (x: int)<succeeds> => { g[x] > x; 0 };
+f(x: int)<succeeds> := { g[x] > x; 0 };
 f[4]`,
     verdicts: ["proved", "proved", "proved"],
     watch:
@@ -59,7 +59,7 @@ f[4]`,
     title: "Relative to a broken callee",
     source: `g(n: int)<succeeds>: ((r: int)<decides> => { n > 0; r }) :=
   n;
-f := (x: int)<succeeds> => g[x];
+f(x: int)<succeeds> := g[x];
 f[1]`,
     verdicts: ["stuck", "proved", "proved"],
     watch:
@@ -76,8 +76,8 @@ f[2]`,
   },
   noRange: {
     title: "What a missing range can't say",
-    source: `nat := (n: int)<decides> => { n >= 0; n };
-f := (n: int)<succeeds> =>
+    source: `nat(n: int)<decides> := { n >= 0; n };
+f(n: int)<succeeds> :=
   if (n < 1) then { 0 } else { f[n - 1] >= 0; 1 };
 f[2]`,
     verdicts: ["proved", "inconclusive"],

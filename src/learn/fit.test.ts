@@ -27,11 +27,11 @@ describe("fitToWidth", () => {
   });
 
   it("breaks at the structure: blocks, arrows, alternatives, branches", () => {
-    expect(fitToWidth("f := (x: int)<decides> => { x > 0; x }", 30)).toBe(
-      "f := (x: int)<decides> => {\n  x > 0;\n  x\n}",
+    expect(fitToWidth("f(x: int)<decides> := { x > 0; x }", 30)).toBe(
+      "f(x: int)<decides> := {\n  x > 0;\n  x\n}",
     );
-    expect(fitToWidth("g := (x: int) => if (x > 5) then { x } else { 0 }", 30)).toBe(
-      "g := (x: int) =>\n  if (x > 5)\n    then { x }\n    else { 0 }",
+    expect(fitToWidth("g(x: int) := if (x > 5) then { x } else { 0 }", 30)).toBe(
+      "g(x: int) :=\n  if (x > 5)\n    then { x }\n    else { 0 }",
     );
     expect(fitToWidth("positive[5] | positive[-1] | positive(-1)", 30)).toBe(
       "positive[5] |\n  positive[-1] |\n  positive(-1)",

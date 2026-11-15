@@ -215,8 +215,9 @@ parser builds `Lam e1 e2` and the rewriter gives it `<succeeds>`, so
 `f := ((x:int)<decides> => x+1)` stops the tester with NotImplemented;
 Verse writes a function's effects on `function(p)<fx>{e}` or on a
 definition `f(p)<fx> := e`. funl reads `(p)<fx> => e` as that function,
-because the guide and the examples write effects on lambdas throughout and
-funl has no `function(p){…}` syntax.
+because funl has no `function(p){…}` syntax, and this is its only way to
+write an anonymous function with effects (the catalog's `effectFunctionType`
+passes two to `apply`).
 
 A `=>` has no range, as in
 Verse, whose parser builds `Lam e1 e2` from `Def '=>' Fun`: a `: t` after
@@ -308,8 +309,10 @@ error in funl rather than given a meaning, to keep the parser small:
 than `:=`, so `f := (x: int) => x + 1` is `(f := (x: int)) => x + 1`, a function
 whose parameter is the term `f := x: int`, and `f` stays unbound (measured: a
 later `f[2]` is stuck, while `f := ((x: int) => x + 1); f[2]` gives `3`). funl
-reads `f := p => e` as `f := (p => e)`, as the guide and every example write a
-definition: with Verse's reading each one would need parentheses. It does so
+reads `f := p => e` as `f := (p => e)`, so that a definition written with `=>`
+needs no parentheses: the guide and the examples once wrote every definition
+that way. They now use Verse's definition form, `f(p) := e`, except where the
+`=>` spelling is the point (the guide's first function, `dup`). funl does so
 for every parameter above (`f := x: int => x` is `f := (x: int => x)`), except
 one with a `where` outside brackets, where the reference makes the whole
 declaration the parameter: `x := 1 where (y: int) => y` and

@@ -131,12 +131,12 @@ describe("parsed programs", () => {
     ["(7,)", ["(7,)"]],
     ["(7)", ["7"]],
     ["((ignored: any) => 7)()", ["7"]],
-    ["f := ((pair: any) => pair[1]); f(10, 20)", ["20"]],
-    ["f := ((x: any) => { x = 7; x }); exists y { f[y]; y }", ["7"]],
-    ["x := 7; f := ((ignored: any) => x); r := one { x := 99; f(0) }; r", ["7"]],
+    ["f(pair: any) := pair[1]; f(10, 20)", ["20"]],
+    ["f(x: any) := { x = 7; x }; exists y { f[y]; y }", ["7"]],
+    ["x := 7; f(ignored: any) := x; r := one { x := 99; f(0) }; r", ["7"]],
     // A name scopes over its whole block, so a use may come before the declaration.
     ["y := x + 1; x := 2; y", ["3"]],
-    ["f := () => g(); g := () => 5; f()", ["5"]],
+    ["f() := g(); g() := 5; f()", ["5"]],
     // Braces and parentheses group without opening a block.
     ["{ x := 1 }; (y := x + 1); y", ["2"]],
     // Each choice branch is a block, so its names stay in it.
@@ -144,7 +144,7 @@ describe("parsed programs", () => {
     // A grouped var keeps its own body when a later statement declares a name.
     ["{ var a := 0; fail }; x := 2; x", []],
     // A parameter's own declarations are made afresh for each call.
-    ["f := (x := { y := x; y }) => x; f(1); f(2)", ["2"]],
+    ["f(x := { y := x; y }) := x; f(1); f(2)", ["2"]],
     // A block may end with a declaration, whose value is the value bound.
     ["x := 1", ["1"]],
     ["x := 1;", ["1"]],
@@ -392,15 +392,15 @@ describe("parse errors", () => {
     ["1 + 2 * 3", ["7"]],
     ["1 + 2 + 3", ["6"]],
     ["(1 + 2, 3)", ["(3, 3)"]],
-    ["f := (x: any) => x * 10; f(1 + 2)", ["30"]],
-    ["f := (x: any) => (y: any) => x + y; f(0)(1)", ["1"]],
+    ["f(x: any) := x * 10; f(1 + 2)", ["30"]],
+    ["f(x: any) := ((y: any) => x + y); f(0)(1)", ["1"]],
     ["(1 | 2) + 3", ["4", "5"]],
     ["(1 + 2) = 3", ["3"]],
     ["xs := (5, 6, 7); xs[1 + 1]", ["7"]],
     // Declarations inside operands belong to the enclosing block.
     ["(x := 1, x + 1)", ["(1, 2)"]],
     // Operands are named left to right, so choices keep their source order.
-    ["f := (x: any) => x; f(1 | 2) + (10 | 20)", ["11", "21", "12", "22"]],
+    ["f(x: any) := x; f(1 | 2) + (10 | 20)", ["11", "21", "12", "22"]],
     // And so do effects: the read comes before the write it feeds.
     ["r := alloc(0); write(r, read(r) + 1); read(r)", ["1"]],
     // A var is read where it is written, even when a later operand runs first.
@@ -414,7 +414,7 @@ describe("parse errors", () => {
   });
 
   it("flattens a grouped operand's steps, and leaves plain variables in place", () => {
-    expect(printCore(parse("f := (x: any) => x; f(1 + 2 * 3)")).text).toBe(
+    expect(printCore(parse("f(x: any) := x; f(1 + 2 * 3)")).text).toBe(
       "exists f {\n  f = ((x': any) => {\n    exists x {\n      exists '1 {\n        exists 'u1 {\n          x = any[x'];\n          '1 = x;\n          'u1 = x;\n          'u1\n        }\n      }\n    }\n  });\n  exists $1 {\n    exists $2 {\n      $1 = 2 * 3;\n      $2 = 1 + $1;\n      check<succeeds> { f[$2] }\n    }\n  }\n}",
     );
     expect(printCore(parse("y := 5; y + (1 + 2)")).text).toBe(

@@ -111,9 +111,9 @@ function ascribedCallee(random: Random): string {
     () => `g(n: int)<${effect}>: ${pick(["int", "nat", "pos"])} := ${body}`,
     // Closures the program makes, and closures a call makes inside a verification.
     () => `cg(m: int)(n: int)<${effect}> := ${inner()}; g := cg(1)`,
-    () => `mk := (m: int) => ((n: int)<${effect}> => ${inner()}); g := mk(2)`,
-    () => `cg(m: int)(n: int)<${effect}> := ${inner()}; g := (n: int) => cg(1)[n]`,
-    () => `mk := (m: int) => ((n: int)<${effect}> => ${inner()}); g := (n: int) => mk(n)[n]`,
+    () => `mk(m: int) := ((n: int)<${effect}> => ${inner()}); g := mk(2)`,
+    () => `cg(m: int)(n: int)<${effect}> := ${inner()}; g(n: int) := cg(1)[n]`,
+    () => `mk(m: int) := ((n: int)<${effect}> => ${inner()}); g(n: int) := mk(n)[n]`,
   ])();
 }
 
@@ -124,9 +124,9 @@ function bindingCallee(random: Random): string {
   const type = (): string => pick(["int", "any"]);
   const binding = (): string => pick(["1", "(1 | 2)", "n", "(n, 1)"]);
   return pick([
-    () => `g := (n: any)<${effect}> => (:${type()} = (n = ${binding()}; n))`,
-    () => `g := (n: any)<${effect}> => (n = 1; :${type()} = (n | n + 1))`,
-    () => `g := (n: any)<${effect}> => (z := (n = ${binding()}); :${type()} = z)`,
+    () => `g(n: any)<${effect}> := (:${type()} = (n = ${binding()}; n))`,
+    () => `g(n: any)<${effect}> := (n = 1; :${type()} = (n | n + 1))`,
+    () => `g(n: any)<${effect}> := (z := (n = ${binding()}); :${type()} = z)`,
     () => `g(n: any)<${effect}>: ${type()} := (n = ${binding()}; n)`,
   ])();
 }
@@ -172,8 +172,7 @@ function ascribedCaller(random: Random): string {
 }
 
 describe("verify soundness on ascriptions against the Machine", () => {
-  const prelude =
-    "nat := ((r: int)<decides> => { r >= 0; r }); pos := ((r: int)<decides> => { r > 0; r }); ";
+  const prelude = "nat(r: int)<decides> := { r >= 0; r }; pos(r: int)<decides> := { r > 0; r }; ";
   it.each([1, 2, 3, 4])(
     "proves only callees and callers whose calls keep the effect (seed %i)",
     (seed) => {
@@ -187,7 +186,7 @@ describe("verify soundness on ascriptions against the Machine", () => {
         const binding = random.digit() < 3;
         const callee = binding ? bindingCallee(random) : ascribedCallee(random);
         const caller = binding ? unknownCaller(random) : ascribedCaller(random);
-        const definitions = `${prelude}${callee}; f := (x: int)<${effect}> => ${caller}`;
+        const definitions = `${prelude}${callee}; f(x: int)<${effect}> := ${caller}`;
         if (!parses(`${definitions}; 0`)) continue;
         for (const name of ["g", "f"]) {
           let checked;
@@ -219,25 +218,25 @@ describe("verify soundness on ascriptions: every callee shape against every call
   // can mislead a caller is met on every run (review F1, F2): a random
   // draw reaches some of these pairs only by luck.
   const callees = [
-    "(n: int)<FX> => if (n > 0) then { :int = (n > 3; n) } else { :int = 1 }",
-    "(n: int)<FX> => ((:int = (n > 0; n)) | (:int = (n <= 0; 0)))",
-    "(n: int)<FX> => (a := (1 | 2); 1 = 1; :int = (a = 1; n))",
-    "(n: int)<FX> => (w: any; (:int = (w = 5; n), w))",
+    "(n: int)<FX> := if (n > 0) then { :int = (n > 3; n) } else { :int = 1 }",
+    "(n: int)<FX> := ((:int = (n > 0; n)) | (:int = (n <= 0; 0)))",
+    "(n: int)<FX> := (a := (1 | 2); 1 = 1; :int = (a = 1; n))",
+    "(n: int)<FX> := (w: any; (:int = (w = 5; n), w))",
     // A later choice that would bind what the dropped value reads (R2-1).
-    "(n: int)<FX> => (a: any; a > 0; (r: int := (a = 1; n)) where a = (1 | 2))",
-    "(n: int)<FX> => (z := n - 1; :int = z)",
-    "(n: int)<FX> => :int",
-    "(n: any)<FX> => (:int = (n = (1 | 2); n))",
-    "(n: any)<FX> => (:any = (n = 1; n))",
+    "(n: int)<FX> := (a: any; a > 0; (r: int := (a = 1; n)) where a = (1 | 2))",
+    "(n: int)<FX> := (z := n - 1; :int = z)",
+    "(n: int)<FX> := :int",
+    "(n: any)<FX> := (:int = (n = (1 | 2); n))",
+    "(n: any)<FX> := (:any = (n = 1; n))",
     // Functions made inside the verification by a callee's code, whose
     // ascription runs and is then forgotten (departure (d)): a factory's
     // result, a curried definition's inner function, contract wrappers
     // around functions that break or keep the type.
-    "(n: int)<FX> => (m := mk(n); m[n])",
-    "(n: int)<FX> => cg(n)[n]",
-    "(n: int)<FX> => wrap(bad, n)",
-    "(n: int)<FX> => wrap(((q: int) => (q | q)), n)",
-    "(n: int)<FX> => wrap(((q: int) => q - 1), n)",
+    "(n: int)<FX> := (m := mk(n); m[n])",
+    "(n: int)<FX> := cg(n)[n]",
+    "(n: int)<FX> := wrap(bad, n)",
+    "(n: int)<FX> := wrap(((q: int) => (q | q)), n)",
+    "(n: int)<FX> := wrap(((q: int) => q - 1), n)",
   ];
   const callers = [
     "{ g[x]; x }",
@@ -248,10 +247,10 @@ describe("verify soundness on ascriptions: every callee shape against every call
     "{ u := _; w := g[u]; u = 2; w }",
   ];
   const factory =
-    "mk := (k: int) => ((n: int) => (:int = (n > 0; n - k))); " +
+    "mk(k: int) := ((n: int) => (:int = (n > 0; n - k))); " +
     "cg(k: int)(m: int): int := (m > 0; m - k); " +
-    "wrap := (k: type{(:int)<succeeds> => :int}, m: int) => k(m); " +
-    "bad := (q: int) => (q > 0; ()); ";
+    "wrap(k: type{(:int)<succeeds> => :int}, m: int) := k(m); " +
+    "bad(q: int) := (q > 0; ()); ";
   it.each(["succeeds", "decides"])(
     "proves only callers whose calls keep the effect (%s callees)",
     (fx) => {
@@ -260,7 +259,7 @@ describe("verify soundness on ascriptions: every callee shape against every call
       for (const callee of callees) {
         for (const caller of callers) {
           for (const effect of ["succeeds", "decides"]) {
-            const definitions = `${factory}g := ${callee.replace("FX", fx)}; f := (x: int)<${effect}> => ${caller}`;
+            const definitions = `${factory}g${callee.replace("FX", fx)}; f(x: int)<${effect}> := ${caller}`;
             if (!parses(`${definitions}; 0`)) continue;
             for (const name of ["g", "f"]) {
               const { report, mismatches } = replay(definitions, name);

@@ -31,11 +31,11 @@ describe("the core view", () => {
     ["i: int; i", "exists i {\n  exists i' {\n    i = int[i'];\n    i\n  }\n}"],
     // f(x) is check<succeeds>{f[x]}: the core shows the check and the plain call.
     [
-      "f := (x: int) => x; f(1)",
+      "f(x: int) := x; f(1)",
       "exists f {\n  f = ((x': any) => {\n    exists x {\n      exists '1 {\n        exists 'u1 {\n          x = int[x'];\n          '1 = x;\n          'u1 = x;\n          'u1\n        }\n      }\n    }\n  });\n  check<succeeds> { f[1] }\n}",
     ],
     [
-      "f := (a: any, b: any) => a; f[1, 2] | f[] | f[(3,)]",
+      "f(a: any, b: any) := a; f[1, 2] | f[] | f[(3,)]",
       // A tuple parameter is MTup: '1 = (a', b'), then each item's match,
       // then MFun's p, the parameter's value '2.
       "exists f {\n  f = (('1: any) => {\n    exists a {\n      exists b {\n        exists a' {\n          exists b' {\n            exists '2 {\n              exists 'u1 {\n                '1 = (a', b');\n                a = any[a'];\n                b = any[b'];\n                '2 = (a, b);\n                'u1 = a;\n                'u1\n              }\n            }\n          }\n        }\n      }\n    }\n  });\n  (f[1, 2] | (f[] | f[(3,)]))\n}",
@@ -78,8 +78,8 @@ describe("the core view", () => {
   });
 
   it("maps a highlighted source range onto the matching core code", () => {
-    expect(mapped("f := (x: int) => x; f(1)", "x: int")).toBe("x = int[x']");
-    expect(mapped("f := (x: int) => x; f(1)", "f(1)")).toBe("check<succeeds> { f[1] }");
+    expect(mapped("f(x: int) := x; f(1)", "x: int")).toBe("x = int[x']");
+    expect(mapped("f(x: int) := x; f(1)", "f(1)")).toBe("check<succeeds> { f[1] }");
     expect(mapped("var x := 0; y := x + 1; y", "x + 1")).toBe("read[x] + 1");
     // A declaration's steps start with its exists, so the whole scope lights up.
     expect(mapped("x := 7; x + 1", "x := 7; x + 1")).toBe(core("x := 7; x + 1"));

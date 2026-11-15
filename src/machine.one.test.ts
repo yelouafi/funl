@@ -66,7 +66,7 @@ describe("one searches", () => {
 
   it.each([
     "one { 42 | (exists x { x + 1 }) }",
-    "loop := ((ignored: any) => loop()); one { 42 | loop() }",
+    "loop(ignored: any) := loop(); one { 42 | loop() }",
   ])("never executes a discarded alternative: %s", (source) => {
     const result = run(source, 100);
     expect(result.status).toBe("complete");
@@ -76,7 +76,7 @@ describe("one searches", () => {
 
   it.each([
     "exists x { one { (x = 1; 10) | 99 } }",
-    "loop := ((ignored: any) => loop()); exists x { one { (x = 1; 10) | loop() } }",
+    "loop(ignored: any) := loop(); exists x { one { (x = 1; 10) | loop() } }",
   ])("does not overtake a suspended earlier alternative: %s", (source) => {
     const result = run(source, 100);
     expect(result.status).toBe("stuck");
@@ -88,7 +88,7 @@ describe("one searches", () => {
 
   it("yields to outer work even when the fallback diverges", () => {
     const result = run(
-      "loop := ((ignored: any) => loop()); exists x { a := one { (x = 1; 10) | loop() }; x = 1; a }",
+      "loop(ignored: any) := loop(); exists x { a := one { (x = 1; 10) | loop() }; x = 1; a }",
     );
     expect(result.status).toBe("complete");
     expect(result.answers.map((answer) => answer.text)).toEqual(["10"]);
@@ -99,7 +99,7 @@ describe("one searches", () => {
     expect(machine.run(5).status).toBe("limited");
     const result = machine.run();
     expect(result.answers.map((answer) => answer.text)).toEqual(["2"]);
-    const divergent = run("loop := ((ignored: any) => loop()); one { loop() | 42 }", 100);
+    const divergent = run("loop(ignored: any) := loop(); one { loop() | 42 }", 100);
     expect(divergent.status).toBe("limited");
     expect(divergent.answers).toEqual([]);
     expect(divergent.snapshot.branches[0]?.searches?.[0]?.snapshot.branches[1]?.status).toBe(

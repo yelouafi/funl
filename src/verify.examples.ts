@@ -332,8 +332,8 @@ export function endingOf(result: RunResult): Ending | null {
  * alternative of the matches (the plain run's total is the sum over them,
  * and none at all is also what a rejected argument gives). The matches
  * may choose, and then the call shows one count per alternative: all of
- * them, since the one that breaks the effect need not be the first (`t :=
- * (n => (0 | 1))` with a body that gives one result on 0 and two on 1). A
+ * them, since the one that breaks the effect need not be the first (`t(n) :=
+ * (0 | 1)` with a body that gives one result on 0 and two on 1). A
  * count is shown only if the plain run has that many results to show for
  * it. `counts` is asked for only then (`countsBy`).
  */

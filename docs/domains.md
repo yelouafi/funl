@@ -16,7 +16,7 @@ results. Comparisons carry no information, so this function gets a false
 "may fail" on `x > 3`:
 
 ```
-g := (x:int)<succeeds> => if (x > 5) then { x > 3; x } else 0
+g(x:int)<succeeds> := if (x > 5) then { x > 3; x } else 0
 ```
 
 Step 6 adds _facts_: inside the `then`, `x > 5` holds, and it implies `x > 3`.

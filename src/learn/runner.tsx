@@ -67,6 +67,7 @@ expression ::= atom
                 <code key="a">x: t; rest</code>,
                 <code key="b">exists x, x' {"{ x = t[x']; rest }"}</code>,
               ],
+              [<code key="a">f(p) := e</code>, <code key="b">f := (p =&gt; e)</code>],
               [
                 <code key="a">(x: int) =&gt; e</code>,
                 <code key="b">(x': any) =&gt; exists x {"{ x = int[x']; e }"}</code>,
@@ -346,7 +347,7 @@ a = (h1, t1)            // result (h1, ?): waits for the next call
             failure. For example:
           </p>
           <Listing
-            code={`loop := (u: any) => loop[u];
+            code={`loop(u: any) := loop[u];
 loop[()];
 fail            // never reached: the run ends at its step budget, not in failure`}
           />

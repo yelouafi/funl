@@ -221,7 +221,7 @@ x`,
     title: "Call a function",
     concept: "Parameters and function bodies",
     description: "Apply a small function to a known argument.",
-    source: `increment := ((n: int) => n + 1);
+    source: `increment(n: int) := n + 1;
 increment(4)`,
     insight:
       "The call creates a fresh parameter n, checks that 4 is an integer, and binds n to it. Watch the source highlight move from the call into n + 1 in the function body. As in Verse, f(x) checks that the call gives exactly one result: the call runs in a small search of its own, shown as check.",
@@ -234,7 +234,7 @@ increment(4)`,
     title: "Two ways to call",
     concept: "f[x] may fail; f(x) must succeed",
     description: "Call a function that fails for some arguments, both ways.",
-    source: `positive := (n: int)<decides> => { n > 0; n };
+    source: `positive(n: int)<decides> := { n > 0; n };
 positive[5] | positive[-1] | positive(-1)`,
     insight:
       "Verse has two calls. f[x] is the plain call: it may fail, or give several results, like any expression. f(x) is check<succeeds>{f[x]}: its results are collected, and anything but exactly one leaves the check stuck, not failed: Essential Verse has no rule for a wrong count. So positive[-1] fails quietly, while positive(-1) is stuck, and the program with it. <decides> says positive may fail; without it, positive would be <succeeds>.",
@@ -456,12 +456,12 @@ all {
     title: "Map over a supplied tuple",
     concept: "A function with local search",
     description: "Enumerate a tuple's positions and collect transformed values.",
-    source: `map := ((f: any, xs: any) => all {
+    source: `map(f: any, xs: any) := all {
   exists i {
     item := xs[i];
     f(item)
   }
-});
+};
 map(((n: int) => n * 10), (2, 4))`,
     insight:
       "f and xs are inputs from outside all. Its local unknown i enumerates the tuple positions; each call produces a value that all collects in order.",
@@ -628,7 +628,7 @@ if (x > 1) then { x > 9 } else { 0 }`,
     title: "A parameter pattern",
     concept: "Calls match their argument",
     description: "A tuple pattern names the parts of an argument, and constrains its shape.",
-    source: `add := (a: int, b: int) => a + b;
+    source: `add(a: int, b: int) := a + b;
 p := ((1, 2) | (3, 4, 5));
 add[p]`,
     insight:
@@ -659,7 +659,7 @@ fact(3)`,
     title: "A recursive generator",
     concept: "Recursion with choice",
     description: "A function whose results are the numbers from lo to hi.",
-    source: `range := (lo: int, hi: int)<iterates> => (lo <= hi; next := lo + 1; lo | range[next, hi]);
+    source: `range(lo: int, hi: int)<iterates> := (lo <= hi; next := lo + 1; lo | range[next, hi]);
 all { range[1, 3] }`,
     insight:
       "Each call offers lo, or the rest of the range. The guard lo <= hi fails once the range is empty, which ends the recursion. all collects the alternatives in order. A generator is <iterates>, any number of results, and is called with f[x]: f(x) would require exactly one result.",
@@ -672,7 +672,7 @@ all { range[1, 3] }`,
     title: "First from an infinite search",
     concept: "one stops at the first success",
     description: "Search an endless generator for the first square above 10.",
-    source: `from := (n: int)<iterates> => (next := n + 1; n | from[next]);
+    source: `from(n: int)<iterates> := (next := n + 1; n | from[next]);
 one { x := from[1]; sq := x * x; sq > 10; x }`,
     insight:
       "from never runs out of alternatives. one tries them in order and commits at 4, so the remaining infinite alternatives are pruned without running.",
@@ -685,7 +685,7 @@ one { x := from[1]; sq := x * x; sq > 10; x }`,
     title: "Collecting an infinite search",
     concept: "all needs every alternative",
     description: "A guard on each result does not end the search.",
-    source: `from := (n: int)<iterates> => (next := n + 1; n | from[next]);
+    source: `from(n: int)<iterates> := (next := n + 1; n | from[next]);
 all { x := from[1]; x <= 3; x }`,
     insight:
       "1, 2 and 3 succeed, and every later alternative fails x <= 3, but nothing tells the machine that all of them will. all keeps trying, so the run stops at its step budget. Bound the generator instead, as range does.",
@@ -759,7 +759,7 @@ for (exists i, x { x = xs[i]; x > 4 }) { (i, x) }`,
     title: "Split a list",
     concept: "Unknown arguments, known result",
     description: "Ask append which two lists join to make w.",
-    source: `append := (xs: any, ys: any)<iterates> =>
+    source: `append(xs: any, ys: any)<iterates> :=
   (xs = (); ys) | (exists h, t { xs = (h, t); r := append[t, ys]; (h, r) });
 rest := (2, ());
 w := (1, rest);
@@ -781,7 +781,7 @@ exists a, b { w = append[a, b]; (a, b) }`,
 // task first, and loop[()] never finishes, so
 // fail never gets a turn: the run stops at its
 // step budget. Swap the two lines to see fail.
-loop := (u: any) => loop[u];
+loop(u: any) := loop[u];
 loop[()];
 fail`,
     insight:
@@ -833,8 +833,8 @@ exists i { int[i]; i > 0; xs[i] }`,
     title: "Types as arguments",
     concept: "Your own types",
     description: "Pass built-in and user-defined types to the same filter.",
-    source: `keep := (t: type, xs: any) => for (exists i, x { x = xs[i]; t[x] }) { x };
-nat := (n: any)<decides> => { int[n]; n >= 0 };
+    source: `keep(t: type, xs: any) := for (exists i, x { x = xs[i]; t[x] }) { x };
+nat(n: any)<decides> := { int[n]; n >= 0 };
 mixed := (3, (1, 2), -1, 5);
 keep(int, mixed) | keep(nat, mixed)`,
     insight:
@@ -994,10 +994,10 @@ r`,
     title: "A typed parameter",
     concept: "Checked on entry",
     description: "A function whose parameter is annotated rejects a tuple.",
-    source: `succ := (x: int) => x + 1;
+    source: `succ(x: int) := x + 1;
 succ[3] | succ[(1, 2)]`,
     insight:
-      "A parameter is matched against the argument: (x: int) => x + 1 means x' => exists x { x = int[x']; x + 1 }, where x' is the argument. succ[(1, 2)] fails at the annotation, so the function's domain is the integers, as in Verse, where a call outside a function's domain fails.",
+      "A parameter is matched against the argument: succ(x: int) := x + 1 means succ(x') := exists x { x = int[x']; x + 1 }, where x' is the argument. succ[(1, 2)] fails at the annotation, so the function's domain is the integers, as in Verse, where a call outside a function's domain fails.",
     expectedStatus: "complete",
     expectedAnswers: ["4"],
   },
@@ -1007,8 +1007,8 @@ succ[3] | succ[(1, 2)]`,
     title: "Your own type",
     concept: "Any check is a type",
     description: "Define nat with a typed parameter, then use it as a type.",
-    source: `nat := (n: int)<decides> => n >= 0;
-double := (k: nat) => k * 2;
+    source: `nat(n: int)<decides> := n >= 0;
+double(k: nat) := k * 2;
 double[3] | double[-1] | double[(1,)]`,
     insight:
       "nat returns its argument when it is a natural number and fails otherwise (<decides>), so it can annotate a parameter just like int. double[-1] fails in nat's comparison and double[(1,)] in nat's own int check.",
@@ -1021,7 +1021,7 @@ double[3] | double[-1] | double[(1,)]`,
     title: "A type as a parameter",
     concept: "Types are values",
     description: "One parameter is a type, and the others are annotated with it.",
-    source: `swap := (t: type, x: t, y: t) => (y, x);
+    source: `swap(t: type, x: t, y: t) := (y, x);
 swap[int, 1, 2] | swap[tuple, (), 3]`,
     insight:
       "A type is an ordinary value, so an annotation can name a parameter: x: t matches with whatever t the caller passed. This is shipped Verse's swap(t:type, x:t, y:t). The second call fails because 3 is not a tuple.",
@@ -1034,8 +1034,8 @@ swap[int, 1, 2] | swap[tuple, (), 3]`,
     title: "A type's result",
     concept: "x: t binds t's result",
     description: "Annotate with a function that changes its argument.",
-    source: `succ := (n: int) => n + 1;
-next := (x: succ) => x;
+    source: `succ(n: int) := n + 1;
+next(x: succ) := x;
 next[3] | next[(1,)]`,
     insight:
       "x: t binds x to t's result, x = succ[x'], so next[3] gives 4 rather than 3. For a type that returns its argument, like int or tuple, the result is the argument. next[(1,)] fails inside succ's own int check.",
@@ -1048,7 +1048,7 @@ next[3] | next[(1,)]`,
     title: "Parameters are terms",
     concept: "Any term can match",
     description: "A parameter relates the second argument to the first.",
-    source: `step := (x: int, y := x + 1) => (x, y);
+    source: `step(x: int, y := x + 1) := (x, y);
 step[1, 2] | step[1, 5]`,
     insight:
       "A parameter is a term matched against the argument, so y := x + 1 binds y to the second item and requires it to equal x + 1. step[1, 5] fails that equation. An integer or :t also works as a parameter: (0) => … accepts only 0, and (:int, y) => y checks a part it does not name.",
@@ -1061,7 +1061,7 @@ step[1, 2] | step[1, 5]`,
     title: "A function type",
     concept: "Contracts wrap functions",
     description: "A parameter that must be a function from int to int.",
-    source: `twice := (f: type{(:int) => :int}, x: int) => f[f[x]];
+    source: `twice(f: type{(:int) => :int}, x: int) := f[f[x]];
 twice[((n: int) => n + 1), 3] | twice[((n: int) => (n, n)), 3]`,
     insight:
       "A function type cannot be checked when the function arrives, only when it is called. So, as in Essential Verse, type{(:int) => :int} wraps f: the wrapper checks each argument with int, calls f, and checks the result with int. In the Core view the wrapper is '1 => '2 = int['1]; 'u2 = 'u1['2]; int['u2]. The second call fails at its first result, (3, 3).",
@@ -1119,7 +1119,7 @@ total`,
     concept: "Closures share a var",
     description: "A function sets a var it captured, so each call returns a new number.",
     source: `var count := 0;
-next := () => { set count = count + 1; count };
+next() := { set count = count + 1; count };
 a := next();
 b := next();
 (a, b)`,
@@ -1134,9 +1134,9 @@ b := next();
     title: "Declared effects",
     concept: "<decides> and <succeeds>",
     description: "Two functions with the same body, one declared to always succeed.",
-    source: `positive := (n: int)<decides> => { n > 0; n };
-double := (n: int)<succeeds> => n + n;
-safe := (n: int)<succeeds> => { n > 0; n };
+    source: `positive(n: int)<decides> := { n > 0; n };
+double(n: int)<succeeds> := n + n;
+safe(n: int)<succeeds> := { n > 0; n };
 double[5] | positive[-1] | safe[3]`,
     insight:
       "An effect says how many results a call may give: <succeeds> exactly one, <decides> at most one, <fails> none. As in Essential Verse it does not change a run; verify checks it, running each body on an unknown argument after the parameter matches. n > 0 may fail, which <decides> allows and <succeeds> does not, so safe gets a diagnostic below the code although safe[3] runs fine. A function with no count effect is <succeeds>, as in Verse, and verified as such; <iterates> allows any number of results.",
@@ -1149,7 +1149,7 @@ double[5] | positive[-1] | safe[3]`,
     title: "An effect on a function type",
     concept: "Verify trusts contracts",
     description: "A parameter that must be a function that decides.",
-    source: `apply := (f: type{(:int)<decides> => :int}, x: int)<decides> => f[x];
+    source: `apply(f: type{(:int)<decides> => :int}, x: int)<decides> := f[x];
 apply[((n: int)<decides> => { n > 0; n }), 3] | apply[((n: int)<iterates> => n | 0), 3]`,
     insight:
       "Verifying apply, f is unknown, so verify assumes it keeps its type: f[x] decides, and so does apply. The type is checked instead where a known function meets it: n | 0 gives two results, which its own <iterates> allows, so the type (:int)<decides> => :int gets a diagnostic pointing at n | 0. apply itself stays unknown: running can't decide it here, and its row says why. The run is unchanged and gives 3, 3 and 0.",
@@ -1163,8 +1163,8 @@ apply[((n: int)<decides> => { n > 0; n }), 3] | apply[((n: int)<iterates> => n |
     concept: "<computes>, <reads>, <writes>",
     description: "A function with a local var, and one that updates a var outside it.",
     source: `var total := 0;
-count := (n: int)<succeeds><computes> => { var t := 0; set t = t + n; t };
-add := (n: int)<succeeds><writes> => { set total = total + n; total };
+count(n: int)<succeeds><computes> := { var t := 0; set t = t + n; t };
+add(n: int)<succeeds><writes> := { set total = total + n; total };
 a := count(2);
 b := add(3);
 a + b`,
@@ -1179,7 +1179,7 @@ a + b`,
     title: "A split on an assumption",
     concept: "Worlds",
     description: "Verify runs the body on an unknown x, and splits where x decides.",
-    source: `sign := (x: int)<succeeds> => if (x > 0) then { 1 } else { 0 - 1 };
+    source: `sign(x: int)<succeeds> := if (x > 0) then { 1 } else { 0 - 1 };
 sign[3]`,
     insight:
       "The verify search under Root runs sign on an unknown constant x. Nothing settles int[x], then x > 0, so each time the whole world splits in two, one per answer; a world's path condition is read down its edges. Inside each world the if sees a definite answer. Both integer worlds return once, so sign is proved; the world where x is not an integer fails in the parameter's match, which is not a call. The program's own run goes on beside it and gives 1.",
@@ -1193,7 +1193,7 @@ sign[3]`,
     title: "Two cases that cover",
     concept: "Counting across alternatives",
     description: "One of two guarded alternatives always succeeds.",
-    source: `h := (x: int)<succeeds> => one { (x > 5; 1) | (x <= 5; 2) };
+    source: `h(x: int)<succeeds> := one { (x > 5; 1) | (x <= 5; 2) };
 h[1]`,
     insight:
       "Each alternative may fail, and an analysis that joins them concludes that h may fail. Running splits the world on x > 5 instead: where it holds, one takes the first alternative; where it does not, the second. Every world has exactly one result, so h is proved.",
@@ -1208,7 +1208,7 @@ h[1]`,
     concept: "Proved relative to a callee",
     description: "A callee's range rules out a world; the callee itself is broken.",
     source: `g(n: int)<succeeds>: ((r: any)<decides> => { n > 0; r }) := n;
-f := (x: int)<succeeds> => g[x];
+f(x: int)<succeeds> := g[x];
 f[1]`,
     insight:
       "Verifying f, the call g[x] is not run: g declares an effect and a range, so its result is a new unknown and the range is run on it. Where x <= 0 the range rejects every result, so no finished call of g comes back and that world is discharged: it stands for no argument, if g keeps its declaration. So f is proved relative to g. But g may get stuck: for n <= 0 its own range rejects its result, so the range's check has no result and is stuck, whatever g declares. The row says so, because f[0] is stuck in a run.",
@@ -1223,7 +1223,7 @@ f[1]`,
     concept: "Declared ranges",
     description: "What a caller knows of a result is the callee's range.",
     source: `g(n: int)<succeeds>: ((r: int)<decides> => { r > n; r }) := n + 1;
-f := (x: int)<succeeds> => { g[x] > x; 0 };
+f(x: int)<succeeds> := { g[x] > x; 0 };
 f[4]`,
     insight:
       "g[x] is taken by g's declaration: one result, which the range r > n accepts. The result is an unknown named g[x], and the assume search runs the range on it; the worlds where it is not an integer above x are discharged. In the world left, g[x] > x holds by assumption, so f is proved without looking at g's body. g is verified on its own, and proved.",
@@ -1251,7 +1251,7 @@ f[2]`,
     title: "May get stuck",
     concept: "A verdict of its own",
     description: "An untyped parameter may be something + cannot add.",
-    source: `f := (x: any) => x + 1;
+    source: `f(x: any) := x + 1;
 f[2]`,
     insight:
       "f writes no effect, so it is <succeeds>, as in Verse. x has no type, so the first split is on whether it is an integer. Where it is, f returns. Where it is not, x + 1 waits for an integer that never comes: the world is stuck, as a run of f[()] is. That is neither a result nor a failure, so it is reported as its own verdict, with the witness f[()].",

@@ -8,7 +8,7 @@ import { verify } from "./verify.ts";
  * Programs measured on the authors' Essential Verse rewriter (commit d0eabab,
  * reduction/Red.hs), translated to funl: `x:any` is `x: any`, `array{7}` is
  * `(7,)`, `:any` as a term is `_`, and a for term `t = for(…){…}` matched
- * against t is a parameter, `f := (r := for(…){…}) => r; f[t]`. Each entry is
+ * against t is a parameter, `f(r := for(…){…}) := r; f[t]`. Each entry is
  * the rewriter's result: answers, failure (no answers), stuck (a normal form
  * without a value) or limited (its step budget ran out). A check with the
  * wrong count is stuck in both. funl's one error is its own nesting limit,
@@ -26,8 +26,8 @@ interface Measured {
 
 const nats = "nats(n: int): int := (n | nats[n + 1]); ";
 const up = "up(n: int): int := (n | (n < 5; up[n + 1])); ";
-const id = "id := (z: any) => z; ";
-const forInt = "f := (r := for (i := 1 | 2) { :int }) => r; ";
+const id = "id(z: any) := z; ";
+const forInt = "f(r := for (i := 1 | 2) { :int }) := r; ";
 const done = (...answers: string[]): Pick<Measured, "status" | "answers"> => ({
   status: "complete",
   answers,
@@ -57,78 +57,78 @@ const measured: readonly Measured[] = [
   { id: "M3", source: `${forInt}f[(7, 8, 9)]`, ...done() },
   {
     id: "M4",
-    source: "x: any; f := (r := for (i := 1 | 2) { x }) => r; f[(7, 8)]",
+    source: "x: any; f(r := for (i := 1 | 2) { x }) := r; f[(7, 8)]",
     ...done(),
   },
   {
     id: "M5",
-    source: "x: any; f := (r := for (i := 1 | 2) { x }) => r; r := f[(7, 7)]; (x, r)",
+    source: "x: any; f(r := for (i := 1 | 2) { x }) := r; r := f[(7, 7)]; (x, r)",
     ...done("(7, (7, 7))"),
   },
   {
     id: "M6",
     source:
-      "q: any; f := (r := for (1 | (q > 0; 2)) { (q, _) }) => r; r := f[((3, 0), (3, 0))]; (q, r)",
+      "q: any; f(r := for (1 | (q > 0; 2)) { (q, _) }) := r; r := f[((3, 0), (3, 0))]; (q, r)",
     ...stuck,
   },
   {
     id: "M7",
-    source: "q: any; f := (r := for (1 | 2) { (q, _) }) => r; r := f[((3, 0), (3, 0))]; (q, r)",
+    source: "q: any; f(r := for (1 | 2) { (q, _) }) := r; r := f[((3, 0), (3, 0))]; (q, r)",
     ...done("(3, ((3, 0), (3, 0)))"),
   },
   {
     id: "M8",
     source:
-      "q: any; f := (r := for (1 | 2 | (q > 5; 2)) { (q, _) }) => r; r := f[((3, 0), (3, 0))]; (q, r)",
+      "q: any; f(r := for (1 | 2 | (q > 5; 2)) { (q, _) }) := r; r := f[((3, 0), (3, 0))]; (q, r)",
     ...stuck,
   },
   {
     id: "M9",
     source:
-      "q: any; f := (r := for (1 | 2 | (q > 0; 2)) { (q, _) }) => r; r := f[((3, 0), (3, 0))]; (q, r)",
+      "q: any; f(r := for (1 | 2 | (q > 0; 2)) { (q, _) }) := r; r := f[((3, 0), (3, 0))]; (q, r)",
     ...stuck,
   },
   {
     id: "R1",
     source:
-      "f := (xs := for (y := 1 | 2) { (a: int, for (i := 1 | 2; i <= a) { :int }) }) => xs; f[((1, (7,)), (2, (8, 9)))]",
+      "f(xs := for (y := 1 | 2) { (a: int, for (i := 1 | 2; i <= a) { :int }) }) := xs; f[((1, (7,)), (2, (8, 9)))]",
     ...done("((1, (7,)), (2, (8, 9)))"),
   },
   {
     id: "R2",
-    source: "q: any; f := (for (1 | (q > 0; 2)) { (q, _) }) => 0; f[((3, 0), (3, 0))]",
+    source: "q: any; f(for (1 | (q > 0; 2)) { (q, _) }) := 0; f[((3, 0), (3, 0))]",
     ...stuck,
   },
   {
     id: "N2",
-    source: `${nats}one{ f := (r := for (y := 1 | 2) { nats[0] }) => r; f[(2, 2)] }`,
+    source: `${nats}one{ f(r := for (y := 1 | 2) { nats[0] }) := r; f[(2, 2)] }`,
     ...limited,
   },
   {
     id: "N3",
-    source: `${up}f := (r := for (y := 1 | 2) { up[0] }) => r; f[(2, 2)]`,
+    source: `${up}f(r := for (y := 1 | 2) { up[0] }) := r; f[(2, 2)]`,
     ...done("(2, 2)"),
   },
-  { id: "N4", source: `${up}f := (r := for (y := 1 | 2) { up[0] }) => r; f[(2, 2, 2)]`, ...done() },
-  { id: "N5", source: `${up}f := (r := for (y := 1 | 2) { up[0] }) => r; f[(2, 9)]`, ...done() },
+  { id: "N4", source: `${up}f(r := for (y := 1 | 2) { up[0] }) := r; f[(2, 2, 2)]`, ...done() },
+  { id: "N5", source: `${up}f(r := for (y := 1 | 2) { up[0] }) := r; f[(2, 9)]`, ...done() },
   {
     id: "P00",
-    source: `${nats}one{ f := (r := for (y := 1 | 2) { nats[0] }) => r; f[(0, 0)] }`,
+    source: `${nats}one{ f(r := for (y := 1 | 2) { nats[0] }) := r; f[(0, 0)] }`,
     ...done("(0, 0)"),
   },
   {
     id: "P01",
-    source: `${nats}one{ f := (r := for (y := 1 | 2) { nats[0] }) => r; f[(0, 1)] }`,
+    source: `${nats}one{ f(r := for (y := 1 | 2) { nats[0] }) := r; f[(0, 1)] }`,
     ...done("(0, 1)"),
   },
   {
     id: "P10",
-    source: `${nats}one{ f := (r := for (y := 1 | 2) { nats[0] }) => r; f[(1, 0)] }`,
+    source: `${nats}one{ f(r := for (y := 1 | 2) { nats[0] }) := r; f[(1, 0)] }`,
     ...limited,
   },
   {
     id: "P11",
-    source: `${nats}one{ f := (r := for (y := 1 | 2) { nats[0] }) => r; f[(1, 1)] }`,
+    source: `${nats}one{ f(r := for (y := 1 | 2) { nats[0] }) := r; f[(1, 1)] }`,
     ...limited,
   },
   { id: "Q10", source: `${nats}one{ (1, 0) = (nats[0], nats[0]) }`, ...done("(1, 0)") },
@@ -216,28 +216,28 @@ const measured: readonly Measured[] = [
   {
     id: "D7",
     source:
-      "x: any; f := (r := for (i := 1 | 2) { if (i = 1) then { int[x] } else { 7 } }) => r; f[(_, x)]",
+      "x: any; f(r := for (i := 1 | 2) { if (i = 1) then { int[x] } else { 7 } }) := r; f[(_, x)]",
     ...done("(7, 7)"),
   },
   {
     id: "D8",
     source:
-      "x: any; f := (r := for (i := 1 | 2) { if (i = 1) then { :int } else { :int } }) => r; f[(x, 7)]",
+      "x: any; f(r := for (i := 1 | 2) { if (i = 1) then { :int } else { :int } }) := r; f[(x, 7)]",
     ...stuck,
   },
   {
     id: "D9",
-    source: "x: any; f := (r := for (i := 1 | 2) { (a: int, a < 6) }) => r; f[((x, 5), (7, _))]",
+    source: "x: any; f(r := for (i := 1 | 2) { (a: int, a < 6) }) := r; f[((x, 5), (7, _))]",
     ...done(),
   },
   {
     id: "D10",
-    source: "x: any; f := (r := for (i := 1 | 2) { (a: int, a < 8) }) => r; f[((x, 5), (7, _))]",
+    source: "x: any; f(r := for (i := 1 | 2) { (a: int, a < 8) }) := r; f[((x, 5), (7, _))]",
     ...stuck,
   },
   {
     id: "D11",
-    source: "x: any; f := (r := for (i := 1 | 2) { (a: int, a < 8) }) => r; f[((x, 5), (7, x))]",
+    source: "x: any; f(r := for (i := 1 | 2) { (a: int, a < 8) }) := r; f[((x, 5), (7, x))]",
     ...done(),
   },
   {
@@ -247,7 +247,7 @@ const measured: readonly Measured[] = [
   },
   {
     id: "E3",
-    source: "all{ f := (r := for (i := 1 | 2) { 7 | 8 }) => r; f[(7, 8)] }",
+    source: "all{ f(r := for (i := 1 | 2) { 7 | 8 }) := r; f[(7, 8)] }",
     ...done("((7, 8),)"),
   },
   {
@@ -257,7 +257,7 @@ const measured: readonly Measured[] = [
   },
   {
     id: "E5",
-    source: "all{ f := (r := for (i := 1 | 2) { 7 | 8 }) => r; f[(_, 8)] }",
+    source: "all{ f(r := for (i := 1 | 2) { 7 | 8 }) := r; f[(_, 8)] }",
     ...done("((7, 8), (8, 8))"),
   },
   {
@@ -275,7 +275,7 @@ const measured: readonly Measured[] = [
   {
     id: "E12",
     source:
-      "x: any; f := (r := for (i := 1 | 2) { if (i = 1) then { x > 0; :int } else { 7 } }) => r; f[(_, x)]",
+      "x: any; f(r := for (i := 1 | 2) { if (i = 1) then { x > 0; :int } else { 7 } }) := r; f[(_, x)]",
     ...stuck,
   },
   { id: "G1", source: "all{ x: any; y := one{ x > 0; 5 }; x = (1 | 2); (x, y) }", ...stuck },
@@ -339,31 +339,31 @@ const measured: readonly Measured[] = [
   {
     id: "FO4",
     source:
-      "f := (n: any) => if (n = 1) then { f[n] } else { 7 }; all{ x: any; a := one{ f[x] }; x = (0 | 2); x = 1; a }",
+      "f(n: any) := if (n = 1) then { f[n] } else { 7 }; all{ x: any; a := one{ f[x] }; x = (0 | 2); x = 1; a }",
     ...limited,
     budget: 2000,
   },
   {
     id: "FO4b",
     source:
-      "f := (n: any) => if (n = 1) then { f(n) } else { 7 }; all{ x: any; a := all{ f(x) }; x = (0 | 2); x = 1; a }",
+      "f(n: any) := if (n = 1) then { f(n) } else { 7 }; all{ x: any; a := all{ f(x) }; x = (0 | 2); x = 1; a }",
     ...done("()"),
   },
   {
     id: "V1",
-    source: "f := (x: any)<decides> => { r := all{ x > 0 }; r[0]; (10, 20, 30)[x] }; f[()]",
+    source: "f(x: any)<decides> := { r := all{ x > 0 }; r[0]; (10, 20, 30)[x] }; f[()]",
     ...done(),
   },
   {
     id: "V3",
-    source: "f := (x: any)<decides> => { one{ x > 0 }; (10, 20, 30)[x] }; f[()]",
+    source: "f(x: any)<decides> := { one{ x > 0 }; (10, 20, 30)[x] }; f[()]",
     ...stuck,
   },
   // Head-first all: a later alternative waits while an earlier one is
   // blocked, divergent or not, and a broken check is blocked for good.
   {
     id: "H5",
-    source: "loop := (u: any) => loop[u]; x: any; y := all{ (x = 1; 99) | loop[0] }; y",
+    source: "loop(u: any) := loop[u]; x: any; y := all{ (x = 1; 99) | loop[0] }; y",
     ...stuck,
   },
   { id: "H4", source: "all{ 1 | (x: any; x + 1) | 42 }", ...stuck },
@@ -382,8 +382,8 @@ const measured: readonly Measured[] = [
   { id: "K9", source: "if (check<succeeds>{ fail }) then { 1 } else { 2 }", ...stuck },
   { id: "K10", source: "for (i := 1|2) { check<decides>{ i | i } }", ...stuck },
   { id: "K11", source: "for (i := 1|2; check<succeeds>{ i > 1 }) { i }", ...stuck },
-  { id: "K12", source: "f := (x: int) => x > 0; f(0)", ...stuck },
-  { id: "K13", source: "f := (x: int) => (x | x); f(1)", ...stuck },
+  { id: "K12", source: "f(x: int) := x > 0; f(0)", ...stuck },
+  { id: "K13", source: "f(x: int) := (x | x); f(1)", ...stuck },
   { id: "K14", source: "f(x: any): int := x; f(())", ...stuck },
   { id: "K16", source: "(check<succeeds>{ fail }; 1) | 2", ...stuck },
   { id: "K17", source: "all{ 1 | (check<succeeds>{ fail }; 2) }", ...stuck },
@@ -395,8 +395,8 @@ const measured: readonly Measured[] = [
   { id: "K24", source: "x: any; check<succeeds>{ x > 0 }; x = 0", ...stuck },
   { id: "K25", source: "x: any; check<succeeds>{ x > 0 }; x = 1; 7", ...done("7") },
   { id: "K27", source: "one{ (check<succeeds>{ fail }; fail) | 2 }", ...done("2") },
-  { id: "K29", source: "f := (x: int) => x > 0; g := (y: int) => f(y); all{ g[0] }", ...stuck },
-  { id: "K30", source: "for (i := 1|2) { f := (x: int) => x > 1; f(i) }", ...stuck },
+  { id: "K29", source: "f(x: int) := x > 0; g(y: int) := f(y); all{ g[0] }", ...stuck },
+  { id: "K30", source: "for (i := 1|2) { f(x: int) := x > 1; f(i) }", ...stuck },
   { id: "K31", source: "f(x: int): int := (x | x); f(1)", ...stuck },
   {
     id: "K32",
@@ -412,7 +412,7 @@ const measured: readonly Measured[] = [
   { id: "S2", source: "x := ((x,),); x[0] = 9", ...stuck },
   { id: "S3", source: "x: any; ((x,),) = x; x[0] = 9", ...stuck },
   { id: "S4", source: "x: any; y := (x = ((x,),)); x[0] = 9", ...done() },
-  { id: "S7", source: "f := (y: any) => y; x: any; x = f[((x,),)]; x[0] = 9", ...stuck },
+  { id: "S7", source: "f(y: any) := y; x: any; x = f[((x,),)]; x[0] = 9", ...stuck },
   { id: "S8", source: "x: any; x = (x, 1); x[1] = 2", ...done() },
   { id: "S9", source: "x: any; x = (1, x); x[0] = 1; 5", ...stuck },
   { id: "S10", source: "x: any; z := (x, 1); x = z; x[1] = 2", ...stuck },
@@ -432,13 +432,13 @@ const measured: readonly Measured[] = [
   { id: "S24", source: "x: any; x = check<succeeds>{ ((x,),) }; x[0] = 9", ...stuck },
   { id: "S26", source: "x: any; x = ((x,),); 5", ...stuck },
   { id: "T1", source: "x: any; x = :int; x = 3; x", ...done("3") },
-  { id: "T2", source: "t := (k: any) => k + 1; x: any; x = :t; x = 3; x", ...done() },
+  { id: "T2", source: "t(k: any) := k + 1; x: any; x = :t; x = 3; x", ...done() },
   { id: "T3", source: "x: any; x = for (i := 1|2) { :int }; x = (5, 6); x", ...done("(5, 6)") },
   { id: "T4", source: "x: any; x = for (i := 1|2) { i }; x", ...done("(1, 2)") },
   { id: "T5", source: "x: any; x = (1 | 2); x", ...done("1", "2") },
   { id: "T6", source: "x: any; y: any; (x, y) = (1, 2); (y, x)", ...done("(2, 1)") },
   { id: "T7", source: "x: any; x = (3, :int); x[1] = 4; x", ...done("(3, 4)") },
-  { id: "T8", source: "f := (y: any) => (y = :int; 1); f[5]", ...done("1") },
+  { id: "T8", source: "f(y: any) := (y = :int; 1); f[5]", ...done("1") },
   { id: "T9", source: "x: any; x = if (1 = 1) then { :int } else { 7 }; x = 2; x", ...done("2") },
   { id: "T10", source: "x: any; :int = x; x = 3; x", ...done("3") },
   { id: "T11", source: "x: any; x = (y := :int); x = 3; x", ...done("3") },
@@ -446,7 +446,7 @@ const measured: readonly Measured[] = [
   { id: "T13", source: "x: any; x = for (i := 1|2) { :int }; x", ...stuck },
   { id: "R1", source: "x: any; x = x; 5", ...done("5") },
   { id: "R2", source: "x: any; x = x; x = 3; x", ...done("3") },
-  { id: "R3", source: "f := (y: any) => y; f = f; 1", ...done("1") },
+  { id: "R3", source: "f(y: any) := y; f = f; 1", ...done("1") },
   { id: "R5", source: "x: any; y: any; x = y; y = x; 5", ...done("5") },
   { id: "Q1", source: "p := (int,); p = ((v: any) => v)[p]; 1", ...done("1") },
   { id: "Q3", source: "p := (int,); p = ((v: any) => v)(p); 1", ...done("1") },
@@ -455,7 +455,7 @@ const measured: readonly Measured[] = [
     source: "if (exists x, y { x = (y, 1); 1 }) then { y = 5; x } else { 0 }",
     ...done("(5, 1)"),
   },
-  { id: "W6", source: "t := (i: int)<decides> => (3, 7)[i]; exists i { i = :t }", ...done() },
+  { id: "W6", source: "t(i: int)<decides> := (3, 7)[i]; exists i { i = :t }", ...done() },
   // An equation on the right is split (Norm2): each part meets x, not the
   // other part, so an outer x inside a search waits in both (review round 1).
   {
@@ -516,8 +516,7 @@ const measured: readonly Measured[] = [
   },
   {
     id: "Z12",
-    source:
-      "f := (a: any) => 5; x: any; all{ y: any; z: any; f[x = ((y,) = (z,))]; y = 1; z = 2 }; 5",
+    source: "f(a: any) := 5; x: any; all{ y: any; z: any; f[x = ((y,) = (z,))]; y = 1; z = 2 }; 5",
     ...stuck,
   },
   {
@@ -559,9 +558,9 @@ const measured: readonly Measured[] = [
   // `(:t) = e` is the ascription `e |> t` and `(x: t) = e` is `x := e |> t`
   // (DSTY, DSWILD2): in a domain `y := e; check<succeeds>{t[y]}; y |> t`
   // (TOfTypeVD), in a range without the final assertion (TOfTypeVR).
-  { id: "C6", source: "f := (y: any) => (:int = y); f[()]", ...stuck },
-  { id: "E11", source: "f := (y: any) => (:tuple = y); f[3]", ...stuck },
-  { id: "E13", source: "g := (z: int) => z; f := (y: any) => (:g = y); f[()]", ...stuck },
+  { id: "C6", source: "f(y: any) := (:int = y); f[()]", ...stuck },
+  { id: "E11", source: "f(y: any) := (:tuple = y); f[3]", ...stuck },
+  { id: "E13", source: "g(z: int) := z; f(y: any) := (:g = y); f[()]", ...stuck },
   {
     id: "N6",
     source: "x: any; if ({ x = 1; x } = (:int = ())) then { 7 } else { 8 }",
@@ -570,75 +569,73 @@ const measured: readonly Measured[] = [
   { id: "N7", source: "x: any; if (x = (:int = ())) then { 7 } else { 8 }", ...done("8") },
   {
     id: "W5a",
-    source: "t := (i: int)<decides> => (3, 7)[i]; exists i { :t = i }",
+    source: "t(i: int)<decides> := (3, 7)[i]; exists i { :t = i }",
     ...done("3", "7"),
   },
   {
     id: "Y90",
-    source: "f := ((a: any) = ((y: any,) = (z: any,))) => (y = 1; z = 2; 5); x: any; all{ f[x] }",
+    source: "f((a: any) = ((y: any,) = (z: any,))) := (y = 1; z = 2; 5); x: any; all{ f[x] }",
     ...done("()"),
   },
-  { id: "Z5", source: "f := ((a: any) = (1 = 2)) => 5; x: any; all{ f[x] }; 5", ...done("5") },
+  { id: "Z5", source: "f((a: any) = (1 = 2)) := 5; x: any; all{ f[x] }; 5", ...done("5") },
   {
     id: "Z6",
-    source: "f := ((a: any) = (y: any,)) => (a = (2,); y = 1); x: any; all{ f[x] }; 5",
+    source: "f((a: any) = (y: any,)) := (a = (2,); y = 1); x: any; all{ f[x] }; 5",
     ...done("5"),
   },
   {
     id: "Z7",
-    source: "f := ((a: any) = ((y: any,) = (z: any,))) => (y = 1; z = 2; 5); x: any; all{ f[x] }",
+    source: "f((a: any) = ((y: any,) = (z: any,))) := (y = 1; z = 2; 5); x: any; all{ f[x] }",
     ...done("()"),
   },
   {
     id: "Z8",
-    source:
-      "f := ((a: any) = (y: any,)) => (z: any; a = (z,); y = 1; z = 2; 5); x: any; all{ f[x] }",
+    source: "f((a: any) = (y: any,)) := (z: any; a = (z,); y = 1; z = 2; 5); x: any; all{ f[x] }",
     ...done("()"),
   },
   { id: "T10a", source: "x: any; :int = x; x = 3; x", ...done("3") },
   { id: "AS1", source: "x: any; :int = 3", ...done("3") },
   { id: "AS2", source: ":int = (1, 2)", ...done() },
-  { id: "AS3", source: "t := (k: any) => k + 1; :t = 3", ...done("4") },
-  { id: "AS4", source: "f := ((a: any) = 3) => a; f[7]", ...done("3") },
+  { id: "AS3", source: "t(k: any) := k + 1; :t = 3", ...done("4") },
+  { id: "AS4", source: "f((a: any) = 3) := a; f[7]", ...done("3") },
   { id: "AS5", source: "y: any; :int = y; y = 4; y", ...done("4") },
-  { id: "AS6", source: "t := (k: any) => (k | k + 1); :t = 3", ...stuck },
+  { id: "AS6", source: "t(k: any) := (k | k + 1); :t = 3", ...stuck },
   // Norm2 in a match (review round 3): a body's tail `x = T` meets T with q
   // as the value (R*), and the `u = e` of a part whose rule is an equation
   // is split too, `v = u; v = e` (P*).
   {
     id: "NR1",
     source:
-      "f := (x: any) => (y: any; z: any; y = 1; z = 2; x = { 1; (y,) = (z,) }); x: any; all{ f[x] }",
+      "f(x: any) := (y: any; z: any; y = 1; z = 2; x = { 1; (y,) = (z,) }); x: any; all{ f[x] }",
     ...stuck,
   },
   {
     id: "NR10",
     source:
-      "f := (x: any) => (y: any; z: any; y = 1; z = 2; x = { 1; (y,) = (z,) }; 0); x: any; all{ f[x] }",
+      "f(x: any) := (y: any; z: any; y = 1; z = 2; x = { 1; (y,) = (z,) }; 0); x: any; all{ f[x] }",
     ...stuck,
   },
   {
     id: "NR11",
-    source:
-      "f := (x: any) => (y: any; z: any; y = 1; z = 2; x = ((y,) = (z,))); x: any; all{ f[x] }",
+    source: "f(x: any) := (y: any; z: any; y = 1; z = 2; x = ((y,) = (z,))); x: any; all{ f[x] }",
     ...stuck,
   },
   {
     id: "NR12",
     source:
-      "f := (x: any) => (y: any; z: any; y = 1; z = 2; x = (k := ((y,) = (z,)))); x: any; all{ f[x] }",
+      "f(x: any) := (y: any; z: any; y = 1; z = 2; x = (k := ((y,) = (z,)))); x: any; all{ f[x] }",
     ...stuck,
   },
   {
     id: "NR13",
     source:
-      "f := (x: any) => (y: any; z: any; y = 1; z = 2; x = (if (1 = 1) then { (y,) = (z,) } else { 0 })); x: any; all{ f[x] }",
+      "f(x: any) := (y: any; z: any; y = 1; z = 2; x = (if (1 = 1) then { (y,) = (z,) } else { 0 })); x: any; all{ f[x] }",
     ...stuck,
   },
   {
     id: "NR14",
     source:
-      "f := (x: any) => (y: any; z: any; y = 1; z = 2; if (1 = 1) then { x = { 1; (y,) = (z,) } } else { 0 }); x: any; all{ f[x] }",
+      "f(x: any) := (y: any; z: any; y = 1; z = 2; if (1 = 1) then { x = { 1; (y,) = (z,) } } else { 0 }); x: any; all{ f[x] }",
     ...stuck,
   },
   {
@@ -651,98 +648,97 @@ const measured: readonly Measured[] = [
   { id: "NR17", source: "x: any; all{ w := 3; x = (((x,) = w) where 1 = 1) }; 5", ...done("5") },
   {
     id: "NR22",
-    source:
-      "f := (x: any, w: any) => (x = { 1; (((x,) = w) where 1 = 1) }); x: any; all{ f[x, 3] }",
+    source: "f(x: any, w: any) := (x = { 1; (((x,) = w) where 1 = 1) }); x: any; all{ f[x, 3] }",
     ...done("()"),
   },
-  { id: "NP1", source: "f := ((y: any,) = 3) => 5; x: any; all{ f[x] }", ...done("()") },
-  { id: "NP2", source: "w := 3; f := ((y: any,) = w) => 5; x: any; all{ f[x] }", ...done("()") },
-  { id: "NP3", source: "f := (3 = (y: any,)) => 5; x: any; all{ f[x] }", ...stuck },
-  { id: "NP4", source: "f := (3 = 4) => 5; x: any; all{ f[x] }", ...stuck },
-  { id: "NP5", source: "w := 3; v := 4; f := (w = v) => 5; x: any; all{ f[x] }", ...stuck },
-  { id: "NP6", source: "f := ((y: any,) = { 1; 3 }) => 5; x: any; all{ f[x] }", ...done("()") },
+  { id: "NP1", source: "f((y: any,) = 3) := 5; x: any; all{ f[x] }", ...done("()") },
+  { id: "NP2", source: "w := 3; f((y: any,) = w) := 5; x: any; all{ f[x] }", ...done("()") },
+  { id: "NP3", source: "f(3 = (y: any,)) := 5; x: any; all{ f[x] }", ...stuck },
+  { id: "NP4", source: "f(3 = 4) := 5; x: any; all{ f[x] }", ...stuck },
+  { id: "NP5", source: "w := 3; v := 4; f(w = v) := 5; x: any; all{ f[x] }", ...stuck },
+  { id: "NP6", source: "f((y: any,) = { 1; 3 }) := 5; x: any; all{ f[x] }", ...done("()") },
   {
     id: "NP7",
-    source: "g := (a: any) => a; f := ((y: any,) = g[3]) => 5; x: any; all{ f[x] }",
+    source: "g(a: any) := a; f((y: any,) = g[3]) := 5; x: any; all{ f[x] }",
     ...done("()"),
   },
   { id: "NP10", source: "x: any; all{ x = (((x,) = 3) where 1 = 1) }; 5", ...done("5") },
   {
     id: "NP12",
-    source: "f := (a: any, (y: any,) = 3) => 5; x: any; all{ f[1, x] }",
+    source: "f(a: any, (y: any,) = 3) := 5; x: any; all{ f[1, x] }",
     ...done("()"),
   },
   // Review round 4: a tuple of integers matched against a rigid input
   // gives the tuple as its value (CT*); a where or a part with binders on
   // the right keeps its own rule (W*, H2, L*).
-  { id: "CT1", source: "f := ((3,) = 3) => 5; x: any; all{ f[x] }", ...done("()") },
-  { id: "CT2", source: "f := ((3,) = (4,)) => 5; x: any; all{ f[x] }", ...done("()") },
-  { id: "CT3", source: "f := ((3,) = (a: any, b: any)) => 5; x: any; all{ f[x] }", ...done("()") },
-  { id: "CT4", source: "f := ((a: any, b: any) = (3,)) => 5; x: any; all{ f[x] }", ...done("()") },
+  { id: "CT1", source: "f((3,) = 3) := 5; x: any; all{ f[x] }", ...done("()") },
+  { id: "CT2", source: "f((3,) = (4,)) := 5; x: any; all{ f[x] }", ...done("()") },
+  { id: "CT3", source: "f((3,) = (a: any, b: any)) := 5; x: any; all{ f[x] }", ...done("()") },
+  { id: "CT4", source: "f((a: any, b: any) = (3,)) := 5; x: any; all{ f[x] }", ...done("()") },
   { id: "CT7", source: "x: any; all{ x = (((3,) = 3) where 1 = 1); 5 }", ...done("()") },
   {
     id: "CT9",
-    source: "f := (x: any) => (x = (((3,) = 3) where 1 = 1)); x: any; all{ f[x] }",
+    source: "f(x: any) := (x = (((3,) = 3) where 1 = 1)); x: any; all{ f[x] }",
     ...done("()"),
   },
   {
     id: "CT10",
-    source: "f := (((3,),) = (a: any,)) => (a = 4; 5); x: any; all{ f[x] }",
+    source: "f(((3,),) = (a: any,)) := (a = 4; 5); x: any; all{ f[x] }",
     ...done("()"),
   },
   {
     id: "CT11",
-    source: "f := ((a: any,) = ((3,),)) => (a = 4; 5); x: any; all{ f[x] }",
+    source: "f((a: any,) = ((3,),)) := (a = 4; 5); x: any; all{ f[x] }",
     ...done("()"),
   },
   { id: "CT12", source: "x: any; all{ (3,) = x; x = 3 }", ...stuck },
   {
     id: "CT13",
-    source: "g := (a: any) => a; f := ((3,) = g[3]) => 5; x: any; all{ f[x] }",
+    source: "g(a: any) := a; f((3,) = g[3]) := 5; x: any; all{ f[x] }",
     ...done("()"),
   },
   { id: "CT15", source: "x: any; all{ x = (3,); x = 3 }", ...stuck },
   {
     id: "W0_6",
-    source: "f := ({ 1; 3 } = ((3 = (3, 4)) where 1 = 1)) => 5; x: any; all{ f[x] }",
+    source: "f({ 1; 3 } = ((3 = (3, 4)) where 1 = 1)) := 5; x: any; all{ f[x] }",
     ...stuck,
   },
   {
     id: "W2_6",
-    source: "f := ((b: any,) = ((3 = (3, 4)) where 1 = 1)) => 5; x: any; all{ f[x] }",
+    source: "f((b: any,) = ((3 = (3, 4)) where 1 = 1)) := 5; x: any; all{ f[x] }",
     ...stuck,
   },
   {
     id: "W2_13",
-    source: "f := ((b: any,) = ((3 = (c: any, d: any)) where 1 = 1)) => 5; x: any; all{ f[x] }",
+    source: "f((b: any,) = ((3 = (c: any, d: any)) where 1 = 1)) := 5; x: any; all{ f[x] }",
     ...stuck,
   },
   {
     id: "W0_9",
-    source: "f := ({ 1; 3 } = ((3 = (c: any, d: any)) | 7)) => 5; x: any; all{ f[x] }",
+    source: "f({ 1; 3 } = ((3 = (c: any, d: any)) | 7)) := 5; x: any; all{ f[x] }",
     ...stuck,
   },
   {
     id: "W0_10",
     source:
-      "f := ({ 1; 3 } = (if (1 = 1) then { (3 = (c: any, d: any)) } else { 0 })) => 5; x: any; all{ f[x] }",
+      "f({ 1; 3 } = (if (1 = 1) then { (3 = (c: any, d: any)) } else { 0 })) := 5; x: any; all{ f[x] }",
     ...stuck,
   },
   {
     id: "W0_12",
-    source: "f := ({ 1; 3 } = exists e { (3 = (c: any, d: any)) }) => 5; x: any; all{ f[x] }",
+    source: "f({ 1; 3 } = exists e { (3 = (c: any, d: any)) }) := 5; x: any; all{ f[x] }",
     ...stuck,
   },
   {
     id: "H2",
     source:
-      "v := 3; g := (a: any) => a; f := ((4 | 3) = ((g[3] = (v,)) where 1 = 1)) => 5; x: any; all{ f[x] }",
+      "v := 3; g(a: any) := a; f((4 | 3) = ((g[3] = (v,)) where 1 = 1)) := 5; x: any; all{ f[x] }",
     ...stuck,
   },
-  { id: "X1", source: "f := (((3,) = (a: any,)) | 3) => 5; f[(3,)]", ...done("5") },
+  { id: "X1", source: "f(((3,) = (a: any,)) | 3) := 5; f[(3,)]", ...done("5") },
   {
     id: "X2",
-    source: "f := (if (1 = 1) then { ((3,) = (a: any,)) } else { 3 }) => 5; f[(3,)]",
+    source: "f(if (1 = 1) then { ((3,) = (a: any,)) } else { 3 }) := 5; f[(3,)]",
     ...done("5"),
   },
   // Review round 5: at MTop a function term leaves its input alone, its
@@ -761,7 +757,7 @@ const measured: readonly Measured[] = [
   },
   {
     id: "FT12",
-    source: "f := (x: any) => (x = (((3,) = ((z: any) => z)) where 1 = 1)); x: any; all{ f[x] }",
+    source: "f(x: any) := (x = (((3,) = ((z: any) => z)) where 1 = 1)); x: any; all{ f[x] }",
     ...done("()"),
   },
   {
@@ -771,14 +767,14 @@ const measured: readonly Measured[] = [
   },
   {
     id: "E1",
-    source: "g := (a: any) => a; f := ((() = g[3])) => 5; x: any; all{ f[x] }",
+    source: "g(a: any) := a; f((() = g[3])) := 5; x: any; all{ f[x] }",
     ...done("()"),
   },
   { id: "E3", source: "x: any; all{ x = ((() = 3) where 1 = 1); 5 }", ...done("()") },
   {
     id: "R5P40",
     source:
-      "v := 3; g := (a: any) => a; t := type{((if (1 = 1) then { exists e1 { exists e2 { (() = g[3]) } } } else { (v,) })) => :any}; h := (a: any) => a; f := t[h]; x: any; all{ f[x] }",
+      "v := 3; g(a: any) := a; t := type{((if (1 = 1) then { exists e1 { exists e2 { (() = g[3]) } } } else { (v,) })) => :any}; h(a: any) := a; f := t[h]; x: any; all{ f[x] }",
     ...done("()"),
   },
   // The check ahead of a fork tries nothing that binds an unknown the
@@ -789,115 +785,108 @@ const measured: readonly Measured[] = [
   { id: "ACA3", source: "x: any; if (v := (x | x); v = 1; v = 2) then { 1 } else { 2 }", ...stuck },
   {
     id: "ACA4",
-    source: "f := (x: any) => one{ (v := (x | x); v = 1; v = 2; 7) | 8 }; x: any; f[x]",
+    source: "f(x: any) := one{ (v := (x | x); v = 1; v = 2; 7) | 8 }; x: any; f[x]",
     ...stuck,
   },
   { id: "ACA5", source: "x: any; all{ v := (x | 5); v = 1; v = 2 }; 5", ...stuck },
   {
     id: "AG0",
-    source: "v := 3; g := (a: any) => a; f := ((v | 3) = (a: any,)) => 5; x: any; all{ f[x] }",
+    source: "v := 3; g(a: any) := a; f((v | 3) = (a: any,)) := 5; x: any; all{ f[x] }",
     ...stuck,
   },
   {
     id: "AG1",
-    source:
-      "v := 3; g := (a: any) => a; f := ((v | 3) = { 1; (a: any,) }) => 5; x: any; all{ f[x] }",
+    source: "v := 3; g(a: any) := a; f((v | 3) = { 1; (a: any,) }) := 5; x: any; all{ f[x] }",
     ...stuck,
   },
   {
     id: "AG10",
     source:
-      "v := 3; g := (a: any) => a; f := ((v | 3) = (if (1 = 1) then { (a: any,) = v } else { 0 })) => 5; x: any; all{ f[x] }",
+      "v := 3; g(a: any) := a; f((v | 3) = (if (1 = 1) then { (a: any,) = v } else { 0 })) := 5; x: any; all{ f[x] }",
     ...stuck,
   },
   {
     id: "AG11",
-    source:
-      "v := 3; g := (a: any) => a; f := ((v | 3) = (k := ((a: any,) = v))) => 5; x: any; all{ f[x] }",
+    source: "v := 3; g(a: any) := a; f((v | 3) = (k := ((a: any,) = v))) := 5; x: any; all{ f[x] }",
     ...stuck,
   },
   {
     id: "AG12",
-    source:
-      "v := 3; g := (a: any) => a; f := ((v | 3) = (((a: any,) = v) | 4)) => 5; x: any; all{ f[x] }",
+    source: "v := 3; g(a: any) := a; f((v | 3) = (((a: any,) = v) | 4)) := 5; x: any; all{ f[x] }",
     ...stuck,
   },
   {
     id: "AG13",
     source:
-      "v := 3; g := (a: any) => a; f := ((v | 3) = (((a: any,) = v) where 1 = 1)) => 5; x: any; all{ f[x] }",
+      "v := 3; g(a: any) := a; f((v | 3) = (((a: any,) = v) where 1 = 1)) := 5; x: any; all{ f[x] }",
     ...done("()"),
   },
   {
     id: "AG14",
     source:
-      "v := 3; g := (a: any) => a; f := (((b: any,) | 3) = { 1; ((a: any,) = v) }) => 5; x: any; all{ f[x] }",
+      "v := 3; g(a: any) := a; f(((b: any,) | 3) = { 1; ((a: any,) = v) }) := 5; x: any; all{ f[x] }",
     ...stuck,
   },
   {
     id: "AG15",
     source:
-      "v := 3; g := (a: any) => a; f := (((b: any, c: any) | (d: any, e: any)) = { 1; ((a: any,) = v) }) => 5; x: any; all{ f[x] }",
+      "v := 3; g(a: any) := a; f(((b: any, c: any) | (d: any, e: any)) = { 1; ((a: any,) = v) }) := 5; x: any; all{ f[x] }",
     ...done("()"),
   },
   {
     id: "AG16",
     source:
-      "v := 3; g := (a: any) => a; f := ((b: any, c: any) = { 1; ((a: any,) = (d: any,)) }) => 5; x: any; all{ f[x] }",
+      "v := 3; g(a: any) := a; f((b: any, c: any) = { 1; ((a: any,) = (d: any,)) }) := 5; x: any; all{ f[x] }",
     ...done("()"),
   },
   {
     id: "AG17",
     source:
-      "v := 3; g := (a: any) => a; f := ({ 1; (b: any, c: any) } = { 1; (v = (d: any,)) }) => 5; x: any; all{ f[x] }",
+      "v := 3; g(a: any) := a; f({ 1; (b: any, c: any) } = { 1; (v = (d: any,)) }) := 5; x: any; all{ f[x] }",
     ...done("()"),
   },
   {
     id: "AG2",
-    source:
-      "v := 3; g := (a: any) => a; f := ((v | 3) = ((a: any,) = v)) => 5; x: any; all{ f[x] }",
+    source: "v := 3; g(a: any) := a; f((v | 3) = ((a: any,) = v)) := 5; x: any; all{ f[x] }",
     ...stuck,
   },
   {
     id: "AG3",
-    source:
-      "v := 3; g := (a: any) => a; f := ((v | 3) = { 1; ((a: any,) = v) }) => 5; x: any; all{ f[x] }",
+    source: "v := 3; g(a: any) := a; f((v | 3) = { 1; ((a: any,) = v) }) := 5; x: any; all{ f[x] }",
     ...stuck,
   },
   {
     id: "AG4",
-    source:
-      "v := 3; g := (a: any) => a; f := ((v | 3) = { 1; ((a: any,) = 3) }) => 5; x: any; all{ f[x] }",
+    source: "v := 3; g(a: any) := a; f((v | 3) = { 1; ((a: any,) = 3) }) := 5; x: any; all{ f[x] }",
     ...stuck,
   },
   {
     id: "AG5",
     source:
-      "v := 3; g := (a: any) => a; f := ({ 1; v } = { 1; ((a: any,) = v) }) => 5; x: any; all{ f[x] }",
+      "v := 3; g(a: any) := a; f({ 1; v } = { 1; ((a: any,) = v) }) := 5; x: any; all{ f[x] }",
     ...stuck,
   },
   {
     id: "AG6",
     source:
-      "v := 3; g := (a: any) => a; f := ((if (1 = 1) then { v } else { 3 }) = { 1; ((a: any,) = v) }) => 5; x: any; all{ f[x] }",
+      "v := 3; g(a: any) := a; f((if (1 = 1) then { v } else { 3 }) = { 1; ((a: any,) = v) }) := 5; x: any; all{ f[x] }",
     ...stuck,
   },
   {
     id: "AG7",
     source:
-      "v := 3; g := (a: any) => a; f := ((k := v) = { 1; ((a: any,) = v) }) => 5; x: any; all{ f[x] }",
+      "v := 3; g(a: any) := a; f((k := v) = { 1; ((a: any,) = v) }) := 5; x: any; all{ f[x] }",
     ...stuck,
   },
   {
     id: "AG8",
     source:
-      "v := 3; g := (a: any) => a; f := (exists e { v } = { 1; ((a: any,) = v) }) => 5; x: any; all{ f[x] }",
+      "v := 3; g(a: any) := a; f(exists e { v } = { 1; ((a: any,) = v) }) := 5; x: any; all{ f[x] }",
     ...stuck,
   },
   {
     id: "AG9",
-    source:
-      "v := 3; g := (a: any) => a; f := (v = { 1; ((a: any,) = v) }) => 5; x: any; all{ f[x] }",
+    source: "v := 3; g(a: any) := a; f(v = { 1; ((a: any,) = v) }) := 5; x: any; all{ f[x] }",
     ...stuck,
   },
   {
@@ -910,7 +899,7 @@ const measured: readonly Measured[] = [
   { id: "AJ2", source: "x: any; all{ a: any; one{ x = 1; x } = ((a,) = 3); 5 }", ...done("()") },
   {
     id: "AJ3",
-    source: "h := (k: any) => k; x: any; y: any; all{ a: any; y[x] = ((a,) = 3); 5 }",
+    source: "h(k: any) := k; x: any; y: any; all{ a: any; y[x] = ((a,) = 3); 5 }",
     ...done("()"),
   },
   { id: "AJ4", source: "x: any; all{ a: any; (x | x) = (a,); (x | x) = 3; 5 }", ...stuck },
@@ -922,7 +911,7 @@ const measured: readonly Measured[] = [
   { id: "AK1", source: "x: any; all{ a: any; (x | 3) = ((a,) = 3); 5 }", ...stuck },
   {
     id: "AK10",
-    source: "f := ((3 | 4) = ((a: any,) = 3)) => 5; x: any; r := all{ f[x] }; x = 3; r",
+    source: "f((3 | 4) = ((a: any,) = 3)) := 5; x: any; r := all{ f[x] }; x = 3; r",
     ...done("()"),
   },
   { id: "AK11", source: "x: any; all{ a: any; ((x | x) where 1 = 1) = ((a,) = 3); 5 }", ...stuck },
@@ -933,7 +922,7 @@ const measured: readonly Measured[] = [
   { id: "AK3", source: "x: any; all{ a: any; (x | x) = { 1; ((a,) = 3) }; 5 }", ...stuck },
   {
     id: "AK4",
-    source: "f := (x: any) => (a: any; (x | x) = ((a,) = 3)); x: any; all{ f[x] }",
+    source: "f(x: any) := (a: any; (x | x) = ((a,) = 3)); x: any; all{ f[x] }",
     ...stuck,
   },
   { id: "AK5", source: "x: any; all{ a: any; q := ((x | x) = ((a,) = 3)); 5 }", ...stuck },
@@ -949,67 +938,67 @@ const measured: readonly Measured[] = [
   },
   {
     id: "AK8",
-    source: "f := ((if (1 = 1) then { 3 } else { 4 }) = ((a: any,) = 3)) => 5; x: any; all{ f[x] }",
+    source: "f((if (1 = 1) then { 3 } else { 4 }) = ((a: any,) = 3)) := 5; x: any; all{ f[x] }",
     ...stuck,
   },
-  { id: "AK9", source: "f := ((3 | 4) = ((a: any,) = 3)) => 5; x: any; all{ f[x] }", ...stuck },
+  { id: "AK9", source: "f((3 | 4) = ((a: any,) = 3)) := 5; x: any; all{ f[x] }", ...stuck },
   {
     id: "AP66",
     source:
-      "v := 3; g := (a: any) => a; h0 := g; f := (((k1 := { 1; ((3,) = (3,)) }) = (if (1 = 1) then { ((v,) = v) } else { (a2: any,) }))) => 5; x: any; all{ f[x] }",
+      "v := 3; g(a: any) := a; h0 := g; f(((k1 := { 1; ((3,) = (3,)) }) = (if (1 = 1) then { ((v,) = v) } else { (a2: any,) }))) := 5; x: any; all{ f[x] }",
     ...done("()"),
   },
   // A tuple of integers is matched by MTup like any other (CT*, E*, P40).
-  { id: "TCT1", source: "f := ((3,) = 3) => 5; x: any; all{ f[x] }", ...done("()") },
+  { id: "TCT1", source: "f((3,) = 3) := 5; x: any; all{ f[x] }", ...done("()") },
   {
     id: "TCT10",
-    source: "f := (((3,),) = (a: any,)) => (a = 4; 5); x: any; all{ f[x] }",
+    source: "f(((3,),) = (a: any,)) := (a = 4; 5); x: any; all{ f[x] }",
     ...done("()"),
   },
   {
     id: "TCT11",
-    source: "f := ((a: any,) = ((3,),)) => (a = 4; 5); x: any; all{ f[x] }",
+    source: "f((a: any,) = ((3,),)) := (a = 4; 5); x: any; all{ f[x] }",
     ...done("()"),
   },
   { id: "TCT12", source: "x: any; all{ (3,) = x; x = 3 }", ...stuck },
   {
     id: "TCT13",
-    source: "g := (a: any) => a; f := ((3,) = g[3]) => 5; x: any; all{ f[x] }",
+    source: "g(a: any) := a; f((3,) = g[3]) := 5; x: any; all{ f[x] }",
     ...done("()"),
   },
-  { id: "TCT14", source: "f := ((3,)) => 5; x: any; all{ f[x]; x = 3 }", ...stuck },
+  { id: "TCT14", source: "f((3,)) := 5; x: any; all{ f[x]; x = 3 }", ...stuck },
   { id: "TCT15", source: "x: any; all{ x = (3,); x = 3 }", ...stuck },
   { id: "TCT16", source: "x: any; all{ x = ((3,), 4); x = (5, 4) }", ...stuck },
-  { id: "TCT2", source: "f := ((3,) = (4,)) => 5; x: any; all{ f[x] }", ...done("()") },
-  { id: "TCT3", source: "f := ((3,) = (a: any, b: any)) => 5; x: any; all{ f[x] }", ...done("()") },
-  { id: "TCT4", source: "f := ((a: any, b: any) = (3,)) => 5; x: any; all{ f[x] }", ...done("()") },
+  { id: "TCT2", source: "f((3,) = (4,)) := 5; x: any; all{ f[x] }", ...done("()") },
+  { id: "TCT3", source: "f((3,) = (a: any, b: any)) := 5; x: any; all{ f[x] }", ...done("()") },
+  { id: "TCT4", source: "f((a: any, b: any) = (3,)) := 5; x: any; all{ f[x] }", ...done("()") },
   {
     id: "TCT5",
-    source: "f := ((a: any,) = (3,)) => a; x: any; r := all{ f[x] }; x = (3,); r",
+    source: "f((a: any,) = (3,)) := a; x: any; r := all{ f[x] }; x = (3,); r",
     ...done("(3,)"),
   },
   { id: "TCT6", source: "x: any; all{ q := (((3,) = 3) where 1 = 1); 5 }", ...done("()") },
   { id: "TCT7", source: "x: any; all{ x = (((3,) = 3) where 1 = 1); 5 }", ...done("()") },
-  { id: "TCT8", source: "f := (x: any) => ((3,) = 3); x: any; all{ f[x] }", ...done("()") },
+  { id: "TCT8", source: "f(x: any) := ((3,) = 3); x: any; all{ f[x] }", ...done("()") },
   {
     id: "TCT9",
-    source: "f := (x: any) => (x = (((3,) = 3) where 1 = 1)); x: any; all{ f[x] }",
+    source: "f(x: any) := (x = (((3,) = 3) where 1 = 1)); x: any; all{ f[x] }",
     ...done("()"),
   },
   {
     id: "TP40",
     source:
-      "v := 3; g := (a: any) => a; t := type{((if (1 = 1) then { exists e1 { exists e2 { (() = g[3]) } } } else { (v,) })) => :any}; h := (a: any) => a; f := t[h]; x: any; all{ f[x] }",
+      "v := 3; g(a: any) := a; t := type{((if (1 = 1) then { exists e1 { exists e2 { (() = g[3]) } } } else { (v,) })) => :any}; h(a: any) := a; f := t[h]; x: any; all{ f[x] }",
     ...done("()"),
   },
   {
     id: "TE1",
-    source: "g := (a: any) => a; f := ((() = g[3])) => 5; x: any; all{ f[x] }",
+    source: "g(a: any) := a; f((() = g[3])) := 5; x: any; all{ f[x] }",
     ...done("()"),
   },
   {
     id: "TE2",
-    source: "g := (a: any) => a; f := (((4,) = g[3])) => 5; x: any; all{ f[x] }",
+    source: "g(a: any) := a; f(((4,) = g[3])) := 5; x: any; all{ f[x] }",
     ...done("()"),
   },
   { id: "TE3", source: "x: any; all{ x = ((() = 3) where 1 = 1); 5 }", ...done("()") },
@@ -1023,12 +1012,12 @@ const measured: readonly Measured[] = [
   },
   {
     id: "R7D3",
-    source: "g := (a: any) => a; x: any; all{ v := (g[x] | g[x]); v = 1; v = 2 }; 5",
+    source: "g(a: any) := a; x: any; all{ v := (g[x] | g[x]); v = 1; v = 2 }; 5",
     ...stuck,
   },
   {
     id: "R7D4",
-    source: "x: any; all{ c := ((a: any) => x); v := (c[0] | c[0]); v = 1; v = 2 }; 5",
+    source: "x: any; all{ c(a: any) := x; v := (c[0] | c[0]); v = 1; v = 2 }; 5",
     ...stuck,
   },
   {
@@ -1064,7 +1053,7 @@ const measured: readonly Measured[] = [
   },
   {
     id: "R7D11",
-    source: "g := (a: any) => a; x: any; all{ i := (0 | 1); v := g[x]; v = 1; v = 2 }; 5",
+    source: "g(a: any) := a; x: any; all{ i := (0 | 1); v := g[x]; v = 1; v = 2 }; 5",
     ...stuck,
   },
   { id: "R7D12", source: "x: any; all{ i := (0 | 1); v: any; v = x; v = 1; v = 2 }; 5", ...stuck },
@@ -1085,13 +1074,12 @@ const measured: readonly Measured[] = [
   {
     id: "R7D19",
     source:
-      "f := (p: any, w: any) => (p = w); x: any; all{ w: any; v := (f[x, w] | f[x, w]); w = 1; w = 2 }; 5",
+      "f(p: any, w: any) := (p = w); x: any; all{ w: any; v := (f[x, w] | f[x, w]); w = 1; w = 2 }; 5",
     ...stuck,
   },
   {
     id: "R7D20",
-    source:
-      "x: any; all{ w: any; c := ((a: any) => (w = x)); v := (c[0] | c[0]); w = 1; w = 2 }; 5",
+    source: "x: any; all{ w: any; c(a: any) := (w = x); v := (c[0] | c[0]); w = 1; w = 2 }; 5",
     ...stuck,
   },
   {
@@ -1112,13 +1100,13 @@ const measured: readonly Measured[] = [
   },
   {
     id: "R7D30",
-    source: "g := (a: any) => a; x: any; all{ i := (0 | 1); v := g[x]; v = 1; v = 2 }; 5",
+    source: "g(a: any) := a; x: any; all{ i := (0 | 1); v := g[x]; v = 1; v = 2 }; 5",
     ...stuck,
   },
   {
     id: "R7D31",
     source:
-      "g := (a: any) => a; x: any; if (i := (0 | 1); v := g[x]; v = 1; v = 2) then { 1 } else { 2 }",
+      "g(a: any) := a; x: any; if (i := (0 | 1); v := g[x]; v = 1; v = 2) then { 1 } else { 2 }",
     ...stuck,
   },
   {
@@ -1142,13 +1130,13 @@ const measured: readonly Measured[] = [
   {
     id: "R7D38",
     source:
-      "t := (a: any) => a; x: any; all{ i := (0 | 1); v: t; v = x; w: any; w = v; w = 1; w = 2 }; 5",
+      "t(a: any) := a; x: any; all{ i := (0 | 1); v: t; v = x; w: any; w = v; w = 1; w = 2 }; 5",
     ...stuck,
   },
   {
     id: "R7D39",
     source:
-      "g := (a: any) => a; x: any; all{ i := (0 | 1); exists v { (v, 1) = g[(x, 1)]; v = 1; v = 2 } }; 5",
+      "g(a: any) := a; x: any; all{ i := (0 | 1); exists v { (v, 1) = g[(x, 1)]; v = 1; v = 2 } }; 5",
     ...stuck,
   },
   {
@@ -1160,21 +1148,21 @@ const measured: readonly Measured[] = [
   {
     id: "R7D42",
     source:
-      "g := (a: any) => a; f := (x: any) => one{ (i := (0 | 1); v := g[x]; v = 1; v = 2; 7) | 8 }; x: any; f[x]",
+      "g(a: any) := a; f(x: any) := one{ (i := (0 | 1); v := g[x]; v = 1; v = 2; 7) | 8 }; x: any; f[x]",
     ...stuck,
   },
   // A function equals itself and a search's copy of it (F13, F14), not the
   // closures two calls make (F2) nor two wrappers of one function (F21).
-  { id: "F13", source: "f := (x: any) => x; x := all{ f }; x[0] = f; 5", ...done("5") },
-  { id: "F14", source: "f := (x: any) => x; x := all{ f | f }; x[0] = x[1]; 5", ...done("5") },
+  { id: "F13", source: "f(x: any) := x; x := all{ f }; x[0] = f; 5", ...done("5") },
+  { id: "F14", source: "f(x: any) := x; x := all{ f | f }; x[0] = x[1]; 5", ...done("5") },
   {
     id: "F2",
-    source: "h := (y: any) => ((x: any) => x + y); a := h[1]; b := h[1]; a = b; 5",
+    source: "h(y: any) := ((x: any) => x + y); a := h[1]; b := h[1]; a = b; 5",
     ...stuck,
   },
   {
     id: "F21",
-    source: "f := (x: int) => x; t := type{(:int) => :int}; a := t[f]; b := t[f]; a = b; 5",
+    source: "f(x: int) := x; t := type{(:int) => :int}; a := t[f]; b := t[f]; a = b; 5",
     ...stuck,
   },
   // Ranges (measured with --assume-verified, as funl runs). A declared range
@@ -1183,24 +1171,23 @@ const measured: readonly Measured[] = [
   // assertion `q |> t`, run as t[q] on the new unknown q.
   { id: "O1", source: "f(x: any): int := x; f[()]", ...stuck },
   { id: "O2", source: "f(x: any): int := x; f[3]", ...done("3") },
-  { id: "O3", source: "f := (x: any) => :int; f[()]", ...stuck },
+  { id: "O3", source: "f(x: any) := :int; f[()]", ...stuck },
   { id: "O8", source: "f(x: any): int := x; one{ f[()] | 7 }", ...stuck },
   { id: "O9", source: "f(x: any): int := (x | 9); all{ f[()] }", ...stuck },
   { id: "O10", source: "f(x: any)<decides>: int := x; one{ f[()] | 7 }", ...stuck },
-  { id: "R3", source: "ten := (r: any) => r * 10; f(n: int): ten := n; f[4]", ...done("40") },
+  { id: "R3", source: "ten(r: any) := r * 10; f(n: int): ten := n; f[4]", ...done("40") },
   {
     id: "R4",
-    source:
-      "nat := (k: any) => { k >= 0; k }; f(n: int)<decides>: nat := n - 5; all{ f[7] | f[3] }",
+    source: "nat(k: any) := { k >= 0; k }; f(n: int)<decides>: nat := n - 5; all{ f[7] | f[3] }",
     ...stuck,
   },
   {
     id: "R5",
-    source: "two := (r: any) => (r | r + 1); f(n: int): two := n; f[4]",
+    source: "two(r: any) := (r | r + 1); f(n: int): two := n; f[4]",
     ...stuck,
   },
-  { id: "R8", source: "f := (x: any) => (:int, :int); f[0]", ...stuck },
-  { id: "R9", source: "f := (x: any) => (y: int); f[0]", ...stuck },
+  { id: "R8", source: "f(x: any) := (:int, :int); f[0]", ...stuck },
+  { id: "R9", source: "f(x: any) := (y: int); f[0]", ...stuck },
   { id: "R10", source: "f(x: any): int := (x | 9); f[3]", ...done("3", "9") },
   { id: "R11", source: "k := 5; f(n: int): int := k; f[0]", ...done("5") },
   // No occurs check: an equation that would make a tuple contain itself is
@@ -1261,8 +1248,8 @@ const measured: readonly Measured[] = [
   { id: "PC36", source: "all{ x := 25; 0 < x < 20 }", ...done("()") },
   { id: "PC37", source: "all{ x: any; x = 1 | 7 where x > 3; x }", ...done("(7,)") },
   { id: "PC38", source: "all{ x := (1, 2; 3, 4); x }", ...done("((3, 4),)") },
-  { id: "PC39", source: "all{ f := ((x: int) => x + 1 | 10); f[2] }", ...done("(3, 10)") },
-  { id: "PC40", source: "all{ f := ((x: int) => x = 1 | 2); (f[1], f[2]) }", ...done("((1, 2),)") },
+  { id: "PC39", source: "all{ f(x: int) := x + 1 | 10; f[2] }", ...done("(3, 10)") },
+  { id: "PC40", source: "all{ f(x: int) := x = 1 | 2; (f[1], f[2]) }", ...done("((1, 2),)") },
   { id: "PC41", source: "all{ (:int) = 3 }", ...done("(3,)") },
   { id: "PC42", source: "all{ x: any; x = (:int) = 3; x }", ...done("(3,)") },
   { id: "PC43", source: "all{ x: any; x = 1 + 2 > 2 | 1; x }", ...done("(3, 3)") },
@@ -1272,16 +1259,16 @@ const measured: readonly Measured[] = [
     ...done("((1, 2), (1, 10), (2, 3), (2, 20))"),
   },
   { id: "PC45", source: "all{ x: any; (x, 2) = (1, 2) | (3, 4); x }", ...done("(1,)") },
-  { id: "PC46", source: "all{ f := (x: int) => x; f[(1, 9)] }", ...done("()") },
-  { id: "PC47", source: "all{ f := (x: int, y > 7; y: int) => y; f[9] }", ...stuck },
-  { id: "PC48", source: "all{ f := (x: int, y: int) => x + y; f[1, 2] }", ...done("(3,)") },
+  { id: "PC46", source: "all{ f(x: int) := x; f[(1, 9)] }", ...done("()") },
+  { id: "PC47", source: "all{ f(x: int, y > 7; y: int) := y; f[9] }", ...stuck },
+  { id: "PC48", source: "all{ f(x: int, y: int) := x + y; f[1, 2] }", ...done("(3,)") },
   { id: "PC49", source: "all{ x := 3; y := 1 < x < 5 | 2; y }", ...done("(1,)") },
   { id: "PC50", source: "all{ x: any; x = 7; x > 2 | 9 > 1 }", ...done("(7,)") },
   // where's right side is a braced block alone or a list (`KeyBlock | Defs`).
   { id: "PC51", source: "all{ (1 where {2 = 2}, 3) }", ...done("((1, 3),)") },
   {
     id: "PC52",
-    source: "all{ f := (x: int where {x > 0}, y: int) => x + y; f[1, 2] }",
+    source: "all{ f(x: int where {x > 0}, y: int) := x + y; f[1, 2] }",
     ...done("(3,)"),
   },
   { id: "PC53", source: "all{ (x := 1 where {2 > 1}, 7) }", ...done("((1, 7),)") },
@@ -1295,22 +1282,22 @@ const measured: readonly Measured[] = [
   { id: "R5", source: "all{ (1 where 3 = 3, 5 where {2 = 2}, 4) }", ...done("(1,)") },
   {
     id: "R6",
-    source: "all{ f := ((x: int where {x > 0} where {x < 5}, y: int) => x + y); f[1 | 7, 2] }",
+    source: "all{ f(x: int where {x > 0} where {x < 5}, y: int) := x + y; f[1 | 7, 2] }",
     ...done("(3,)"),
   },
   {
     id: "R7",
-    source: "all{ f := ((1 | 2 where {3 = 3}, y: int) => y); f[1 | 5, 2] }",
+    source: "all{ f(1 | 2 where {3 = 3}, y: int) := y; f[1 | 5, 2] }",
     ...done("(2,)"),
   },
   {
     id: "R8",
-    source: "all{ f := ((x := 1 | 2 where {x > 1}, y: int) => x + y); f[1 | 2, 2] }",
+    source: "all{ f(x := 1 | 2 where {x > 1}, y: int) := x + y; f[1 | 2, 2] }",
     ...done("(4,)"),
   },
   { id: "R9", source: "all{ x := 1 | 2 where {x > 1}, 9; x }", ...done("(2,)") },
   { id: "R10", source: "all{ x: int = 1 | 2 where {x > 1}, 9; x }", ...done("(2,)") },
-  { id: "R11", source: "all{ f := ((x: int) => x where {x > 1}); f[1 | 2] }", ...done("(2,)") },
+  { id: "R11", source: "all{ f(x: int) := x where {x > 1}; f[1 | 2] }", ...done("(2,)") },
   { id: "R12", source: "all{ f := ((x: int) => x where {x > 1}, 5); f[1][2] }", ...stuck },
   { id: "R13", source: "all{ x := 3 where {y := 1 | 2; y > 1}; x }", ...done("(3,)") },
   { id: "R14", source: "all{ x := 3 where {y := 4}, z := y; z }", ...done("(4,)") },
@@ -1319,12 +1306,12 @@ const measured: readonly Measured[] = [
   { id: "R17", source: "all{ (1 where {2 = 2}, (y: int) => y)[0] }", ...done("(1,)") },
   {
     id: "R21",
-    source: "all{ g := ((x: int) => (y: int) => x + y where {y > 1}); g[1][1 | 2] }",
+    source: "all{ g(x: int) := ((y: int) => x + y where {y > 1}); g[1][1 | 2] }",
     ...done("(3,)"),
   },
   { id: "R24", source: "all{ x := (1 where {2 = 2}) | 5; x }", ...done("(1, 5)") },
-  { id: "R25", source: "all{ f := ((x: int where {x > 0}; 5) => x); f[5] }", ...stuck },
-  { id: "R26", source: "all{ g := ((a: int) => a); g[3 where {1 = 1}, 4] }", ...done("()") },
+  { id: "R25", source: "all{ f(x: int where {x > 0}; 5) := x; f[5] }", ...stuck },
+  { id: "R26", source: "all{ g(a: int) := a; g[3 where {1 = 1}, 4] }", ...done("()") },
   { id: "R27", source: "all{ x := 1 where {2 = 2} where 3 = 3, y := 2; y }", ...done("(2,)") },
   // Tuple + (n4.cmp): + appends two tuples, as the rewriter's reduceArithOp
   // Add on two arrays, and waits for unknown operands (so it does not run
@@ -1353,7 +1340,7 @@ const measured: readonly Measured[] = [
   { id: "TP18", source: "all{ (3, 5) - (2, 3) }", ...stuck },
   { id: "TP19", source: "all{ (3, 5) * (2, 3) }", ...stuck },
   { id: "TP20", source: "all{ (3, 5) < (2, 3) }", ...stuck },
-  { id: "TP21", source: "all{ f := ((a:any) => a); f + (1,) }", ...stuck },
+  { id: "TP21", source: "all{ f(a:any) := a; f + (1,) }", ...stuck },
   { id: "TP22", source: "all{ ((1,) + (2,)) = (1, 2) }", ...done("((1, 2),)") },
   { id: "TP23", source: "all{ ((1,) + (2,)) = (1, 3) }", ...done("()") },
   { id: "TP24", source: "all{ x:any; x = (1, 2); x + (3,) }", ...done("((1, 2, 3),)") },
@@ -1369,7 +1356,7 @@ const measured: readonly Measured[] = [
   { id: "OB3", source: "all{ y:any; 8 - (z := 3 * y; 3) }", ...stuck },
   { id: "OB4", source: "all{ y:any; 2 = 8 - (3 * y; 3); y = 1 }", ...done("()") },
   { id: "OB5", source: "all{ y:any; (8 - (3 * y; 3)) | 7 }", ...stuck },
-  { id: "OB6", source: "all{ f := ((a:any) => a); y:any; 2 = f[(3 * y; 3)] }", ...done("()") },
+  { id: "OB6", source: "all{ f(a:any) := a; y:any; 2 = f[(3 * y; 3)] }", ...done("()") },
   { id: "OB7", source: "all{ y:any; ((3 * y; 3), 4) }", ...stuck },
   { id: "OB8", source: "all{ y:any; 8 < (3 * y; 3) }", ...stuck },
   { id: "OB9", source: "all{ y:any; (3 * y; 9) > 8 }", ...stuck },
@@ -1393,27 +1380,27 @@ const measured: readonly Measured[] = [
   { id: "OB27", source: "all{ y:any; 1 + (y = 2; 1) }", ...done("(2,)") },
   { id: "OB28", source: "all{ y:any; 8 - (z:int; 3) }", ...stuck },
   { id: "OB29", source: "all{ y:any; 8 - (y = 1 | 2; 3) }", ...done("(5, 5)") },
-  { id: "OBR1", source: "all{ f := ((a:any) => (3 * a; 3)); y:any; 2 = 8 - f[y] }", ...stuck },
+  { id: "OBR1", source: "all{ f(a:any) := (3 * a; 3); y:any; 2 = 8 - f[y] }", ...stuck },
   {
     id: "OBR2",
-    source: "all{ f := ((a:any) => (3 * a; 3)); y:any; z := f[y]; 2 = 8 - z }",
+    source: "all{ f(a:any) := (3 * a; 3); y:any; z := f[y]; 2 = 8 - z }",
     ...done("()"),
   },
   { id: "OBR4", source: "all{ y:any; 2 = 8 - (x := 3; 3 * y; x) }", ...stuck },
   { id: "OBR6", source: "all{ y:any; 2 = 8 - (3, (3 * y; 4))[0] }", ...stuck },
-  { id: "OBR7", source: "all{ f := ((a:any) => 3); y:any; 2 = 8 - f[(3 * y; 1)] }", ...stuck },
+  { id: "OBR7", source: "all{ f(a:any) := 3; y:any; 2 = 8 - f[(3 * y; 1)] }", ...stuck },
   { id: "OBR8", source: "all{ y:any; 2 = 8 - ((3 * y; 3) | 4) }", ...stuck },
   { id: "OBR9", source: "all{ y:any; w:any; 8 - (y = w; 3) }", ...done("(5,)") },
   { id: "OBR10", source: "all{ y:any; w:any; 8 - (y = (1, w); 3) }", ...done("(5,)") },
   { id: "OBR11", source: "all{ y:any; 2 = 8 - (3 * (3 * y; 1)) }", ...stuck },
   { id: "OBR12", source: "all{ y:any; 2 = 8 - 3 * (3 * y; 1) }", ...stuck },
-  { id: "OBR13", source: "all{ y:any; g := ((a:any) => a); g[8 - (3 * y; 3)] }", ...stuck },
+  { id: "OBR13", source: "all{ y:any; g(a:any) := a; g[8 - (3 * y; 3)] }", ...stuck },
   { id: "OBR14", source: "all{ y:any; (8 - (3 * y; 3), 1)[1] }", ...stuck },
   { id: "OBR15", source: "all{ y:any; 8 - (all{3 * y}; 3) }", ...stuck },
   { id: "OBR16", source: "all{ y:any; 8 - (if (y = 1) then { 3 } else { 4 }) }", ...stuck },
   { id: "OBR17", source: "all{ y:any; 8 - (z:int; z = 3; z) }", ...done("(5,)") },
   { id: "OBR18", source: "all{ y:any; 8 - (z := 3; z) }", ...done("(5,)") },
-  { id: "OBR19", source: "all{ f := ((a:any) => a); 8 - f[3] }", ...done("(5,)") },
+  { id: "OBR19", source: "all{ f(a:any) := a; 8 - f[3] }", ...done("(5,)") },
   { id: "OBR20", source: "all{ y:any; 8 - (y; 3); y = 1 }", ...done("(1,)") },
   { id: "OBR21", source: "all{ y:any; 8 - (3 + y; 3); y = 1 }", ...done("(1,)") },
   { id: "OBR22", source: "all{ y:any; 2 = 8 - (y + 0; 3) }", ...stuck },
@@ -1451,7 +1438,7 @@ const measured: readonly Measured[] = [
   { id: "OWM8", source: "all{ y:any; 99 = 8 - (z:any; z = (y, 1); 3) }", ...done("()") },
   { id: "OWM9", source: "all{ y:any; 99 = 8 - (z:any; z; 3) }", ...done("()") },
   { id: "OWM10", source: "all{ y:any; 99 = 8 - (z:any; (z, y); 3) }", ...done("()") },
-  { id: "OWM11", source: "all{ y:any; 99 = 8 - (f := ((a:any) => 3 * y); 3) }", ...done("()") },
+  { id: "OWM11", source: "all{ y:any; 99 = 8 - (f(a:any) := 3 * y; 3) }", ...done("()") },
   { id: "OWM12", source: "all{ y:any; 99 = 8 - (y = y; 3) }", ...done("()") },
   { id: "OWM13", source: "all{ y:any; 99 = 8 - (all{y}; 3) }", ...done("()") },
   { id: "OWM14", source: "all{ y:any; 99 = 8 - (one{y}; 3) }", ...done("()") },
@@ -1482,14 +1469,14 @@ const measured: readonly Measured[] = [
   { id: "OWK12", source: "all{ y:any; 99 = 8 - (for (x : (1, 2)) { 3 * y }; 3) }", ...stuck },
   { id: "OWK13", source: "all{ y:any; 99 = 8 - (if (3 * y) then { 1 } else { 2 }; 3) }", ...stuck },
   { id: "OWK14", source: "all{ y:any; 99 = 8 - (y[0]; 3) }", ...stuck },
-  { id: "OWK15", source: "all{ y:any; 99 = 8 - (f := ((a:any) => 3 * a); f[y]; 3) }", ...stuck },
-  { id: "OWK20", source: "all{ y:any; f := ((a:any) => (3 * y; a)); 99 = 8 - f[1] }", ...stuck },
+  { id: "OWK15", source: "all{ y:any; 99 = 8 - (f(a:any) := 3 * a; f[y]; 3) }", ...stuck },
+  { id: "OWK20", source: "all{ y:any; f(a:any) := (3 * y; a); 99 = 8 - f[1] }", ...stuck },
   {
     id: "OWK21",
-    source: "all{ y:any; f := ((a:any) => (3 * y; a)); z := f[1]; 99 = 8 - z }",
+    source: "all{ y:any; f(a:any) := (3 * y; a); z := f[1]; 99 = 8 - z }",
     ...done("()"),
   },
-  { id: "OWK22", source: "all{ y:any; 99 = 8 - (g := ((a:any) => (3 * y; a)); g)[3] }", ...stuck },
+  { id: "OWK22", source: "all{ y:any; 99 = 8 - (g(a:any) := (3 * y; a); g)[3] }", ...stuck },
   {
     id: "OWK23",
     source: "all{ y:any; f := (3 * y; ((a:any) => a)); 99 = 8 - f[3] }",
@@ -1510,7 +1497,7 @@ const measured: readonly Measured[] = [
   // still holds the operator there (review round 2).
   {
     id: "OG1",
-    source: "all{ y:any; g := ((a:any) => 3 * a); c := (1 | 2); 7 = 8 - (g[y]; 3) }",
+    source: "all{ y:any; g(a:any) := 3 * a; c := (1 | 2); 7 = 8 - (g[y]; 3) }",
     ...stuck,
   },
   { id: "OG2", source: "all{ y:any; c := (1 | 2); 7 = 8 - (all{3 * y}; 3) }", ...stuck },
@@ -1533,23 +1520,23 @@ const measured: readonly Measured[] = [
   { id: "OG7", source: "all{ y:any; c := (1 | 2); 7 = 8 - ((3 * y | 1); 3) }", ...stuck },
   {
     id: "OG8",
-    source: "all{ y:any; g := ((a:any) => 3 * a); c := (1 | 2); 8 < (g[y]; 3) }",
+    source: "all{ y:any; g(a:any) := 3 * a; c := (1 | 2); 8 < (g[y]; 3) }",
     ...stuck,
   },
   {
     id: "OG10",
     source:
-      "all{ y:any; g := ((a:any) => 3 * a); if ((1 | 2); 5 = 8 - (g[y]; 1)) then { 1 } else { 2 } }",
+      "all{ y:any; g(a:any) := 3 * a; if ((1 | 2); 5 = 8 - (g[y]; 1)) then { 1 } else { 2 } }",
     ...stuck,
   },
   {
     id: "OG11",
-    source: "all{ y:any; g := ((a:any) => 3 * a); c := (1 | 2); 7 = 8 - (h := g; h[y]; 3) }",
+    source: "all{ y:any; g(a:any) := 3 * a; c := (1 | 2); 7 = 8 - (h := g; h[y]; 3) }",
     ...stuck,
   },
   {
     id: "OG12",
-    source: "all{ g := ((a:any) => 3 * a); c := (1 | 2); 7 = 8 - (g[1]; 3) }",
+    source: "all{ g(a:any) := 3 * a; c := (1 | 2); 7 = 8 - (g[1]; 3) }",
     ...done("()"),
   },
 ];
@@ -1578,9 +1565,9 @@ describe("Essential Verse's measured results", () => {
     ["1 < exists z { z = 1; z } > 0", "()"],
     ["1 < fail > 0", "()"],
   ])("reads the turning chain %s as the reference", (expression, answers) => {
-    const result = new Machine(
-      parse(`all{ x := 2; y := 3; g := ((a: int) => a); ${expression} }`),
-    ).run(20000);
+    const result = new Machine(parse(`all{ x := 2; y := 3; g(a: int) := a; ${expression} }`)).run(
+      20000,
+    );
     expect(result.answers.map((answer) => answer.text)).toEqual([answers]);
   });
 
@@ -1932,21 +1919,15 @@ describe("Essential Verse's measured results", () => {
     // Verse: 1. Its EqVal compares two function terms by what they say, so
     // two identity functions written apart are equal; funl compares a
     // function only with itself (or a copy a search hands back).
-    const result = new Machine(parse("f := (y: any) => y; g := (y: any) => y; f = g; 1")).run(
-      20000,
-    );
+    const result = new Machine(parse("f(y: any) := y; g(y: any) := y; f = g; 1")).run(20000);
     expect(result.status).toBe("stuck");
   });
 
   it("departs by funl's own resource limit: searches nest at most 200 deep", () => {
     // Verse: TIMEOUT on `loop(x:any) := loop(x); loop(0)` and on loop[0].
     // Each f(x) nests a check, and funl's nesting limit is an error.
-    expect(new Machine(parse("loop := (x: any) => loop(x); loop(0)")).run(20000).status).toBe(
-      "error",
-    );
-    expect(new Machine(parse("loop := (x: any) => loop[x]; loop[0]")).run(2000).status).toBe(
-      "limited",
-    );
+    expect(new Machine(parse("loop(x: any) := loop(x); loop(0)")).run(20000).status).toBe("error");
+    expect(new Machine(parse("loop(x: any) := loop[x]; loop[0]")).run(2000).status).toBe("limited");
   });
 });
 
@@ -1955,12 +1936,12 @@ describe("Essential Verse's verify on broken checks", () => {
   // whose body may leave a check stuck on its count, and accepts one whose
   // body fails beside it. funl's verdict for the first is "stuck".
   it.each([
-    ["V1", "f := (x: int)<decides> => (check<succeeds>{ fail } | x)", "stuck"],
-    ["V2", "f := (x: int)<decides> => { check<succeeds>{ fail }; fail }", "proved"],
-    ["V3", "g := (n: int)<decides> => { n > 0; n }; f := (x: int)<succeeds> => g(x)", "stuck"],
-    ["V4", "f := (x: int)<decides> => { check<succeeds>{ fail }; 1 }", "stuck"],
-    ["V5", "f := (x: int)<succeeds> => { y := (x | 0); check<succeeds>{ y > 0 } }", "stuck"],
-    ["V6", "f := (x: int)<succeeds> => 1", "proved"],
+    ["V1", "f(x: int)<decides> := (check<succeeds>{ fail } | x)", "stuck"],
+    ["V2", "f(x: int)<decides> := { check<succeeds>{ fail }; fail }", "proved"],
+    ["V3", "g(n: int)<decides> := { n > 0; n }; f(x: int)<succeeds> := g(x)", "stuck"],
+    ["V4", "f(x: int)<decides> := { check<succeeds>{ fail }; 1 }", "stuck"],
+    ["V5", "f(x: int)<succeeds> := { y := (x | 0); check<succeeds>{ y > 0 } }", "stuck"],
+    ["V6", "f(x: int)<succeeds> := 1", "proved"],
   ])("%s: %s", (_, source, verdict) => {
     expect(verify(parse(`${source}; 0`)).functions.at(-1)?.verdict).toBe(verdict);
   });
@@ -1977,29 +1958,25 @@ describe("Essential Verse's verify on ascriptions (Skolemise)", () => {
   // skolemises a statement `z: t := e` after its check (TOfTypeVD); a
   // callee's statement is run (TOfTypeXD).
   it.each([
-    ["VD1", "g(x: int): int := x + 1; f := (y: int)<succeeds> => g(y) > y", "violated"],
-    ["VD2", "g := ((x: int) => (:int = x + 1)); f := (y: int)<succeeds> => g(y) > y", "violated"],
-    ["VD3", "g(x: int)<decides>: int := x > 0; f := (y: int)<decides> => g[y]", "proved"],
+    ["VD1", "g(x: int): int := x + 1; f(y: int)<succeeds> := g(y) > y", "violated"],
+    ["VD2", "g := ((x: int) => (:int = x + 1)); f(y: int)<succeeds> := g(y) > y", "violated"],
+    ["VD3", "g(x: int)<decides>: int := x > 0; f(y: int)<decides> := g[y]", "proved"],
     ["VD4", "g(x: int)<succeeds>: int := x > 0", "violated"],
     ["VD5", "g(n: int)<succeeds>: int := if (n < 1) then { 0 } else { n + g(n - 1) }", "proved"],
-    ["VD6", "g := ((x: int) => (:int = (x > 0))); f := (y: int)<succeeds> => g(y)", "proved"],
+    ["VD6", "g := ((x: int) => (:int = (x > 0))); f(y: int)<succeeds> := g(y)", "proved"],
     [
       "S1",
-      "g := ((x: int) => (z := x + 1; :int = z)); f := (y: int)<succeeds> => g(y) > y",
+      "g := ((x: int) => (z := x + 1; :int = z)); f(y: int)<succeeds> := g(y) > y",
       "violated",
     ],
     [
       "S2",
-      "g := ((x: int) => if (x > 0) then { :int = x + 1 } else { :int = 1 }); f := (y: int)<succeeds> => g(y) > 0",
+      "g := ((x: int) => if (x > 0) then { :int = x + 1 } else { :int = 1 }); f(y: int)<succeeds> := g(y) > 0",
       "violated",
     ],
-    ["S3", "g := ((x: int) => (z: int := x + 1)); f := (y: int)<succeeds> => g(y) > y", "violated"],
-    ["S4", "g := ((x: int) => :int); f := (y: int)<succeeds> => g(y) > y", "violated"],
-    [
-      "S7",
-      "g := ((x: int) => (:int = x + 1) | 5); f := (y: int)<succeeds> => g[y] > y",
-      "violated",
-    ],
+    ["S3", "g := ((x: int) => (z: int := x + 1)); f(y: int)<succeeds> := g(y) > y", "violated"],
+    ["S4", "g := ((x: int) => :int); f(y: int)<succeeds> := g(y) > y", "violated"],
+    ["S7", "g := ((x: int) => (:int = x + 1) | 5); f(y: int)<succeeds> := g[y] > y", "violated"],
     [
       "R3-2",
       "g := ((x: int) => (:int = (z := x + 1; z))); f(y: int)<succeeds> := g(y) > y",
@@ -2042,15 +2019,12 @@ describe("Essential Verse's verify on ascriptions (Skolemise)", () => {
   // verifies such a function where it is made and skolemises, rejects each
   // f too (measured: R3-1 both spellings, P7, P8).
   it.each([
-    ["R3-1", "g(x: int)(w: int): int := x + w; f := (y: int)<succeeds> => g(y)(1) > y"],
-    [
-      "R3-1b",
-      "g := ((x: int) => (w: int) => (:int = x + w)); f := (y: int)<succeeds> => g(y)(1) > y",
-    ],
+    ["R3-1", "g(x: int)(w: int): int := x + w; f(y: int)<succeeds> := g(y)(1) > y"],
+    ["R3-1b", "g := ((x: int) => (w: int) => (:int = x + w)); f(y: int)<succeeds> := g(y)(1) > y"],
     ["P7", "mk(n: int) := ((x: int) => (:int = x - n)); f(y: int)<succeeds> := mk(1)(y) < y"],
     [
       "P8",
-      "gg(x: int) := x - 1; h := (k: type{(:int)<succeeds> => :int}, x: int) => k(x); m(y: int)<succeeds> := h(gg, y) < y",
+      "gg(x: int) := x - 1; h(k: type{(:int)<succeeds> => :int}, x: int) := k(x); m(y: int)<succeeds> := h(gg, y) < y",
     ],
   ])("%s: %s", (_, source) => {
     expect(verify(parse(`${source}; 0`)).functions.at(-1)?.verdict).toBe("violated");
@@ -2081,16 +2055,16 @@ describe("Essential Verse's verify on tuple + and operand blocks", () => {
   // (unless a fact equates the skolem with a tuple: see docs/feature-map.md).
   // An operator also waits there for its operand block's statements.
   it.each([
-    ["TV1", "f := (a: int, b: int) => (a, b) + (1,)", "proved"],
-    ["TV2", "f := (a: any) => a + (1,)", "stuck"],
-    ["TV3", "f := (a: int) => a + (1,)", "stuck"],
-    ["TV4", "f := (a: any, b: any) => (a, b) + ()", "proved"],
-    ["TV5", "f := (a: int) => (a,) + (a + 1,)", "proved"],
-    ["TV6", "f := (a: int) => ((a,) + (1,))[0] + 1", "proved"],
-    ["TV9", "f := (a: any) => (a + (1,); 1)", "stuck"],
-    ["OV1", "f := (a: int) => 8 - (3 * a; 3)", "proved"],
-    ["OV2", "f := (a: any) => 8 - (3 * a; 3)", "stuck"],
-    ["OV4", "y: any; f := (a: int) => 8 - (3 * y; a)", "stuck"],
+    ["TV1", "f(a: int, b: int) := (a, b) + (1,)", "proved"],
+    ["TV2", "f(a: any) := a + (1,)", "stuck"],
+    ["TV3", "f(a: int) := a + (1,)", "stuck"],
+    ["TV4", "f(a: any, b: any) := (a, b) + ()", "proved"],
+    ["TV5", "f(a: int) := (a,) + (a + 1,)", "proved"],
+    ["TV6", "f(a: int) := ((a,) + (1,))[0] + 1", "proved"],
+    ["TV9", "f(a: any) := (a + (1,); 1)", "stuck"],
+    ["OV1", "f(a: int) := 8 - (3 * a; 3)", "proved"],
+    ["OV2", "f(a: any) := 8 - (3 * a; 3)", "stuck"],
+    ["OV4", "y: any; f(a: int) := 8 - (3 * y; a)", "stuck"],
   ])("%s: %s", (_, source, verdict) => {
     expect(verify(parse(`${source}; 0`)).functions.at(-1)?.verdict).toBe(verdict);
   });

@@ -286,7 +286,7 @@ const NAME_LENGTH = 36;
 
 /**
  * How each function is named in a row: by the name its term is bound to
- * (`f` of `f := (x: int)<succeeds> => …`), read from the definition itself,
+ * (`f` of `f(x: int)<succeeds> := …`), read from the definition itself,
  * so a function that is only part of what a name is bound to (the first
  * item of `p := (… => …, 1)`) is not called `p`. A function with no name
  * is called by its line, or by its code where the program's text is not at

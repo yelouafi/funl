@@ -76,15 +76,15 @@ function inferenceProgram(random: Random, depth: number, names: readonly string[
       `if (${name} := ${sub()}; ${name} > 0) then { ${sub([...names, name])} } else { ${sub()} }`,
     () => `for (${name} := ${sub()}) { ${sub([...names, name])} }`,
     () => `int[${sub()}]`,
-    () => `{f${depth} := ((${name}: any) => ${sub([...names, name])}); f${depth}[${sub()}]}`,
-    () => `{f${depth} := ((${name}: any) => ${sub([...names, name])}); f${depth}(${sub()})}`,
+    () => `{f${depth}(${name}: any) := ${sub([...names, name])}; f${depth}[${sub()}]}`,
+    () => `{f${depth}(${name}: any) := ${sub([...names, name])}; f${depth}(${sub()})}`,
     () => `{t${depth} := ${sub()}; t${depth}[${pick(["0", "1"])}]}`,
     () => `check<decides>{${sub()}}`,
     () => `{exists ${name} { ${name} = ${sub()}; ${name} }}`,
     () => `{var ${name} := ${sub()}; set ${name} = ${sub()}; ${name}}`,
     () => `{r${depth} := alloc[${sub()}]; write[r${depth}, ${sub()}]; read[r${depth}]}`,
     () =>
-      `{w${depth} := ((${name}: any) => ((u: any) => ${sub([...names, name, "u"])})); w${depth}[${sub()}][${sub()}]}`,
+      `{w${depth}(${name}: any) := ((u: any) => ${sub([...names, name, "u"])}); w${depth}[${sub()}][${sub()}]}`,
     () => `{exists ${name} { (${name}, 1) = (${sub()}, ${pick(atoms)}); (3, 7)[${name}] }}`,
     () => `{exists ${name} { ${sub([...names, name])}; (3, 7)[${name}] }}`,
     () =>
@@ -122,7 +122,7 @@ function verifyBody(
     () => `for (${name} := ${sub()}) { ${sub([...names, name])} }`,
     () => `int[${sub()}]`,
     () => `tuple[${sub()}]`,
-    () => `{f${depth} := ((${name}: any) => ${sub([...names, name])}); f${depth}[${sub()}]}`,
+    () => `{f${depth}(${name}: any) := ${sub([...names, name])}; f${depth}[${sub()}]}`,
     () => `${someName("(1, 2)")}[${pick(["0", "1", ...names])}]`,
     () => `check<${pick(effects)}>{${sub()}}`,
     () => `{exists ${name} { ${name} = ${sub()}; ${name} }}`,
@@ -131,7 +131,7 @@ function verifyBody(
     () => `{r${depth} := alloc[${sub()}]; write[r${depth}, ${sub()}]; read[r${depth}]}`,
     () => `{exists ${name} { ${sub([...names, name])}; (3, 7)[${name}] }}`,
     () =>
-      `{g${depth} := (${name}: any)<${pick(effects)}> => ${sub([...names, name])}; g${depth}[${sub()}]}`,
+      `{g${depth}(${name}: any)<${pick(effects)}> := ${sub([...names, name])}; g${depth}[${sub()}]}`,
   ];
   if (higherOrder) {
     forms.push(
@@ -232,7 +232,7 @@ describe("verify soundness against the Machine", () => {
       let checked = 0;
       for (let i = 0; i < 300; i++) {
         const effect = random.pick(effects);
-        const definition = `f := (p: any)<${effect}> => ${verifyBody(random, 3, ["p"], higherOrder)}; `;
+        const definition = `f(p: any)<${effect}> := ${verifyBody(random, 3, ["p"], higherOrder)}; `;
         const alone = parsed(`${definition}0`);
         if (alone === null || !vouches(alone)) continue;
         for (const argument of higherOrder ? functions : firstOrder) {
@@ -330,10 +330,10 @@ function factsBody(random: Random, depth: number, names: readonly string[]): str
 
 /** The helpers factsBody calls: a type, and declared functions verify proves. */
 const factsPrelude =
-  "nat := ((n: int)<decides> => { n >= 0; n }); h := (m: nat)<succeeds> => m + 1; " +
-  "r := (k: nat)<succeeds> => if (k < 1) then { 0 } else { r(k - 1) }; " +
-  "q := (k: nat)<decides> => if (k = 0) then { 0 } else { q[k - 2] }; " +
-  "g := (a: int)<decides> => { a > 2; a }; " +
+  "nat(n: int)<decides> := { n >= 0; n }; h(m: nat)<succeeds> := m + 1; " +
+  "r(k: nat)<succeeds> := if (k < 1) then { 0 } else { r(k - 1) }; " +
+  "q(k: nat)<decides> := if (k = 0) then { 0 } else { q[k - 2] }; " +
+  "g(a: int)<decides> := { a > 2; a }; " +
   "rn(k: int)<decides>: nat := { k >= 0; k }; dn(k: nat)<succeeds>: int := if (k = 0) then { 0 } else { dn(k - 1) }; " +
   "up(k: int)<succeeds>: ((u: int)<decides> => { u > k; u }) := k + 1; " +
   "sh(k: int)<succeeds>: ((u: int)<decides> => { u > 2; u - 3 }) := if (k > 2) then { k } else { 3 }; ";
@@ -348,7 +348,7 @@ describe("verify soundness on facts against the Machine", () => {
       let accepted = 0;
       for (let i = 0; i < 120; i++) {
         const effect = random.pick(["succeeds", "decides"] as const);
-        const definition = `${factsPrelude}f := (x: int, y: int)<${effect}> => ${factsBody(random, 3, ["x", "y"])}; `;
+        const definition = `${factsPrelude}f(x: int, y: int)<${effect}> := ${factsBody(random, 3, ["x", "y"])}; `;
         const alone = parsed(`${definition}0`);
         if (alone === null || !vouches(alone)) continue;
         accepted++;
@@ -431,8 +431,8 @@ function heapBody(random: Random, depth: number, names: readonly string[]): stri
  *
  * Helpers heapBody calls: one with local state, one that writes g, one that reads it, one that allocates. */
 const heapPrelude =
-  "loc := (z: int) => { var t := z; set t = t + 1; t }; k := (z: any) => write(g, z); " +
-  "rd := (z: int)<decides> => read(g) + z; mk := (z: any) => alloc(z); ";
+  "loc(z: int) := { var t := z; set t = t + 1; t }; k(z: any) := write(g, z); " +
+  "rd(z: int)<decides> := read(g) + z; mk(z: any) := alloc(z); ";
 
 describe("verify soundness on heap effects against the Machine", () => {
   const heaps = [
@@ -455,7 +455,7 @@ describe("verify soundness on heap effects against the Machine", () => {
     let checked = 0;
     for (let i = 0; i < 150; i++) {
       const heap = random.pick(heaps);
-      const definition = `${heapPrelude}q := alloc(mk(9)); f := (x: int)<iterates>${written(heap)} => ${heapBody(random, 3, ["x"])}; `;
+      const definition = `${heapPrelude}q := alloc(mk(9)); f(x: int)<iterates>${written(heap)} := ${heapBody(random, 3, ["x"])}; `;
       const program = (start: number, rest: string) =>
         `p := alloc(0); g := alloc(${start}); var gv := ${start}; ${definition}${rest}`;
       const alone = parsed(program(0, "0"));
@@ -561,7 +561,7 @@ describe("verify soundness with a type parameter against the Machine", () => {
       let vouched = 0;
       for (let i = 0; i < 120; i++) {
         const effect = random.pick(effects);
-        const definition = `f := (t: type, p: any)<${effect}> => ${typeBody(random, 3, ["t", "p"])}`;
+        const definition = `f(t: type, p: any)<${effect}> := ${typeBody(random, 3, ["t", "p"])}`;
         const alone = parsed(`${definition}; 0`);
         if (alone === null) continue;
         // The machine's verify: its worlds replay on their witnesses, and a
@@ -605,7 +605,7 @@ describe("verify soundness with a type parameter against the Machine", () => {
   );
 
   it("never proves a function that calls its type parameter", () => {
-    const program = parse("f := (t: type)<succeeds> => t[0]; 0");
+    const program = parse("f(t: type)<succeeds> := t[0]; 0");
     expect(verify(program).functions.map((report) => report.verdict)).toEqual(["inconclusive"]);
   });
 });
