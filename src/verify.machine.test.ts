@@ -39,11 +39,10 @@ import { declaredFunctions, inconclusiveText, verify, verifyingMachine } from ".
  */
 
 const BY_DECLARATION = "its path takes a call by its declaration";
-const NO_REFERENCE = "it needs a reference from outside the call, which has no source";
 const NO_WITNESS = "no integers satisfying its facts were found";
 const WAITS_ON_DECLARATION = "it waits on a call taken by its declaration";
 const HELD_UNREAD =
-  "its check ended with no result or a broken check while a match never finishes: no ending is read";
+  "its check ended with no result while a match never finishes: no ending is read";
 
 function checked(definitions: string, unreplayed: readonly string[] = []) {
   const { report, mismatches, skipped } = replay(definitions, "f");
@@ -59,7 +58,7 @@ function checked(definitions: string, unreplayed: readonly string[] = []) {
  * where: `{ kind: "stuck" }`, `{ kind: "broken" }`, `{ kind: "count", results }`.
  */
 function shownOnCall(program: Expression, lambda: Lambda, argument: string) {
-  const all: ({ kind: "stuck" | "broken" } | { kind: "count"; results: number })[] = [];
+  const all: ({ kind: "stuck" } | { kind: "count"; results: number })[] = [];
   exampleSearch(program).confirms(lambda, argument, (shown) => {
     all.push(shown.kind === "count" ? shown : { kind: shown.kind });
     return false;
@@ -318,15 +317,23 @@ describe("verify, machine mode: stuck worlds", () => {
     ]);
     expect(checked(open, [BY_DECLARATION, BY_DECLARATION]).verdict).toBe("proved");
     expect(ending(`${open}; f[()]`)).toBe("stuck");
-    // A range that rejects the tuple ends the call while >= waits: nothing is stuck.
+    // A range that rejects the tuple breaks its check while >= waits: both
+    // are stuck, whatever nat declares (Essential Verse's `e |> t` in a
+    // range is check<succeeds>{t[q]}; its verifier rejects nat too).
     const closed =
       "nat := (n: any)<decides>: int => { n >= 0; n }; f := (x: nat)<succeeds> => x + 1";
     expect(reports(closed)).toEqual([
-      ["proved", [], []],
-      ["proved", ["proved"], []],
+      [
+        "stuck",
+        [],
+        [
+          "declared <decides>, but this function may get stuck: >= only accepts integers. int(…) gave no result, but its results must be exactly one: the check is stuck.",
+        ],
+      ],
+      ["proved", ["stuck"], []],
     ]);
     expect(checked(closed, [BY_DECLARATION, BY_DECLARATION]).verdict).toBe("proved");
-    expect(ending(`${closed}; all{f[()]}`)).toBe("complete");
+    expect(ending(`${closed}; all{f[()]}`)).toBe("stuck");
     // An effect without a range is not taken by declaration: the type is
     // run inline, and both are stuck in it.
     const rangeless = "nat := (n: any)<decides> => { n >= 0; n }; f := (x: nat)<succeeds> => 1";
@@ -339,21 +346,18 @@ describe("verify, machine mode: stuck worlds", () => {
 
   it("says nothing of a world where a declared type waits on its own parameter's matches", () => {
     // The step taken for nat[x] waits for `other`, which is stuck on a tuple;
-    // the run does not wait: nat's range rejects the tuple and the call fails.
+    // so is the run, and nat's range rejects the tuple, which leaves the
+    // range's check stuck too.
     const source =
       "other := ((n: any) => { n >= 0; n }); nat := (n: other)<decides>: int => n; f := (x: nat)<succeeds> => 1";
     const report = checked(source, [BY_DECLARATION, BY_DECLARATION, WAITS_ON_DECLARATION]);
     expect(report.verdict).toBe("inconclusive");
     expect(report.findings).toEqual([]);
     expect(report.notes).toEqual([]);
-    // (Since review round 6 nat itself is unknown: its check fails with
-    // `other` unfinished, which is not read. So f also rests on a callee
-    // with no verdict.)
-    expect(report.inconclusive.map((reason) => reason.kind)).toEqual([
-      "unverified-callee",
-      "declaration-waits",
-    ]);
-    expect(ending(`${source}; all{f[()]}`)).toBe("complete");
+    // (nat itself may get stuck, on a tuple, so f rests on a callee with a
+    // verdict.)
+    expect(report.inconclusive.map((reason) => reason.kind)).toEqual(["declaration-waits"]);
+    expect(ending(`${source}; all{f[()]}`)).toBe("stuck");
   });
 });
 
@@ -371,7 +375,8 @@ describe("verify, machine mode: inconclusive is not a finding", () => {
     expect(report.inconclusive.map(inconclusiveText)).toEqual([
       `Budget: more than ${DEFAULT_VERIFY_LIMITS.assumptions} assumptions on one path.`,
     ]);
-  });
+    // 41 functions, replayed and run over a grid: seconds, more under load.
+  }, 20_000);
 
   it.each([
     [
@@ -535,34 +540,24 @@ describe("verify, machine mode: the machine around it", () => {
 });
 
 describe("verify, machine mode: a symbolic step is the concrete step it stands for", () => {
-  // A value equals itself unless a function is in it, which is not compared:
-  // of a tuple of unknown length nothing says there is none.
+  // A value equals itself, whatever it holds, functions included (EqVal):
+  // so does an unknown one, of a tuple of unknown length too.
   it.each([
     ["x = x", "f := (x: tuple)<succeeds> => { x = x; 1 }"],
     ["through an alias", "f := (x: tuple)<succeeds> => { y := x; y = x; 1 }"],
     ["inside a tuple", "f := (x: tuple)<succeeds> => { (x, 1) = (x, 1); 1 }"],
     ["collected", "f := (x: tuple)<succeeds> => { all{x} = (x,); 1 }"],
     ["as a condition", "f := (x: tuple)<succeeds> => if (x = x) then { 1 } else { 1 }"],
-  ])("does not match a tuple of unknown length with itself: %s", (_, source) => {
-    const report = checked(source);
-    expect(report.verdict).toBe("inconclusive");
-    expect(report.inconclusive.map(inconclusiveText)[0]).toContain("its items may hold functions");
-    // What "proved" would have missed.
-    expect(ending(`${source}; f[(((q: any) => q),)]`)).toBe("stuck");
+  ])("matches a tuple of unknown length with itself: %s", (_, source) => {
+    expect(checked(source).verdict).toBe("proved");
+    expect(ending(`${source}; all{f[(((q: any) => q),)]}`)).toBe("complete");
   });
 
-  it("splits an unknown value equated with itself on what it is", () => {
-    // An item of a tuple argument is any value: an integer matches itself, a function is stuck.
-    const report = checked("f := (a: any, b: any)<succeeds> => { a = a; 1 }", [NO_REFERENCE]);
-    expect(report.verdict).toBe("stuck");
-    const [finding] = report.findings;
-    expect(finding?.message).toContain("Function equality is outside this subset.");
-    expect(finding?.assumptions).toEqual([
-      "argument is a tuple of 2",
-      "a is not an integer",
-      "a is a function",
-    ]);
-    expect(finding?.witness).toBe("(((q: any) => q), 0)");
+  it("matches an unknown value with itself, a function too", () => {
+    expect(checked("f := (a: any, b: any)<succeeds> => { a = a; 1 }").verdict).toBe("proved");
+    expect(ending("f := (a: any, b: any) => { a = a; 1 }; all{f[((q: any) => q), 0]}")).toBe(
+      "complete",
+    );
     expect(checked("f := (x: int)<succeeds> => { x = x; 1 }").verdict).toBe("proved");
   });
 
@@ -589,9 +584,11 @@ describe("verify, machine mode: a symbolic step is the concrete step it stands f
   });
 
   it("indexes by a value that is not an integer as the machine does: a choice, not a failure", () => {
-    // The choice over positions waits behind `r[0]`, which waits for good:
-    // the call is stuck, where failing at once would have made it fail.
-    const source = "f := (x: any)<decides> => { r := all{ x > 0 }; r[0]; (10, 20, 30)[x] }";
+    // The choice over positions waits behind `one{ x > 0 }`, a one that
+    // waits for good, so not choice-free (Essential Verse's iter IF): the
+    // call is stuck, where failing at once would have made it fail. Verse
+    // measured: f[()] is stuck there too.
+    const source = "f := (x: any)<decides> => { one{ x > 0 }; (10, 20, 30)[x] }";
     const report = checked(source);
     expect(report.verdict).toBe("stuck");
     expect(report.findings[0]?.assumptions).toEqual(["x is not an integer"]);
@@ -728,7 +725,8 @@ describe("verify, machine mode: arithmetic keeps the bounds its operands give", 
     // The first alternative takes f[y] by f's own <fails>, which f breaks:
     // the world relies on a declaration but holds no result of a call, and
     // its path condition (y is a tuple of 2) says nothing of what f[y]
-    // really does. Its witness (0, (0, 0)) is a stuck call, not an error.
+    // really does. Its witness (0, (0, 0)) is a call stuck elsewhere, in
+    // `100 * y`, not in h(y).
     const definitions = `h := (n: int)<succeeds>: int => n;
 f := (x: int, y: any)<fails>: int => one{ (100 * y >= f[y]; 1) | h(y) }`;
     expect(ending(`${definitions}; f[(0, (0, 0))]`)).toBe("stuck");
@@ -740,14 +738,14 @@ f := (x: int, y: any)<fails>: int => one{ (100 * y >= f[y]; 1) | h(y) }`;
     const relying = report?.worlds.filter((world) => world.relies.length > 0) ?? [];
     expect(relying.length).toBeGreaterThan(0);
     expect(relying.map((world) => world.witness)).toEqual(relying.map(() => null));
-    const errors = report?.findings.find((finding) => finding.message.includes("may error"));
-    expect(errors?.message).toBe(
-      "declared <fails>, but this function may error: h(y) gave no result, but its results must be exactly one.",
+    const stuck = report?.findings.find((finding) => finding.message.includes("h(y)"));
+    expect(stuck?.message).toBe(
+      "declared <fails>, but this function may get stuck: h(y) gave no result, but its results must be exactly one: the check is stuck. int waits until its argument is known.",
     );
     // Every example shown is a call that does what its finding says.
-    expect(errors?.witness).not.toBeNull();
-    expect(errors?.witness).not.toBe("(0, (0, 0))");
-    expect(ending(`${definitions}; f[${errors?.witness}]`)).toBe("error");
+    expect(stuck?.witness).not.toBeNull();
+    expect(stuck?.witness).not.toBe("(0, (0, 0))");
+    expect(ending(`${definitions}; f[${stuck?.witness}]`)).toBe("stuck");
     const succeeds = report?.findings.find((finding) => finding.message.includes("may succeed"));
     expect(succeeds?.witness).not.toBeNull();
     expect(
@@ -755,10 +753,9 @@ f := (x: int, y: any)<fails>: int => one{ (100 * y >= f[y]; 1) | h(y) }`;
     ).not.toBe("()");
     // A witness is held to a run before it is shown, whatever world drew it.
     const examples = exampleSearch(program);
-    const broken = (shown: { kind: string }) => shown.kind === "broken";
-    expect(examples.confirms(f, "(0, (0, 0))", broken)).toBe(false);
-    expect(examples.confirms(f, "(0, ())", broken)).toBe(true);
-    expect(examples.confirms(f, "(0, ())", (shown) => shown.kind === "stuck")).toBe(false);
+    const counted = (shown: { kind: string }) => shown.kind === "count";
+    expect(examples.confirms(f, "(0, ())", (shown) => shown.kind === "stuck")).toBe(true);
+    expect(examples.confirms(f, "(0, ())", counted)).toBe(false);
     // With no run allowed, nothing is an example: the finding says so.
     const unrun = verify(parse("f := (x: int)<succeeds> => { x > 0; 1 }; 0"), { exampleSteps: 0 });
     expect(unrun.functions[0]?.findings).toMatchObject([
@@ -771,16 +768,16 @@ f := (x: int, y: any)<fails>: int => one{ (100 * y >= f[y]; 1) | h(y) }`;
   });
 
   it("reads no count from a check that did not finish counting (F4)", () => {
-    // On 0 the first alternative succeeds and g(x) breaks: an error, not "one result".
+    // On 0 the first alternative succeeds and g(x) breaks: stuck, not "one result".
     const program = parse(`g := (n: int) => { n > 100; n };
 f := (x: int)<decides> => (1 | g(x));
 0`);
     const f = definitionOf(program, "f");
     if (f === null) throw new Error("f is defined.");
     const shown = (argument: string) => shownOnCall(program, f, argument);
-    expect(shown("0")).toEqual([{ kind: "broken" }]);
+    expect(shown("0")).toEqual([{ kind: "stuck" }]);
     expect(shown("101")).toEqual([{ kind: "count", results: 2 }]);
-    // Stuck after a first result: neither a count nor a broken check.
+    // Stuck after a first result, waiting: not a count either.
     const waits = parse("f := (x: any)<decides> => (1 | x + 1); 0");
     const waiting = definitionOf(waits, "f");
     if (waiting === null) throw new Error("f is defined.");
@@ -799,7 +796,7 @@ f := (x: int)<decides> => (1 | g(x));
         {
           kind: "stuck",
           message:
-            "declared <succeeds>, but this function may get stuck (no example found): + only accepts integers.",
+            "declared <succeeds>, but this function may get stuck (no example found): + adds two integers or appends two tuples, not one of each.",
           witness: null,
           searched: false,
           unconfirmed: true,
@@ -984,7 +981,7 @@ describe("verify, machine mode: a call taken by its declaration", () => {
   it("passes relative to the declaration even when the callee breaks it", () => {
     const source = `${nat}g := (n: int)<succeeds>: nat => n - 5; f := (x: int)<succeeds> => { g(x) >= 0; 1 }`;
     const [g, f] = reportsNamed(`${source}; 0`, "g", "f");
-    expect(g?.verdict).toBe("violated");
+    expect(g?.verdict).toBe("stuck");
     expect(f?.verdict).toBe("proved");
     // The grid does not hold f to runs: what f relies on is not proved.
     expect(grid(source, "f").inapplicable).toBe("it relies on a declaration that is not proved");
@@ -996,14 +993,15 @@ describe("verify, machine mode: a call taken by its declaration", () => {
       `${nat}half := (n: nat)<succeeds>: nat => n; f := (x: int)<succeeds> => half(x)`,
       [BY_DECLARATION],
     );
-    expect(outside.verdict).toBe("violated");
+    expect(outside.verdict).toBe("stuck");
     expect(outside.findings[0]?.assumptions).toEqual(["x is an integer", "x < 0"]);
     // A range that accepts nothing discharges the calls that return, not the
-    // call outside the domain, which fails as it would in a run.
+    // call outside the domain, which fails as it would in a run (and leaves
+    // g(x) stuck).
     const never = checked(
       `${nat}g := (n: nat)<succeeds>: ((r: any) => fail) => n; f := (x: int)<succeeds> => g(x)`,
     );
-    expect(never.verdict).toBe("violated");
+    expect(never.verdict).toBe("stuck");
     expect(never.findings[0]?.assumptions).toEqual(["x is an integer", "x < 0"]);
   });
 
@@ -1061,7 +1059,7 @@ describe("verify, machine mode: a call taken by its declaration", () => {
       "declared <succeeds>, but this function fails",
     ]);
     expect(report.relies).toEqual([]);
-    expect(ending(`${source}; f(0)`)).toBe("error");
+    expect(ending(`${source}; f(0)`)).toBe("stuck");
     // A result that holds an unknown inside a tuple is not a known value either.
     const [g, f] = verify(
       parse(
@@ -1078,7 +1076,7 @@ describe("verify, machine mode: a call taken by its declaration", () => {
       "g := (k: type{(:int)<succeeds> => :int})<succeeds>: int => { k[0]; 1 }; f := (x: int)<succeeds> => exists y { g[((q: any) => { y = 5; q })]; y = 6; 1 }";
     const report = checked(source);
     expect(report.verdict).toBe("violated");
-    expect(ending(`${source}; f(0)`)).toBe("error");
+    expect(ending(`${source}; f(0)`)).toBe("stuck");
   });
 
   it("never takes a closure made inside the verification by its term's declaration", () => {
@@ -1086,7 +1084,8 @@ describe("verify, machine mode: a call taken by its declaration", () => {
     const inner = checked(
       "f := (x: int)<succeeds> => { g := (a: int)<succeeds>: ((r: int)<decides> => { r > x; r }) => a; g[x] > x; 1 }",
     );
-    expect(inner.verdict).toBe("violated");
+    // (g's range rejects g's own result, so a call is stuck on its check.)
+    expect(inner.verdict).toBe("stuck");
     // …or true of the closures the program made, and not of this one.
     const factory =
       "mk := ((c: any) => (n: int)<succeeds>: int => { c = 5; 1 }); h := mk[5]; f := (x: int)<succeeds> => (mk[6])[x]";
@@ -1132,7 +1131,7 @@ describe("verify, machine mode: a call taken by its declaration", () => {
     // g's one result is an unknown, which both alternatives of f bind: two
     // results. The world where it is a known value other than 1 and 2 is no run.
     const source =
-      "g := (n: int)<succeeds>: any => exists y { y }; f := (x: int)<succeeds> => { r := g[x]; (r = 1 | r = 2) }";
+      "g := (n: int)<succeeds>: any => exists y { y }; f := (x: int)<succeeds> => { r := g[x]; ((r = 1) | (r = 2)) }";
     const [g, f] = reportsNamed(`${source}; 0`, "g", "f");
     expect(g?.knownResults).toBe(false);
     expect(f?.verdict).toBe("inconclusive");
@@ -1144,7 +1143,7 @@ describe("verify, machine mode: a call taken by its declaration", () => {
     expect(answers.map((answer) => answer.text)).toEqual(["(1, 2)"]);
     // A finding that does not rest on the callee stands.
     const [mixed] = reportsNamed(
-      "g := (n: int)<succeeds>: any => exists y { y }; f := (x: int)<succeeds> => if (x > 0) then { r := g[x]; (r = 1 | r = 2) } else { fail }; 0",
+      "g := (n: int)<succeeds>: any => exists y { y }; f := (x: int)<succeeds> => if (x > 0) then { r := g[x]; ((r = 1) | (r = 2)) } else { fail }; 0",
       "f",
     );
     expect(mixed?.verdict).toBe("violated");
@@ -1176,7 +1175,8 @@ describe("verify, machine mode: a call taken by its declaration", () => {
     const source =
       "g := (n: int)<succeeds>: ((r: any)<iterates> => (r | r + 1)) => n; f := (x: int)<succeeds> => g[x]";
     const [g, f] = reportsNamed(`${source}; 0`, "g", "f");
-    expect(g?.verdict).toBe("violated");
+    // The range's check gets two results, and is stuck.
+    expect(g?.verdict).toBe("stuck");
     expect(f?.verdict).toBe("inconclusive");
     expect(f?.inconclusive.map(inconclusiveText)).toEqual([
       "Verify does not model a declared range with several results ((r => (r | r + 1))).",
@@ -1270,7 +1270,8 @@ describe("verify, machine mode: recursion is not unfolded", () => {
       "nat := ((n: any) => { n >= 0; n }); f := (n: nat)<succeeds>: int => if (n < 0) then { 0 } else { f(n - 1) }",
       [BY_DECLARATION],
     );
-    expect(leaves.verdict).toBe("violated");
+    // f(n - 1) on -1 has no result, so the check is stuck.
+    expect(leaves.verdict).toBe("stuck");
   });
 
   it("is proved, vacuously, when no run finishes", () => {
@@ -1289,7 +1290,7 @@ describe("verify, machine mode: recursion is not unfolded", () => {
     const source =
       "nat := (n: int)<decides> => { n >= 0; n }; even := (n: nat)<succeeds>: int => if (n = 0) then { 1 } else { odd(n - 1) }; odd := (n: nat)<succeeds>: int => if (n = 0) then { 0 } else { even(n - 1) }; f := (x: nat)<succeeds> => even(x)";
     expect(checked(source, [BY_DECLARATION]).verdict).toBe("proved");
-    expect(inferred(source)).toEqual(["may error: its body gives 0 to 1 results"]);
+    expect(inferred(source)).toEqual(["may get stuck: its body gives 0 to 1 results"]);
     const functions = verify(parse(`${source}; 0`)).functions;
     expect(functions.map((report) => report.verdict)).toEqual([
       "proved",
@@ -1386,7 +1387,7 @@ describe("verify, machine mode: a parameter with a function type", () => {
 
   it("finds a call outside the type's domain, and a count the type does not promise", () => {
     const outside = checked(`f := (g: ${type})<succeeds> => g(())`);
-    expect(outside.verdict).toBe("violated");
+    expect(outside.verdict).toBe("stuck");
     const decides = checked("f := (g: type{(:int)<decides> => :int})<succeeds> => g[3]", [
       BY_DECLARATION,
       BY_DECLARATION,
@@ -1425,29 +1426,70 @@ describe("verify, machine mode: a parameter with a function type", () => {
   });
 });
 
+describe("verify, machine mode: a parameter that is a type", () => {
+  // `t: type` says only that t is a function: a type, or any other.
+  const types = ["int", "tuple", "any", "type", "((q: any) => q)", "type{:int}"];
+
+  it("knows the parameter is a function, so no other type holds of it", () => {
+    for (const source of [
+      "f := (t: type)<decides> => int[t]",
+      "f := (t: type)<fails> => tuple[t]",
+      "f := (t: type)<succeeds> => type[t]",
+      "f := (t: type)<decides> => t = 3",
+    ]) {
+      expect(checked(source).verdict).toBe("proved");
+      expect(runsOver(source, "f", types).violations).toEqual([]);
+    }
+  });
+
+  it("does not take a call to it for anything: it may be any function", () => {
+    const report = checked("f := (t: type, x: any)<decides> => t[x]");
+    expect(report.verdict).toBe("inconclusive");
+    expect(report.inconclusive).toEqual([
+      {
+        kind: "abandoned",
+        cause: "unmodelled",
+        message:
+          "Verify does not model a call to an unknown function with no function type: it may have any effect.",
+      },
+    ]);
+    // Rightly: some types make the call fail, and some functions give two results.
+    const runs = runsOver("f := (t: type, x: any)<decides> => t[x]", "f", [
+      "(int, 3)",
+      "(((q: any) => (q | q)), 3)",
+    ]);
+    expect(runs.violations).toHaveLength(1);
+  });
+
+  it("finds an argument type does not hold of", () => {
+    const report = checked("f := (t: any)<succeeds> => type[t]");
+    expect(report.verdict).toBe("violated");
+    expect(report.findings.map((finding) => finding.message)).toEqual([
+      "declared <succeeds>, but this function may fail",
+    ]);
+    expect(checked("f := (t: any)<decides> => type[t]").verdict).toBe("proved");
+  });
+});
+
 describe("verify, machine mode: a declaration is used only with its hypotheses established", () => {
   const type = "type{(:int)<succeeds> => :int}";
   // g is proved for arguments that keep the type of h, which its match only wraps.
   const g = `g := (h: ${type}, n: int)<succeeds>: int => h[n]; `;
 
   it.each([
-    [
-      "a function with two results",
-      "(x: int)<succeeds> => g(((y: any) => (y | y)), x)",
-      "1",
-      "violated",
-    ],
-    ["an integer", "(x: int)<succeeds> => g(5, x)", "1", "stuck"],
-    ["a tuple", "(x: int)<succeeds> => g((7, 8, 9), x)", "5", "violated"],
+    ["a function with two results", "(x: int)<succeeds> => g(((y: any) => (y | y)), x)", "1"],
+    ["an integer", "(x: int)<succeeds> => g(5, x)", "1"],
+    ["a tuple", "(x: int)<succeeds> => g((7, 8, 9), x)", "5"],
   ])(
     "runs a callee with a function-typed parameter on %s, which does not keep the type (R1)",
-    (_, f, argument, verdict) => {
+    (_, f, argument) => {
       const source = `${g}f := ${f}`;
-      // Run, not taken by declaration: every world is replayed.
+      // Run, not taken by declaration: every world is replayed. g(…) gets
+      // the wrong count, or the integer is applied, and either is stuck.
       const report = checked(source);
-      expect(report.verdict).toBe(verdict);
+      expect(report.verdict).toBe("stuck");
       expect(report.relies).toEqual([]);
-      expect(ending(`${source}; f[${argument}]`)).toBe(verdict === "stuck" ? "stuck" : "error");
+      expect(ending(`${source}; f[${argument}]`)).toBe("stuck");
     },
   );
 
@@ -1460,13 +1502,13 @@ describe("verify, machine mode: a declaration is used only with its hypotheses e
     );
     expect(
       ending(`${g}f := (h: any, x: int)<succeeds> => g(h, x); f[((y: any) => (y | y)), 1]`),
-    ).toBe("error");
+    ).toBe("stuck");
     // A weaker type than g asks for: g is run on a function that may fail.
     const weaker = `${g}f := (h: type{(:int)<decides> => :int}, x: int)<succeeds> => g(h, x)`;
     const report = checked(weaker, [BY_DECLARATION, BY_DECLARATION]);
-    expect(report.verdict).toBe("violated");
+    expect(report.verdict).toBe("stuck");
     expect(report.findings.map((finding) => finding.message)).toEqual([
-      "declared <succeeds>, but this function may error (no example found): g(h, x) gave no result, but its results must be exactly one.",
+      "declared <succeeds>, but this function may get stuck (no example found): g(h, x) gave no result, but its results must be exactly one: the check is stuck.",
     ]);
     expect(runsOver(weaker, "f", ["(((y: any) => { y > 0; y }), 0)"]).violations).toHaveLength(1);
     // The same type: g is run on the function f assumes, and f is proved.
@@ -1493,7 +1535,7 @@ describe("verify, machine mode: a declaration is used only with its hypotheses e
     const named = `t := ${type}; g := (h: t, n: int)<succeeds>: int => h[n]; `;
     const [proved] = verify(parse(`${named}0`)).functions;
     expect(proved?.verdict).toBe("proved");
-    expect(checked(`${named}f := (x: int)<succeeds> => g(${two}, x)`).verdict).toBe("violated");
+    expect(checked(`${named}f := (x: int)<succeeds> => g(${two}, x)`).verdict).toBe("stuck");
   });
 
   it("finds a contract a parameter's match reaches through what a type captures, or through the argument", () => {
@@ -1501,29 +1543,35 @@ describe("verify, machine mode: a declaration is used only with its hypotheses e
     // t holds no contract itself: it calls T, which it captures.
     const captured = `T := ${type}; t := ((q: any) => T[q]); g := (h: t, n: int)<succeeds>: int => h[n]; `;
     expect(verify(parse(`${captured}0`)).functions[0]?.verdict).toBe("proved");
-    expect(checked(`${captured}f := (x: int)<succeeds> => g(${two}, x)`).verdict).toBe("violated");
+    expect(checked(`${captured}f := (x: int)<succeeds> => g(${two}, x)`).verdict).toBe("stuck");
     // The type is itself a parameter: the contract comes in with the argument.
     // (g is unknown, an unknown value being applied in its matches; run
     // instead of taken by that, the call shows what f does.)
     const passed = `T := ${type}; g := (t: any, h: t, n: int)<succeeds>: int => h[n]; f := (x: int)<succeeds> => g(T, ${two}, x)`;
-    expect(checked(passed).verdict).toBe("violated");
+    expect(checked(passed).verdict).toBe("stuck");
   });
 
   it("claims that every call fails or succeeds only where no world is relative to a broken callee", () => {
-    // g returns on every integer, though its range says only above 0: the
-    // world of f where x <= 0 is discharged, and is a real run, f[0] = 0.
+    // g returns n, though its range says only above 0: for n <= 0 the
+    // range's check breaks, and is stuck. The world of f where x <= 0 is
+    // discharged by g's range, and stands for the run f[0], which is stuck.
     const g = "g := (n: int)<succeeds>: ((r: any)<decides> => { n > 0; r }) => n; ";
     const source = `${g}f := (x: int)<succeeds> => { one{ g[x] | 1 }; x <= 0 }`;
     const [callee, f] = reportsNamed(`${source}; 0`, "g", "f");
-    expect(callee?.verdict).toBe("violated");
+    expect(callee?.verdict).toBe("stuck");
     expect(f?.findings.map((finding) => finding.message)).toEqual([
       "declared <succeeds>, but this function may fail",
     ]);
-    expect(f?.reliedOn.map((relied) => relied.verdict)).toEqual(["violated"]);
-    const answers = (argument: string) =>
-      new Machine(parse(`${source}; all{f[${argument}]}`)).run().answers.map((a) => a.text);
-    expect([answers("0"), answers("1")]).toEqual([["(0,)"], ["()"]]);
-    // The same for <fails>: "may succeed", since f[0] fails.
+    expect(f?.reliedOn.map((relied) => relied.verdict)).toEqual(["stuck"]);
+    const ends = (argument: string) => {
+      const result = new Machine(parse(`${source}; all{f[${argument}]}`)).run();
+      return [result.status, result.answers.map((a) => a.text)];
+    };
+    expect([ends("0"), ends("1")]).toEqual([
+      ["stuck", []],
+      ["complete", ["()"]],
+    ]);
+    // The same for <fails>: "may succeed", since f[1] succeeds.
     const [fails] = reportsNamed(`${g}f := (x: int)<fails> => { one{ g[x] | 1 }; x > 0 }; 0`, "f");
     expect(fails?.findings.map((finding) => finding.message)).toEqual([
       "declared <fails>, but this function may succeed",
@@ -1543,21 +1591,22 @@ describe("verify, machine mode: a declaration is used only with its hypotheses e
   });
 
   it("claims no more of a recursive function that breaks its own declaration (A′)", () => {
-    // f's range holds only above 0, and f returns below it: f is violated.
-    // The world of `-3 <= n <= 1` is discharged by that range at f[n - 1],
-    // yet it is a real run: f[1] = 1. So "fails" would be false.
+    // f's range holds only above 0, and f returns below it: f breaks its
+    // declaration, its range's check stuck. The world of `-3 <= n <= 1` is
+    // discharged by that range at f[n - 1], and stands for runs stuck on
+    // that check, as f[1] is. So "fails" would be false.
     const source =
       "f := (n: int)<succeeds>: ((r: any) => { n > 0; r }) => if (n < -3) then { 5 } else { one{ f[n - 1] | 1 }; n <= 1 }";
     const [f] = verify(parse(`${source}; 0`)).functions;
     expect(f?.verdict).toBe("violated");
     expect(f?.findings.map((finding) => finding.message)).toEqual([
       "declared <succeeds>, but this function may fail",
+      "declared <succeeds>, but this function may get stuck: (r => n > 0; r)(…) gave no result, but its results must be exactly one: the check is stuck.",
     ]);
     expect(f?.reliedOn.map((relied) => [relied.callee === f.lambda, relied.verdict])).toEqual([
       [true, "violated"],
     ]);
-    const answers = new Machine(parse(`${source}; all{f[1]}`)).run().answers;
-    expect(answers.map((answer) => answer.text)).toEqual(["(1,)"]);
+    expect(new Machine(parse(`${source}; all{f[1]}`)).run().status).toBe("stuck");
     // A recursive function with no finding is proved by induction, as before,
     // and one that never calls itself may still be said to fail on every call.
     const down = "f := (n: int)<succeeds>: int => if (n < 1) then { 0 } else { f[n - 1] }";
@@ -1593,19 +1642,20 @@ describe("verify, machine mode: a declaration is used only with its hypotheses e
   });
 
   it("makes a call taken by declaration wait where its body may wait to fork (R2)", () => {
-    // g's choice waits behind `r[0]`, which waits for good on a tuple: the
-    // call is stuck. Failing at once, as <fails> says, would end the world.
+    // g's choice waits behind `one{ x > 0 }`, which waits for good on a
+    // tuple: the call is stuck (as Verse measured). Failing at once, as
+    // <fails> says, would end the world.
     const stuck =
-      "g := (n: any)<fails>: int => { (fail | fail) }; f := (x: any)<decides> => { r := all{ x > 0 }; r[0]; g[x] }";
+      "g := (n: any)<fails>: int => { (fail | fail) }; f := (x: any)<decides> => { one{ x > 0 }; g[x] }";
     const report = checked(stuck, [BY_DECLARATION, WAITS_ON_DECLARATION]);
     expect(report.verdict).toBe("inconclusive");
     expect(report.inconclusive.map(inconclusiveText)).toEqual([
-      "A call taken by its declaration waits: > only accepts integers. Application waits for its function or tuple. g[x] is taken by its declaration, and waits as its body may: an earlier computation may still introduce a choice.",
+      "A call taken by its declaration waits: > only accepts integers. g[x] is taken by its declaration, and waits as its body may: an earlier computation may still introduce a choice.",
     ]);
     expect(ending(`${stuck}; f[()]`)).toBe("stuck");
     // Not "stuck" either: a body that fails without a choice fails the run.
     const fails =
-      "g := (n: any)<fails>: int => fail; f := (x: any)<decides> => { r := all{ x > 0 }; r[0]; g[x] }";
+      "g := (n: any)<fails>: int => fail; f := (x: any)<decides> => { one{ x > 0 }; g[x] }";
     expect(checked(fails, [BY_DECLARATION, WAITS_ON_DECLARATION]).verdict).toBe("inconclusive");
     expect(ending(`${fails}; f[()]`)).toBe("complete");
     // With nothing waiting ahead of it, the call is taken at once.
@@ -1657,11 +1707,11 @@ describe("the grid of arguments", () => {
       runs: 2,
       finished: 1,
       violations: [
-        "f[()]: stuck in its parameter's matches. >= only accepts integers. + only accepts integers. > needs two known integer operands.",
+        "f[()]: stuck in its parameter's matches. >= only accepts integers. + adds two integers or appends two tuples, not one of each. > needs two known integer operands.",
       ],
     });
-    // The checked form's own check ends such a run with an error where the
-    // body has counted meanwhile. With results, the run is stuck in nat
+    // The checked form's own check is stuck on its count in such a run where
+    // the body has counted meanwhile. With results, the run is stuck in nat
     // behind them; with none it fails, a call with no result.
     const counted = (body: string) =>
       runsOver(`nat := ((n: any) => { n >= 0; n }); f := (x: nat)<succeeds> => ${body}`, "f", [
@@ -1669,7 +1719,7 @@ describe("the grid of arguments", () => {
       ]);
     // (finished: 0 since review round 2. How a call ends is read from the
     // call as the program runs it, and that run is stuck: it was the
-    // checked run's error that counted as an end.)
+    // checked run's broken check that counted as an end.)
     expect(counted("(1 | 2)")).toEqual({
       runs: 1,
       finished: 0,
@@ -1808,23 +1858,22 @@ g := (x: nat)<decides> => ((int[x]; 1) | (tuple[x]; (1 | 2)))`;
     expect(held?.check).toMatchObject({ finished: true, results: 2 });
     expect(g?.worlds.some((world) => world.status === "error")).toBe(false);
     expect(replay(definitions, "g").mismatches).toEqual([]);
-    // A check that breaks inside the body while the match waits: the run
-    // errors, and a broken check is the function's wherever the matches stand.
+    // A check that breaks inside the body while the match waits: it is
+    // stuck, in the world as in the run, whatever the matches do.
     const broken = `nat := ((n: any)<decides> => { n >= 0; n });
 pos := (n: int)<decides> => { n > 0; n };
 g := (x: nat)<decides> => { tuple[x]; pos(0) }`;
     const [inner] = reportsNamed(`${broken}; 0`, "g");
-    expect(inner?.worlds.some((world) => world.checkHeld && !world.check?.finished)).toBe(true);
-    expect(ending(`${broken}; g[()]`)).toBe("error");
-    // (Since review round 6 no ending but "stuck behind results" is read
-    // from a held world: this was violated, "may error" with g[()].)
-    expect(inner?.verdict).toBe("inconclusive");
-    expect(inner?.findings).toEqual([]);
+    expect(inner?.worlds.some((world) => world.status === "stuck" && !world.checkHeld)).toBe(true);
+    expect(ending(`${broken}; g[()]`)).toBe("stuck");
+    expect(inner?.verdict).toBe("stuck");
+    expect(inner?.findings).toMatchObject([{ kind: "stuck", witness: "()", unconfirmed: false }]);
+    // The world of 0, failed by its check with nat's match unfinished, is not read.
     expect(inner?.inconclusive).toEqual([{ kind: "held-ending" }]);
     expect(inner?.notes).toEqual([]);
     expect(replay(broken, "g").mismatches).toEqual([]);
     expect(runsOver(broken, "g", ["()"]).violations).toEqual([
-      "g[()]: pos(0) gave no result, but its results must be exactly one.",
+      "g[()]: stuck in its parameter's matches. >= only accepts integers. pos(0) gave no result, but its results must be exactly one: the check is stuck.",
     ]);
     // A body with no result on such an argument: the run fails. No match
     // rejected the argument, so it is a call, with no result.
@@ -1928,27 +1977,25 @@ g := (x: nat)<decides> => { tuple[x]; pos(0) }`;
     expect(ending("exists t { f := (x: t)<fails> => 1; f[0] }")).toBe("stuck");
   });
 
-  it("takes a check that breaks inside the parameter's matches for an error of a call (confirmation 2)", () => {
+  it("takes a check that breaks inside the parameter's matches for a stuck call (confirmation 2)", () => {
     const bad = "bad := ((n: any)<decides> => { check<succeeds>{ n > 0 }; n })";
     const f = "f := (x: bad)<succeeds> => 1";
     for (const definitions of [`${bad}; ${f}`, `${f}; ${bad}`]) {
-      expect(ending(`${definitions}; f[0]`)).toBe("error");
+      expect(ending(`${definitions}; f[0]`)).toBe("stuck");
       const [report] = reportsNamed(`${definitions}; 0`, "f");
-      expect(report?.verdict).toBe("violated");
-      // The error is the call's; on a tuple the call is stuck in bad as well.
-      expect(report?.findings.map((finding) => finding.problem.kind)).toEqual(["errors", "stuck"]);
-      expect(report?.worlds.find((world) => world.status === "error")?.errorIn).toBe("matches");
+      expect(report?.verdict).toBe("stuck");
+      // On 0 the check in bad is stuck, on a tuple its `>`: two places, each with its call.
+      expect(report?.findings.map((finding) => [finding.problem.kind, finding.witness])).toEqual([
+        ["stuck", "0"],
+        ["stuck", "()"],
+      ]);
+      expect(report?.worlds.some((world) => world.status === "error")).toBe(false);
     }
-    // With the type bound after the function, the body has counted one
-    // result before the match breaks: that count is not what is read.
-    const [late] = reportsNamed(`${f}; ${bad}; 0`, "f");
-    const world = late?.worlds.find((found) => found.status === "error");
-    expect(world?.check).toMatchObject({ finished: true, results: 1 });
   });
 
-  it("reads no count from a checked run that errors while a match waits (confirmation 2)", () => {
-    // The checked form has a check the run does not: on a tuple it errors
-    // with two results, where the run is stuck in nat. Not an example of a
+  it("reads no count from a checked run stuck on its own check while a match waits (confirmation 2)", () => {
+    // The checked form has a check the run does not: on a tuple it is stuck
+    // on two results, where the run is stuck in nat. Not an example of a
     // count: it shows the stuck run, the results waiting on nat.
     const program = parse(`nat := ((n: any)<decides> => { n >= 0; n });
 g := (x: nat)<decides> => ((int[x]; (1 | 2)) | (tuple[x]; (1 | 2)));
@@ -1960,8 +2007,8 @@ g := (x: nat)<decides> => ((int[x]; (1 | 2)) | (tuple[x]; (1 | 2)));
       if (call === null) throw new Error("g is defined at top level.");
       return [new Machine(call.program).run(5_000).status, shownOnCall(program, g, argument)];
     };
-    expect(several("()")).toEqual(["error", [{ kind: "stuck" }]]);
-    expect(several("0")).toEqual(["error", [{ kind: "count", results: 2 }]]);
+    expect(several("()")).toEqual(["stuck", [{ kind: "stuck" }]]);
+    expect(several("0")).toEqual(["stuck", [{ kind: "count", results: 2 }]]);
     const search = exampleSearch(program);
     const shows = (shown: { kind: string; results?: number }) =>
       shown.kind === "count" && (shown.results ?? 0) > 1;
@@ -1969,23 +2016,19 @@ g := (x: nat)<decides> => ((int[x]; (1 | 2)) | (tuple[x]; (1 | 2)));
     expect(search.confirms(g, "0", shows)).toBe(true);
   });
 
-  it("takes a check that an error aborts, with alternatives still to run, for a held one (stuck type, review 1)", () => {
-    // The first alternative breaks a check, which ends the function's check
-    // while the second has not run: held all the same, and a run on a
-    // tuple errors, as the body does: a broken check, not a stuck call.
+  it("takes a check stuck in the body, with alternatives still to run, for a stuck call (stuck type, review 1)", () => {
+    // The first alternative breaks a check, so the function's check waits
+    // on it for good, the second never run (head-first): the world is
+    // stuck, and so is a run on a tuple, in nat and in that check.
     const definitions = `nat := ((n: any)<decides> => { n >= 0; n });
 f := (x: nat)<decides> => { tuple[x]; (check<succeeds>{ fail } | 1) }`;
-    expect(ending(`${definitions}; f[()]`)).toBe("error");
+    expect(ending(`${definitions}; f[()]`)).toBe("stuck");
     expect(ending(`${definitions}; all{f[3]}`)).toBe("complete");
     const [f] = reportsNamed(`${definitions}; 0`, "f");
-    const held = f?.worlds.find((world) => world.checkHeld);
-    expect(held).toMatchObject({ status: "stuck", matched: false });
-    expect(held?.check?.finished).toBe(false);
-    // (Since review round 6 a held world that broke a check is not read:
-    // this was violated, "may error" with f[()]. The grid still holds the
-    // call's own error against the function.)
-    expect(f?.verdict).toBe("inconclusive");
-    expect(f?.findings).toEqual([]);
+    expect(f?.worlds.some((world) => world.checkHeld)).toBe(false);
+    expect(f?.verdict).toBe("stuck");
+    expect(f?.findings).toMatchObject([{ kind: "stuck", witness: "()", unconfirmed: false }]);
+    // The world of 3, failed by its check with nat's match unfinished, is not read.
     expect(f?.inconclusive).toEqual([{ kind: "held-ending" }]);
     expect(f?.notes).toEqual([]);
     const replayed = replay(definitions, "f");
@@ -1993,45 +2036,47 @@ f := (x: nat)<decides> => { tuple[x]; (check<succeeds>{ fail } | 1) }`;
     expect(replayed.skipped.map((world) => world.reason)).toContain(HELD_UNREAD);
     expect(runsOver(definitions, "f", ["()", "3"])).toEqual({
       runs: 2,
-      finished: 2,
+      finished: 1,
       violations: [
-        "f[()]: check<succeeds> { fail } gave no result, but its results must be exactly one.",
+        "f[()]: stuck in its parameter's matches. >= only accepts integers. check<succeeds> { fail } gave no result, but its results must be exactly one: the check is stuck.",
       ],
     });
   });
 
-  it("shows no stuck example from a run that errors in the parameter's matches (stuck type, review 2)", () => {
+  it("shows a stuck example only from a run that reaches the stuck alternative first (stuck type, review 2)", () => {
     // The type chooses: one alternative is stuck on a tuple, the other
-    // breaks a check on every argument. The run is an error, never stuck.
+    // breaks a check on every argument. A run reaches the second only past
+    // the first (head-first, as iter ALL): on a tuple it is stuck in `>=`,
+    // and otherwise on the broken check, as Essential Verse is.
     const definitions = `nat := ((n: any)<iterates> => { (n >= 0; n) | check<succeeds>{ fail } });
 f := (x: nat)<succeeds> => 1`;
-    expect(ending(`${definitions}; f[()]`)).toBe("error");
-    expect(ending(`${definitions}; f[0]`)).toBe("error");
+    expect(ending(`${definitions}; f[()]`)).toBe("stuck");
+    expect(ending(`${definitions}; f[0]`)).toBe("stuck");
     const program = parse(`${definitions}; 0`);
     const f = definitionOf(program, "f");
     if (f === null) throw new Error("f is defined.");
     const shown = (argument: string) => shownOnCall(program, f, argument);
-    expect(shown("()")).toEqual([{ kind: "broken" }]);
-    expect(shown("0")).toEqual([{ kind: "broken" }]);
+    expect(shown("()")).toEqual([{ kind: "stuck" }]);
+    expect(shown("0")).toEqual([{ kind: "stuck" }]);
     const report = verify(program).of(f);
-    expect(report?.verdict).toBe("violated");
+    expect(report?.verdict).toBe("stuck");
+    // Each place is shown with a call stuck there, not one stuck elsewhere.
     expect(
       report?.findings.map((finding) => [finding.problem.kind, finding.witness, finding.message]),
     ).toEqual([
       [
-        "errors",
-        "0",
-        "declared <succeeds>, but this function may error: check<succeeds> { fail } gave no result, but its results must be exactly one.",
+        "stuck",
+        "()",
+        "declared <succeeds>, but this function may get stuck: >= only accepts integers.",
       ],
       [
         "stuck",
-        null,
-        "declared <succeeds>, but this function may get stuck (no example found): >= only accepts integers.",
+        "0",
+        "declared <succeeds>, but this function may get stuck: check<succeeds> { fail } gave no result, but its results must be exactly one: the check is stuck.",
       ],
     ]);
     // Replay holds a world of a choosing match to how the call ends, though
-    // not to a count: the error world to an error, the stuck one to a run
-    // that is stuck or errors in another alternative.
+    // not to a count: each stuck world to a run that is stuck.
     const replayed = replay(definitions, "f");
     expect(replayed.mismatches).toEqual([]);
     expect(replayed.replayed).toBe(2);
@@ -2039,7 +2084,7 @@ f := (x: nat)<succeeds> => 1`;
       "the parameter's matches made a choice: a call's count is the sum over its alternatives",
       "the parameter's matches made a choice: a call's count is the sum over its alternatives",
     ]);
-    // Without the error, the stuck alternative is the run's, and is its example.
+    // Without the broken check, the stuck alternative is the run's, and is its example.
     const stuck = `nat := ((n: any)<iterates> => { (n >= 0; n) | (int[n]; n) });
 f := (x: nat)<decides> => 1`;
     expect(ending(`${stuck}; f[()]`)).toBe("stuck");
@@ -2064,7 +2109,7 @@ h := (x: int)<succeeds> => { y := x * x; if (y < 0) then { () + 1 } else { 1 } }
     expect(expected).toEqual([
       ["declared <succeeds>, but this function fails", "f[0]"],
       [
-        "declared <succeeds>, but this function may get stuck (no example found): + only accepts integers.",
+        "declared <succeeds>, but this function may get stuck (no example found): + adds two integers or appends two tuples, not one of each.",
         null,
       ],
     ]);
@@ -2197,10 +2242,10 @@ f := (x: int)<succeeds> => { g[x]; 1 };
   });
 
   it("does not take the machine's nesting limit for a broken check (M15)", () => {
-    // By its declaration count(n - 1) may fail, which breaks the check: a
-    // "may error" no run shows, since every finished run returns 0. A run
-    // on 60 nests past the machine's limit, which is an error of the
-    // machine's, not an example.
+    // By its declaration count(n - 1) may fail, which leaves the check
+    // stuck: a "may get stuck" no run shows, since every finished run
+    // returns 0. A run on 60 nests past the machine's limit, which is an
+    // error of the machine's, not an example.
     const source = `count := (n: int)<decides>: int => if (n < 1) then { 0 } else { one{ one{ one{ count(n - 1) } } } };
 bound := 60;
 0`;
@@ -2215,7 +2260,7 @@ bound := 60;
     expect(verify(program).of(count)?.findings).toMatchObject([
       {
         message:
-          "declared <decides>, but this function may error (no example found): count(…) gave no result, but its results must be exactly one.",
+          "declared <decides>, but this function may get stuck (no example found): count(…) gave no result, but its results must be exactly one: the check is stuck. int waits until its argument is known.",
         witness: null,
       },
     ]);
@@ -2273,12 +2318,13 @@ describe("verify, machine mode: the check is verify's, the ending is the run's",
 
   it("confirms an example only by how the plain call ends (round 2, 2)", () => {
     const type = "t := ((n: any) => { (n >= 0; n) | check<succeeds>{ fail } })";
-    const BROKEN = "check<succeeds> { fail } gave no result, but its results must be exactly one.";
-    // Every call errors in the type's second alternative. The checked
-    // form's check<fails>{ 1 } errors first and leaves the other
-    // alternative stuck on a tuple: that is no stuck call.
+    const BROKEN =
+      "check<succeeds> { fail } gave no result, but its results must be exactly one: the check is stuck.";
+    // Every call that reaches the type's second alternative is stuck on
+    // its check. On a tuple the first is stuck, and a call, head-first,
+    // never gets past it: that call is stuck in `>=`, as in Essential Verse.
     const succeeds = `${type}; f := (x: t)<fails> => 1`;
-    for (const argument of ["0", "-1", "()"]) expect(run(succeeds, argument)).toBe("error");
+    for (const argument of ["0", "-1", "()"]) expect(run(succeeds, argument)).toBe("stuck");
     expect(
       findingsOf(succeeds).map(({ message, witness, unconfirmed }) => [
         message,
@@ -2287,21 +2333,21 @@ describe("verify, machine mode: the check is verify's, the ending is the run's",
       ]),
     ).toEqual([
       ["declared <fails>, but this function may succeed (no example found)", null, true],
-      [`declared <fails>, but this function may error: ${BROKEN}`, "0", false],
-      [
-        "declared <fails>, but this function may get stuck (no example found): >= only accepts integers.",
-        null,
-        true,
-      ],
+      ["declared <fails>, but this function may get stuck: >= only accepts integers.", "()", false],
+      [`declared <fails>, but this function may get stuck: ${BROKEN}`, "0", false],
     ]);
-    // The oracle reads the same run: an error, not a stuck call.
-    expect(runsOver(succeeds, "f", ["()"])).toEqual({
+    // The oracle reads the same runs: stuck on the check, and stuck on ().
+    expect(runsOver(succeeds, "f", ["0"])).toEqual({
       runs: 1,
-      finished: 1,
-      violations: [`f[()]: ${BROKEN}`],
+      finished: 0,
+      violations: [`f[0]: stuck. ${BROKEN}`],
     });
-    // The reverse: the body fails before the type reaches its broken
-    // check, so every call ends with no result, and nothing says "may error".
+    expect(runsOver(succeeds, "f", ["()"]).violations).toEqual([
+      "f[()]: stuck in its parameter's matches, with the body's results waiting.",
+    ]);
+    // The reverse: the body fails beside the type's broken check, so every
+    // call ends with no result (a failure fails the branch the stuck check
+    // is in), and nothing says "may get stuck".
     const fails = `${type}; f := (x: t)<succeeds> => fail`;
     for (const argument of ["0", "-1", "()"]) expect(run(fails, argument)).toBe("()");
     expect(
@@ -2309,12 +2355,10 @@ describe("verify, machine mode: the check is verify's, the ending is the run's",
     ).toEqual([["declared <succeeds>, but this function may fail", "0", false]]);
   });
 
-  it("does not read an error of the matches that a failing body forestalls as the call's (round 2, decision)", () => {
+  it("does not read a check of the matches that a failing body leaves behind as the call's (round 2, decision)", () => {
     // The run is the ground truth. In the type's second alternative a call
-    // ends on what it reaches first: the body's fail, here, so with no
-    // result. The world's body starts later, inside the check, and the
-    // world ends with the type's error: it cannot say which a run reaches
-    // first, and is read as unknown, never as "may error".
+    // is stuck on the type's check, and the body's fail beside it fails the
+    // call, with no result. So does the world, never "may get stuck".
     const type = "t := ((n: any) => { (n >= 0; n) | check<succeeds>{ fail } })";
     const decides = `${type}; f := (x: t)<decides> => fail`;
     for (const argument of ["0", "-1", "()"]) expect(run(decides, argument)).toBe("()");
@@ -2322,10 +2366,7 @@ describe("verify, machine mode: the check is verify's, the ending is the run's",
     expect(decided.mismatches).toEqual([]);
     expect(decided.report.verdict).toBe("inconclusive");
     expect(decided.report.findings).toEqual([]);
-    expect(decided.report.inconclusive.map((reason) => reason.kind)).toEqual([
-      "held-ending",
-      "error-beside-body",
-    ]);
+    expect(decided.report.inconclusive.map((reason) => reason.kind)).toEqual(["held-ending"]);
     // Under <succeeds> the calls with no result are found, with their run.
     const succeeds = `${type}; f := (x: t)<succeeds> => fail`;
     const failed = replay(succeeds, "f");
@@ -2338,18 +2379,15 @@ describe("verify, machine mode: the check is verify's, the ending is the run's",
         unconfirmed: false,
       },
     ]);
-    expect(failed.report.inconclusive.map((reason) => reason.kind)).toEqual([
-      "held-ending",
-      "error-beside-body",
-    ]);
-    // A body that cannot fail leaves the error the call's: every call errors.
+    expect(failed.report.inconclusive.map((reason) => reason.kind)).toEqual(["held-ending"]);
+    // A body that cannot fail leaves the call stuck on the type's check.
     const value = `${type}; f := (x: t)<decides> => 1`;
-    expect(run(value, "0")).toBe("error");
+    expect(run(value, "0")).toBe("stuck");
     const broken = replay(value, "f");
     expect(broken.mismatches).toEqual([]);
     expect(broken.report.inconclusive).toEqual([]);
-    expect(broken.report.findings[0]).toMatchObject({
-      problem: { kind: "errors" },
+    expect(broken.report.findings[1]).toMatchObject({
+      problem: { kind: "stuck" },
       witness: "0",
       unconfirmed: false,
     });
@@ -2380,16 +2418,16 @@ describe("verify, machine mode: the check is verify's, the ending is the run's",
     expect(search.confirms(f, "()", (shown) => shown.kind === "count")).toBe(false);
   });
 
-  it("shows a body's error whatever another alternative of the matches counts (round 2, 3)", () => {
+  it("shows a body's broken check whatever another alternative of the matches counts (round 2, 3)", () => {
     // The type's first alternative gives the body one result; in its
-    // second the body breaks a check, and so every call errors.
+    // second the body breaks a check, and so every call is stuck.
     const source = `t := ((n: any) => (0 | 1));
 f := (x: t)<succeeds> => if (x = 0) then { 1 } else { check<succeeds>{ fail } }`;
-    expect(run(source, "0")).toBe("error");
+    expect(run(source, "0")).toBe("stuck");
     expect(findingsOf(source)).toMatchObject([
       {
         message:
-          "declared <succeeds>, but this function may error: check<succeeds> { fail } gave no result, but its results must be exactly one.",
+          "declared <succeeds>, but this function may get stuck: check<succeeds> { fail } gave no result, but its results must be exactly one: the check is stuck.",
         witness: "0",
         unconfirmed: false,
       },
@@ -2398,14 +2436,15 @@ f := (x: t)<succeeds> => if (x = 0) then { 1 } else { check<succeeds>{ fail } }`
   });
 
   it("says 'every call' only where no callee, however far down, breaks its declaration (round 2, 4)", () => {
-    // g returns on n <= 0, against its range; u is proved relative to g,
-    // and its range discharges f's world of x <= 0, which is a real run.
+    // g returns n <= 0 against its range, which leaves its check stuck; u
+    // is proved relative to g, and its range discharges f's world of x <= 0,
+    // which stands for the run f[0], stuck.
     const source = `g := (n: int)<succeeds>: ((r: any)<decides> => { n > 0; r }) => n;
 u := (n: int)<succeeds>: ((r: any)<decides> => { n > 0; r }) => g[n];
 f := (x: int)<succeeds> => { one{ u[x] | 1 }; x <= 0 }`;
-    expect(run(source, "0")).toBe("(0,)");
+    expect(run(source, "0")).toBe("stuck");
     const [g, u, f] = reportsNamed(`${source}; 0`, "g", "u", "f");
-    expect([g?.verdict, u?.verdict, f?.verdict]).toEqual(["violated", "proved", "violated"]);
+    expect([g?.verdict, u?.verdict, f?.verdict]).toEqual(["stuck", "proved", "violated"]);
     expect(f?.reliedOn.map((relied) => relied.verdict)).toEqual(["proved"]);
     expect(f?.findings).toMatchObject([
       {
@@ -2425,32 +2464,30 @@ f := (x: int)<succeeds> => { u[x]; x <= 0 }`;
   });
 
   it("takes no search of the program's own for the injected call (round 3, 1)", () => {
-    // The top-level one errors before all{f[0]} starts: no call ran, and
-    // nothing is an example of what f does.
+    // The top-level one is stuck on its broken check, and all{f[0]} still
+    // runs beside it: the call's own branches are read, never the one's.
     const broken = "one{ check<succeeds>{ fail } }";
     const source = `f := (x: int)<succeeds> => if (x * x < 0) then { check<succeeds>{ fail } } else { 1 };
 ${broken}`;
-    expect(new Machine(parse(`${source}; all{f[0]}`)).run().status).toBe("error");
+    expect(new Machine(parse(`${source}; all{f[0]}`)).run().status).toBe("stuck");
     const program = parse(`${source}; 0`);
     const f = definitionOf(program, "f");
     if (f === null) throw new Error("f is defined.");
     const plain = plainCallOf(program, f, "0");
     if (plain === null) throw new Error("f is defined at top level.");
     const result = boundedRun(plain, 5_000);
-    expect(result?.status).toBe("error");
-    expect(result === null ? undefined : endingOf(result)).toBeNull();
-    expect(exampleSearch(program).confirms(f, "0", () => true)).toBe(false);
+    expect(result?.status).toBe("stuck");
+    expect(result === null ? undefined : endingOf(result)).toEqual({ kind: "results", total: 1 });
+    expect(exampleSearch(program).confirms(f, "0", (shown) => shown.kind === "stuck")).toBe(false);
     for (const finding of verify(program).of(f)?.findings ?? []) {
       expect(finding).toMatchObject({ witness: null, unconfirmed: true });
     }
-    // Nor does the grid count that error against a function.
+    // Nor does the grid count that check against a function.
     expect(runsOver(`f := (x: int)<succeeds> => x; ${broken}`, "f", ["0", "1"])).toEqual({
       runs: 2,
-      finished: 0,
+      finished: 2,
       violations: [],
     });
-    // Without it, the same calls are read.
-    expect(runsOver("f := (x: int)<succeeds> => x", "f", ["0", "1"]).finished).toBe(2);
   });
 
   it("shows a call as an example of the check it breaks, not of another (round 3, 2)", () => {
@@ -2458,7 +2495,7 @@ ${broken}`;
     // allow); f[0] breaks the second check only.
     const source =
       "f := (x: int)<decides> => if (x * x < 0) then { check<fails>{ 1 } } else { check<succeeds>{ fail } }";
-    expect(run(source, "0")).toBe("error");
+    expect(run(source, "0")).toBe("stuck");
     const found = findingsOf(source).map(({ message, witness, unconfirmed }) => [
       message,
       witness,
@@ -2466,53 +2503,59 @@ ${broken}`;
     ]);
     expect(found).toEqual([
       [
-        "declared <decides>, but this function may error (no example found): check<fails> { 1 } gave 1 result (1), but its results must be none.",
+        "declared <decides>, but this function may get stuck (no example found): check<fails> { 1 } gave 1 result (1), but its results must be none: the check is stuck.",
         null,
         true,
       ],
       [
-        "declared <decides>, but this function may error: check<succeeds> { fail } gave no result, but its results must be exactly one.",
+        "declared <decides>, but this function may get stuck: check<succeeds> { fail } gave no result, but its results must be exactly one: the check is stuck.",
         "0",
         false,
       ],
     ]);
   });
 
-  it("does not take a check that only the verification's body breaks for a call's error (round 4, 1)", () => {
-    // Before the type's choice a call tries the work after it, finds the
-    // body's final fail, and fails without forking: no result, on every
-    // argument. The verification's body is behind its check, so the world
-    // forks and breaks the inner check, held (a tuple) or not (an integer).
-    const BROKEN = "check<succeeds> { fail } gave no result, but its results must be exactly one.";
-    for (const type of [
+  it("takes a body that fails beside a broken check for a call with no result (round 4, 1)", () => {
+    // A failure beside a stuck check fails the branch, in a call and inside
+    // the verification's check alike: no result, on every argument.
+    const sources = [
       "t := ((n: any) => { (n >= 0; n) | fail })",
       "t := ((n: any) => (n | fail))",
-    ]) {
-      const source = `${type}; f := (x: t)<decides> => { check<succeeds>{ fail }; fail }`;
+    ].map((type) => `${type}; f := (x: t)<decides> => { check<succeeds>{ fail }; fail }`);
+    for (const source of sources) {
       for (const argument of ["0", "-1", "()", "((q: any) => q)"])
         expect(run(source, argument)).toBe("()");
       const { report, mismatches } = replay(source, "f");
       expect(mismatches).toEqual([]);
-      expect(report.verdict).toBe("inconclusive");
       expect(report.findings).toEqual([]);
-      expect(report.inconclusive).toContainEqual({ kind: "behind-fork", message: BROKEN });
     }
-    // Where the body does not fail afterwards, calls break the check, and one shows it.
+    // (On a tuple the first type never finishes, and the world, failed by
+    // its check meanwhile, is not read.)
+    const [held, plainType] = sources.map((source) => replay(source, "f").report);
+    expect(held?.verdict).toBe("inconclusive");
+    expect(held?.inconclusive).toEqual([{ kind: "held-ending" }]);
+    expect(plainType?.verdict).toBe("proved");
+    // Where the body does not fail afterwards, calls are stuck on the check, and one shows it.
+    const BROKEN =
+      "check<succeeds> { fail } gave no result, but its results must be exactly one: the check is stuck.";
     const breaks =
       "t := ((n: any) => { (n >= 0; n) | fail }); f := (x: t)<decides> => { check<succeeds>{ fail }; 1 }";
-    expect(run(breaks, "0")).toBe("error");
-    expect(run(breaks, "()")).toBe("error");
+    expect(run(breaks, "0")).toBe("stuck");
+    expect(run(breaks, "()")).toBe("stuck");
     const broken = replay(breaks, "f");
     expect(broken.mismatches).toEqual([]);
-    // (The tuple's world, held with a broken check, is not read since round 6.)
-    expect(broken.report.inconclusive).toEqual([{ kind: "held-ending" }]);
+    expect(broken.report.inconclusive).toEqual([]);
     expect(broken.report.findings).toMatchObject([
-      { message: `declared <decides>, but this function may error: ${BROKEN}`, witness: "0" },
+      { message: `declared <decides>, but this function may get stuck: ${BROKEN}`, witness: "0" },
+      {
+        message: `declared <decides>, but this function may get stuck: >= only accepts integers. ${BROKEN}`,
+        witness: "()",
+      },
     ]);
-    // With no choice in the matches there is no fork to skip: the error is the call's.
+    // With no choice in the matches it is the same: the call fails.
     const plain = "f := (x: int)<decides> => { check<succeeds>{ fail }; fail }";
-    expect(run(plain, "0")).toBe("error");
-    expect(checked(plain).findings).toMatchObject([{ witness: "0", unconfirmed: false }]);
+    expect(run(plain, "0")).toBe("()");
+    expect(checked(plain).verdict).toBe("proved");
   });
 
   it("shows a call as an example of where it is stuck, not of another place (round 4, 2)", () => {
@@ -2528,7 +2571,7 @@ ${broken}`;
       ]),
     ).toEqual([
       [
-        "declared <succeeds>, but this function may get stuck (no example found): + only accepts integers.",
+        "declared <succeeds>, but this function may get stuck (no example found): + adds two integers or appends two tuples, not one of each.",
         null,
         true,
       ],
@@ -2541,37 +2584,31 @@ ${broken}`;
   });
 
   it("counts against a function only what its call does, on the grid (round 4, 3)", () => {
-    const BROKEN = "check<succeeds> { fail } gave no result, but its results must be exactly one.";
+    const BROKEN =
+      "check<succeeds> { fail } gave no result, but its results must be exactly one: the check is stuck.";
     const type = "t := ((n: any) => { (n >= 0; n) | fail })";
-    // The call ends with no result, which <decides> allows; only the checked run errors.
+    // The call ends with no result, which <decides> allows, and so does the
+    // checked run: the body's fail fails the branch its stuck check is in.
     const skipped = `${type}; f := (x: t)<decides> => { check<succeeds>{ fail }; fail }`;
-    expect(runsOver(skipped, "f", ["()", "0"])).toEqual({
-      runs: 2,
-      finished: 2,
-      violations: [],
-      unestablished: [
-        `f[()]: the checked run errors, the call does not. ${BROKEN}`,
-        `f[0]: the checked run errors, the call does not. ${BROKEN}`,
-      ],
-    });
-    // The function's own count is still held to the effect, and the call's own error.
+    expect(runsOver(skipped, "f", ["()", "0"])).toEqual({ runs: 2, finished: 2, violations: [] });
+    // The function's own count is still held to the effect, and a call stuck on a check.
     expect(runsOver(`${type}; f := (x: t)<succeeds> => fail`, "f", ["0"]).violations).toEqual([
       `f[0]: ${BROKEN}`,
     ]);
     expect(runsOver(`${type}; f := (x: t)<fails> => 1`, "f", ["0"]).violations).toHaveLength(1);
     expect(
       runsOver(`${type}; f := (x: t)<decides> => { check<succeeds>{ fail }; 1 }`, "f", ["0"]),
-    ).toEqual({ runs: 1, finished: 1, violations: [`f[0]: ${BROKEN}`] });
+    ).toEqual({ runs: 1, finished: 0, violations: [`f[0]: stuck in its body. ${BROKEN}`] });
   });
 
   it("reads no world whose body was held back from a binding a call makes, however it ended (round 5, 1)", () => {
     const UNREPLAYED = "its body waits to bind an unknown the matches made, which a run binds";
     // In a call x = -1 binds the type's y, which wakes the type's check
-    // and breaks it. The verification's body cannot bind y, goes on to
-    // fail, and the world ended "failed", as <decides> allows.
+    // and breaks it, and the body's fail fails the call. The verification's
+    // body cannot bind y, goes on to fail, and the world ended "failed".
     const errors = `t := (n: int) => exists y { check<succeeds>{ y >= 0 }; y };
 f := (x: t)<decides> => { x = -1; fail }`;
-    for (const argument of ["0", "-1", "3"]) expect(run(errors, argument)).toBe("error");
+    for (const argument of ["0", "-1", "3"]) expect(run(errors, argument)).toBe("()");
     // The reverse: in a call y = -1 fails the type's y >= 0 before the
     // body's check; in the verification that check breaks.
     const fails = `t := (n: int) => exists y { y >= 0; y };
@@ -2619,7 +2656,7 @@ f := (x: t)<succeeds> => ((x = 5; 1) | (x = 6; 2))`;
       runs: 1,
       finished: 1,
       violations: [
-        "f[0]: check<decides> { if (x = 0) the… gave 2 results (1, 2), but its results must be at most one.",
+        "f[0]: check<decides> { if (x = 0) the… gave 2 results (1, 2), but its results must be at most one: the check is stuck.",
       ],
     });
     // One result where x is 0, none where it is 1.
@@ -2651,17 +2688,17 @@ f := (x: t)<succeeds> => ((x = 5; 1) | (x = 6; 2))`;
       inconclusive: [{ kind: "held-ending" }],
     });
     expect(failed.skipped.map((world) => world.reason)).toContain(HELD_UNREAD);
-    // A check broken in such a body is no "may error": every call is stuck before the choice.
+    // A check broken in such a body leaves the world stuck, and every call
+    // is stuck too, before the choice: a stuck finding, with its call.
     const breaks = `t := ((n: any) => if (() >= 0) then { (1 | 2) } else { 0 });
 f := (x: t)<decides> => (check<succeeds>{ fail } | fail)`;
     for (const argument of ["0", "()"]) expect(run(breaks, argument)).toBe("stuck");
     const broken = replay(breaks, "f");
     expect(broken.mismatches).toEqual([]);
-    expect(broken.report).toMatchObject({
-      verdict: "inconclusive",
-      findings: [],
-      inconclusive: [{ kind: "held-ending" }],
-    });
+    expect(broken.report).toMatchObject({ verdict: "stuck", inconclusive: [] });
+    expect(broken.report.findings).toMatchObject([
+      { kind: "stuck", witness: "0", unconfirmed: false },
+    ]);
     // Results that wait on the match are read: the call is stuck behind them.
     const waits = `${type}; f := (x: t)<decides> => 1`;
     expect(run(waits, "()")).toBe("stuck");
@@ -2744,11 +2781,13 @@ exists k { k = 0; f[0] }`;
   f := (x: t)<decides> => h[x];
   k = ${choice};
   h := ((v: any)<fails> => { v = -1; fail });
-  all{ f[0] }
+  0
 }`;
     for (const choice of ["(0 | 1)", "(1 | 0)"]) {
       const source = program(choice);
-      expect(new Machine(parse(source)).run(20_000).status).toBe("error");
+      // Both branches run to the end: an error in the first would leave the
+      // second unreached, head-first, with its copy as the fork left it.
+      expect(new Machine(parse(source)).run(20_000).status).toBe("complete");
       const [f] = reportsNamed(source, "f");
       expect(f?.verdict).toBe("inconclusive");
       expect(f?.inconclusive).toEqual([{ kind: "binds-across-check" }]);
@@ -2822,17 +2861,17 @@ describe("verify, machine mode: <iterates>", () => {
     expect(ending("f := (x: any)<iterates> => (x | x + 1); all{ f[()] }")).toBe("stuck");
   });
 
-  it("errors on f(x) where it gives several results, as check<succeeds> does", () => {
+  it("is stuck on f(x) where it gives several results, as check<succeeds> is", () => {
     const source = "g := (n: int)<iterates> => (n | n + 1); f := (x: int)<succeeds> => g(x)";
     const [g, f] = reportsNamed(`${source}; 0`, "g", "f");
     expect(g?.verdict).toBe("proved");
     // A call to an <iterates> function is run, not taken by its declaration.
     expect(f?.relies).toEqual([]);
-    expect(f?.verdict).toBe("violated");
+    expect(f?.verdict).toBe("stuck");
     expect(f?.findings.map((finding) => [finding.problem.kind, finding.witness])).toEqual([
-      ["errors", "0"],
+      ["stuck", "0"],
     ]);
-    expect(ending(`${source}; f[0]`)).toBe("error");
+    expect(ending(`${source}; f[0]`)).toBe("stuck");
     // g[x] is the plain call: f's count is g's.
     const plain = checked(
       "g := (n: int)<iterates> => (n | n + 1); f := (x: int)<iterates> => g[x]",
@@ -2880,10 +2919,10 @@ describe("verify, machine mode: <iterates>", () => {
   it("still collects in an <iterates> function's own verification, so no world is lost", () => {
     // The world runs every alternative: the second one's broken check is found…
     const broken = checked("f := (x: int)<iterates> => (x | check<succeeds>{ fail })");
-    expect(broken.verdict).toBe("violated");
-    expect(broken.findings.map((finding) => finding.problem.kind)).toEqual(["errors"]);
+    expect(broken.verdict).toBe("stuck");
+    expect(broken.findings.map((finding) => finding.problem.kind)).toEqual(["stuck"]);
     expect(ending("f := (x: int)<iterates> => (x | check<succeeds>{ fail }); all{ f[0] }")).toBe(
-      "error",
+      "stuck",
     );
     // …and a stuck one, whatever comes before it.
     const stuck = checked("f := (x: any)<iterates> => (1 | x + 1)");

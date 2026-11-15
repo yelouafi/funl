@@ -9,6 +9,8 @@ import type {
   Blocker,
   CallChain,
   Lambda,
+  OperandChain,
+  RoundChain,
   Operation,
   SearchKind,
   SearchRequest,
@@ -37,6 +39,10 @@ export interface Task {
   readonly origin: number | null;
   /** Inside a verification: the calls this work runs inside, innermost first. */
   readonly calls: CallChain | null;
+  /** The for rounds this work belongs to, innermost first; null outside any for body. */
+  readonly rounds: RoundChain | null;
+  /** The operand steps this work belongs to, innermost first; null outside any. */
+  readonly operands: OperandChain | null;
   waiting: { readonly revision: number; readonly blocker: Blocker } | null;
 }
 
@@ -198,6 +204,13 @@ export interface SearchEntry {
   /** A for's items so far, one per success taken, in this branch's store. */
   readonly items: Variable[];
   /**
+   * A matched for's input items so far (MFor), one per success taken: the
+   * unknowns its rounds match, which the argument must be the tuple of.
+   */
+  readonly inputs: Variable[];
+  /** A for's rounds so far, by the numbers their work carries (Task.rounds). */
+  readonly rounds: number[];
+  /**
    * Whether the remaining condition alternatives run on this branch's current
    * heap. Taking a success clears it: they must first see its body's writes.
    */
@@ -211,6 +224,8 @@ export interface SearchState {
   readonly branches: Branch[];
   steps: number;
   nextTaskId: number;
+  /** Numbers the rounds of the fors run in this search (Task.rounds). */
+  nextRound: number;
   /** Successes so far that had their turn with the heap, to order handoffs. */
   successes: number;
   /** A for's alternatives before this index are done: failed, or taken by the for. */
@@ -225,6 +240,12 @@ export interface SearchState {
    * for the whole machine, which owns it; null in an ordinary run.
    */
   readonly calledEarly: Set<Lambda> | null;
+  /**
+   * Whether the program mentions references (mentionsReferences): without
+   * one, nothing waits for the heap's order, the purity gate. One value for
+   * the whole machine.
+   */
+  readonly references: boolean;
   /**
    * For a verify search: the body of its function's `check<fx>`, the part of
    * the function the effect is checked for; null for any other search.

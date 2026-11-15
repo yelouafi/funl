@@ -19,9 +19,11 @@ import type {
   Lambda,
   Operation,
   RefId,
+  SearchInput,
   Transition,
   Value,
   Variable,
+  VariableId,
 } from "./runtime.ts";
 import {
   callByDeclaration,
@@ -31,8 +33,8 @@ import {
   outsideVerify,
 } from "./declaration.ts";
 import type { VerifyContext } from "./declaration.ts";
-import { ask, computedInteger, integerTerm } from "./world.ts";
-import type { Question } from "./world.ts";
+import { ask, computedInteger, integerTerm, kindText } from "./world.ts";
+import type { Kind, Question } from "./world.ts";
 import type { Comparison } from "./solver.ts";
 import { callLabel, codeSnippet, showDestination } from "./describe.ts";
 import { dereference, formatValue, freshVariable, instantiatePattern, refName } from "./store.ts";
@@ -107,6 +109,8 @@ function immediateAtoms(expression: Expression): readonly Atom[] {
       return [expression.left, expression.right];
     case "apply":
       return [expression.callee, expression.argument];
+    case "ofType":
+      return [expression.type, expression.value];
     default:
       return [];
   }
@@ -161,11 +165,18 @@ function iterate(
   expression: Extract<Expression, { readonly kind: "for" }>,
   environment: Environment,
   destination: Value,
+  input: SearchInput | undefined,
 ): Transition {
   const { names, checks } = splitCondition(expression.condition);
   return {
     kind: "collect",
-    search: { kind: "for", body: checks, declared: names, each: expression.body },
+    search: {
+      kind: "for",
+      body: checks,
+      declared: names,
+      each: expression.body,
+      ...(input === undefined ? {} : { input }),
+    },
     environment,
     destination,
   };
@@ -308,10 +319,21 @@ function evaluateWith(
     }
     case "equal": {
       const left = atomValue(expression.left, environment, reads, inside);
+      // An operand step's work carries its temporary, which its operator waits on.
+      const operand =
+        expression.operand === true && expression.left.kind === "variable"
+          ? { operand: boundId(environment, expression.left.name) }
+          : {};
       // The RHS can supply or check the LHS. The result wire never cancels that work.
       return progress(
         `Equation ${codeSnippet(expression)}: evaluate ${codeSnippet(expression.right)} into ${codeSnippet(expression.left)}.`,
-        { kind: "evaluate", expression: expression.right, environment, destination: left },
+        {
+          kind: "evaluate",
+          expression: expression.right,
+          environment,
+          destination: left,
+          ...operand,
+        },
         { kind: "unify", left: destination, right: left },
       );
     }
@@ -366,17 +388,30 @@ function evaluateWith(
       };
     }
     case "for":
-      return iterate(expression, environment, destination);
+      return iterate(
+        expression,
+        environment,
+        destination,
+        expression.input === undefined
+          ? undefined
+          : {
+              argument: atomValue(expression.input.argument, environment, reads, inside),
+              item: expression.input.item,
+            },
+      );
     case "fail":
       return { kind: "failure", message: "fail: this branch has no result." };
     case "arithmetic":
-    case "compare":
+    case "compare": {
+      const { waits, ...primitive } = expression;
       return progress(`Resolve names in ${codeSnippet(expression)}.`, {
-        ...expression,
+        ...primitive,
         left: atomValue(expression.left, environment, reads, inside),
         right: atomValue(expression.right, environment, reads, inside),
         destination,
+        ...(waits === undefined ? {} : { waits: waits.map((name) => boundId(environment, name)) }),
       });
+    }
     case "apply":
       return progress(`Resolve names in ${codeSnippet(expression)}.`, {
         kind: "apply",
@@ -388,9 +423,31 @@ function evaluateWith(
         argument: atomValue(expression.argument, environment, reads, inside),
         destination,
       });
+    case "ofType":
+      // Outside a verification the authors' rewriter reduces the assertion
+      // `v |> t` to the call t[v] (reduceOfType), ignoring its effect.
+      return progress(
+        `Assertion ${codeSnippet(expression)} runs as the call ${codeSnippet(assertedCall(expression))}.`,
+        {
+          kind: "apply",
+          name:
+            expression.type.kind === "variable"
+              ? expression.type.name
+              : codeSnippet(expression.type),
+          callee: atomValue(expression.type, environment, reads, inside),
+          argument: atomValue(expression.value, environment, reads, inside),
+          destination,
+        },
+      );
     default:
       return unreachable(expression);
   }
+}
+
+function boundId(environment: Environment, name: string): VariableId {
+  const id = environment.get(name);
+  if (id === undefined) throw new Error(`Unbound variable: ${name}`);
+  return id;
 }
 
 function calculate(operator: ArithmeticOperator, left: bigint, right: bigint): bigint {
@@ -424,6 +481,7 @@ function compare(operator: ComparisonOperator, left: bigint, right: bigint): boo
 function executePrimitive(
   store: Store,
   operation: Extract<Operation, { kind: "arithmetic" | "compare" }>,
+  operandsPending: () => boolean,
 ): Transition {
   const left = dereference(store, operation.left);
   const right = dereference(store, operation.right);
@@ -432,20 +490,53 @@ function executePrimitive(
       kind: "blocked",
       blocker: {
         reason: "unknown",
-        message: `${operation.operator} needs two known integer operands.`,
+        message:
+          operation.operator === "+"
+            ? "+ needs two known operands: two integers, or two tuples to append."
+            : `${operation.operator} needs two known integer operands.`,
         variables: [left, right].flatMap((value) => (value.kind === "variable" ? [value.id] : [])),
       },
     };
+  }
+  if (operandsPending()) {
+    // Essential Verse reduces a primitive only when its argument is a value,
+    // and its operands' statements are still in it: `8 - (3 * y; 3)` waits
+    // for `3 * y` even though the operand's value, 3, is known.
+    return {
+      kind: "blocked",
+      blocker: {
+        reason: "search",
+        message: `${operation.operator} waits: work of its operands is unfinished.`,
+        variables: [],
+      },
+    };
+  }
+  if (operation.kind === "arithmetic" && operation.operator === "+") {
+    // The authors' rewriter appends two tuples with + (reduceArithOp Add on
+    // two arrays): whatever their items, unknowns and skolems included,
+    // since it tries this before verify's rules. `()` is a tuple too. An
+    // integer with a tuple is stuck, as below.
+    if (left.kind === "tuple" && right.kind === "tuple") {
+      const items = [...left.items, ...right.items];
+      const result: Value = { kind: "tuple", items };
+      return progress(
+        `Append ${formatValue(store, left)} + ${formatValue(store, right)} = ${formatValue(store, result)}.`,
+        { kind: "unify", left: operation.destination, right: result },
+      );
+    }
   }
   if (left.kind === "skolem" || right.kind === "skolem") {
     return executeOnSkolems(store, operation, left, right);
   }
   if (left.kind !== "integer" || right.kind !== "integer") {
+    const tuples = operation.operator === "+" && (left.kind === "tuple" || right.kind === "tuple");
     return {
       kind: "blocked",
       blocker: {
         reason: "unsupported",
-        message: `${operation.operator} only accepts integers.`,
+        message: tuples
+          ? "+ adds two integers or appends two tuples, not one of each."
+          : `${operation.operator} only accepts integers.`,
         variables: [],
       },
     };
@@ -691,13 +782,21 @@ function apply(
         },
       );
     }
-    case "skolem":
-      // Only a contract's wrapper says what an unknown function does (callByDeclaration).
+    case "skolem": {
+      // Only a contract's wrapper says what an unknown function does
+      // (callByDeclaration). One that `type` holds of, as `t: type`, is
+      // known to be a function, but not what it does: it may be any type,
+      // or any other function.
+      if (store.world === null) throw new Error("A skolem exists only inside a verification.");
+      const question: Question = { kind: "is", skolem: callee.id, is: "function" };
+      const known = ask(store.world.current, question) === "true";
       return {
         kind: "unmodelled",
-        message:
-          "Verify does not model a call to an unknown value with no function type: it may be a function of any effect, a tuple, or neither.",
+        message: known
+          ? "Verify does not model a call to an unknown function with no function type: it may have any effect."
+          : "Verify does not model a call to an unknown value with no function type: it may be a function of any effect, a tuple, or neither.",
       };
+    }
     case "tuple": {
       const index = dereference(store, operation.argument);
       if (index.kind === "skolem") {
@@ -798,8 +897,39 @@ function kindOf(value: Exclude<Value, Variable>): string {
 }
 
 /**
+ * The kind of value each checking type holds of. `type` holds of every value
+ * that can be applied as a type: a closure, which includes a `type{…}`
+ * wrapper, or a built-in. Built-ins count whether they check (`int`, `type`)
+ * or use references (`alloc`), as they are all applied like any function. A
+ * tuple is applicable too, as an index lookup, but it is not a type, and
+ * neither is `()`, the empty tuple.
+ */
+const typeKind: Readonly<Record<Exclude<TypeName, "any">, Kind>> = {
+  int: "int",
+  tuple: "tuple",
+  type: "function",
+};
+
+/** What kind of known value this is, as the world's kinds of a skolem. */
+function valueKind(value: Exclude<Value, Variable | { kind: "skolem" }>): Kind {
+  switch (value.kind) {
+    case "integer":
+      return "int";
+    case "tuple":
+      return "tuple";
+    case "closure":
+    case "builtin":
+      return "function";
+    case "ref":
+      return "reference";
+    default:
+      return unreachable(value);
+  }
+}
+
+/**
  * `int[x]` returns x when x is an integer and fails otherwise; `tuple[x]` does
- * the same for tuples. While x is unknown the check waits, like `isInt[y]` in
+ * the same for tuples, and `type[x]` for functions (see typeKind). While x is unknown the check waits, like `isInt[y]` in
  * the Verse lecture notes: it neither fails nor guesses an integer, and later
  * work, such as an index lookup, may supply one.
  *
@@ -843,20 +973,17 @@ function checkType(
       },
     };
   }
-  const wanted = type === "int" ? "integer" : "tuple";
+  const wanted = typeKind[type];
   if (argument.kind === "skolem") {
     // Inside a verification the world says what the skolem is, or splits on it.
     if (store.world === null) throw new Error("A skolem exists only inside a verification.");
-    const question: Question = { kind: "is", skolem: argument.id, is: type };
+    const question: Question = { kind: "is", skolem: argument.id, is: wanted };
     const answer = ask(store.world.current, question);
     if (answer === "unknown") return { kind: "assume", question };
     if (answer === "false") {
-      return {
-        kind: "failure",
-        message: `${type} fails: ${shown} is not ${wanted === "integer" ? "an integer" : "a tuple"}.`,
-      };
+      return { kind: "failure", message: `${type} fails: ${shown} is not ${kindText[wanted]}.` };
     }
-  } else if (argument.kind !== wanted) {
+  } else if (valueKind(argument) !== wanted) {
     return { kind: "failure", message: `${type} fails: ${shown} is ${kindOf(argument)}.` };
   }
   // A check that waited has already returned its argument. Unifying a tuple
@@ -969,8 +1096,6 @@ export const EARLIER_WORK_WAIT = "waits its turn: earlier work may still use ref
 export interface OrderBarriers {
   readonly choiceAllowed: boolean;
   readonly effectAllowed: boolean;
-  /** Why references must wait, completing "write …"; the default is earlier work. */
-  readonly effectWait?: string;
   /**
    * Verify mode: making a function with a declared count effect also
    * verifies it; given a function term, only that one is verified.
@@ -978,6 +1103,16 @@ export interface OrderBarriers {
   readonly verify?: boolean | Lambda;
   /** For a step inside a verification. */
   readonly inside?: VerifyContext;
+  /**
+   * For a for-result: the first of its rounds, numbered from 1, whose body
+   * still has work in the branch; null when every body is done.
+   */
+  readonly unfinishedRound?: number | null;
+  /**
+   * For an operator that waits for its operand steps (arithmetic.waits):
+   * whether some other work of the branch still belongs to one of them.
+   */
+  readonly operandsPending?: () => boolean;
 }
 
 export function executeOperation(
@@ -986,12 +1121,13 @@ export function executeOperation(
   {
     choiceAllowed,
     effectAllowed,
-    effectWait: reason,
     verify = false,
     inside = outsideVerify,
+    unfinishedRound = null,
+    operandsPending = () => false,
   }: OrderBarriers,
 ): Transition {
-  const effectWait = effectAllowed ? null : (reason ?? EARLIER_WORK_WAIT);
+  const effectWait = effectAllowed ? null : EARLIER_WORK_WAIT;
   switch (operation.kind) {
     case "evaluate": {
       const reads = immediateReads(operation.expression);
@@ -1027,7 +1163,7 @@ export function executeOperation(
       return unify(store, operation.left, operation.right);
     case "arithmetic":
     case "compare":
-      return executePrimitive(store, operation);
+      return executePrimitive(store, operation, operandsPending);
     case "apply":
       return apply(store, operation, effectWait, inside);
     case "opaque":
@@ -1055,7 +1191,35 @@ export function executeOperation(
       }
       return { kind: "fork", alternatives: operation.alternatives };
     case "for-next":
-      return iterate(operation.expression, operation.environment, operation.destination);
+      return iterate(
+        operation.expression,
+        operation.environment,
+        operation.destination,
+        operation.input,
+      );
+    case "for-result":
+      // Essential Verse's IFor conses each body onto the tuple: the tuple is
+      // there only once every body is a value (an unknown counts as one).
+      if (unfinishedRound !== null) {
+        return {
+          kind: "blocked",
+          blocker: {
+            reason: "search",
+            variables: [],
+            message: `for waits: round ${unfinishedRound}'s body is unfinished, so its tuple is not complete yet.`,
+          },
+        };
+      }
+      return progress(
+        operation.items.length === 0
+          ? "No round ran, so for gives ()."
+          : "Every round's body is done, so for gives its tuple.",
+        {
+          kind: "unify",
+          left: operation.destination,
+          right: { kind: "tuple", items: operation.items },
+        },
+      );
     case "verify": {
       const checked = checkedBody(operation.lambda);
       if (checked === null) return progress("No count effect is declared: nothing to verify.");
@@ -1086,22 +1250,43 @@ function calledBuiltin(
   return callee.kind === "builtin" ? callee.name : null;
 }
 
-/** A conservative barrier preserves the order of choices hidden inside unresolved calls. */
-export function mayChoose(store: Store, operation: Operation): boolean {
+/**
+ * Whether work that waits may still fork: Essential Verse's choiceFree on
+ * what is left of earlier work, since a choice fires only when everything
+ * before it is stuck and choice-free (the leftmost redex is taken first).
+ * Runnable work runs before any later choice, so this is asked of work that
+ * waits.
+ */
+export function mayChoose(operation: Operation): boolean {
   switch (operation.kind) {
     case "choose":
       return true;
     case "apply":
-      // A built-in never chooses, even through a name like `t := int`; any
-      // other callee, including one still unknown, might be a function that does.
-      return calledBuiltin(store, operation) === null;
+      // A stuck application of atoms is choice-free, whatever its callee
+      // turns out to be: once known, the call is a redex before the choice.
+      return false;
     case "evaluate":
-      return expressionMayChoose(operation.expression);
+      switch (operation.expression.kind) {
+        // A started for is choice-free (iter FOR, whose rest always is): its
+        // bodies are work of their own, which answers for itself.
+        case "for":
+          return false;
+        // A blocked if or one is not (iter IF): a later choice waits for it.
+        case "if":
+        case "one":
+          return true;
+        default:
+          // Work not run yet, as a read waiting its turn: what it may become.
+          return expressionMayChoose(operation.expression);
+      }
+    // The rest of a for, whose bodies are work of their own.
     case "for-next":
-      return expressionMayChoose(operation.expression);
+      return false;
     case "unify":
     case "arithmetic":
     case "compare":
+    // It only waits for the bodies, whose own work is what may choose.
+    case "for-result":
     // A verification is hypothetical: it never forks or touches the program's heap.
     case "verify":
     // A call taken by declaration waits where its body may wait to fork
@@ -1143,6 +1328,7 @@ export function mayUseReferences(store: Store, operation: Operation): boolean {
     case "unify":
     case "arithmetic":
     case "compare":
+    case "for-result":
     case "verify":
     case "opaque":
     case "assume":
@@ -1166,6 +1352,8 @@ export function runsBeforeFork(store: Store, operation: Operation): boolean {
       return true;
     case "choose":
     case "for-next":
+    // It depends on the branch's other work, which a scratch copy runs apart.
+    case "for-result":
     case "verify":
     case "opaque":
     case "assume":
@@ -1191,27 +1379,42 @@ export function runsBeforeFork(store: Store, operation: Operation): boolean {
   }
 }
 
+/** The call an assertion `v |> t` runs as: t[v], a type check. */
+export function assertedCall(
+  expression: Extract<Expression, { readonly kind: "ofType" }>,
+): Extract<Expression, { readonly kind: "apply" }> {
+  return {
+    kind: "apply",
+    callee: expression.type,
+    argument: expression.value,
+    typeCheck: true,
+    ...(expression.source === undefined ? {} : { source: expression.source }),
+  };
+}
+
 function expressionMayChoose(expression: Expression): boolean {
   switch (expression.kind) {
     case "choice":
       return true;
     case "apply":
       return expression.callee.kind !== "builtin";
+    case "ofType":
+      return expressionMayChoose(assertedCall(expression));
     case "exists":
       return expressionMayChoose(expression.body);
     case "var":
       return expressionMayChoose(expression.value) || expressionMayChoose(expression.body);
     case "set":
       return expressionMayChoose(expression.value);
-    case "if": // The selected body runs in this branch, so its choices split it.
-      return expressionMayChoose(expression.thenBody) || expressionMayChoose(expression.elseBody);
+    case "if": // An if or a one is Essential Verse's iter IF, which is not choice-free.
+    case "one":
+      return true;
     case "for": // Each body runs in this branch too.
       return expressionMayChoose(expression.body);
     case "equal":
       return expressionMayChoose(expression.right);
     case "sequence":
       return expressionMayChoose(expression.first) || expressionMayChoose(expression.second);
-    case "one":
     case "all": // Inner alternatives never split the enclosing search.
     case "check":
     case "integer":
@@ -1252,6 +1455,8 @@ function expressionMayUseReferences(expression: Expression): boolean {
         default:
           return unreachable(expression.callee);
       }
+    case "ofType":
+      return visit(assertedCall(expression));
     case "exists":
     case "one":
     case "all":

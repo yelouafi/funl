@@ -11,7 +11,14 @@
  * is a separate tool and feeds no verdict; src/verify.table.test.ts compares
  * the two.
  */
-import { bodySpine, countFindingText, freeVariables, subexpressions, unreachable } from "./ast.ts";
+import {
+  bodySpine,
+  countFindingText,
+  freeVariables,
+  parameterPattern,
+  subexpressions,
+  unreachable,
+} from "./ast.ts";
 import type { CheckEffect, Expression, Pattern } from "./ast.ts";
 import { holdsContract } from "./declaration.ts";
 import { DEFAULT_VERIFY_LIMITS, Machine } from "./machine.ts";
@@ -45,9 +52,10 @@ export type Problem =
   /** A call has a result, against `<fails>`. */
   | { readonly kind: "succeeds"; readonly always: boolean }
   | { readonly kind: "several" }
-  /** A check inside the body breaks, with the machine's message for it. */
-  | { readonly kind: "errors"; readonly detail: string }
-  /** The body cannot finish, with what it waits on. */
+  /**
+   * The body cannot finish, with what it waits on: an unknown no binding
+   * supplies, or a check inside it with the wrong count, which is stuck.
+   */
   | { readonly kind: "stuck"; readonly detail: string };
 
 /** A problem as a claim about the function, without its detail: "may fail", "fails". */
@@ -59,8 +67,6 @@ export function claimText(problem: Problem): string {
       return problem.always ? "succeeds" : "may succeed";
     case "several":
       return "may give several results";
-    case "errors":
-      return "may error";
     case "stuck":
       return "may get stuck";
   }
@@ -132,12 +138,8 @@ export type InconclusiveReason =
   | { readonly kind: "declaration-waits"; readonly message: string }
   /** The body waits to bind an unknown the parameter's type made, which only verify's check forbids (WorldOutcome.bindsAcrossCheck). */
   | { readonly kind: "binds-across-check" }
-  /** A parameter's match ends with an error that a call's body may fail before (WorldOutcome.errorBesideBody). */
-  | { readonly kind: "error-beside-body"; readonly message: string }
-  /** The check ended with no result or a broken check while a parameter's match never finishes (heldEnding). */
-  | { readonly kind: "held-ending" }
-  /** A world past a choice of the parameter's matches breaks a check, and no call shows it (behindFork). */
-  | { readonly kind: "behind-fork"; readonly message: string };
+  /** The check ended with no result while a parameter's match never finishes (heldEnding). */
+  | { readonly kind: "held-ending" };
 
 export function inconclusiveText(reason: InconclusiveReason): string {
   switch (reason.kind) {
@@ -157,12 +159,8 @@ export function inconclusiveText(reason: InconclusiveReason): string {
       return reason.message;
     case "declaration-waits":
       return `A call taken by its declaration waits: ${reason.message}`;
-    case "error-beside-body":
-      return `A check breaks in its parameter's type (${reason.message}), and a call whose body fails first ends with no result instead: verify cannot tell which a run reaches first.`;
     case "held-ending":
       return "Its parameter's match never finishes on some argument, and how such a call then ends cannot be read from the verification.";
-    case "behind-fork":
-      return `After its parameter's type makes a choice a check breaks (${reason.message}), and no call was found that breaks it: a call whose body fails later ends with no result before the choice is made, which verify cannot follow.`;
     case "binds-across-check":
       return "Its body binds an unknown that its parameter's type made. Verify runs the body inside a check, which cannot bind it, so it cannot follow such a call.";
   }
@@ -414,7 +412,7 @@ export function stuckBy(world: WorldOutcome): "matches" | "declaration" | "run" 
  *
  * - "stuck": the body counted results. Each waits on the matches in a run,
  *   whatever else the run does, and the matches never finish: stuck.
- * - "inconclusive": the body gave no result, or broke a check. The verification
+ * - "inconclusive": the body gave no result. The verification
  *   does not say how a call then ends (`t := (n => if (n >= 0) then { (1 |
  *   2) } else { 0 })`, `f := (x: t)<decides> => (fail | fail)`: the world
  *   fails, and `f[()]` is stuck before the body's choice).
@@ -427,30 +425,6 @@ export function heldEnding(world: WorldOutcome): "stuck" | "inconclusive" | null
   const failedByCheck = world.status === "failed" && world.failedIn === "check";
   if (!held && !failedByCheck) return null;
   return held && world.check.finished && world.check.results > 0 ? "stuck" : "inconclusive";
-}
-
-/**
- * Whether the check a broken world breaks may be one no call breaks. Before a fork the machine tries the work after it, and where that
- * fails the branch fails at once, the fork not made (failureAhead in
- * src/machine.ts). In a call the body is that later work, so a choice in
- * the parameter's matches is skipped where the body ends in a failure, and
- * the call has no result. In a verification the body is behind the
- * function's `check<fx>`, a search, which is not tried ahead: the world
- * forks, runs the body, and breaks a check the call never reaches (`t := (n => { (n >= 0; n) | fail })`, `f := (x: t)<decides> => {
- * check<succeeds>{ fail }; fail }`: every call ends with no result).
- *
- * That takes a fork in the matches, which the world records. So a world
- * past such a choice that breaks a check is doubtful: a finding from such
- * worlds alone stands only with a call that breaks the check, and is
- * otherwise inconclusive (`report`). A count is not doubtful: a body with
- * results has no failure to try ahead, and one with none gives the call
- * none either way. Nor is a stuck world: a failure after the work that
- * waits fails the body inside the check as it does in a call (`{ () + 1;
- * fail }` has no result in both). Nor an error of the matches that a call
- * is known to reach (WorldOutcome.errorBesideBody says when it is not).
- */
-function behindFork(world: WorldOutcome): boolean {
-  return world.forked && world.errorIn !== "matches";
 }
 
 /**
@@ -504,25 +478,10 @@ function report(made: Made, run: Run, standing: Standing): FunctionReport {
     const verdict = standing.verdictOf(callee);
     return verdict !== "proved" && verdict !== "assumed";
   });
-  // What only doubtful worlds show, and no run: not known to be a call's.
-  const unshown = new Map<string, InconclusiveReason>();
   const findings = evidenceIn(effect, reading, mayClaimEvery(reading, conditional)).flatMap(
-    (evidence) => {
-      const found = finding(evidence, subject, run.examples);
-      if (found === null) return [];
-      if (
-        found.problem.kind === "errors" &&
-        found.unconfirmed &&
-        evidence.shown.every((world) => reading.doubtful.has(world))
-      ) {
-        const reason: InconclusiveReason = { kind: "behind-fork", message: found.problem.detail };
-        unshown.set(inconclusiveText(reason), reason);
-        return [];
-      }
-      return [found];
-    },
+    (evidence) => finding(evidence, subject, run.examples) ?? [],
   );
-  const inconclusive = [...reading.inconclusive, ...unshown.values()];
+  const inconclusive = reading.inconclusive;
   return {
     lambda,
     verdict: verdictOf(findings, inconclusive),
@@ -551,15 +510,10 @@ interface Reading {
   readonly calls: readonly WorldOutcome[];
   /** Those among the calls with a count the effect does not allow. */
   readonly miscounted: readonly WorldOutcome[];
-  /** Calls in which a check inside the body broke. */
-  readonly broken: readonly WorldOutcome[];
   /**
-   * Those among the broken whose error may be the verification's alone
-   * (`behindFork`): a finding all of whose worlds are such needs a
-   * run to stand (`report`).
+   * Calls stuck as a run on such an argument would be, a check with the
+   * wrong count inside the body or the matches among them.
    */
-  readonly doubtful: ReadonlySet<WorldOutcome>;
-  /** Calls stuck as a run on such an argument would be. */
   readonly stuck: readonly WorldOutcome[];
   readonly inconclusive: readonly InconclusiveReason[];
   readonly notes: readonly string[];
@@ -571,8 +525,6 @@ const MATCHES_CHOOSE_NOTE =
 function readWorlds(made: Made, worlds: readonly WorldOutcome[], standing: Standing): Reading {
   const calls: WorldOutcome[] = [];
   const miscounted: WorldOutcome[] = [];
-  const broken: WorldOutcome[] = [];
-  const doubtful = new Set<WorldOutcome>();
   const stuck: WorldOutcome[] = [];
   // One reason is listed once, however many worlds give it.
   const inconclusive = new Map<string, InconclusiveReason>();
@@ -609,7 +561,7 @@ function readWorlds(made: Made, worlds: readonly WorldOutcome[], standing: Stand
     }
     // The world ran without a binding every call makes: the wait is the
     // verification's own layout, and whatever came of it (stuck, a count,
-    // a broken check) is not known to be a call's. Discharged or abandoned
+    // a check) is not known to be a call's. Discharged or abandoned
     // worlds say what they say all the same.
     if (world.bindsAcrossCheck && world.status !== "pruned") {
       inconclusiveFor({ kind: "binds-across-check" });
@@ -645,26 +597,13 @@ function readWorlds(made: Made, worlds: readonly WorldOutcome[], standing: Stand
         }
         break;
       case "error":
-        // The machine holds the check's own error back until the matches
-        // are done, so a world that ends with it is a call. An error
-        // inside the parameter's matches is a broken check too: a run
-        // errors there as well.
-        if (world.errorIn === "check" && world.check?.finished === true) {
-          calls.push(world);
-          miscounted.push(world);
-        } else if (world.errorBesideBody) {
-          // The run is the ground truth, and it ends on what it reaches
-          // first: this error, or a failure of the body, which is then a
-          // call with no result. The world does not know which, so it is
-          // neither a broken check nor a count.
-          inconclusiveFor({
-            kind: "error-beside-body",
-            message: readerText(world.broken?.message ?? world.diagnostic ?? "a check broke"),
-          });
-        } else {
-          broken.push(world);
-          if (behindFork(world)) doubtful.add(world);
-        }
+        // Only the function's own check ends a world with an error, on a
+        // count its effect does not allow (checkInto in src/machine.ts: a
+        // check of the body's own is stuck instead). The machine holds it
+        // back until the matches are done, so a world that ends with it is
+        // a call, and its check finished counting.
+        calls.push(world);
+        miscounted.push(world);
         break;
       case "succeeded":
       case "failed":
@@ -682,8 +621,6 @@ function readWorlds(made: Made, worlds: readonly WorldOutcome[], standing: Stand
   return {
     calls,
     miscounted,
-    broken,
-    doubtful,
     stuck,
     inconclusive: [...inconclusive.values()],
     notes: [...notes],
@@ -721,7 +658,6 @@ function mayClaimEvery(
     !conditional &&
     reading.inconclusive.length === 0 &&
     reading.stuck.length === 0 &&
-    reading.broken.length === 0 &&
     wrong.length === reading.calls.length;
 }
 
@@ -738,7 +674,7 @@ interface Evidence {
 /** The problems the worlds show against the effect, each with its worlds; those with none are dropped later. */
 function evidenceIn(
   effect: CheckEffect,
-  { miscounted, broken, stuck }: Reading,
+  { miscounted, stuck }: Reading,
   every: (wrong: readonly WorldOutcome[]) => boolean,
 ): Evidence[] {
   const results = (world: WorldOutcome): number => world.check?.results ?? 0;
@@ -758,7 +694,7 @@ function evidenceIn(
       break;
     }
     case "decides":
-    // Any count: only a broken check or a stuck run is a finding.
+    // Any count: only a stuck run is a finding (a broken check inside is one).
     case "iterates":
       break;
     case "fails": {
@@ -783,21 +719,6 @@ function evidenceIn(
       shown: several,
       culprits: several.flatMap((world) => world.check?.successes ?? []),
       shows: counts((count) => count > 1),
-    });
-  }
-  const breaks = (world: WorldOutcome): string => readerText(world.broken?.message ?? "");
-  for (const detail of new Set(broken.map(breaks))) {
-    const shown = broken.filter((world) => breaks(world) === detail);
-    found.push({
-      kind: "violation",
-      problem: { kind: "errors", detail },
-      shown,
-      culprits: shown.map((world) => world.broken?.source ?? null),
-      // A call is an example of the check it breaks, not of any other the
-      // function may break: the run's broken check is the worlds' one.
-      shows: (run) =>
-        run.kind === "broken" &&
-        shown.some((world) => sameRange(world.broken?.source ?? null, run.at)),
     });
   }
   for (const detail of new Set(stuck.map(waits))) {
@@ -888,7 +809,7 @@ function findingMessage(
   confirmed: boolean,
 ): string {
   const claim = `${claimText(problem)}${confirmed ? "" : " (no example found)"}`;
-  const detail = problem.kind === "errors" || problem.kind === "stuck" ? `: ${problem.detail}` : "";
+  const detail = problem.kind === "stuck" ? `: ${problem.detail}` : "";
   return countFindingText(lambda.declared ?? { effect, domain: 0 }, `${claim}${detail}`);
 }
 
@@ -937,7 +858,9 @@ function parameterFacts(lambda: Lambda): ParameterFacts {
       shown.set(pattern.name, partName(pattern.name) ?? place);
     }
   };
-  visit(lambda.parameter, "argument");
+  // A tuple parameter's parts are split by its MTup equations.
+  const parameter = parameterPattern(lambda);
+  visit(parameter, "argument");
   const integers = new Set<string>();
   const { matches } = bodySpine(lambda.body, lambda.declared?.domain ?? 0);
   for (const match of matches) {
@@ -953,7 +876,6 @@ function parameterFacts(lambda: Lambda): ParameterFacts {
       if (name !== undefined) integers.add(name);
     }
   }
-  const { parameter } = lambda;
   return { integers, length: parameter.kind === "tuple" ? parameter.items.length : null };
 }
 

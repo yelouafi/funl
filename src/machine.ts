@@ -1,4 +1,10 @@
-import { checkedBody, freeVariables, unreachable, validateScope } from "./ast.ts";
+import {
+  checkedBody,
+  freeVariables,
+  mentionsReferences,
+  unreachable,
+  validateScope,
+} from "./ast.ts";
 import { searchesCondition } from "./runtime.ts";
 import type { CheckEffect, Expression, Pattern } from "./ast.ts";
 import {
@@ -13,6 +19,7 @@ import type {
   CallChain,
   Environment,
   Lambda,
+  OperandChain,
   Operation,
   SearchKind,
   SearchRequest,
@@ -176,6 +183,7 @@ export class Machine {
       depth: 0,
       limits: options.verify ?? null,
       calledEarly: this.early,
+      references: mentionsReferences(expression),
       matching: false,
     });
   }
@@ -232,13 +240,17 @@ export class Machine {
       if (event === null) break;
       events.push(event);
     }
-    const status = this.state.branches.some((branch) => branch.status === "running")
-      ? "limited"
-      : this.state.branches.some((branch) => branch.status === "error")
-        ? "error"
-        : this.state.branches.some((branch) => branch.status === "stuck")
-          ? "stuck"
-          : "complete";
+    // Alternatives behind a stuck one are never reached: the run is stuck.
+    const status =
+      nextBranch(this.state) !== undefined
+        ? "limited"
+        : this.state.branches.some((branch) => branch.status === "error")
+          ? "error"
+          : this.state.branches.some(
+                (branch) => branch.status === "stuck" || branch.status === "running",
+              )
+            ? "stuck"
+            : "complete";
     return { status, answers: this.answers(), events, snapshot: this.snapshot() };
   }
 
@@ -258,6 +270,7 @@ interface SearchContext {
   readonly depth: number;
   readonly limits: VerifyLimits | null;
   readonly calledEarly: Set<Lambda> | null;
+  readonly references: boolean;
   /** Whether the work that starts the search runs a verified function's parameter matches. */
   readonly matching: boolean;
 }
@@ -266,7 +279,7 @@ function createSearch(
   request: SearchRequest,
   outerStore: Store | undefined,
   outerEnvironment: Environment,
-  { frame, calls, depth, limits, calledEarly, matching }: SearchContext,
+  { frame, calls, depth, limits, calledEarly, references, matching }: SearchContext,
 ): SearchState {
   const expression = request.body;
   const declaredNames =
@@ -298,11 +311,13 @@ function createSearch(
     branches: [],
     steps: 0,
     nextTaskId: 0,
+    nextRound: 0,
     successes: 0,
     taken: 0,
     depth,
     limits,
     calledEarly,
+    references,
     obligation:
       request.kind === "verify" ? (checkedBody(request.lambda)?.check.body ?? null) : null,
     matching: request.kind === "verify" || matching,
@@ -313,6 +328,8 @@ function createSearch(
     frame,
     origin: null,
     calls: request.kind === "verify" ? { call: { lambda: request.lambda }, outer: null } : calls,
+    rounds: null,
+    operands: null,
   };
   state.branches.push({
     id: "root",
@@ -456,6 +473,8 @@ function cloneSearches(branch: Branch, world: WorldHolder | null = null): Branch
         state: cloneSearch(search.state, world),
         decidedAt: search.decidedAt,
         items: [...search.items],
+        inputs: [...search.inputs],
+        rounds: [...search.rounds],
         ready: search.ready,
       },
     ]),
@@ -468,11 +487,13 @@ function cloneSearch(state: SearchState, world: WorldHolder | null = null): Sear
     declared: state.declared,
     steps: state.steps,
     nextTaskId: state.nextTaskId,
+    nextRound: state.nextRound,
     successes: state.successes,
     taken: state.taken,
     depth: state.depth,
     limits: state.limits,
     calledEarly: state.calledEarly,
+    references: state.references,
     obligation: state.obligation,
     matching: state.matching,
     branches: state.branches.map((branch) => {
@@ -502,27 +523,21 @@ function outerBindingInfo(store: Store, id: number): { readonly outerId?: number
   return outerId === undefined ? {} : { outerId };
 }
 
-/**
- * `outerTurn` is whether the branch running this search may use the heap; a
- * search inherits it, so its work waits too while an earlier alternative of
- * the enclosing search is unfinished.
- */
-function stepSearch(state: SearchState, outerTurn = true): StepEvent | null {
+function stepSearch(state: SearchState): StepEvent | null {
   const branch = nextBranch(state);
   if (branch === undefined) return null;
-  const event = stepBranch(state, branch, outerTurn);
+  const event = stepBranch(state, branch);
   if (branch.status === "succeeded" && branch.settled) branch.successAt = ++state.successes;
-  if (branch.status === "succeeded" || branch.status === "failed" || branch.status === "error") {
-    wakeNext(state, branch);
-  }
   return event;
 }
 
 /**
  * Alternatives share one heap in turn, as VC's store rules thread it (Appendix
- * F): an alternative's reference operations wait until every alternative before
- * it has finished, and it then runs on the heap of the latest one that
- * succeeded. A failed alternative's writes are dropped with its branch.
+ * F): an alternative runs on the heap of the latest earlier one that
+ * succeeded, and a failed alternative's writes are dropped with its branch.
+ * Every search but verify's steps only its first unfinished alternative
+ * (nextBranch), so the alternatives before the one that steps have finished,
+ * and its references need not wait for them. Worlds are not alternatives.
  */
 function earlierResolved(state: SearchState, branch: Branch): boolean {
   for (const other of state.branches) {
@@ -531,9 +546,6 @@ function earlierResolved(state: SearchState, branch: Branch): boolean {
   }
   return true;
 }
-
-const EARLIER_ALTERNATIVE_WAIT =
-  "waits for earlier alternatives to finish: a success hands its heap on to the next.";
 
 /**
  * When its turn comes, a branch takes the heap of the nearest earlier
@@ -600,43 +612,14 @@ function resumeAfterBody(state: SearchState, outerStore: Store): void {
   }
 }
 
-/**
- * A finished alternative may give the next unfinished one its turn, so work
- * there waiting on the heap tries again, including in a stuck branch.
- */
-function wakeNext(state: SearchState, finished: Branch): void {
-  const later = state.branches.slice(state.branches.indexOf(finished) + 1);
-  const next = later.find((branch) => branch.status === "running" || branch.status === "stuck");
-  if (next) wakeForHeap(next);
-}
-
-/** Retry work held back for the heap, here and in the searches this branch runs. */
-function wakeForHeap(branch: Branch): boolean {
-  let woke = branch.work.some((task) => task.waiting?.blocker.reason === "effect-order");
-  for (const search of branch.searches.values()) {
-    for (const child of search.state.branches) {
-      if ((child.status === "running" || child.status === "stuck") && wakeForHeap(child)) {
-        woke = true;
-      }
-    }
-  }
-  if (woke) {
-    branch.revision++;
-    if (branch.status === "stuck") {
-      branch.status = "running";
-      branch.diagnostic = null;
-    }
-  }
-  return woke;
-}
-
-function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): StepEvent {
+function stepBranch(state: SearchState, branch: Branch): StepEvent {
   const branchIndex = state.branches.indexOf(branch);
-  // Two orders hold reference operations back: earlier alternatives of this
-  // search (ownTurn), and earlier work in this branch (effectAllowed below).
-  // Worlds are separate hypothetical calls, not alternatives in turn: none
-  // waits for another, and none hands its heap on.
-  const ownTurn = outerTurn && (state.kind === "verify" || earlierResolved(state, branch));
+  // A branch takes the heap when it first steps after the alternatives
+  // before it. Worlds are separate hypothetical calls, not alternatives in
+  // turn: none hands its heap on. A program that mentions no reference has
+  // no heap to hand on (the purity gate), and no work waits for earlier
+  // work's references (effectAllowed below).
+  const ownTurn = !state.references || state.kind === "verify" || earlierResolved(state, branch);
   if (ownTurn && !branch.settled) takeTurn(state, branch);
 
   if (branch.work.length === 0) {
@@ -658,8 +641,9 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
   let effectAllowed = true;
   // Waiting work keeps later choices and reference operations in program order.
   const passWaiting = (operation: Operation): void => {
-    choiceAllowed = choiceAllowed && !mayChoose(branch.store, operation);
-    effectAllowed = effectAllowed && !mayUseReferences(branch.store, operation);
+    choiceAllowed = choiceAllowed && !mayChoose(operation);
+    effectAllowed =
+      effectAllowed && !(state.references && mayUseReferences(branch.store, operation));
   };
   for (const [index, current] of branch.work.entries()) {
     const previousWait = current.waiting;
@@ -676,8 +660,7 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
     const firstNewCell = branch.store.nextId;
     let transition = executeOperation(branch.store, current.operation, {
       choiceAllowed,
-      effectAllowed: effectAllowed && ownTurn,
-      effectWait: effectAllowed ? EARLIER_ALTERNATIVE_WAIT : EARLIER_WORK_WAIT,
+      effectAllowed,
       verify: state.limits === null ? false : (state.limits.only ?? true),
       ...(branch.store.world === null
         ? {}
@@ -689,6 +672,8 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
               unfoldRecursion: state.limits?.unfoldRecursion === true,
             },
           }),
+      unfinishedRound: unfinishedRound(branch, current),
+      operandsPending: () => operandsPending(branch, current),
     });
     noteEarlyCall(state, branch.store, current.operation, transition);
     if (
@@ -737,12 +722,15 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
             depth: state.depth + 1,
             limits: state.limits,
             calledEarly: state.calledEarly,
+            references: state.references,
             // The matches end where the function's own check begins.
             matching:
               state.matching &&
               !(transition.search.kind === "check" && transition.search.body === state.obligation),
           }),
           items: [],
+          inputs: [],
+          rounds: [],
           ready: true,
         });
         branch.revision++;
@@ -767,7 +755,7 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
       refreshSearch(search, branch.store);
       if (search.kind === "verify") enforceLimits(search);
       // A broken search can give no result, so the rest of it is not run.
-      const event = brokenBranch(search) === undefined ? stepSearch(search, ownTurn) : null;
+      const event = brokenBranch(search) === undefined ? stepSearch(search) : null;
       if (event) {
         current.waiting = null;
         branch.revision++;
@@ -791,13 +779,6 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
       const request = transition.search;
       const { environment, destination } = transition;
       const broken = brokenBranch(search);
-      // Successes a for has taken have already committed their writes.
-      const carriesWrites = search.branches
-        .slice(search.taken)
-        .some(
-          (inner) =>
-            inner.status !== "failed" && inner.status !== "pruned" && inner.store.written.size > 0,
-        );
       if (broken !== undefined && request.kind === "assume") {
         // Whether the callee's real result would break the check is not known.
         transition = {
@@ -810,17 +791,6 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
           kind: "error",
           message: broken.diagnostic ?? "An inner branch has an error.",
         };
-      } else if (!ownTurn && carriesWrites) {
-        // Its result could replace this branch's heap, which an earlier
-        // alternative may still hand on, so it waits like any write.
-        transition = {
-          kind: "blocked",
-          blocker: {
-            reason: "effect-order",
-            message: `${request.kind} ${EARLIER_ALTERNATIVE_WAIT}`,
-            variables: [],
-          },
-        };
       } else {
         switch (request.kind) {
           case "if":
@@ -831,6 +801,7 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
               environment,
               frame: current.frame,
               expression: forExpression(current.operation),
+              round: state.nextRound++,
             });
             break;
           case "one":
@@ -980,7 +951,7 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
     }
 
     if (transition.kind === "fork") {
-      const doomed = failureAhead(branch, index);
+      const doomed = failureAhead(branch, index, transition.alternatives);
       if (doomed) {
         branch.status = "failed";
         branch.diagnostic = doomed.message;
@@ -1100,13 +1071,38 @@ function stepBranch(state: SearchState, branch: Branch, outerTurn: boolean): Ste
     });
   }
   branch.status = "stuck";
-  branch.diagnostic = "No runnable work remains; required computations are still blocked.";
+  const broken = brokenCheckIn(branch);
+  branch.diagnostic =
+    broken === null
+      ? "No runnable work remains; required computations are still blocked."
+      : `No runnable work remains: ${broken}`;
   return recordEvent(state, branch, {
     kind: "stuck",
     operation: null,
     resumed: false,
     message: branch.diagnostic,
   });
+}
+
+/**
+ * The first check under a stuck branch whose count is wrong, by its
+ * message: a broken check is stuck for good, and is the reason worth naming
+ * in the branch's own (searches that wait on it are blocked only because of it).
+ */
+function brokenCheckIn(branch: Branch): string | null {
+  for (const task of branch.work) {
+    const blocker = task.waiting?.blocker;
+    if (blocker === undefined) continue;
+    if (blocker.reason === "broken") return blocker.message;
+    const entry = branch.searches.get(task.id);
+    if (blocker.reason !== "search" || entry === undefined) continue;
+    for (const inner of entry.state.branches) {
+      if (inner.status !== "stuck") continue;
+      const found = brokenCheckIn(inner);
+      if (found !== null) return found;
+    }
+  }
+  return null;
 }
 
 /**
@@ -1126,6 +1122,41 @@ function requestOfWorld(
 }
 
 /** Whether work of a call's parameter matches is still pending before its `opaque` rest. */
+/**
+ * For a for-result: the first of its rounds, numbered from 1, that some other
+ * work of the branch belongs to, so that round's body is not a value yet.
+ * Null for any other work, or when every body is done.
+ */
+function unfinishedRound(branch: Branch, current: Task): number | null {
+  if (current.operation.kind !== "for-result") return null;
+  const pending = new Set<number>();
+  for (const task of branch.work) {
+    if (task === current) continue;
+    for (let link = task.rounds; link !== null; link = link.outer) pending.add(link.round);
+  }
+  const index = current.operation.rounds.findIndex((round) => pending.has(round));
+  return index === -1 ? null : index + 1;
+}
+
+/**
+ * For an operator with operand steps (arithmetic.waits): whether other work
+ * of the branch still belongs to one of them, so that, in Essential Verse,
+ * its argument still holds a statement and is not yet a value.
+ */
+function operandsPending(branch: Branch, current: Task): boolean {
+  const operation = current.operation;
+  if (operation.kind !== "arithmetic" && operation.kind !== "compare") return false;
+  const waits = operation.waits;
+  if (waits === undefined || waits.length === 0) return false;
+  return branch.work.some((task) => {
+    if (task === current) return false;
+    for (let link = task.operands; link !== null; link = link.outer) {
+      if (waits.includes(link.operand)) return true;
+    }
+    return false;
+  });
+}
+
 function domainPending(branch: Branch, index: number, operation: Operation): boolean {
   if (operation.kind !== "opaque") return false;
   return branch.work.slice(0, index).some((task) => {
@@ -1255,6 +1286,13 @@ function enforceLimits(search: SearchState): void {
  * a search on a scratch copy of the store. The fork would copy that work into
  * every alternative, and alternatives only add bindings, so if it fails here
  * it fails in each of them: the branch can fail now instead of exploring them.
+ * One binding an alternative may add changes that: it may make a local
+ * unknown an alias of a rigid outer one, and work that binds the local here
+ * waits there (`v := (x | x); v = 1; v = 2` inside a search over an unknown
+ * x is stuck, as in Verse, not failed); so may work the check does not run
+ * (a call, a search, a later choice, work that waits). So where those reach a
+ * rigid unknown, the check stops at the first later step that binds an
+ * unknown they reach (aliasable), and concludes nothing from there on.
  * Without this, `w = append(a, b)` keeps unfolding the recursive call before
  * reaching the check that rejects a list longer than w. The copy is discarded
  * either way, so a passing check leaves the order of work exactly as it was.
@@ -1262,40 +1300,106 @@ function enforceLimits(search: SearchState): void {
 function failureAhead(
   branch: Branch,
   forkIndex: number,
+  alternatives: readonly (readonly Operation[])[],
 ): { readonly message: string; readonly source: SourceRange | null } | null {
   // On a world of its own too: arithmetic on skolems may name a new one.
   const store = cloneStore(
     branch.store,
     branch.store.world === null ? null : { current: branch.store.world.current },
   );
-  type Item = { readonly operation: Operation; readonly source: SourceRange | null };
+  const scratch = store;
+  type Item = {
+    readonly operation: Operation;
+    readonly source: SourceRange | null;
+    readonly operands: OperandChain | null;
+  };
   // A call whose callee is still unknown is kept: later work here may reveal a type.
   const unknownCallee = (operation: Operation): boolean =>
-    operation.kind === "apply" && dereference(store, operation.callee).kind === "variable";
-  const ahead = (operation: Operation, source: SourceRange | null): Item[] =>
-    runsBeforeFork(store, operation) || unknownCallee(operation)
+    operation.kind === "apply" && dereference(scratch, operation.callee).kind === "variable";
+  // Work this check leaves alone (a call, a search, a choice), found as it goes.
+  const unrunFound: Operation[] = [];
+  // The operand steps that work belongs to.
+  const dropped: OperandChain[] = [];
+  const ahead = (
+    operation: Operation,
+    source: SourceRange | null,
+    parent: OperandChain | null,
+  ): Item[] => {
+    const kept = runsBeforeFork(scratch, operation) || unknownCallee(operation);
+    if (!kept || !runsBeforeFork(scratch, operation)) unrunFound.push(operation);
+    const operands =
+      operation.kind === "evaluate" && operation.operand !== undefined
+        ? { operand: operation.operand, outer: parent }
+        : parent;
+    // Work left alone here stays unfinished: an operator it belongs to waits.
+    if (!kept && operands !== null) dropped.push(operands);
+    return kept
       ? [
           {
             operation,
             source:
               operation.kind === "evaluate" ? (operation.expression.source ?? source) : source,
+            // As createTask: work that starts an operand step carries it.
+            operands,
           },
         ]
       : [];
+  };
   const pending = branch.work
     .slice(forkIndex + 1)
-    .flatMap((task) => ahead(task.operation, task.source));
+    .flatMap((task) => ahead(task.operation, task.source, task.operands));
+  // An operator waits for its operand steps here too (operandsPending). The
+  // branch's own work counts whole, the fork and its alternatives included,
+  // even where a copy of it has run here: that only makes the check
+  // conclude less.
+  const carries = (chain: OperandChain | null, waits: readonly VariableId[]): boolean => {
+    for (let link = chain; link !== null; link = link.outer) {
+      if (waits.includes(link.operand)) return true;
+    }
+    return false;
+  };
+  const operandsPendingAhead = (current: Item): boolean => {
+    const operation = current.operation;
+    if (operation.kind !== "arithmetic" && operation.kind !== "compare") return false;
+    const waits = operation.waits;
+    if (waits === undefined || waits.length === 0) return false;
+    return (
+      branch.work.some((task) => carries(task.operands, waits)) ||
+      dropped.some((chain) => carries(chain, waits)) ||
+      pending.some((item) => item !== current && carries(item.operands, waits))
+    );
+  };
+  // The unknowns that may become an alias of a rigid one, where one is
+  // reached: what the alternatives reach, and what the branch's other work
+  // reaches that this check does not run (a call, a search, a later choice,
+  // work waiting before the fork), which may alias them as well.
+  const unrun = branch.work.flatMap((task, position) =>
+    position !== forkIndex && (task.waiting !== null || !runsBeforeFork(store, task.operation))
+      ? [task.operation]
+      : [],
+  );
+  let reached = unrunFound.length;
+  let unknownsBefore = aliasable(store, [...alternatives, unrun, unrunFound]);
   // Leftmost first, as the scheduler does; blocked work is retried after progress.
   let progressed = true;
   while (progressed) {
     progressed = false;
     for (const [position, item] of pending.entries()) {
       // Until its callee is known to be a type, a kept call waits like blocked work.
-      if (!runsBeforeFork(store, item.operation)) continue;
-      const transition = executeOperation(store, item.operation, {
+      if (!runsBeforeFork(scratch, item.operation)) continue;
+      // Work found not to be run since may alias what it reaches: reach it too.
+      if (unrunFound.length > reached) {
+        reached = unrunFound.length;
+        unknownsBefore = aliasable(scratch, [...alternatives, unrun, unrunFound]);
+      }
+      const transition = executeOperation(scratch, item.operation, {
         choiceAllowed: false,
         effectAllowed: false,
+        operandsPending: () => operandsPendingAhead(item),
       });
+      // With a rigid unknown around, a step that bound an unknown ends the
+      // check without a conclusion: what follows rests on that binding.
+      if (unknownsBefore.some((id) => scratch.cells.get(id)?.binding !== null)) return null;
       if (transition.kind === "failure")
         return { message: transition.message, source: item.source };
       // A question for the world is no conclusion: the work stays, like blocked work.
@@ -1305,11 +1409,15 @@ function failureAhead(
         transition.kind === "unmodelled" ||
         transition.kind === "discharge"
       ) {
+        // Work that waits here may still alias what it reaches once it runs.
+        if (!unrunFound.includes(item.operation)) unrunFound.push(item.operation);
         continue;
       }
       const next =
         transition.kind === "progress"
-          ? transition.operations.flatMap((operation) => ahead(operation, item.source))
+          ? transition.operations.flatMap((operation) =>
+              ahead(operation, item.source, item.operands),
+            )
           : [];
       pending.splice(position, 1, ...next);
       progressed = true;
@@ -1317,6 +1425,91 @@ function failureAhead(
     }
   }
   return null;
+}
+
+/**
+ * The unknowns a fork's alternatives may bind to a rigid outer unknown: the
+ * unknowns they reach (through their environments, destinations and
+ * operands, and through the values and captures those hold), where a rigid
+ * one is among them; none otherwise. Work the alternatives cannot reach may
+ * still be bound by a call they make, but only to what that call reaches,
+ * which they reach too.
+ */
+function aliasable(store: Store, alternatives: readonly (readonly Operation[])[]): number[] {
+  // No rigid unknown at all, nothing to alias to: the common case, decided at once.
+  if (![...store.outerVariables.keys()].some((id) => store.cells.get(id)?.binding === null)) {
+    return [];
+  }
+  const seen = new Set<number>();
+  const readRefs = new Set<number>();
+  const pending: Value[] = [];
+  const environment = (names: Environment): void => {
+    for (const id of names.values()) pending.push({ kind: "variable", id });
+  };
+  const visit = (operation: Operation): void => {
+    switch (operation.kind) {
+      case "evaluate":
+        environment(operation.environment);
+        pending.push(operation.destination);
+        break;
+      case "unify":
+        pending.push(operation.left, operation.right);
+        break;
+      case "arithmetic":
+      case "compare":
+        pending.push(operation.left, operation.right, operation.destination);
+        break;
+      case "apply":
+        pending.push(operation.callee, operation.argument, operation.destination);
+        break;
+      case "choose":
+        for (const alternative of operation.alternatives) alternative.forEach(visit);
+        break;
+      case "verify":
+        environment(operation.environment);
+        break;
+      case "opaque":
+        environment(operation.environment);
+        pending.push(operation.argument, operation.destination);
+        break;
+      default:
+        // Anything else may reach anything: every unknown counts.
+        for (const id of store.cells.keys()) pending.push({ kind: "variable", id });
+    }
+  };
+  for (const alternative of alternatives) alternative.forEach(visit);
+  while (pending.length > 0) {
+    const value = pending.pop();
+    if (value === undefined) break;
+    switch (value.kind) {
+      case "variable": {
+        if (seen.has(value.id)) break;
+        seen.add(value.id);
+        const binding = store.cells.get(value.id)?.binding;
+        if (binding !== null && binding !== undefined) pending.push(binding);
+        break;
+      }
+      case "tuple":
+        pending.push(...value.items);
+        break;
+      case "closure":
+        environment(value.environment);
+        break;
+      case "ref": {
+        // What a reference holds is reached by reading it.
+        const held = store.heap.get(value.id);
+        if (held !== undefined && !readRefs.has(value.id)) {
+          readRefs.add(value.id);
+          pending.push(held);
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  const unknowns = [...seen].filter((id) => store.cells.get(id)?.binding === null);
+  return unknowns.some((id) => store.outerVariables.has(id)) ? unknowns : [];
 }
 
 function searchAnswers(state: SearchState): readonly Answer[] {
@@ -1394,13 +1587,16 @@ function snapshotSearch(state: SearchState): MachineSnapshot {
 /** one cannot pass an unresolved earlier alternative. In particular, waiting
  * must yield to the enclosing computation, not run a possibly divergent fallback. */
 function nextBranch(state: SearchState): Branch | undefined {
-  if (
-    state.kind === "all" ||
-    state.kind === "check" ||
-    state.kind === "verify" ||
-    state.kind === "assume"
-  ) {
+  // Worlds are not alternatives: each runs on its own.
+  if (state.kind === "verify" || state.kind === "assume") {
     return state.branches.find((branch) => branch.status === "running");
+  }
+  // Essential Verse's iter ALL reduces only its first unresolved
+  // alternative: while it is blocked, later ones wait. So does the
+  // machine's own search, the program's all.
+  if (state.kind === "all" || state.kind === "check") {
+    const first = firstUnresolved(state);
+    return first?.status === "running" ? first : undefined;
   }
   // A for looks for one success at a time, like one, and its body runs before
   // the alternatives after that success start.
@@ -1410,17 +1606,27 @@ function nextBranch(state: SearchState): Branch | undefined {
 
 /**
  * The inner branch whose error the search must stop with, if any. all and
- * check need every alternative, so any error breaks them; one, if and for
- * only reach an error when every alternative before it has failed.
+ * check reach an error once every alternative before it is resolved; one,
+ * if and for only when every alternative before it has failed.
  */
 function brokenBranch(state: SearchState): Branch | undefined {
   // A world with an error is a finding of the verification; the others still run.
   if (state.kind === "verify") return undefined;
-  if (state.kind === "all" || state.kind === "check" || state.kind === "assume") {
-    return state.branches.find((branch) => branch.status === "error");
-  }
-  const first = firstOpen(state);
+  if (state.kind === "assume") return state.branches.find((branch) => branch.status === "error");
+  const first =
+    state.kind === "all" || state.kind === "check" ? firstUnresolved(state) : firstOpen(state);
   return first?.status === "error" ? first : undefined;
+}
+
+/**
+ * all's and check's first alternative that has not succeeded, failed or
+ * been pruned: the one their search reduces (head-first, as iter ALL).
+ */
+function firstUnresolved(state: SearchState): Branch | undefined {
+  return state.branches.find(
+    (branch) =>
+      branch.status !== "succeeded" && branch.status !== "failed" && branch.status !== "pruned",
+  );
 }
 
 /** Retain discarded work for inspection, but never schedule or refresh it again. */
@@ -1605,19 +1811,44 @@ function iterateInto(
     readonly environment: Environment;
     readonly frame: string | null;
     readonly expression: Extract<Expression, { readonly kind: "for" }>;
+    /** The number the next round's work carries, if this step starts one. */
+    readonly round: number;
   },
 ): Extract<Transition, { kind: "progress" | "blocked" }> {
   const state = entry.state;
   const next = firstOpen(state);
+  const input = request.input;
   if (next === undefined) {
     const items = entry.items;
+    const gives =
+      items.length === 0
+        ? "gives ()"
+        : `gives its ${items.length === 1 ? "item" : `${items.length} items`}`;
+    // MFor's x side: the argument is the tuple of the rounds' items, which
+    // exists only now that the condition is done.
+    const matched =
+      input === undefined
+        ? ""
+        : ` matches ${formatValue(store, input.argument)} with ${formatValue(store, { kind: "tuple", items: entry.inputs })} and`;
     return {
       kind: "progress",
       message:
         items.length === 0
-          ? "Condition never holds, so for gives ()."
-          : `Condition has no more successes, so for gives its ${items.length === 1 ? "item" : `${items.length} items`}.`,
-      operations: [{ kind: "unify", left: destination, right: { kind: "tuple", items } }],
+          ? `Condition never holds, so for${matched} ${gives}.`
+          : `Condition has no more successes, so for${matched} ${gives}.`,
+      operations: [
+        ...(input === undefined
+          ? []
+          : [
+              {
+                kind: "unify" as const,
+                left: input.argument,
+                right: { kind: "tuple" as const, items: entry.inputs },
+              },
+            ]),
+        // The y side: the tuple of the bodies, once each is a value.
+        { kind: "for-result", rounds: entry.rounds, items, destination },
+      ],
     };
   }
   if (next.status !== "succeeded") {
@@ -1645,8 +1876,15 @@ function iterateInto(
   }
   // As VC's st-split: the success's heap becomes this branch's, before its body.
   if (next.store.written.size > 0) importer.commitHeap();
+  if (input !== undefined) {
+    // MFor's round: a new unknown for the argument's next item, which the body matches.
+    const unknown = freshVariable(store, `$in${entry.inputs.length + 1}`, frame);
+    bodyEnvironment.set(input.item, unknown.id);
+    entry.inputs.push(unknown);
+  }
   const item = freshVariable(store, `$item${entry.items.length + 1}`, frame);
   entry.items.push(item);
+  entry.rounds.push(context.round);
   entry.ready = false;
   const holds = values.length > 0 ? `holds with ${values.join(", ")}` : "holds";
   return {
@@ -1659,12 +1897,14 @@ function iterateInto(
         environment: bodyEnvironment,
         destination: item,
         frame,
+        round: context.round,
       },
       {
         kind: "for-next",
         expression: context.expression,
         environment: context.environment,
         destination,
+        ...(input === undefined ? {} : { input }),
       },
     ],
   };
@@ -1742,9 +1982,15 @@ function countAllowed(effect: CheckEffect, count: number): boolean {
  * Essential Verse's check<fx>{e}: e's results are collected as all collects
  * them, and the count must suit fx. No result is a failure (allowed by
  * decides, fails and iterates); one result is the check's value, with its
- * writes; any other count is an error, as a stuck check is in the authors'
- * rewriter. Several results suit only <iterates>, which only a
+ * writes. Any other count leaves the check stuck, as the authors' rewriter
+ * does: it has no rule for it. The check waits for good (a `broken`
+ * blocker), and the rest of its branch runs on, so a later failure still
+ * fails the branch. Several results suit only <iterates>, which only a
  * verification's own check has (severalResults).
+ *
+ * A verification's own check is the exception: its count is what the
+ * verification reads (worldOutcome in src/verify.worlds.ts), so a wrong
+ * count ends its world, as an error, and is never a run's.
  */
 function checkInto(
   state: SearchState,
@@ -1772,9 +2018,11 @@ function checkInto(
       count === 0
         ? "no result"
         : `${count} ${count === 1 ? "result" : "results"} (${results.join(", ")})`;
+    const message = `${checked} gave ${gave}, but its results must ${checkNeeds(request.effect)}`;
+    if (obligation) return { kind: "error", message: `${message}.` };
     return {
-      kind: "error",
-      message: `${checked} gave ${gave}, but its results must ${checkNeeds(request.effect)}.`,
+      kind: "blocked",
+      blocker: { reason: "broken", variables: [], message: `${message}: the check is stuck.` },
     };
   }
   const [winner] = successes;
@@ -1836,7 +2084,7 @@ function createTask(
   state: SearchState,
   created: number,
   operation: Operation,
-  parent: Pick<Task, "source" | "frame" | "origin" | "calls">,
+  parent: Pick<Task, "source" | "frame" | "origin" | "calls" | "rounds" | "operands">,
   opensBody = false,
 ): Task {
   // New work receives a new identity even if it shares a source range with its parent.
@@ -1857,6 +2105,16 @@ function createTask(
       operation.kind === "evaluate" && operation.call !== undefined
         ? { call: operation.call, outer: parent.calls }
         : parent.calls,
+    // So does work that starts a round of a for's body (see for-result).
+    rounds:
+      operation.kind === "evaluate" && operation.round !== undefined
+        ? { round: operation.round, outer: parent.rounds }
+        : parent.rounds,
+    // And work that starts an operand step (see operandsPending).
+    operands:
+      operation.kind === "evaluate" && operation.operand !== undefined
+        ? { operand: operation.operand, outer: parent.operands }
+        : parent.operands,
     opensBody,
     waiting: null,
   };

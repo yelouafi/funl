@@ -43,7 +43,8 @@ describe("debugger session", () => {
     const events: StepEvent[] = [];
     for (
       let count = 0;
-      count < 200 &&
+      // The longest finishing example, appendBackwards, runs 453 steps.
+      count < 500 &&
       state.status !== "complete" &&
       state.status !== "stuck" &&
       state.status !== "error";
@@ -139,7 +140,7 @@ describe("debugger session", () => {
     const session = new DebuggerSession();
     session.execute({ kind: "reset", exampleId: "constrainedSum" });
     expect(session.execute({ kind: "run", budget: 25 }).status).toBe("limited");
-    const result = session.execute({ kind: "run", budget: 100 });
+    const result = session.execute({ kind: "run", budget: 200 });
     expect(result.status).toBe("complete");
     expect(result.events[0]?.step).toBe(26);
     expect(result.answers.map((answer) => answer.text)).toEqual(["(2, 10, 12)"]);
@@ -171,8 +172,8 @@ describe("debugger session", () => {
     expect(() => JSON.stringify(result)).not.toThrow();
     expect(result.answers.map((answer) => answer.text)).toEqual([
       "(1, 10)",
-      "(1, 20)",
       "(2, 10)",
+      "(1, 20)",
       "(2, 20)",
     ]);
   });

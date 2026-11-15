@@ -21,6 +21,7 @@ expression ::= atom
              | arithmetic(operator, atom, atom)
              | compare(operator, atom, atom)
              | apply(atom, atom)
+             | atom |><effect> atom
 ```
 
 The TypeScript constructors in `src/ast.ts` build this representation. `letIn`
@@ -31,9 +32,18 @@ before execution, including inside lambda bodies.
 Integers use `bigint`. The number overload of the literal constructor rejects
 unsafe integers instead of silently rounding. Arithmetic supports `+`, `-`, and
 `*`; comparisons support `<`, `<=`, `>`, and `>=`. Comparisons return their left
-operand on success and fail otherwise. These operators require integer operands:
-they suspend on unknowns and do not solve arithmetic backwards. Known unsupported
-operand types are stuck with a diagnostic.
+operand on success and fail otherwise. These operators require integer operands,
+except that `+` also appends two tuples, as Essential Verse's `Add` on two
+arrays: they suspend on unknowns and do not solve arithmetic backwards. Known
+unsupported operand types are stuck with a diagnostic.
+
+An operator also waits for the steps that name its operands (`waits` on the
+node, `operand` on each step's equation): the work a step starts carries its
+temporary (`Task.operands`, inherited by all it becomes), and the operator is
+blocked while any other work of the branch carries one it waits for. In
+Essential Verse the operands' statements stay in the primitive's argument,
+which must be a value before the primitive reduces, so `8 - (3 * y; 3)` waits
+for `3 * y`.
 
 ## State and ownership
 
@@ -64,16 +74,40 @@ There is no assignment that can overwrite an already constrained result.
 Sequencing schedules both expressions and retains the second result. The first
 expression still has to succeed even when its value is unused. An equation
 evaluates its right side against its left side, and connects the agreed value to
-the surrounding result destination. A known output never cancels pending work.
+the surrounding result destination. (The parser writes an equation whose
+side is a tuple, a `:t`, a `for` or another equation as Essential Verse's
+MUnif, both sides matched against one input: see docs/parser.md.) A known output never cancels pending work.
 
 Unification links distinct unknowns, binds unknowns to values, decomposes tuples,
-and rejects incompatible data. The occurs check follows tuple edges and aliases,
-rejecting cyclic tuples; it does not traverse closure environments. Function
-equality remains unsupported. In particular, `x = x` waits for `x` to become data
-rather than silently succeeding before a later binding makes `x` a function.
+and rejects incompatible data. Essential Verse has no occurs check: its
+rewriter promotes `x = v` only when `x` does not occur in `v`, so `x = (x,)` is
+an equation no rule reduces. funl's unification, which follows tuple edges and
+aliases but not closure environments, holds such an equation blocked on `x`
+(stuck, not failed); if `x` gets a value elsewhere, the equation compares it
+and fails, since no finite tuple contains itself. Equal values unify, as
+Essential Verse's EqVal: `x = x` holds at once, whatever `x` will hold, and a
+function equals itself, reached through two names or as the copy a search
+hands back (the same function term capturing the same cells). Two different
+functions are not compared: that equation waits, as unsupported, and so do
+two closures made by two calls (the rewriter freshens their names, and is
+stuck too). (Verse's EqVal also equates two function terms written alike,
+which funl does not: an approved departure, listed in docs/feature-map.md.)
+
+A `check<fx>` whose results have the wrong count is stuck, as in Essential
+Verse, whose rewriter has no rule for it: the check waits for good (blocker
+reason `broken`, whose message names the check and its count), and the rest
+of its branch still runs, so a failure there fails the branch. A stuck
+branch's diagnostic names the broken check found under it. Only a
+verification's own check ends a world with an error on its count (verify's
+reading of the world, not a run's), and the machine's nesting limit ends a
+branch with an error: a resource limit, funl's own.
 
 Primitive operations wait for their operands. A known closure can be called with
-an unknown argument. Applying a tuple to an unknown index exposes an ordered
+an unknown argument. The assertion `v |><fx> t` (Essential Verse's OfType,
+which the parser writes for `:t` in a function's range) runs as the call
+`t[v]`, its effect ignored, as the authors' rewriter reduces it outside a
+verification (`reduceOfType`); the trace says `Assertion 'u5 |> int runs as
+the call int['u5].`. Applying a tuple to an unknown index exposes an ordered
 choice over its finite index range; each alternative constrains the index and
 returns the corresponding element. Known integer indices are checked directly.
 
@@ -85,39 +119,58 @@ and suspended operations are reconsidered. This simple scan avoids a dependency
 subscription mechanism in the first implementation. A suspension is reported
 once per task, and successful execution after suspension is marked `resumed`.
 
-Choice splitting is allowed only when earlier remaining work cannot introduce
-choices. An unresolved application is a conservative barrier. Later equations can
-still determine its callee, but later choices cannot overtake it. For example:
+Choice splitting follows Essential Verse's rewriter (`choiceFree` in
+`reduction/Red.hs`): the leftmost redex is always taken first, so a choice fires
+only once everything before it is stuck and choice-free. Runnable work runs
+before a later choice; of work that waits (`mayChoose` in `src/evaluator.ts`),
+these are choice-free and let a later choice split:
+
+- a call or an index whose function or tuple is unknown, whatever it turns out
+  to be: once known, the call is a redex before the choice;
+- a started `for` and its continuation, whose bodies are work of their own, and
+  a `for` waiting for its bodies' tuple;
+- an `all` or a `check` waiting for its search.
+
+A waiting `if` or `one` is not (the rewriter's `iter(IF)`), nor a choice waiting
+for its turn, so a later choice waits for them. For example:
 
 ```text
 exists f, a, b {
-  a = f(0);
+  a = f[0];
   b = (10 | 20);
   f = ((ignored: any) => (1 | 2));
   (a, b)
 }
 ```
 
-produces `(1, 10) | (1, 20) | (2, 10) | (2, 20)`.
+produces `(1, 10) | (2, 10) | (1, 20) | (2, 20)`: `f[0]` waits for `f`, `b`'s
+choice splits, and each branch then binds `f` and calls it. As in Verse, a
+waiting `if` or `one` can leave a program stuck where a later choice would have
+supplied what it waits for: `all { exists x { y := one { x > 0; 5 }; x = (1 |
+2); (x, y) } }` is stuck, in the rewriter too.
 
-The conservative barrier can leave programs stuck when progress would require
-splitting a later choice past an unresolved earlier call. We deliberately do not
-guess a different result order. The scheduler is leftmost and is not a general
-normalizing or fair evaluation strategy: endlessly runnable work may starve later
-work, including failure. Untyped self-application can diverge even without a
-dedicated recursion construct. Step budgets expose this as `limited`; they do not
-claim that a program fails or cannot make progress under another strategy.
+The scheduler is leftmost and is not a general normalizing or fair evaluation
+strategy: endlessly runnable work may starve later work, including failure.
+Untyped self-application can diverge even without a dedicated recursion
+construct. Step budgets expose this as `limited`; they do not claim that a
+program fails or cannot make progress under another strategy.
 
 Reference operations follow program order within a branch, and across
-alternatives they take turns, as VC threads its store (Appendix F). A branch may
-run them only once every branch before it in its search has succeeded or
-failed; until then they wait with an `effect-order` blocker while other work
-runs. Only actual heap operations wait for the turn, and a search's commit when
-it carries writes; work that merely might use references, such as starting a
-search, runs as it would without references, so pure programs behave exactly as
-before.
+alternatives they take turns, as VC threads its store (Appendix F). Every
+search runs its alternatives in order (`all` and `check` head-first, `one`,
+`if` and `for` their first open one), so a branch steps only once every branch
+before it in its search has succeeded or failed, and its reference operations
+never wait for an earlier alternative. Verify's worlds are not alternatives and
+hand on no heap.
 
-When its turn comes, a branch takes the heap of the nearest earlier branch that
+Within a branch, work that may use references (a call of a function, a search,
+a `for`'s next round) holds later reference operations back. A program that
+mentions no reference at all (no `var`, `set`, read of a var, `alloc`, `read`
+or `write`, function bodies included) has no heap to order, so none of these
+waits exist there (the purity gate, `mentionsReferences`): pure programs run as
+Essential Verse orders them.
+
+When it first steps, a branch takes the heap of the nearest earlier branch that
 succeeded in its own turn, if that happened after the branch's heap was set;
 otherwise the heap it was forked with is current. A branch that succeeded
 without its turn never touched the heap, so it is skipped. The heap is copied
@@ -127,8 +180,8 @@ heap needs, an unknown or a closure capture, is copied with its binding. A
 failed branch hands on nothing. `all` commits the heap of its last success that
 had its turn.
 
-A search inherits its branch's turn, so a search started before a fork waits in
-the later alternatives too. When the branch takes a new heap, each pending
+A search started before a fork is copied into each alternative. When the
+branch takes a new heap, each pending
 search is rebased onto it: the new heap with the search's own writes on top,
 since they belong to this branch's copy of the search. Reference numbers come
 from one counter per machine, so a reference is fresh in every branch and a
@@ -140,8 +193,22 @@ has not taken. Once that alternative succeeds, the `for` commits its heap and
 copies its declared variables into the enclosing branch, then replaces its task
 with the body's work and a `for-next` task. The `for-next` task keeps the
 `for`'s task id, and with it the search. In program order it is a reference
-operation whenever the `for`'s code may use references, so it waits for the
-body. When it runs, the remaining alternatives are rebased onto the branch's
+operation whenever the `for`'s code may use references, so in a program that
+mentions references it waits for the body.
+
+The body's work belongs to its round (`Task.rounds`, inherited by all it
+becomes). Once the condition has no success left, a `for-result` task gives the
+tuple of the bodies' values, and, as Essential Verse's `IFor` conses each body
+onto it, it waits while work of one of its rounds is unfinished: the tuple
+exists only when every body is a value (an unknown counts as one). A body's
+failure still fails the branch at once.
+
+A `for` matched against a value (Essential Verse's MFor, `x ⇝ for(t0){t1}`,
+which the parser makes of a `for` in a parameter) has an input: each round binds
+a new unknown, the round's item, which its body matches against t1, and once
+the condition is done the value must be the tuple of the items (`'1 ⇝ for (c)
+'u1 => { … }` in the core view). That equation does not wait for the bodies, and
+a value of the wrong length fails only then. When it runs, the remaining alternatives are rebased onto the branch's
 heap and count as already having it, so their turn does not hand them the heap
 of the success before the body. The search is decided only when no alternative
 remains. A fork in between, such as a body with two results, clones the search,
@@ -196,9 +263,14 @@ bound by the inner step. Neither uses a DOM or Node API.
 
 `all { e }` evaluates `e` in a separate search and returns one tuple of its
 successful results, in order and including duplicates. No successful results
-means `()`. Any stuck inner branch prevents collection, even if other branches
-have succeeded. A running inner branch remains subject to the outer step budget;
-limits never stand in for failure. Nested `all` collects tuples without flattening.
+means `()`. The search is head-first, as Essential Verse's `iter(ALL)`: it runs
+only its first alternative that has not succeeded or failed, so while that one
+is stuck no later alternative runs, and a divergent later alternative behind it
+leaves the search stuck rather than out of steps. `check` runs the same way, and
+so does the machine's own search over the program: an answer after a stuck or
+broken alternative is never computed. A running inner branch remains subject to
+the outer step budget; limits never stand in for failure. Nested `all` collects
+tuples without flattening.
 
 Collection follows the Verse paper, section 2.6. Outer variables are rigid inside
 `all` (sections 2.5 and 6.2): they can be read, but cannot be bound by its equations.
@@ -239,7 +311,7 @@ the final tuple are observable outer transitions. There is no unbounded inner
 `run()` call. A `search` event wraps the child event, propagates its source and
 internal flag, and retains the enclosing branch/task identity. Inner forks and
 failures do not change the enclosing branch's status. Inner choices are not an
-outer choice-order barrier.
+outer choice-order barrier, and a waiting `all` is choice-free.
 
 Completed child states remain in branch-owned `searches` for inspection. An
 outer fork clones these states and their stores. Collecting an answer copies
@@ -285,9 +357,10 @@ source previews, and history preserve mixed search paths.
 
 ## Deliberate boundaries
 
-There is no conditional syntax, static type system, division,
-mutable language state, function equality, or general constraint solver. The
-top-level answer collector remains a host API distinct from language-level `all` and `one`.
+There is no static type system (verify only reports), division, equality of
+two different functions, or general constraint solver. The
+top-level answer collector remains a host API distinct from language-level `all`
+and `one`, though it orders its alternatives as `all` does.
 Limits bound
 machine transitions, not the cost of one very large bigint operation or a deeply
 nested host-constructed AST.

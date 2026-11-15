@@ -16,6 +16,16 @@ import type { Question } from "./world.ts";
  */
 export type SearchKind = "all" | "one" | "if" | "for" | "check" | "verify" | "assume";
 
+/**
+ * What a for is matched against (MFor), resolved where the for starts, like
+ * its destination: each round's item is a new unknown, named item in the
+ * round's body, and argument must be the tuple of the items at the end.
+ */
+export interface SearchInput {
+  readonly argument: Value;
+  readonly item: string;
+}
+
 /** A function term, as verify names the function it checks. */
 export type Lambda = Extract<Atom, { readonly kind: "lambda" }>;
 
@@ -50,6 +60,8 @@ export type SearchRequest =
       readonly body: Expression;
       readonly declared: readonly string[];
       readonly each: Expression;
+      /** A for matched against a value (MFor): see SearchInput. */
+      readonly input?: SearchInput;
     }
   | {
       /**
@@ -91,6 +103,27 @@ export interface Call {
 export interface CallChain {
   readonly call: Call;
   readonly outer: CallChain | null;
+}
+
+/**
+ * The rounds of for bodies work belongs to, innermost first: a round's body
+ * and all it becomes, its calls, searches and nested fors included. Round
+ * numbers come from the search the work runs in.
+ */
+export interface RoundChain {
+  readonly round: number;
+  readonly outer: RoundChain | null;
+}
+
+/**
+ * The operand steps a piece of work belongs to, innermost first: each is the
+ * temporary an operand step names (Equal.operand), so an operator that waits
+ * for it (arithmetic.waits) knows its work is unfinished while any piece
+ * of work carries it.
+ */
+export interface OperandChain {
+  readonly operand: VariableId;
+  readonly outer: OperandChain | null;
 }
 
 /**
@@ -168,6 +201,10 @@ export type Operation =
       readonly frame?: string;
       /** Verify mode only: this work, and what it becomes, runs inside this call. */
       readonly call?: Call;
+      /** One round of a for's body: this work, and what it becomes, belongs to it. */
+      readonly round?: number;
+      /** An operand step's temporary: this work, and what it becomes, belongs to it. */
+      readonly operand?: VariableId;
     }
   | { readonly kind: "unify"; readonly left: Value; readonly right: Value }
   | {
@@ -176,6 +213,8 @@ export type Operation =
       readonly left: Value;
       readonly right: Value;
       readonly destination: Value;
+      /** The operand steps whose work must be done first (OperandChain). */
+      readonly waits?: readonly VariableId[];
     }
   | {
       readonly kind: "compare";
@@ -183,6 +222,7 @@ export type Operation =
       readonly left: Value;
       readonly right: Value;
       readonly destination: Value;
+      readonly waits?: readonly VariableId[];
     }
   | {
       readonly kind: "apply";
@@ -253,10 +293,34 @@ export type Operation =
       readonly expression: Extract<Expression, { readonly kind: "for" }>;
       readonly environment: Environment;
       readonly destination: Value;
+      readonly input?: SearchInput;
+    }
+  | {
+      /**
+       * A for's tuple, once its condition is done: as Essential Verse's
+       * cons of each body, it exists only when every round's body is a
+       * value, so it waits while work of one of rounds is unfinished.
+       */
+      readonly kind: "for-result";
+      readonly rounds: readonly number[];
+      readonly items: readonly Value[];
+      readonly destination: Value;
     };
 
 export interface Blocker {
-  readonly reason: "unknown" | "choice-order" | "effect-order" | "unsupported" | "search" | "rigid";
+  /**
+   * `broken`: a check whose results have the wrong count. Essential Verse
+   * has no rule for it, so the check stays as it is, stuck for good: no
+   * binding wakes it, and the rest of its branch still runs (and may fail).
+   */
+  readonly reason:
+    | "unknown"
+    | "choice-order"
+    | "effect-order"
+    | "unsupported"
+    | "search"
+    | "rigid"
+    | "broken";
   readonly message: string;
   readonly variables: readonly VariableId[];
 }

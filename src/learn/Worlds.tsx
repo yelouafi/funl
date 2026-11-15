@@ -71,7 +71,7 @@ interface Fate {
   readonly tone: "good" | "warn" | "dead" | "plain";
 }
 
-/** A world whose check ended, with no result or a broken check, while a match never finishes. */
+/** A world whose check ended with no result while a match never finishes. */
 const UNREAD: Fate = { text: "not read: the parameter's match never finishes", tone: "warn" };
 
 /** How a world ended, read against the function's effect. */

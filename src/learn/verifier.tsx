@@ -89,8 +89,8 @@ export const verifier: Part = {
             type or a filter, which may fail, has to say <code>&lt;decides&gt;</code>, and a
             generator <code>&lt;iterates&gt;</code>. Since <code>0..∞</code> allows every count, an{" "}
             <code>&lt;iterates&gt;</code> function can't break its count. What verify may still find
-            in one is the rest of what we'll see in this part, a run that gets stuck or a check
-            inside the body that breaks.
+            in one is the rest of what we'll see in this part, a run that gets stuck (a check inside
+            the body with the wrong count is one way to get stuck).
           </p>
           <p>
             One thing before we go on: in funl, verify only reports. A program it flags still runs,
@@ -354,8 +354,8 @@ export const verifier: Part = {
           <Run id="verifyStuck">
             <code>x</code> is <code>any</code>, so nothing rejects a tuple. Where it is an integer,{" "}
             <code>f</code> returns. Where it isn't, <code>x + 1</code> has no rule for it (
-            <code>+</code> only accepts integers), so it can't take a step, as a run of{" "}
-            <code>f[()]</code> shows. Write <code>(x: int)</code> and it's proved.
+            <code>+</code> adds <code>1</code> only to an integer), so it can't take a step, as a
+            run of <code>f[()]</code> shows. Write <code>(x: int)</code> and it's proved.
           </Run>
           <p>
             Such a run gives neither a result nor a failure, which is why it gets a verdict of its
@@ -460,7 +460,7 @@ export const verifier: Part = {
             rows={[
               [
                 "proved",
-                "no call breaks the effect, breaks a check in the body, or gets stuck",
+                "no call breaks the effect or gets stuck (on a broken check, say)",
                 "nothing under an example of this guide; a tag in the figure of worlds and in the debugger",
               ],
               [
@@ -871,11 +871,12 @@ export const verifier: Part = {
             may be false. Look at the last tab of the figure, or at the same program here
           </p>
           <Run id="verifyDischarged">
-            <code>f</code> is proved, and <code>f[0]</code> fails. Is that a bug? No, because{" "}
+            <code>f</code> is proved, and <code>f[0]</code> gets stuck. Is that a bug? No, because{" "}
             <code>f</code> is proved <em>relative to</em> <code>g</code>, whose range rules out the
-            world of <code>x ≤ 0</code>. And <code>g</code> doesn't keep its declaration, which is
-            what verify reports. In the debugger, the row of <code>f</code> reads "relative to g,
-            which may fail".
+            world of <code>x ≤ 0</code>. And <code>g</code> doesn't keep its declaration (for{" "}
+            <code>n ≤ 0</code> its range rejects its result, which leaves the range's check stuck),
+            which is what verify reports. In the debugger, the row of <code>f</code> reads "relative
+            to g, which may get stuck".
           </Run>
           <p>
             "Relative to" is the last word of our vocabulary. It isn't a verdict, it comes next to

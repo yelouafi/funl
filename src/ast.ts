@@ -10,7 +10,10 @@ interface SourceNode {
 /**
  * A function parameter: a name, or a tuple of patterns such as `(lo, hi)`. A
  * call unifies the argument with the pattern, so an argument of another shape
- * makes the call fail rather than raising an error.
+ * makes the call fail rather than raising an error. The parser always gives a
+ * name, as Essential Verse's `λu. u ⇝ t`: a tuple parameter is MTup's
+ * equation in the body (see parameterPattern). Tuples remain for ASTs built
+ * by hand and for describing the argument's shape.
  */
 export type Pattern = SourceNode &
   (
@@ -23,8 +26,15 @@ export type Pattern = SourceNode &
  * identity function: `int[3]` returns 3, and `int[(1, 2)]` fails. `any` is the
  * total identity, as Essential Verse's prelude `any(x:any) := x`: it accepts
  * every value, so `x: any` binds x to whatever it matches.
+ *
+ * `type` is the type of the values that can be applied as types: `type[v]`
+ * returns v when v is a function, whether a closure, a built-in such as
+ * `int` or `type` itself, or a `type{…}` wrapper, and fails on an integer, a
+ * tuple or a reference. Essential Verse's prelude has no `type` (a free name
+ * there is an unknown constant, so `type[v]` is stuck); funl follows shipped
+ * Verse, where `t: type` is written for a parameter that is a type.
  */
-export type TypeName = "int" | "tuple" | "any";
+export type TypeName = "int" | "tuple" | "any" | "type";
 
 /**
  * Updatable references, as in VC Appendix F: `alloc(v)` creates one holding v,
@@ -39,13 +49,14 @@ export const builtinNames: readonly BuiltinName[] = [
   "int",
   "tuple",
   "any",
+  "type",
   "alloc",
   "read",
   "write",
 ];
 
 export function isTypeName(name: BuiltinName): name is TypeName {
-  return name === "int" || name === "tuple" || name === "any";
+  return name === "int" || name === "tuple" || name === "any" || name === "type";
 }
 
 /**
@@ -108,12 +119,14 @@ export interface DeclaredEffect extends Effects {
 
 /**
  * A function's declared range, `(p)<fx>: t => e`, as Verse writes
- * `f(p)<fx>:t := e`. The body matches its result against `:t` (it ends
- * `q := e; t[q]`), so a result outside the range fails the call, and every
- * call that returns satisfies it. t is in the parameters' scope, so it may
- * mention them. check is that match on its own, against the variable input,
- * for the analysis to run where a call is made; domain counts the
- * parameter's match statements at the start of the body.
+ * `f(p)<fx>:t := e`. Essential Verse desugars it to the body `e |> t`, which
+ * matched in the range is `y := e; check<succeeds>{ t[y] }` (TOfTypeVR): the
+ * call gives t's result for y, and a result t rejects breaks the check, an
+ * error, whatever the effect (the rewriter is stuck there). t is in the
+ * parameters' scope, so it may mention them. check is `t[input]` on its own,
+ * for verify to run on an unknown result where a call is taken by its
+ * declaration; domain counts the parameter's match statements at the start
+ * of the body.
  */
 export interface DeclaredRange {
   readonly input: string;
@@ -290,6 +303,12 @@ export type Atom = SourceNode &
     | { readonly kind: "current"; readonly name: string }
   );
 
+/** What a for is matched against (MFor): see the for expression. */
+export interface ForInput {
+  readonly argument: Atom;
+  readonly item: string;
+}
+
 export type Expression = SourceNode &
   (
     | Atom
@@ -306,7 +325,17 @@ export type Expression = SourceNode &
       }
     /** Verse's `set x = value`: write value to the var x's reference, returning (). */
     | { readonly kind: "set"; readonly name: string; readonly value: Expression }
-    | { readonly kind: "equal"; readonly left: Atom; readonly right: Expression }
+    | {
+        readonly kind: "equal";
+        readonly left: Atom;
+        readonly right: Expression;
+        /**
+         * A step the parser writes to name an operand of an operator, left
+         * the temporary: the operator's `waits` lists it, and waits until all
+         * the work this step starts is done (see the arithmetic expression).
+         */
+        readonly operand?: true;
+      }
     | { readonly kind: "sequence"; readonly first: Expression; readonly second: Expression }
     | { readonly kind: "choice"; readonly left: Expression; readonly right: Expression }
     | { readonly kind: "all" | "one"; readonly body: Expression }
@@ -324,6 +353,14 @@ export type Expression = SourceNode &
         /** Like an if condition; the body runs once for each of its successes, in order. */
         readonly condition: Expression;
         readonly body: Expression;
+        /**
+         * Essential Verse's MFor, `x ⇝ for(t0){t1}`: the for is matched
+         * against argument. Each round's item is a new unknown, named item
+         * in that round's body, which matches it against t1; once the
+         * condition has no success left, argument must be the tuple of the
+         * rounds' items. Absent for a for used as an expression.
+         */
+        readonly input?: ForInput;
       }
     | { readonly kind: "fail" }
     | {
@@ -331,12 +368,21 @@ export type Expression = SourceNode &
         readonly operator: ArithmeticOperator;
         readonly left: Atom;
         readonly right: Atom;
+        /**
+         * The temporaries naming its operands' parts, whose steps (marked
+         * operand) must have no work left before it runs. In Essential Verse
+         * the operands' statements stay in the primitive's argument, which is
+         * reduced only once it is a value: `8 - (3 * y; 3)` waits for `3 * y`.
+         */
+        readonly waits?: readonly string[];
       }
     | {
         readonly kind: "compare";
         readonly operator: ComparisonOperator;
         readonly left: Atom;
         readonly right: Atom;
+        /** As for arithmetic. */
+        readonly waits?: readonly string[];
       }
     | {
         readonly kind: "apply";
@@ -354,6 +400,20 @@ export type Expression = SourceNode &
          * about the value (`n >= 0`) becomes a fact of the caller's path.
          */
         readonly typeCheck?: true;
+      }
+    /**
+     * Essential Verse's assertion `value |><effect> type` (OfType): what
+     * `:t` becomes where it is matched in a function's range, its body or a
+     * function type's result (Mcolon1), effect being the function's. The
+     * assertion is that value has type t. Outside a verification the
+     * authors' rewriter runs it as the call t[value] (reduceOfType), and so
+     * does funl.
+     */
+    | {
+        readonly kind: "ofType";
+        readonly value: Atom;
+        readonly type: Atom;
+        readonly effect: CheckEffect;
       }
   );
 
@@ -419,6 +479,87 @@ export function patternNames(pattern: Pattern): readonly string[] {
   return pattern.kind === "name" ? [pattern.name] : pattern.items.flatMap(patternNames);
 }
 
+type ParameterOf = {
+  readonly parameter: Pattern;
+  readonly body: Expression;
+  readonly declared?: { readonly domain: number } | undefined;
+};
+
+/**
+ * The parameter's MTup equations, by the name each one splits: a tuple
+ * parameter `(t1, t2)` matches as Essential Verse's MTup, so its core
+ * pattern is a single name u and the body starts `u = (x1, x2)` (the
+ * parser's parameterGroup). A split is a domain statement `u = (x1, …)` on
+ * the parameter or one of its parts, whose items are distinct names the
+ * spine declares and that no earlier statement mentions.
+ */
+function parameterSplits(lambda: ParameterOf): ReadonlyMap<string, readonly string[]> {
+  // A function built by hand declares no domain: its whole spine is read.
+  const { names, matches } = bodySpine(
+    lambda.body,
+    lambda.declared?.domain ?? Number.POSITIVE_INFINITY,
+  );
+  const declared = new Set(names);
+  const parts = new Set(patternNames(lambda.parameter));
+  const mentioned = new Set<string>();
+  const splits = new Map<string, readonly string[]>();
+  for (const match of matches) {
+    if (match.kind === "equal" && match.left.kind === "variable" && match.right.kind === "tuple") {
+      const name = match.left.name;
+      const items = match.right.items.map((item) => (item.kind === "variable" ? item.name : null));
+      const fresh = items.filter(
+        (item): item is string => item !== null && declared.has(item) && !mentioned.has(item),
+      );
+      if (
+        parts.has(name) &&
+        !splits.has(name) &&
+        fresh.length === items.length &&
+        new Set(fresh).size === fresh.length &&
+        !fresh.includes(name)
+      ) {
+        splits.set(name, fresh);
+        for (const item of fresh) parts.add(item);
+      }
+    }
+    for (const name of freeVariables(match)) mentioned.add(name);
+  }
+  return splits;
+}
+
+/**
+ * The argument's structure as the parameter's MTup equations split it,
+ * written as a pattern: `(x', y')` for `(x: int, y: int)`, whose core
+ * pattern is a single name. For what reads the argument's shape (verify's
+ * grid and path conditions) and for display; the machine runs the
+ * equations themselves.
+ */
+export function parameterPattern(lambda: ParameterOf): Pattern {
+  const splits = parameterSplits(lambda);
+  const build = (pattern: Pattern): Pattern => {
+    if (pattern.kind === "tuple") return { ...pattern, items: pattern.items.map(build) };
+    const items = splits.get(pattern.name);
+    if (items === undefined) return pattern;
+    return { kind: "tuple", items: items.map((name) => build({ kind: "name", name })) };
+  };
+  return build(lambda.parameter);
+}
+
+/**
+ * The parameter as a reader knows it: the pattern its MTup equations give,
+ * each part by the source's name for it (`x` for the `x'` of `x: t` or
+ * `x := e`), or by the parser's own (`'1` for `:int`).
+ */
+export function parameterSource(lambda: ParameterOf): string {
+  const named = (pattern: Pattern): Pattern =>
+    pattern.kind === "tuple"
+      ? { ...pattern, items: pattern.items.map(named) }
+      : {
+          ...pattern,
+          name: pattern.name.startsWith("'") ? pattern.name : pattern.name.replace(/'$/, ""),
+        };
+  return patternText(named(parameterPattern(lambda)));
+}
+
 /** `n`, `(lo, hi)`, `()`, or `(x,)` for a one-item tuple, as written in source. */
 export function patternText(pattern: Pattern): string {
   if (pattern.kind === "name") return pattern.name;
@@ -474,6 +615,11 @@ export function typed(name: string, type: Atom): Expression {
 /** A type checking a value, `t[x]` from `x: t` or `:t`. */
 export function typeCheck(type: Atom, argument: Atom): Expression {
   return { kind: "apply", callee: type, argument, typeCheck: true };
+}
+
+/** Essential Verse's assertion `value |><effect> type`: see the ofType expression. */
+export function ofType(value: Atom, type: Atom, effect: CheckEffect = "succeeds"): Expression {
+  return { kind: "ofType", value, type, effect };
 }
 
 /**
@@ -572,6 +718,64 @@ export function unreachable(value: never): never {
   throw new Error(`Unexpected variant: ${String(value)}`);
 }
 
+/**
+ * Whether the program's text, function bodies included, mentions a reference
+ * at all: a var, a set, a read of a var, or the built-in alloc, read or
+ * write. Without one no reference can exist, so nothing needs the heap's
+ * order (the machine's purity gate: see stepBranch).
+ */
+export function mentionsReferences(expression: Expression): boolean {
+  const visit = mentionsReferences;
+  switch (expression.kind) {
+    case "var":
+    case "set":
+    case "current":
+      return true;
+    case "builtin":
+      return !isTypeName(expression.name);
+    case "integer":
+    case "variable":
+    case "fail":
+      return false;
+    case "tuple":
+      return expression.items.some(visit);
+    case "lambda":
+      return (
+        visit(expression.body) || (expression.range !== undefined && visit(expression.range.check))
+      );
+    case "exists":
+    case "one":
+    case "all":
+    case "check":
+      return visit(expression.body);
+    case "if":
+      return (
+        visit(expression.condition) || visit(expression.thenBody) || visit(expression.elseBody)
+      );
+    case "for":
+      return (
+        visit(expression.condition) ||
+        visit(expression.body) ||
+        (expression.input !== undefined && visit(expression.input.argument))
+      );
+    case "equal":
+      return visit(expression.left) || visit(expression.right);
+    case "sequence":
+      return visit(expression.first) || visit(expression.second);
+    case "choice":
+      return visit(expression.left) || visit(expression.right);
+    case "arithmetic":
+    case "compare":
+      return visit(expression.left) || visit(expression.right);
+    case "apply":
+      return visit(expression.callee) || visit(expression.argument);
+    case "ofType":
+      return visit(expression.value) || visit(expression.type);
+    default:
+      return unreachable(expression);
+  }
+}
+
 /** Names needed from an enclosing environment, including closure captures. */
 export function freeVariables(expression: Expression): ReadonlySet<string> {
   const names = new Set<string>();
@@ -628,7 +832,11 @@ export function visitFreeVariables(
         const { names: declared, checks } = splitCondition(node.condition);
         const inCondition = new Set([...bound, ...declared]);
         visit(checks, inCondition);
-        visit(node.body, inCondition);
+        // A round's item is bound in its body; the argument is outside the for.
+        const inBody =
+          node.input === undefined ? inCondition : new Set([...inCondition, node.input.item]);
+        visit(node.body, inBody);
+        if (node.input !== undefined) visit(node.input.argument, bound);
         return;
       }
       case "sequence":
@@ -645,6 +853,10 @@ export function visitFreeVariables(
       case "apply":
         visit(node.callee, bound);
         visit(node.argument, bound);
+        return;
+      case "ofType":
+        visit(node.value, bound);
+        visit(node.type, bound);
         return;
       default:
         return unreachable(node);
@@ -703,9 +915,13 @@ export function subexpressions(node: Expression): readonly Expression[] {
     case "if":
       return [node.condition, node.thenBody, node.elseBody];
     case "for":
-      return [node.condition, node.body];
+      return node.input === undefined
+        ? [node.condition, node.body]
+        : [node.condition, node.body, node.input.argument];
     case "apply":
       return [node.callee, node.argument];
+    case "ofType":
+      return [node.value, node.type];
     default:
       return unreachable(node);
   }

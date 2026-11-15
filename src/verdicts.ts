@@ -298,7 +298,13 @@ function functionNames(
 ): (lambda: Lambda) => string {
   const bound = new Map<Expression, string>();
   const visit = (node: Expression): void => {
-    if (node.kind === "equal" && node.left.kind === "variable" && node.right.kind === "lambda") {
+    // A name source cannot write ('u1, $1) is the parser's, not the function's.
+    if (
+      node.kind === "equal" &&
+      node.left.kind === "variable" &&
+      /^[A-Za-z_]/.test(node.left.name) &&
+      node.right.kind === "lambda"
+    ) {
       bound.set(node.right, node.left.name);
     }
     for (const part of subexpressions(node)) visit(part);

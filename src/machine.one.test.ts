@@ -21,7 +21,6 @@ describe("one searches", () => {
     ["x := (1 | 2); y := one { 10 | 20 }; (x, y)", ["(1, 10)", "(2, 10)"]],
     ["exists x { a := one { (x = 1; 10) | 99 }; x = 2; a }", ["99"]],
     ["exists x { a := one { (x = 1; 10) | 99 }; x = 1; a }", ["10"]],
-    ["exists x { a := one { (x = 1; 10) | 99 }; x = (1 | 2); (x, a) }", ["(1, 10)", "(2, 99)"]],
     ["exists x { a := one { y := x; y = 1; 10 }; x = 2; a }", []],
     ["exists x { a := one { one { x + 1 } }; x = 4; a }", ["5"]],
     ["exists x { a := one { x | 2 }; a = 7; x }", ["7"]],
@@ -34,6 +33,14 @@ describe("one searches", () => {
     const result = run(source);
     expect(result.status).toBe("complete");
     expect(result.answers.map((answer) => answer.text)).toEqual(answers);
+  });
+
+  it("holds a later choice back while it waits, as Essential Verse's iter IF", () => {
+    // x is the one's outer unknown: the one waits for it, and the choice
+    // that would give it waits for the one. Verse measured: stuck.
+    expect(run("exists x { a := one { (x = 1; 10) | 99 }; x = (1 | 2); (x, a) }").status).toBe(
+      "stuck",
+    );
   });
 
   it("supports manual ASTs and preserves discarded pending tasks", () => {

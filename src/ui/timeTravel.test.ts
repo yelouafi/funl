@@ -19,7 +19,7 @@ describe("history navigation", () => {
 
   it("goes back to the initial state and stops at the end of the recorded trace", () => {
     expect(previousStop(trace, 6, isKeyEvent)).toBe(0);
-    expect(nextStop(trace, 40, isKeyEvent)).toBeNull();
+    expect(nextStop(trace, 130, isKeyEvent)).toBeNull();
     expect(nextStop(trace, 6, () => true)).toBe(7);
   });
 

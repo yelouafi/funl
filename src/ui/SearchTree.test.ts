@@ -28,6 +28,16 @@ describe("search tree levels", () => {
     expect(details.rootNote).toBeNull();
   });
 
+  it("marks later alternatives of all as behind a stuck one", () => {
+    const search = innerSearch("collectStuck");
+    const details = levelDetails(search.snapshot.branches, search.kind);
+    expect(search.snapshot.branches.map((branch) => branch.status)).toEqual(["succeeded", "stuck"]);
+    expect(details.behindEarlier.size).toBe(0);
+    // The program's own alternatives behind a stuck one never run either.
+    const program = new Machine(parse("1 | (exists x { x + 1 }) | 42")).run().snapshot;
+    expect([...levelDetails(program.branches, null).behindEarlier]).toEqual(["root.1.1"]);
+  });
+
   it("keeps numbering all results in order", () => {
     const search = innerSearch("collectResults");
     const details = levelDetails(search.snapshot.branches, search.kind);

@@ -190,9 +190,15 @@ class Writer {
         this.write(" else ");
         return this.braced(expression.elseBody, depth);
       case "for":
+        // A matched for (MFor) shows its argument and each round's item:
+        // `x ⇝ for (c) w => { w ⇝ t }`.
+        if (expression.input !== undefined) {
+          this.atom(expression.input.argument, depth);
+          this.write(" ⇝ ");
+        }
         this.write("for ");
         this.condition(expression.condition, depth);
-        this.write(" ");
+        this.write(expression.input === undefined ? " " : ` ${expression.input.item} => `);
         return this.braced(expression.body, depth);
       case "fail":
         return this.write("fail");
@@ -203,6 +209,11 @@ class Writer {
         return this.atom(expression.right, depth);
       case "apply":
         return this.apply(expression, depth);
+      case "ofType":
+        // Essential Verse's assertion, as its rewriter prints it.
+        this.atom(expression.value, depth);
+        this.write(expression.effect === "succeeds" ? " |> " : ` |><${expression.effect}> `);
+        return this.atom(expression.type, depth);
       default:
         return unreachable(expression);
     }
@@ -313,9 +324,11 @@ function binderText(pattern: Pattern): string {
 }
 
 /**
- * Where an operand sits. A set's value extends through choices, so a set
- * alternative needs grouping: `{ set x = 1 } | 2` is not `set x = (1 | 2)`.
- * Equations do not chain, so one on an equation's right is grouped too.
+ * Where an operand sits. A choice binds tighter than a comparison or an
+ * equation, as in Verse, so those alternatives need grouping:
+ * `{ x = 1 } | 2` is not `x = (1 | 2)`. A set's value extends through
+ * choices, so a set alternative is grouped too. Equations chain to the
+ * left, so one on an equation's right is grouped: `x = { y = 3 }`.
  */
 type OperandContext = "body" | "alternative" | "equation";
 
@@ -328,7 +341,9 @@ function needsGrouping(expression: Expression, context: OperandContext): boolean
     case "set":
       return context !== "body";
     case "equal":
-      return context === "equation";
+      return context === "equation" || context === "alternative";
+    case "compare":
+      return context === "alternative";
     default:
       return false;
   }
@@ -367,6 +382,8 @@ function hasBlock(expression: Expression): boolean {
       return hasBlock(expression.left) || hasBlock(expression.right);
     case "apply":
       return hasBlock(expression.callee) || hasBlock(expression.argument);
+    case "ofType":
+      return hasBlock(expression.value) || hasBlock(expression.type);
     default:
       return unreachable(expression);
   }

@@ -11,6 +11,8 @@ import type {
 } from "./ast.ts";
 import {
   anyShape,
+  anyTupleShape,
+  appendShape,
   arrayShape,
   externalShape,
   countText,
@@ -34,6 +36,7 @@ import {
   times,
   tupleItems,
   tupleShape,
+  unknownFunction,
   within,
 } from "./shape.ts";
 import type { Callee, Closure, Count, Shape } from "./shape.ts";
@@ -60,7 +63,8 @@ import type { Comparison, Facts, Term as Number_ } from "./solver.ts";
  * The analysis is an abstract run of the core in evaluation order. Values are
  * terms: cells (logic variables), tuples of terms, and values known only by
  * their shape. Equations unify terms as the machine does, binding a free cell,
- * linking two cells, and failing the occurs check, so identity survives
+ * linking two cells, and giving no result for a cell bound to a term that
+ * contains it (the machine holds that equation for good), so identity survives
  * through tuples, parameters, indexing and results. A value known only by its
  * shape is opaque when it may hide unknowns (a reference's content, a join of
  * paths, an unknown call's result): binding a free cell to it leaves the cell
@@ -191,6 +195,7 @@ const builtinSignatures: Readonly<Record<BuiltinName, string>> = {
   int: "(any)<decides> => int",
   tuple: "(any)<decides> => []any",
   any: "(any)<succeeds> => any",
+  type: "(any)<decides> => function",
   alloc: "(any)<succeeds> => ref",
   read: "(ref)<succeeds> => any",
   write: "(ref, any)<succeeds> => ()",
@@ -514,6 +519,18 @@ class Analysis {
   private frames = 0;
   private level = 0;
   private cells = 0;
+  /**
+   * Cells of exists that nothing has read yet. Such a cell occurs in no
+   * term, so an equation that is its first use cannot fail the occurs check:
+   * MDef's `x = (u ⇝ t)` binds a new x surely, and MTup's `u = (x1, x2)`
+   * fails only by u's shape. Forgetting a cell here only loses precision.
+   */
+  private unmentioned = new Set<number>();
+  /**
+   * Parameter cells, and the parts MTup's `u = (x1, x2)` split them into.
+   * Matching one against new unknowns is the tuple pattern it stands for.
+   */
+  private parameterParts = new Set<number>();
   private steps = 0;
   private nesting = 0;
   private closures: Closure[] = [];
@@ -536,7 +553,7 @@ class Analysis {
    */
   private verifications = new Map<string, Verification>();
   private verifies = 0;
-  /** Checks that may error and calls that may break an effect, in the calls followed. */
+  /** Checks that may get stuck and calls that may break an effect, in the calls followed. */
   private checkNotes = new Map<Expression, Set<string>>();
   /** The call verify last assumed, whose range match is assumed with it. */
   private assumedAt: Expression | null = null;
@@ -642,7 +659,7 @@ class Analysis {
     }
   }
 
-  /** Remember the checks that may error, and the calls that may break an effect, in records. */
+  /** Remember the checks that may get stuck, and the calls that may break an effect, in records. */
   private collectChecks(records: ReadonlyMap<Expression, NodeInfo>): void {
     for (const [node, notes] of reported(records)) {
       const kept = this.checkNotes.get(node) ?? new Set();
@@ -745,12 +762,23 @@ class Analysis {
         return { term: this.atomTerm(expression, environment, true), count: once };
       case "exists": {
         const id = this.newCell("free", anyShape, null);
+        this.unmentioned.add(id);
         const body = this.analyze(expression.body, new Map(environment).set(expression.name, id));
         // Its block has bound what it will: closures that waited on it are
         // verified now, in this store.
         this.settle(id);
-        const binder = { name: expression.name, shape: this.shapeOf({ kind: "cell", id }) };
-        return { term: body.term, count: body.count, binder, ...failure(body) };
+        // A name its block never reached before certainly failing, as a
+        // tuple parameter's x when the argument does not split, has no value.
+        const binder =
+          body.failed === true && this.unmentioned.has(id)
+            ? undefined
+            : { name: expression.name, shape: this.shapeOf({ kind: "cell", id }) };
+        return {
+          term: body.term,
+          count: body.count,
+          ...(binder === undefined ? {} : { binder }),
+          ...failure(body),
+        };
       }
       case "var": {
         const initial = this.analyze(expression.value, environment);
@@ -785,16 +813,24 @@ class Analysis {
         return { term: unit, count: written.count, ...failure(written) };
       }
       case "equal": {
+        // Read before either side is analyzed, which mentions their cells.
+        const fresh = this.firstUse(expression.left, environment, expression.right);
+        const split = this.isSplit(expression.left, expression.right, environment);
         const right = this.analyze(expression.right, environment);
         const left = this.atomTerm(expression.left, environment, false);
         // A side with no values is stuck work's, not a value that mismatches.
         // Nor is one still to come, as a suspended sum's result.
-        const valued =
-          !isEmpty(this.shapeOf(left)) &&
-          !isEmpty(this.shapeOf(right.term)) &&
-          !this.mayHoldUnknowns(left) &&
-          !this.mayHoldUnknowns(right.term);
-        const matched = this.unify(left, right.term);
+        // A parameter's part against new unknowns, MTup's `u = (x1, x2)`,
+        // is a tuple pattern, which fails by the argument's shape (see body).
+        const valued = split
+          ? !isEmpty(this.shapeOf(left))
+          : !isEmpty(this.shapeOf(left)) &&
+            !isEmpty(this.shapeOf(right.term)) &&
+            !this.mayHoldUnknowns(left) &&
+            !this.mayHoldUnknowns(right.term);
+        const unified = this.unify(left, right.term);
+        // A new unknown takes any value it does not occur in.
+        const matched = fresh && unified.max > 0 ? once : unified;
         // On success the two sides are equal, so the left is within the right's shape.
         if (matched.max > 0) this.narrowTerm(left, this.shapeOf(right.term));
         this.settleBound();
@@ -863,6 +899,10 @@ class Analysis {
         return { term: known(none), count: never, failed: true };
       case "arithmetic":
       case "compare": {
+        if (expression.kind === "arithmetic" && expression.operator === "+") {
+          const appended = this.append(expression, environment);
+          if (appended !== null) return appended;
+        }
         const operands = [expression.left, expression.right].map((operand) =>
           this.atomTerm(operand, environment, false),
         );
@@ -939,9 +979,74 @@ class Analysis {
         const argument = this.analyze(expression.argument, environment);
         return this.call(expression, callee.term, argument.term, expression.assumed);
       }
+      case "ofType": {
+        // Outside verify the assertion runs as the type check t[v].
+        const type = this.analyze(expression.type, environment);
+        const value = this.analyze(expression.value, environment);
+        return this.call(expression, type.term, value.term);
+      }
       default:
         return unreachable(expression);
     }
+  }
+
+  /**
+   * `a + b` where both operands may be tuples: as in the authors' rewriter,
+   * + appends two tuples, adds two integers, and is stuck on one of each. It
+   * waits only for the operands themselves, not for unknown items in them.
+   * Null when an operand cannot be a tuple: then + is the integers' rule.
+   */
+  private append(
+    expression: Extract<Expression, { readonly kind: "arithmetic" }>,
+    environment: Environment,
+  ): Result | null {
+    const operands = [expression.left, expression.right].map((operand) =>
+      this.atomTerm(operand, environment, false),
+    );
+    const sides = operands.map((term) => {
+      const target = this.deref(term);
+      const free = target.kind === "cell" && this.isFree(target.id);
+      const shape = this.shapeOf(term);
+      return {
+        free,
+        mayInt: free || !isEmpty(meet(shape, intShape)),
+        mayTuple: free || !isEmpty(meet(shape, anyTupleShape)),
+        tuple: !free && within(shape, anyTupleShape),
+      };
+    });
+    if (!sides.every((side) => side.mayTuple)) return null;
+    this.analyze(expression.left, environment);
+    this.analyze(expression.right, environment);
+    // Each operand must be what + accepts; two integers are allowed only
+    // where both may be integers. The narrowing is per operand, so where
+    // both are integers or tuples, an integer with a tuple stays possible.
+    const integers = sides.every((side) => side.mayInt);
+    const accepted = integers ? join(intShape, anyTupleShape) : anyTupleShape;
+    const [left, right] = operands.map((term) => this.narrow(term, accepted));
+    if (left === undefined || right === undefined) return { term: known(none), count: never };
+    const shape = join(integers ? intShape : none, appendShape(left, right));
+    if (isEmpty(shape)) {
+      return {
+        term: known(none),
+        count: never,
+        notes: ["stuck: + is given an integer and a tuple"],
+      };
+    }
+    // It surely runs when both are tuples, or one is and the other is an
+    // unknown it narrowed to tuples (a later integer for it fails here).
+    const sure = sides.every((side) => side.tuple || side.free) && sides.some((side) => side.tuple);
+    const count = sure ? once : maybe;
+    const targets = operands.map((term) => this.deref(term));
+    if (targets.some((target) => this.mayBeUnknown(target))) {
+      const result = this.newCell("free", shape, null, true);
+      return { term: { kind: "cell", id: result }, count };
+    }
+    const [first, second] = targets;
+    if (first?.kind === "tuple" && second?.kind === "tuple") {
+      return { term: { kind: "tuple", items: [...first.items, ...second.items] }, count };
+    }
+    const hidden = operands.some((term) => this.mayHoldUnknowns(term));
+    return { term: hidden ? opaque(shape) : known(shape), count };
   }
 
   /** An atom's term; record says whether to record its parts as nodes. */
@@ -1108,7 +1213,8 @@ class Analysis {
 
   /**
    * A free cell takes a term. Another cell is linked; a term that contains
-   * the cell fails the occurs check. A waiting type check on the cell is where
+   * the cell gives no result, as the machine holds that equation for good
+   * (Essential Verse has no occurs check). A waiting type check on the cell is where
    * a binding may fail. A term that may hide unknowns (or this very cell)
    * leaves the cell unsure, and the binding only decides.
    */
@@ -1399,8 +1505,8 @@ class Analysis {
   }
 
   /**
-   * check<fx>{e}: e's count must suit fx, or the check is an error. The node's
-   * count is that of its results when it is not an error.
+   * check<fx>{e}: e's count must suit fx, or the check is stuck. The node's
+   * count is that of its results when it is not stuck.
    */
   private check(effect: CheckEffect, body: Expression, environment: Environment): Result {
     const { result: inner } = this.nested(() => this.analyze(body, environment), true);
@@ -1412,11 +1518,11 @@ class Analysis {
     const high = Math.min(counted.max, allowed.max);
     const notes =
       low > high
-        ? [`errors: its body ${countPhrase(counted)}`]
+        ? [`is stuck: its body ${countPhrase(counted)}`]
         : counted.min < allowed.min || counted.max > allowed.max
-          ? [`may error: its body ${countPhrase(counted)}`]
+          ? [`may get stuck: its body ${countPhrase(counted)}`]
           : [];
-    // A body that fails makes the check fail or error: nothing after it runs.
+    // A body that fails makes the check fail or stuck: it gives no result.
     if (low > high) return { term: known(none), count: never, notes, ...failure(inner) };
     // No result is a failure, so only one result counts as the value.
     const count = effect === "succeeds" ? once : { min: low, max: high };
@@ -1509,7 +1615,13 @@ class Analysis {
       return { term: unit, count: once };
     }
     this.store = condition.store;
-    const first = this.analyze(expression.body, condition.environment);
+    // A matched for (MFor): each round's item is a new unknown its body matches.
+    const input = expression.input;
+    const withItem = (scope: Environment): Environment =>
+      input === undefined
+        ? scope
+        : new Map([...scope, [input.item, this.newCell("free", anyShape, null)]]);
+    const first = this.analyze(expression.body, withItem(condition.environment));
     for (const id of condition.declared) this.settle(id);
     const afterFirst = this.store;
     // A later success imports fresh condition variables, as the machine does.
@@ -1517,7 +1629,7 @@ class Analysis {
     if (successes.max > 1) {
       const next = this.condition(expression.condition, environment);
       this.store = next.store;
-      later = this.analyze(expression.body, next.environment);
+      later = this.analyze(expression.body, withItem(next.environment));
       for (const id of next.declared) this.settle(id);
     }
     const afterLater = this.store;
@@ -1532,11 +1644,19 @@ class Analysis {
       // Only the run with no success, which gives (), finishes.
       return successes.min === 0 ? { term: unit, count: once } : { term: known(none), count: null };
     }
-    const count = iterations(successes, first.count, later.count);
     const exact = successes.min === successes.max && successes.max <= EXACT_TUPLE;
-    const shape = exact
-      ? tupleShape(Array.from({ length: successes.max }, () => bodyShape))
-      : join(arrayShape(bodyShape), successes.min === 0 ? tupleShape([]) : none);
+    const tupleOf = (item: Shape): Shape =>
+      exact
+        ? tupleShape(Array.from({ length: successes.max }, () => item))
+        : join(arrayShape(item), successes.min === 0 ? tupleShape([]) : none);
+    const shape = tupleOf(bodyShape);
+    let count = iterations(successes, first.count, later.count);
+    if (input !== undefined) {
+      // The argument is a tuple of as many unknowns as rounds, which the
+      // rounds' matches may have constrained in ways not tracked here.
+      const argument = this.atomTerm(input.argument, environment, false);
+      count = times(count, this.unify(argument, opaque(tupleOf(anyShape))));
+    }
     return { term: hidden ? opaque(shape) : known(shape), count };
   }
 
@@ -1720,7 +1840,8 @@ class Analysis {
 
   private callee(node: Expression, callee: Callee, argument: Term): Result {
     if (callee.kind === "closure") {
-      const typeCheck = node.kind === "apply" && node.typeCheck === true;
+      const typeCheck =
+        (node.kind === "apply" && node.typeCheck === true) || node.kind === "ofType";
       const inlined = typeCheck ? this.typeCall(callee.closure, argument) : null;
       if (inlined !== null) return inlined;
       const called = this.callClosure(callee.closure, argument);
@@ -1732,9 +1853,15 @@ class Analysis {
     }
     switch (callee.name) {
       case "int":
-      case "tuple": {
+      case "tuple":
+      case "type": {
         // A type is a partial identity: it returns its argument when the check holds.
-        const type = callee.name === "int" ? intShape : arrayShape(anyShape);
+        const type =
+          callee.name === "int"
+            ? intShape
+            : callee.name === "tuple"
+              ? arrayShape(anyShape)
+              : unknownFunction;
         const shape = this.shapeOf(argument);
         if (isEmpty(meet(shape, type))) {
           // A value outside the type certainly fails it; stuck work's does not.
@@ -2607,6 +2734,7 @@ class Analysis {
   private patternTerm(pattern: Pattern, environment: Map<string, number>): Term {
     if (pattern.kind === "name") {
       const id = this.newCell("free", anyShape, null);
+      this.parameterParts.add(id);
       environment.set(pattern.name, id);
       return { kind: "cell", id };
     }
@@ -2628,7 +2756,10 @@ class Analysis {
       names = [...freeVariables(lambda)].sort();
       this.captures.set(lambda, names);
     }
-    const captured = names.map((name) => environment.get(name) ?? 0).join(",");
+    const ids = names.map((name) => environment.get(name) ?? 0);
+    // A closure holds what it captures: those cells are mentioned now.
+    for (const id of ids) this.unmentioned.delete(id);
+    const captured = ids.join(",");
     const closure: Closure = {
       lambda,
       key: `${number}@${captured}`,
@@ -3149,7 +3280,44 @@ class Analysis {
 
   private cellId(environment: Environment, name: string): number | undefined {
     const id = environment.get(name);
-    return id === undefined ? undefined : this.resolve(id);
+    if (id === undefined) return undefined;
+    this.unmentioned.delete(id);
+    return this.resolve(id);
+  }
+
+  /**
+   * Whether an equation `left = right` is the first use of a new unknown
+   * left, which right does not mention: it then binds left surely.
+   */
+  private firstUse(left: Atom, environment: Environment, right: Expression): boolean {
+    if (left.kind !== "variable") return false;
+    const id = environment.get(left.name);
+    return (
+      id !== undefined &&
+      this.unmentioned.has(id) &&
+      this.isFree(id) &&
+      !freeVariables(right).has(left.name)
+    );
+  }
+
+  /**
+   * Whether `left = right` is MTup's `u = (x1, x2)` on a parameter's part u:
+   * the items distinct new unknowns. They become parts in turn.
+   */
+  private isSplit(left: Atom, right: Expression, environment: Environment): boolean {
+    if (left.kind !== "variable" || right.kind !== "tuple") return false;
+    const part = environment.get(left.name);
+    if (part === undefined || !this.parameterParts.has(part)) return false;
+    const ids = right.items.map((item) =>
+      item.kind === "variable" ? environment.get(item.name) : undefined,
+    );
+    const split =
+      new Set(ids).size === ids.length &&
+      ids.every(
+        (id) => id !== undefined && id !== part && this.unmentioned.has(id) && this.isFree(id),
+      );
+    if (split) for (const id of ids) if (id !== undefined) this.parameterParts.add(id);
+    return split;
   }
 
   private resolve(id: number): number {
@@ -3234,13 +3402,13 @@ interface Verification {
 /** How a call's note begins where the function wrote no count (countFindingText). */
 const CALL_DEFAULTED = "a function with no";
 
-/** The notes in records that are diagnostics: checks that may error, calls that may break an effect. */
+/** The notes in records that are diagnostics: checks that may get stuck, calls that may break an effect. */
 function reported(records: ReadonlyMap<Expression, NodeInfo>): Map<Expression, string[]> {
   const found = new Map<Expression, string[]>();
   for (const [node, info] of records) {
     const notes = info.notes.filter(
       (note) =>
-        (node.kind === "check" && note.includes("error")) ||
+        (node.kind === "check" && note.includes("stuck: its body")) ||
         (node.kind === "apply" &&
           (note.startsWith("declared <") || note.startsWith(CALL_DEFAULTED))),
     );
@@ -3359,6 +3527,7 @@ function sameContext(node: Expression): readonly Expression[] {
     case "arithmetic":
     case "compare":
     case "apply":
+    case "ofType":
       return [];
     default:
       return unreachable(node);

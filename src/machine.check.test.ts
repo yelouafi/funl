@@ -11,12 +11,15 @@ function texts(source: string): readonly string[] {
   return run(source).answers.map((answer) => answer.text);
 }
 
-/** The diagnostic of the branch that stopped with an error. */
-function errorOf(source: string): string | null {
+/** Why the stuck branch of a program stopped: the check that broke, and how. */
+function stuckOn(source: string): string | null {
   const result = run(source);
-  expect(result.status).toBe("error");
-  return result.snapshot.branches.find((branch) => branch.status === "error")?.diagnostic ?? null;
+  expect(result.status).toBe("stuck");
+  return result.snapshot.branches.find((branch) => branch.status === "stuck")?.diagnostic ?? null;
 }
+
+/** A broken check's own reason, as the stuck branch names it. */
+const brokenCheck = (reason: string) => `No runnable work remains: ${reason}: the check is stuck.`;
 
 describe("calls: f[x] and f(x)", () => {
   it.each([
@@ -43,19 +46,19 @@ describe("calls: f[x] and f(x)", () => {
   it.each([
     [
       "f := (x: any) => (x | 5); f(1)",
-      "f(1) gave 2 results (1, 5), but its results must be exactly one.",
+      "f(1) gave 2 results (1, 5), but its results must be exactly one",
     ],
     [
       "positive := (n: any) => { n > 0; n }; positive(-1)",
-      "positive(-1) gave no result, but its results must be exactly one.",
+      "positive(-1) gave no result, but its results must be exactly one",
     ],
-    ["int((1, 2))", "int(1, 2) gave no result, but its results must be exactly one."],
+    ["int((1, 2))", "int(1, 2) gave no result, but its results must be exactly one"],
     [
       "add := (a: any, b: any) => a + b; add(7)",
-      "add(7) gave no result, but its results must be exactly one.",
+      "add(7) gave no result, but its results must be exactly one",
     ],
-  ])("makes %s an error, not a failure", (source, message) => {
-    expect(errorOf(source)).toBe(message);
+  ])("leaves %s stuck, not failed, as Essential Verse does", (source, reason) => {
+    expect(stuckOn(source)).toBe(brokenCheck(reason));
   });
 
   it("explains the check when it starts and when it holds", () => {
@@ -80,10 +83,10 @@ describe("check<fx>", () => {
     ["check<succeeds> { 1 }", "complete", ["1"]],
     ["check<decides> { 1 = 2 }", "complete", []],
     ["check<decides> { 3 }", "complete", ["3"]],
-    ["check<decides> { 3 | 4 }", "error", []],
+    ["check<decides> { 3 | 4 }", "stuck", []],
     ["check<fails> { 1 = 2 }", "complete", []],
-    ["check<fails> { 1 }", "error", []],
-    ["check<succeeds> { 1 = 2 }", "error", []],
+    ["check<fails> { 1 }", "stuck", []],
+    ["check<succeeds> { 1 = 2 }", "stuck", []],
     ["check<succeeds> { fail | 2 | fail }", "complete", ["2"]],
   ] satisfies [string, string, string[]][])("runs %s", (source, status, expected) => {
     const result = run(source);
@@ -101,7 +104,7 @@ describe("check<fx>", () => {
     const program = ast.check("decides", ast.choice(ast.fail, ast.integer(4)));
     expect(new Machine(program).run().answers.map((answer) => answer.text)).toEqual(["4"]);
     const call = ast.call(ast.builtin("int"), ast.tuple());
-    expect(new Machine(call).run().status).toBe("error");
+    expect(new Machine(call).run().status).toBe("stuck");
   });
 
   it("builds an iterates check as its body, as the parser does", () => {
@@ -120,7 +123,7 @@ describe("check<fx>", () => {
       ),
     );
     expect(texts(binds)).toEqual(["1"]);
-    // one commits to the first result before a later one errors.
+    // one commits to the first result before a later check breaks.
     const first = ast.one(
       ast.check("iterates", ast.choice(ast.integer(1), ast.check("succeeds", ast.fail))),
     );
@@ -128,23 +131,35 @@ describe("check<fx>", () => {
   });
 });
 
-describe("errors", () => {
+describe("broken checks", () => {
   it("are not failures that a search can skip", () => {
-    // int[(1,)] fails, so one moves on; int((1,)) is an error, which stops one.
+    // int[(1,)] fails, so one moves on; int((1,)) is stuck, which holds one.
     expect(texts("one { int[(1,)] | 3 }")).toEqual(["3"]);
-    expect(errorOf("one { int((1,)) | 3 }")).toBe(
-      "int((1,)) gave no result, but its results must be exactly one.",
+    // The branch waiting on one names the check that broke inside it.
+    expect(stuckOn("one { int((1,)) | 3 }")).toBe(
+      brokenCheck("int((1,)) gave no result, but its results must be exactly one"),
     );
     expect(texts("if (int[(1,)]) then { 1 } else { 0 }")).toEqual(["0"]);
-    expect(run("if (int((1,))) then { 1 } else { 0 }").status).toBe("error");
-    expect(run("for (x := (1 | 2)) { int((x,)) }").status).toBe("error");
+    expect(run("if (int((1,))) then { 1 } else { 0 }").status).toBe("stuck");
+    expect(run("for (x := (1 | 2)) { int((x,)) }").status).toBe("stuck");
   });
 
   it("stop all and check at the first broken alternative", () => {
     // The endless second alternative never runs: all cannot give a result.
     const result = run("loop := () => loop[]; all { int(()) | loop[] }");
-    expect(result.status).toBe("error");
-    expect(run("check<decides> { int(()) | 1 }").status).toBe("error");
+    expect(result.status).toBe("stuck");
+    expect(run("check<decides> { int(()) | 1 }").status).toBe("stuck");
+  });
+
+  it("leave the rest of their branch running, so a later failure fails it", () => {
+    // Measured in Essential Verse (K3, K22, K23, K27): a stuck check is a
+    // term with no rule, and a failure beside it fails the whole branch.
+    expect(run("check<succeeds> { fail }; fail").status).toBe("complete");
+    expect(texts("check<succeeds> { fail }; fail")).toEqual([]);
+    expect(texts("x: any; check<succeeds> { fail }; x > 0; x = 0")).toEqual([]);
+    expect(texts("one { (check<succeeds> { fail }; fail) | 2 }")).toEqual(["2"]);
+    // A check waiting for its input breaks once it has it (K24).
+    expect(run("x: any; check<succeeds> { x > 0 }; x = 0").status).toBe("stuck");
   });
 
   it("reach one only after every earlier alternative has failed", () => {
@@ -152,13 +167,15 @@ describe("errors", () => {
   });
 
   it("keep the answers before them, like an unresolved branch", () => {
+    // The alternatives after it are never run, head-first (Essential Verse's
+    // wrong count is a stuck check<succeeds>: measured, 2 is never reduced).
     const result = run("1 | int(()) | 2");
-    expect(result.status).toBe("error");
+    expect(result.status).toBe("stuck");
     expect(result.answers.map((answer) => answer.text)).toEqual(["1"]);
     expect(result.snapshot.branches.map((branch) => branch.status)).toEqual([
       "succeeded",
-      "error",
-      "succeeded",
+      "stuck",
+      "running",
     ]);
   });
 });

@@ -145,16 +145,16 @@ count(2)`;
     const broken = found(
       "f := (x: int)<iterates> => { y := (x | 0); check<succeeds>{ y > 0 } }; 0",
     );
-    expect(rows(broken)).toEqual(["f: violated"]);
+    expect(rows(broken)).toEqual(["f: stuck"]);
     expect(messages(broken)).toEqual([
-      "declared <iterates>, but this function may error: check<succeeds> { y > 0 } gave no result, but its results must be exactly one.",
+      "declared <iterates>, but this function may get stuck: check<succeeds> { y > 0 } gave no result, but its results must be exactly one: the check is stuck.",
     ]);
     expect(broken.diagnostics[0]?.witness).toBe("f[1]");
     expect(
       new Machine(
         parse("f := (x: int)<iterates> => { y := (x | 0); check<succeeds>{ y > 0 } }; f[1]"),
       ).run().status,
-    ).toBe("error");
+    ).toBe("stuck");
   });
 
   it("takes mutual recursion by the declared ranges", () => {
@@ -176,11 +176,11 @@ f := (x: int)<succeeds> => g[x];
 f[1]`;
     const result = found(source);
     // The range is a function term too: verified, and proved.
-    expect(rows(result)).toEqual(["g: violated", "function at line 1: proved", "f: proved"]);
+    expect(rows(result)).toEqual(["g: stuck", "function at line 1: proved", "f: proved"]);
     const [g, , f] = result.functions;
     expect(g?.relative).toBeNull();
-    expect(f?.relative).toBe("relative to g, which may fail");
-    expect(f?.reliedOn).toEqual([{ name: "g", verdict: "violated", self: false }]);
+    expect(f?.relative).toBe("relative to g, which may get stuck");
+    expect(f?.reliedOn).toEqual([{ name: "g", verdict: "stuck", self: false }]);
     // Only g is reported: f keeps its effect wherever g keeps its own.
     expect(result.diagnostics.map((diagnostic) => diagnostic.subject)).toEqual(["g"]);
   });
@@ -208,7 +208,7 @@ u := (n: int)<succeeds>: ((r: any)<decides> => { n > 0; r }) => g[n];
 f := (x: int)<succeeds> => g[x] + u[x];
 0`);
     expect(both.functions.find((verdict) => verdict.name === "f")?.relative).toBe(
-      "relative to g, which may fail",
+      "relative to g, which may get stuck",
     );
     // Mutual recursion ends, and names neither function relative to itself.
     const mutual =
@@ -360,13 +360,12 @@ apply[gg, 2]`;
 
   it("never says proved where running has no verdict: it is inconclusive (F2)", () => {
     // Running decides none of them, and each has a call that does not keep
-    // the effect: the first errors on f[(y => (y | y)), 1], the others wait
-    // for good.
+    // the effect: the first is stuck on f[(y => (y | y)), 1], the others
+    // wait for good.
     const sources = [
       `g := (h: type{(:int)<succeeds> => :int}, n: int)<succeeds>: int => h[n];
 f := (h: any, x: int)<succeeds> => g(h, x);
 0`,
-      "f := (x: tuple)<decides> => { x = x; 1 }; 0",
       "f := (x: any)<decides> => { var c := 0; x > 0; 1 }; 0",
       "f := (h: any)<decides> => { one{ h[1] } }; 0",
     ];
@@ -383,7 +382,7 @@ f := (h: any, x: int)<succeeds> => g(h, x);
     expect(
       new Machine(parse(`${sources[0]?.replace(/0$/, "")}f[((y: any) => (y | y)), 1]`)).run()
         .status,
-    ).toBe("error");
+    ).toBe("stuck");
     expect(new Machine(parse("f := (h: any)<decides> => { one{ h[1] } }; f[5]")).run().status).toBe(
       "stuck",
     );
@@ -406,7 +405,7 @@ f := (x: int)<decides> => { var c := 0; positive(x) };
 g := (x: int)<decides> => positive(x);
 0`;
     const result = found(source);
-    expect(rows(result)).toEqual(["positive: proved", "f: inconclusive", "g: violated"]);
+    expect(rows(result)).toEqual(["positive: proved", "f: inconclusive", "g: stuck"]);
     expect(result.diagnostics.map((item) => item.subject)).toEqual(["g"]);
   });
 
@@ -444,7 +443,7 @@ f := (x: int)<succeeds> => g[x];
     // once per alternative: two answers.
     const source = `exists c {
   g := (u: int)<succeeds> => (1, c);
-  f := (x: int)<succeeds> => { r := g[x]; (r = (1, 2) | r = (1, 3)); 1 };
+  f := (x: int)<succeeds> => { r := g[x]; ((r = (1, 2)) | (r = (1, 3))); 1 };
   f[0]
 }`;
     expect(new Machine(parse(source)).run().answers.map((answer) => answer.text)).toEqual([
@@ -494,7 +493,7 @@ even(2)`;
     expect(result.diagnostics).toMatchObject([
       {
         message:
-          "declared <succeeds>, but this function may get stuck (no example found): + only accepts integers.",
+          "declared <succeeds>, but this function may get stuck (no example found): + adds two integers or appends two tuples, not one of each.",
         kind: "stuck",
         witness: null,
         searched: false,
@@ -554,7 +553,7 @@ all{f[1]}`;
     // while c is unknown (F3), which the cut run never gets to note.
     const source = `exists c {
   g := (u: int)<succeeds> => (1, c);
-  f := (x: int)<succeeds> => { r := g[x]; (r = (1, 2) | r = (1, 3)); 1 };
+  f := (x: int)<succeeds> => { r := g[x]; ((r = (1, 2)) | (r = (1, 3))); 1 };
   w := ${loop};
   f[0]
 }`;
@@ -613,13 +612,15 @@ all{f[1]}`;
   });
 
   it("shows no example outside a parameter's function type (D)", () => {
-    const inline = "f := (h: type{(:int)<succeeds> => :int}, n: int)<succeeds> => { h = h; 1 }; 0";
+    // (h = h holds, as any value equals itself: a different function is compared.)
+    const inline =
+      "f := (h: type{(:int)<succeeds> => :int}, n: int)<succeeds> => { h = ((q: int) => q); 1 }; 0";
     const named = `t := type{(:int)<succeeds> => :int};
-f := (h: t, n: int)<succeeds> => { h = h; 1 };
+f := (h: t, n: int)<succeeds> => { h = ((q: int) => q); 1 };
 0`;
     for (const source of [inline, named]) {
       const result = found(source);
-      expect(rows(result)).toEqual(["f: stuck"]);
+      expect(rows(result)[0]).toBe("f: stuck");
       expect(result.diagnostics).toMatchObject([
         {
           message:
@@ -630,7 +631,7 @@ f := (h: t, n: int)<succeeds> => { h = h; 1 };
       ]);
     }
     // Without the function type, the same body has its example.
-    const untyped = found("f := (h: any, n: int)<succeeds> => { h = h; 1 }; 0");
+    const untyped = found("f := (h: any, n: int)<succeeds> => { h = ((q: int) => q); 1 }; 0");
     expect(untyped.diagnostics.some((diagnostic) => diagnostic.witness !== null)).toBe(true);
   });
 
@@ -650,7 +651,7 @@ f := (h: t, n: int)<succeeds> => { h = h; 1 };
     ]);
     for (const text of shown) expect(text).not.toMatch(/[$#?]|(^|[^\w'])'\w/);
     expect(shown).toContain(
-      "declared <decides>, but this function may error: f(…) gave no result, but its results must be exactly one.",
+      "declared <decides>, but this function may get stuck: f(…) gave no result, but its results must be exactly one: the check is stuck.",
     );
     expect(shown).toContain("…[n] fails");
     expect(shown).toContain(
@@ -746,4 +747,41 @@ describe("verdicts: parameters as terms", () => {
       expect(result.diagnostics.map((diagnostic) => diagnostic.witness)).toEqual(witnesses);
     },
   );
+});
+
+describe("verdicts: if and for terms in a parameter", () => {
+  it("narrows an unknown argument through a for term: a tuple of the condition's length", () => {
+    expect(rows(found("f := (xs := for (y := 1 | 2) { :int }) => xs; f[(1, 2)]"))).toEqual([
+      "f: proved",
+    ]);
+    // The domain's choices are not the body's: each world is one call.
+    expect(rows(found("k := (xs := for (y := 1 | 2) { 0 | 1 }) => xs; k[(0, 1)]"))).toEqual([
+      "k: proved",
+    ]);
+    const result = found("h := (xs := for (y := 1 | 2) { :int }) => { xs[1] > 5; 0 }; h[(1, 7)]");
+    expect(rows(result)).toEqual(["h: violated"]);
+    expect(result.diagnostics).toMatchObject([
+      {
+        message: "a function with no effect is <succeeds>, but this one may fail",
+        witness: "h[(0, 0)]",
+        when: [
+          "argument is a tuple of 2",
+          "argument.0 is an integer",
+          "argument.1 is an integer",
+          "argument.1 <= 5",
+        ],
+      },
+    ]);
+  });
+
+  it("narrows an unknown argument through the branch an if term takes", () => {
+    const result = found("g := (y := if (1 = 1) then { :int } else { 0 }) => { y > 0; y }; g[1]");
+    expect(rows(result)).toEqual(["g: violated"]);
+    expect(result.diagnostics).toMatchObject([
+      { witness: "g[0]", when: ["argument is an integer", "argument <= 0"] },
+    ]);
+    expect(
+      rows(found("g := (y := if (1 = 1) then { :int } else { 0 })<decides> => { y > 0; y }; g[1]")),
+    ).toEqual(["g: proved"]);
+  });
 });

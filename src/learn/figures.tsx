@@ -24,8 +24,8 @@ const definition: readonly AnatomyLine[] = [
     tone: "check",
   },
   {
-    code: "    body ⇝ :nat",
-    note: "The body, then the range match. The range is checked here, and the callers may then rely on it.",
+    code: "    q := body; nat(q)",
+    note: "The body, then its range. nat(q) must give exactly one result, so a result the range rejects breaks the claim, whatever the effect. The callers may then rely on it.",
     tone: "body",
   },
   { code: "  }", note: "", tone: "check" },
@@ -45,7 +45,7 @@ const call: readonly AnatomyLine[] = [
     tone: "check",
   },
   {
-    code: "  body ⇝ :nat",
+    code: "  q := body; nat(q)",
     note: "The body is skipped. The result of the call is a fresh skolem, and the range runs on it.",
     tone: "body",
   },

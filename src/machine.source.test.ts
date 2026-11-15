@@ -16,7 +16,7 @@ describe("execution source origins", () => {
     const suspended = machine.run(7);
     expect(text(source, suspended.events.at(-1)?.source)).toBe("x + y");
     expect(text(source, suspended.snapshot.branches[0]?.work[0]?.source)).toBe("x + y");
-    const forked = machine.run(10);
+    const forked = machine.run(18);
     expect(forked.events.at(-1)?.kind).toBe("fork");
     for (const branch of forked.snapshot.branches) {
       expect(text(source, branch.work[0]?.source)).toBe("x + y");
@@ -36,8 +36,8 @@ describe("execution source origins", () => {
     ).toEqual(["x + y", "x + y"]);
     expect(text(source, rest.snapshot.branches[0]?.lastStep?.source)).toBe("x + y");
     // Later work in other branches must not overwrite this earlier branch's last step.
-    expect(rest.snapshot.branches[0]?.lastStep?.step).toBe(23);
-    expect(rest.snapshot.branches[2]?.lastStep?.step).toBe(41);
+    expect(rest.snapshot.branches[0]?.lastStep?.step).toBe(54);
+    expect(rest.snapshot.branches[2]?.lastStep?.step).toBe(130);
   });
 
   it("switches to each chosen alternative's own source while retaining inherited work", () => {
@@ -79,8 +79,9 @@ describe("execution source origins", () => {
     expect(text(source, events.find((event) => event.step === enter.step + 1)?.source)).toBe(
       "f[2]",
     );
+    // The body starts with the parameter's match, x = any[x'], at `x: any`.
     expect(text(source, events.find((event) => event.step === enter.step + 2)?.source)).toBe(
-      "x + 1",
+      "x: any) => x + 1",
     );
     const arithmetic = events.find((event) => event.operation === "arithmetic");
     expect(text(source, arithmetic?.source)).toBe("x + 1");

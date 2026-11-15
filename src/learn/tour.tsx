@@ -199,19 +199,25 @@ export const tour: Part = {
             promise.
           </Run>
           <p>
-            Notice that the third call gives an <em>error</em> and not a failure. It's important to
+            Notice that the third call doesn't fail, it gets <em>stuck</em>. It's important to
             distinguish between the 2. A failure is a normal result, the alternatives around it just
-            absorb it. An error means the program claimed something false, and no search continues
-            past it. Under the hood <code>f(x)</code> is just{" "}
+            absorb it. A stuck call means the program claimed something false, so there's no rule to
+            go on with, and no search moves past it. Under the hood <code>f(x)</code> is just{" "}
             <code>check&lt;succeeds&gt; {"{ f[x] }"}</code>: run the call as a nested search, count
-            the results, and insist on one.
+            the results, and insist on one. When the count is wrong, the check stays as it is, and
+            the result line says which check it was and what it got.
           </p>
           <p>
-            Note that the error doesn't come from the effect of <code>positive</code>. An effect
-            doesn't change what a call does, the run doesn't even look at it. It is a claim about
-            every call, and funl checks it with <em>verify</em>, which runs beside every example of
-            this guide. When a function breaks its claim, the finding shows up under the code.{" "}
-            <code>positive</code> keeps its claim, so there's nothing to show here. We'll see
+            The rest of the branch still runs, though. So if something else in it fails, the whole
+            branch fails anyway: <code>check&lt;succeeds&gt; {"{ fail }"}; fail</code> simply has no
+            answer. A stuck check only matters when nothing else decides the branch.
+          </p>
+          <p>
+            Note that the stuck check doesn't come from the effect of <code>positive</code>. An
+            effect doesn't change what a call does, the run doesn't even look at it. It is a claim
+            about every call, and funl checks it with <em>verify</em>, which runs beside every
+            example of this guide. When a function breaks its claim, the finding shows up under the
+            code. <code>positive</code> keeps its claim, so there's nothing to show here. We'll see
             findings in the section on effects, and how verify works in Part III.
           </p>
           <p>
@@ -379,8 +385,9 @@ export const tour: Part = {
           <p>
             First thing to know: funl has no type language. A type is an ordinary function, more
             precisely a <T k="partialIdentity" />: it returns its argument if the argument belongs
-            to the type, and fails otherwise. <code>int</code>, <code>tuple</code> and{" "}
-            <code>any</code> are built in (<code>any</code> accepts every value).
+            to the type, and fails otherwise. <code>int</code>, <code>tuple</code>, <code>any</code>{" "}
+            and <code>type</code> are built in (<code>any</code> accepts every value, and{" "}
+            <code>type</code> every function, so every type).
           </p>
           <Run id="typeFilter">
             A type check is a call, and a failed check is an ordinary failure. So a type filters
@@ -397,8 +404,13 @@ export const tour: Part = {
           <Run id="keep">
             <code>nat</code> checks its argument and returns it, or fails, so like every type it is{" "}
             <code>&lt;decides&gt;</code>. <code>keep</code> filters a tuple by whatever type we hand
-            it.
+            it, and <code>t: type</code> says that <code>t</code> is one.
           </Run>
+          <Aside label="departure">
+            Here funl departs from Verse, which has no built-in <code>type</code>: there{" "}
+            <code>t: type</code> is stuck, and a type parameter is written <code>t: any</code>. funl
+            follows shipped Verse, where <code>t: type</code> is how one is written.
+          </Aside>
           <p>
             What about the usual annotation syntax? It's just sugar over the same thing.{" "}
             <code>x: t</code> declares <code>x</code> as the <em>result</em> of applying{" "}
@@ -421,7 +433,7 @@ export const tour: Part = {
           <Run id="annotation">A declaration with a type and no value: an unknown integer.</Run>
           <Run id="userType">
             The annotation of a parameter is its domain. Outside the domain, the call fails (with{" "}
-            <code>double(-1)</code> it would be an error).
+            <code>double(-1)</code> it would be stuck).
           </Run>
           <p>
             But there is one kind of type we can't check when the value arrives. Does a function map
@@ -462,8 +474,8 @@ export const tour: Part = {
           </Run>
           <p>
             And <code>&lt;iterates&gt;</code> allows any number of results, so verify finds nothing
-            to count against it. It still reports a run that gets stuck, or a check inside the body
-            that breaks.
+            to count against it. It still reports a run that gets stuck, for instance on a check
+            inside the body that gets the wrong count.
           </p>
           <p>
             Verify is conservative: it reports what <em>may</em> break the claim. But if every
@@ -475,9 +487,11 @@ export const tour: Part = {
             holds, so <code>x &gt; 3</code> can't fail. Now change the 3 to a 7.
           </Run>
           <p>
-            We met a range on <code>fact</code>. It comes after the effects, the result of the body
-            is checked against it at run time, and the callers (including the function itself) may
-            then rely on it.
+            We met a range on <code>fact</code>. It comes after the effects, and at run time the
+            result of the body is checked against it, the way <code>f(x)</code> checks a call: the
+            range must give exactly one result. So a result outside the range leaves the call stuck,
+            not failed, whatever the effects say. A range is a promise, not a filter, and the
+            callers (including the function itself) may rely on it.
           </p>
           <Run id="ranges">
             <code>down(n - 1)</code> needs <code>n - 1</code> to be a <code>nat</code>. In the else,{" "}

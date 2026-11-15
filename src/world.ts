@@ -469,7 +469,7 @@ function termText(world: World, term: Term): string {
     : skolemText(world, term.variable, term.offset);
 }
 
-const kindText: Record<Kind, string> = {
+export const kindText: Readonly<Record<Kind, string>> = {
   int: "an integer",
   tuple: "a tuple",
   function: "a function",

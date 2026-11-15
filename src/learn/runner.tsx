@@ -72,9 +72,9 @@ expression ::= atom
                 <code key="b">(x': any) =&gt; exists x {"{ x = int[x']; e }"}</code>,
               ],
               [
-                <code key="a">(x: any) =&gt; e</code>,
+                <code key="a">(x: int, y: any) =&gt; e</code>,
                 <span key="b">
-                  <code>(x: any) =&gt; e</code>, with no call to <code>any</code>
+                  <code>('1: any) =&gt; {"{ '1 = (x', y'); … e }"}</code>, then each item as above
                 </span>,
               ],
               [
@@ -108,6 +108,21 @@ expression ::= atom
             matches stay outside the function's claim, so verify doesn't count an argument they
             reject as a call. Part III comes back to it.)
           </p>
+          <p>
+            And matching goes further than parameters. A function's body is matched against its
+            result, and an equation in the program is matched too, both sides against one value.
+            Most of the time that's just computing the 2 sides, so the Core shows the match only
+            where it makes a difference. Take <code>x = ((x,),)</code>. Matched, it first makes{" "}
+            <code>x</code> a tuple of one new part, and only then does that part meet{" "}
+            <code>(x,)</code>. So <code>x = ((x,),); x[0] = 9</code> fails, since 9 isn't a tuple,
+            where computing <code>((x,),)</code> first would leave the equation waiting on{" "}
+            <code>x</code>, and the program stuck.
+          </p>
+          <Aside label="in Verse">
+            Verse turns the whole program into a term and matches it against a new unknown, every
+            statement included. Matching against a new unknown is the same as computing, except for
+            an equation, whose 2 sides are matched against the same value.
+          </Aside>
         </>
       ),
     },
@@ -171,24 +186,32 @@ expression ::= atom
         <>
           <p>
             We said in Part I that results come out in the order the alternatives were written. But
-            we've just seen that work runs out of order. So how do we keep the results ordered? With
-            one rule: a choice may fork only when no earlier pending task could still introduce a
-            choice of its own. An unresolved call is such a task.
+            we've just seen that work runs out of order. So which choice forks first? Verse answers
+            with one rule: the leftmost work always goes first, so a choice may fork only when
+            everything before it is waiting and <em>choice-free</em>, i.e. it can't turn into a
+            choice of its own once it wakes up. An addition is choice-free, and so is a call whose
+            function isn't known yet.
           </p>
           <Run id="constrainedSum">
             Here the fork is free to go: the only earlier work is an addition, and an addition can
             never fork.
           </Run>
           <Listing
-            label="a fork that has to wait"
+            label="a fork that goes first"
             code={`exists f, a, b {
-  a = f[0];              // f unknown: this call might fork
-  b = (10 | 20);         // so this choice may not overtake it
+  a = f[0];              // f unknown: this call waits
+  b = (10 | 20);         // so this choice forks first
   f = ((ignored)<iterates> => (1 | 2));
   (a, b)
 }
-// (1, 10) | (1, 20) | (2, 10) | (2, 20), f's choice outermost`}
+// (1, 10) | (2, 10) | (1, 20) | (2, 20), b's choice outermost`}
           />
+          <p>
+            Hmm... but once <code>f</code> is known, the call does fork. Why is it choice-free then?
+            Because by then it's a redex again, and it sits to the left of anything that comes after
+            it. A waiting <code>if</code> or <code>one</code> is different: it's a search whose
+            first success decides what happens next, so a later choice has to wait for it.
+          </p>
           <p>
             There is a second scheduling rule, and it exists for programs that run backwards. Take{" "}
             <code>append</code> from Part I. We call it with both lists unknown, only the result{" "}
@@ -233,9 +256,16 @@ a = (h1, t1)            // result (h1, ?): waits for the next call
             level.
           </p>
           <p>
-            You may wonder if this is cheating. It's not: the rewrite rules may fire in any order,
-            so trying the checks first is an admissible strategy, not a change of meaning.
+            You may wonder if this is cheating. The rewrite rules of the VC paper may fire in any
+            order, so trying the checks first is an admissible strategy, not a change of meaning.
           </p>
+          <Aside label="in Verse">
+            Here funl departs from Verse, which takes the leftmost step and has no such check. With
+            a generator <code>nats</code> of 0, 1, 2, …,{" "}
+            <code>one {"{ a := nats[0]; b := nats[0]; (1, 0) = (a, b) }"}</code> never ends in the
+            reference rewriter: it tries every <code>b</code> with <code>a = 0</code>. funl cuts the{" "}
+            <code>a = 0</code> branch at once and gives <code>(1, 0)</code>.
+          </Aside>
           <p>
             One thing the scheduler is not, though, is <T k="normalizing" />. Leftmost-first means
             that endlessly runnable work on the left starves everything to its right, including a
@@ -288,7 +318,12 @@ fail            // never reached: the run ends at its step budget, not in failur
           <Table
             head={["Search", "Schedules", "Settles when", "Gives the branch"]}
             rows={[
-              [<code key="1">all</code>, "every alternative", "all have finished", "a tuple"],
+              [
+                <code key="1">all</code>,
+                "the first unresolved one, then the next",
+                "all have finished",
+                "a tuple",
+              ],
               [
                 <code key="2">one</code>,
                 "only the first unresolved one",
@@ -304,9 +339,9 @@ fail            // never reached: the run ends at its step budget, not in failur
               ],
               [
                 <code key="5">check&lt;fx&gt;</code>,
-                "every alternative",
+                "as all",
                 "all have finished",
-                "the value, or an error if the count is wrong",
+                "the value, or stuck if the count is wrong",
               ],
             ]}
           />
@@ -331,16 +366,15 @@ fail            // never reached: the run ends at its step budget, not in failur
             an alternative must see the writes of the successful alternatives <em>before</em> it.
           </p>
           <p>
-            We still fork eagerly. But a read or a write in a branch waits until every branch before
-            it in the same search has either succeeded or failed. Then the branch takes the heap of
-            the nearest earlier success and goes on. Pure work in later alternatives is not held
-            back though.
+            We still fork eagerly, but a search runs its branches in order: a branch starts only
+            once every branch before it in the same search has either succeeded or failed. Then it
+            takes the heap of the nearest earlier success and goes on.
           </p>
           <Fig
             caption={
               <>
-                Here we have 3 alternatives and one var. Each <code>set</code> waits for the
-                alternative on its left, and the heap row shows what each branch then starts from.
+                Here we have 3 alternatives and one var. Each alternative runs once the one on its
+                left has finished, and the heap row shows what each branch then starts from.
               </>
             }
           >
@@ -403,18 +437,22 @@ for (x := (1 | 2 | 3); n := read(r)) {
               ["complete", "every branch succeeded or failed"],
               [
                 "stuck",
-                "some branch has pending work and nothing runnable; later answers are withheld",
+                "some branch has pending work and nothing runnable; the branches after it never run",
               ],
-              ["error", "a check saw the wrong number of results; every search around it stops"],
+              [
+                "error",
+                "searches nest deeper than the machine allows (funl's own limit, like a call stack's)",
+              ],
               ["limited", "the step budget ran out; the machine can be resumed"],
             ]}
           />
           <p>
             We keep those 4 statuses separate on purpose. Hitting the budget doesn't mean the
             program has failed, and the same goes for a stuck branch. Also, answers are published
-            only up to the first unresolved branch. The reason is that if an earlier alternative is
-            stuck, a later one that has finished is visible in the debugger but is not reported as
-            an answer, since the stuck one might still produce results that belong before it.
+            only up to the first unresolved branch. The machine runs the program like an{" "}
+            <code>all</code>, one alternative after the other, so if an earlier alternative is
+            stuck, the later ones don't run at all: they wait in the debugger, since the stuck one
+            might still produce results that belong before them.
           </p>
           <p>
             Finally, execution is deterministic and the machine can copy itself. The debugger

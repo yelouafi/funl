@@ -224,7 +224,7 @@ f := (x: int)<succeeds> => { y := x * x; if (y < 0) then { () + 1 } else { 1 } }
     );
     // A finding no argument was found for says so, and is marked.
     expect(text).toContain(
-      "this function may get stuck (no example found): + only accepts integers.",
+      "this function may get stuck (no example found): + adds two integers or appends two tuples, not one of each.",
     );
     expect(markup).toContain('data-unconfirmed="true"');
     expect(text).toContain("when (x * x) &lt; 0");

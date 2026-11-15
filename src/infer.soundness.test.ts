@@ -6,6 +6,9 @@ import { parse } from "./parser.ts";
 import type { Value } from "./runtime.ts";
 import { countText, intShape, shapeText, tupleShape, within } from "./shape.ts";
 import type { Shape } from "./shape.ts";
+import { replay } from "./testing/replay.oracle.ts";
+import { runsOver } from "./testing/grid.oracle.ts";
+import { verify } from "./verify.ts";
 
 /*
  * Soundness of the static analysis, checked against the Machine on random
@@ -66,7 +69,7 @@ function inferenceProgram(random: Random, depth: number, names: readonly string[
     () => `{${name} := ${sub()}; ${sub([...names, name])}}`,
     () => `{${pick(atoms)} = ${sub()}; ${sub()}}`,
     () => `${pick(atoms)} + ${pick(atoms)}`,
-    () => `${pick(atoms)} > ${pick(atoms)}`,
+    () => `(${pick(atoms)} > ${pick(atoms)})`,
     () => `all{${sub()}}`,
     () => `one{${sub()}}`,
     () =>
@@ -111,7 +114,7 @@ function verifyBody(
     () => `{${name} := ${sub()}; ${sub([...names, name])}}`,
     () => `{${pick(atoms)} = ${sub()}; ${sub()}}`,
     () => `${pick(atoms)} + ${pick(atoms)}`,
-    () => `${pick(atoms)} > ${pick(atoms)}`,
+    () => `(${pick(atoms)} > ${pick(atoms)})`,
     () => `all{${sub()}}`,
     () => `one{${sub()}}`,
     () =>
@@ -237,9 +240,12 @@ describe("verify soundness against the Machine", () => {
           const program = parsed(source);
           if (program === null) continue;
           const result = new Machine(program).run(4000);
-          // An error status (a failed check) must be reported somewhere.
-          if (result.status === "error") {
-            if (vouches(program)) missed.push(`error with no diagnostic: ${source}`);
+          // A check with the wrong count (stuck, named in its branch) must be reported somewhere.
+          const broken = result.snapshot.branches.some((branch) =>
+            branch.diagnostic?.startsWith("No runnable work remains: "),
+          );
+          if (result.status === "stuck" && broken) {
+            if (vouches(program)) missed.push(`a broken check with no diagnostic: ${source}`);
             continue;
           }
           if (result.status !== "complete") continue;
@@ -328,7 +334,7 @@ const factsPrelude =
   "r := (k: nat)<succeeds> => if (k < 1) then { 0 } else { r(k - 1) }; " +
   "q := (k: nat)<decides> => if (k = 0) then { 0 } else { q[k - 2] }; " +
   "g := (a: int)<decides> => { a > 2; a }; " +
-  "rn := (k: int)<decides>: nat => k; dn := (k: nat)<succeeds>: int => if (k = 0) then { 0 } else { dn(k - 1) }; " +
+  "rn := (k: int)<decides>: nat => { k >= 0; k }; dn := (k: nat)<succeeds>: int => if (k = 0) then { 0 } else { dn(k - 1) }; " +
   "up := (k: int)<succeeds>: ((u: int)<decides> => { u > k; u }) => k + 1; " +
   "sh := (k: int)<succeeds>: ((u: int)<decides> => { u > 2; u - 3 }) => if (k > 2) then { k } else { 3 }; ";
 
@@ -351,8 +357,12 @@ describe("verify soundness on facts against the Machine", () => {
           for (const y of grid) {
             const source = `${definition}all{f[${x}, ${y}]}`;
             const result = new Machine(parse(source)).run(20_000);
-            if (result.status === "error") {
-              missed.push(`error: ${source}`);
+            // A check with the wrong count is stuck, and its branch names it.
+            const broken = result.snapshot.branches.some((branch) =>
+              branch.diagnostic?.startsWith("No runnable work remains: "),
+            );
+            if (result.status === "stuck" && broken) {
+              missed.push(`a broken check: ${source}`);
               continue;
             }
             if (result.status !== "complete") continue;
@@ -365,6 +375,7 @@ describe("verify soundness on facts against the Machine", () => {
       expect(accepted).toBeGreaterThan(20);
       expect(missed.slice(0, 3)).toEqual([]);
     },
+    15_000,
   );
 });
 
@@ -485,5 +496,116 @@ describe("verify soundness on heap effects against the Machine", () => {
     expect(accepted).toBeGreaterThan(15);
     expect(checked).toBeGreaterThan(40);
     expect(missed.slice(0, 3)).toEqual([]);
+  });
+});
+
+/**
+ * Bodies with a parameter t that is a type, `t: type`, as shipped Verse
+ * writes one: calls to it, tests of it, and type checks of other values.
+ * Verify knows only that t is a function, so a call to it must never be
+ * taken as proved.
+ */
+function typeBody(random: Random, depth: number, names: readonly string[]): string {
+  const { pick } = random;
+  const atoms = ["0", "1", "(1, 2)", "()", "int", "type", ...names, ...names];
+  if (depth <= 0) return pick(atoms);
+  const sub = (scope: readonly string[] = names): string => typeBody(random, depth - 1, scope);
+  const name = `v${depth}${random.digit()}`;
+  const forms: (() => string)[] = [
+    () => pick(atoms),
+    () => `(${sub()} | ${sub()})`,
+    () => `(${sub()}, ${sub()})`,
+    () => `{${name} := ${sub()}; ${sub([...names, name])}}`,
+    () => `t[${sub()}]`,
+    () => `t(${sub()})`,
+    () => `type[${sub()}]`,
+    () => `int[${sub()}]`,
+    () => `tuple[${sub()}]`,
+    () => `${pick(["int", "tuple", "type", "any"])}[t]`,
+    () => `if (${pick(["int", "tuple", "type"])}[${sub()}]) then { ${sub()} } else { ${sub()} }`,
+    () => `{t = ${pick(["int", "tuple", "type", "any", "1"])}; ${sub()}}`,
+    () => `{${name}: type; ${name} = ${sub()}; ${name}[${sub()}]}`,
+    () => `{${name} := type[t]; ${name}[${sub()}]}`,
+    () => `one{${sub()}}`,
+    () => `all{${sub()}}`,
+    () => `{exists ${name} { type[${name}]; ${name} = ${sub()}; ${name} }}`,
+    () => `(${pick(atoms)} > ${pick(atoms)})`,
+    // Only integers are added: verify's worlds say an append of a tuple
+    // that is not known is stuck, where a run appends (a replay mismatch
+    // that has nothing to do with types).
+    () => `int[${pick(atoms)}] + 1`,
+  ];
+  return pick(forms)();
+}
+
+describe("verify soundness with a type parameter against the Machine", () => {
+  const types = [
+    "int",
+    "tuple",
+    "any",
+    "type",
+    "((q: any) => q)",
+    "((q: any) => (q | q))",
+    "((q: any) => fail)",
+    "type{:int}",
+    "((q: any) => (q, q))",
+  ];
+  const values = ["0", "1", "(1, 2)", "()", "int"];
+  const pairs = types.flatMap((type) => values.map((value) => `(${type}, ${value})`));
+  it.each([1, 2, 3])(
+    "proves, with either analysis, only functions whose calls keep the effect (seed %i)",
+    (seed) => {
+      const random = generator(seed);
+      const missed: string[] = [];
+      let proved = 0;
+      let vouched = 0;
+      for (let i = 0; i < 120; i++) {
+        const effect = random.pick(effects);
+        const definition = `f := (t: type, p: any)<${effect}> => ${typeBody(random, 3, ["t", "p"])}`;
+        const alone = parsed(`${definition}; 0`);
+        if (alone === null) continue;
+        // The machine's verify: its worlds replay on their witnesses, and a
+        // proved function keeps its effect on every pair of a type and a value.
+        const { report, mismatches } = replay(definition, "f");
+        missed.push(...mismatches.map((mismatch) => `replay ${mismatch}: ${definition}`));
+        if (report.verdict === "proved") {
+          proved++;
+          for (const violation of runsOver(definition, "f", pairs).violations) {
+            missed.push(`${violation} (proved): ${definition}`);
+          }
+        }
+        // infer vouches for the counts of runs that finish, as above.
+        if (!vouches(alone)) continue;
+        vouched++;
+        const { min, max } = allowed[effect];
+        for (const pair of pairs) {
+          const source = `${definition}; all{f[${pair}]}`;
+          const program = parse(source);
+          const result = new Machine(program).run(4000);
+          const broken = result.snapshot.branches.some((branch) =>
+            branch.diagnostic?.startsWith("No runnable work remains: "),
+          );
+          if (result.status === "stuck" && broken) {
+            if (vouches(program)) missed.push(`a broken check with no diagnostic: ${source}`);
+            continue;
+          }
+          if (result.status !== "complete") continue;
+          const results = result.answers[0]?.value;
+          const n = results?.kind === "tuple" ? results.items.length : 0;
+          if ((n < min || n > max) && vouches(program)) {
+            missed.push(`${n} results, declared ${effect} (infer vouches): ${source}`);
+          }
+        }
+      }
+      expect(proved).toBeGreaterThan(10);
+      expect(vouched).toBeGreaterThan(5);
+      expect(missed.slice(0, 3)).toEqual([]);
+    },
+    60_000,
+  );
+
+  it("never proves a function that calls its type parameter", () => {
+    const program = parse("f := (t: type)<succeeds> => t[0]; 0");
+    expect(verify(program).functions.map((report) => report.verdict)).toEqual(["inconclusive"]);
   });
 });

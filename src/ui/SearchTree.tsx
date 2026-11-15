@@ -49,7 +49,7 @@ function leafSummary(
       }
       // The branch's own next task is an `all` whose search runs next.
       if (next && isInside(next, location)) return { text: "Searching", runtime: false };
-      // one never runs a later alternative while an earlier one is unresolved.
+      // No search runs a later alternative while an earlier one is unresolved.
       if (level.behindEarlier.has(branch.id)) {
         return { text: "behind an earlier alternative", runtime: false };
       }
@@ -100,7 +100,7 @@ interface Level {
   readonly searchPath: readonly SearchSegment[];
   /** `#1`, `#2`… in result order, or `chosen` for the alternative one commits to. */
   readonly resultTags: ReadonlyMap<string, { readonly text: string; readonly title: string }>;
-  /** Open alternatives of one that cannot run before an earlier one resolves. */
+  /** Open alternatives that cannot run before an earlier, waiting one resolves. */
   readonly behindEarlier: ReadonlySet<string>;
   /** How the search root is named: the program, or the `all` itself. */
   readonly rootLabel: string;
@@ -170,6 +170,13 @@ export function levelDetails(
       rootNote: decided ? (successes.length === 0 ? "→ ()" : `→ body ×${successes.length}`) : null,
     };
   }
+  // all, check and the program run head-first: past a stuck or broken
+  // alternative, the later ones do not run.
+  const first = branches.find(
+    (branch) =>
+      branch.status !== "succeeded" && branch.status !== "failed" && branch.status !== "pruned",
+  );
+  const held = first !== undefined && first.status !== "running";
   return {
     resultTags: new Map(
       successes.map((branch, index) => [
@@ -177,7 +184,11 @@ export function levelDetails(
         { text: `#${index + 1}`, title: `Result ${index + 1} in order` },
       ]),
     ),
-    behindEarlier: new Set(),
+    behindEarlier: new Set(
+      held
+        ? branches.filter((branch) => branch.status === "running").map((branch) => branch.id)
+        : [],
+    ),
     // A single branch's badge already says it all.
     rootNote:
       kind === "all" && branches.length > 1

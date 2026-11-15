@@ -47,7 +47,7 @@ describe("source preview selection", () => {
   });
 
   it("keeps the branch's last step even without retained trace entries", () => {
-    const result = new Machine(parse("1 = 2 | 3")).run();
+    const result = new Machine(parse("(1 = 2) | 3")).run();
     const failed = result.snapshot.branches[0];
     expect(lastStepHighlight(failed)?.source).toEqual(failed?.lastStep?.source);
     expect(lastStepHighlight(failed)?.label).toContain("root.0");

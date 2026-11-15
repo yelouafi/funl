@@ -25,7 +25,7 @@ export const glossary = {
   occursCheck: {
     term: "occurs check",
     means:
-      "Refusing `x = (x,)`: an unknown can't be bound to a term containing itself, since no finite value satisfies it.",
+      "Refusing to bind an unknown to a term containing itself, as in `x = (x,)`, since no finite value satisfies it. Essential Verse has none: `x = (x,)` stays unsolved, and funl holds it, stuck, until `x` gets a value elsewhere. (As a statement, `x` is first a tuple of a new part, and only that part waits.)",
   },
   suspension: {
     term: "suspension",

@@ -1,4 +1,4 @@
-import type { Transition, Value } from "./runtime.ts";
+import type { Transition, Value, VariableId } from "./runtime.ts";
 import { bindVariable, dereference, formatValue, occursIn } from "./store.ts";
 import type { Store } from "./store.ts";
 import { showDestination } from "./describe.ts";
@@ -13,18 +13,24 @@ export function unify(store: Store, left: Value, right: Value): Transition {
 
   if (first.kind === "variable") {
     if (second.kind === "variable" && first.id === second.id) {
-      // VC cannot discard x = x before knowing x is data: it could become a function.
+      // Essential Verse's EqVal: two equal values unify, and a variable
+      // equals itself, whatever it will hold (measured: `x:any; x = x; 5`
+      // gives 5). The VC paper waits instead, since x might be a function.
+      return { kind: "progress", operations: [], message: `${shown(left)} matches itself.` };
+    }
+    if (occursIn(store, first.id, second)) {
+      // Essential Verse has no occurs check: its rewriter promotes x = v
+      // only when x does not occur in v, so `x = (x,)` stays an equation
+      // that no rule reduces. It is stuck, not failed, until something else
+      // gives x a value; the equation then compares that value, and may fail.
       return {
         kind: "blocked",
         blocker: {
           reason: "unknown",
-          message: "Reflexive equality waits until the variable is known to be data.",
+          message: `${formatValue(store, first)} occurs in ${formatValue(store, second)}: binding it would make a tuple that contains itself, so the equation waits until ${formatValue(store, first)} is known.`,
           variables: [first.id],
         },
       };
-    }
-    if (occursIn(store, first.id, second)) {
-      return { kind: "failure", message: "Occurs check failed: a tuple cannot contain itself." };
     }
     if (store.outerVariables.has(first.id)) {
       // A flexible local can point at a rigid outer unknown in either equation
@@ -82,6 +88,14 @@ export function unify(store: Store, left: Value, right: Value): Transition {
   // A built-in, such as the type int, is a function too.
   const isFunction = (value: Value): boolean =>
     value.kind === "closure" || value.kind === "builtin";
+  // Essential Verse's EqVal: equal values unify, a function too, though
+  // functions are otherwise not compared. Two names for one function are one
+  // value there (MTup's parts make such names: `p = (int,)` binds p to a
+  // tuple of a new part equated with int), and so is a copy a search hands
+  // back: the same function term over the same captured values (sameValue).
+  if (isFunction(first) && isFunction(second) && sameValue(store, first, second)) {
+    return { kind: "progress", operations: [], message: `${shown(left)} matches ${shown(right)}.` };
+  }
   if (isFunction(first) && isFunction(second)) {
     return {
       kind: "blocked",
@@ -191,21 +205,9 @@ function unifySkolem(
     case "skolem": {
       if (other.id === skolem.id) {
         if (other.offset !== skolem.offset) return differs("they are different integers");
-        // The same value, compared as a known value of each kind is: an
-        // integer or a reference matches itself, and functions are not
-        // compared. A tuple is matched item by item, and an item may be a
-        // function (`((q => q),)` does not match itself: it is stuck). One
-        // whose length is assumed has resolved to its items before this; of
-        // any other, nothing says it holds no function.
-        for (const kind of ["int", "function", "reference"] as const) {
-          const answer = ask(world, is(skolem.id, kind));
-          if (answer === "unknown") return { kind: "assume", question: is(skolem.id, kind) };
-          if (answer === "true") return kind === "function" ? functionEquality : matches;
-        }
-        return {
-          kind: "unmodelled",
-          message: `Verify does not model the equation of ${skolemShown}, a tuple of unknown length, with itself: its items may hold functions, which cannot be compared.`,
-        };
+        // The same value: it matches itself, whatever it is (EqVal), as the
+        // machine's own x = x does.
+        return matches;
       }
       const kinds = [skolem.id, other.id].map((id) => {
         const question = is(id, "int");
@@ -253,5 +255,68 @@ function unifySkolem(
         message: "Verify does not model references from outside the call.",
       };
     }
+  }
+}
+
+/** Whether two cells are one: the same, or aliases of one unknown or one bound cell. */
+function sameCell(store: Store, left: VariableId, right: VariableId): boolean {
+  if (left === right) return true;
+  const root = (id: VariableId): VariableId => {
+    let current = id;
+    for (;;) {
+      const binding = store.cells.get(current)?.binding;
+      if (binding?.kind !== "variable") return current;
+      current = binding.id;
+    }
+  };
+  return root(left) === root(right);
+}
+
+/**
+ * Whether two values are the same value, as Essential Verse's EqVal sees
+ * two values that are syntactically equal: one cell, equal integers, the
+ * same built-in, the same reference, tuples of the same values, or the
+ * same closure (sameCell). An unknown is the same only as itself.
+ */
+function sameValue(store: Store, left: Value, right: Value): boolean {
+  const first = dereference(store, left);
+  const second = dereference(store, right);
+  if (first === second) return true;
+  switch (first.kind) {
+    case "variable":
+      return second.kind === "variable" && first.id === second.id;
+    case "integer":
+      return second.kind === "integer" && first.value === second.value;
+    case "builtin":
+      return second.kind === "builtin" && first.name === second.name;
+    case "ref":
+      return second.kind === "ref" && first.id === second.id;
+    case "tuple":
+      return (
+        second.kind === "tuple" &&
+        first.items.length === second.items.length &&
+        first.items.every((item, index) => {
+          const other = second.items[index];
+          return other !== undefined && sameValue(store, item, other);
+        })
+      );
+    case "closure": {
+      // The same closure: one function term over the same cells. A copy a
+      // search hands back captures the cells it was given, and so is the
+      // same; two calls that each make a closure capture cells of their own,
+      // and are not (the rewriter freshens their names: stuck).
+      if (second.kind !== "closure" || first.body !== second.body) return false;
+      const names = [...first.environment.keys()];
+      return (
+        names.length === second.environment.size &&
+        names.every((name) => {
+          const mine = first.environment.get(name);
+          const theirs = second.environment.get(name);
+          return mine !== undefined && theirs !== undefined && sameCell(store, mine, theirs);
+        })
+      );
+    }
+    default:
+      return false;
   }
 }

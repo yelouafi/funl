@@ -1,5 +1,5 @@
 import * as ast from "./ast.ts";
-import type { Atom, Expression } from "./ast.ts";
+import type { Atom, CheckEffect, Expression } from "./ast.ts";
 
 const x = ast.variable("x");
 const y = ast.variable("y");
@@ -10,20 +10,146 @@ const a = ast.variable("a");
 const b = ast.variable("b");
 
 /**
- * `(x: int, y: int) => body`, or `(x: int) => body` for one name, as the
- * parser builds it: each argument part, named x', is matched against int.
+ * `(x: t, y: u) => body`, or `(x: t) => body` for one item, as the parser
+ * builds it: each argument part, named x', is matched against its type, and
+ * x is the result, `x = t[x']`. Several items are Essential Verse's MTup:
+ * the argument, named `split`, must be the tuple of the parts,
+ * `'1 = (x', y')`, before the items are matched.
  */
-function intParameters(names: readonly string[], body: Expression): Atom {
+function typedParameters(
+  items: readonly (readonly [string, Atom])[],
+  body: Expression,
+  out = "'u1",
+): Atom {
+  const names = items.map(([name]) => name);
   const [only] = names;
-  const pattern =
-    names.length === 1 && only !== undefined
-      ? ast.typedName(only)
-      : ast.tuplePattern(...names.map(ast.typedName));
-  const checked = names.reduceRight(
-    (rest, name) => ast.sequence(ast.typed(name, ast.builtin("int")), rest),
-    body,
+  const single = names.length === 1 && only !== undefined;
+  const value = single ? ast.variable(only) : ast.tuple(...names.map((name) => ast.variable(name)));
+  // After the split '1, the parameter's value is '2.
+  const parameter = single ? "'1" : "'2";
+  const checked = items.reduceRight(
+    (rest, [name, type]) => ast.sequence(ast.typed(name, type), rest),
+    withValue(parameter, value, matchedResult(out, body)),
   );
-  return ast.lambda(pattern, ast.exists(names, checked));
+  if (single) {
+    return ast.lambda(ast.typedName(only), ast.exists([only, parameter, out], checked));
+  }
+  const parts = names.map(ast.typedName);
+  const tuple = ast.tuple(...parts.map((part) => ast.variable(part)));
+  return ast.lambda(
+    "'1",
+    ast.exists(
+      [...names, ...parts, parameter, out],
+      ast.sequence(ast.equal(ast.variable("'1"), tuple), checked),
+    ),
+  );
+}
+
+/**
+ * MFun's `p := (u ⇝ at)` after a parameter's matches: p, named like the
+ * parser's unnamed parts after them, is bound to the parameter's value,
+ * which nothing uses.
+ */
+function withValue(parameter: string, value: Atom, body: Expression): Expression {
+  return ast.sequence(ast.equal(ast.variable(parameter), value), body);
+}
+
+/**
+ * MFun's `q ⇝ body` in a plain function's range, q named `out`: a
+ * sequence's statements run as they are and its last is matched (MSemi),
+ * each alternative of a choice and each branch of an `if` is matched
+ * (MChoice, MIf), a tuple is MTup, `one` is MIf on the reference's
+ * `if (x := e) then x else fail`, and a term whose rule is an equation is
+ * `q = e; q`. MTup's parts and results are named after `out`, in order, as
+ * the parser names them.
+ */
+function matchedResult(out: string, body: Expression): Expression {
+  return matchAgainst(out, body, Number(out.slice(2)));
+}
+
+/**
+ * `input ⇝ term`, as matchedResult matches a body, the new names the match
+ * makes numbered from `'u${after + 1}` on.
+ */
+function matchAgainst(out: string, body: Expression, after: number): Expression {
+  let next = after;
+  const fresh = (): string => `'u${++next}`;
+  const match = (input: string, term: Expression): Expression => {
+    const q = ast.variable(input);
+    switch (term.kind) {
+      case "sequence":
+        return { ...term, second: match(input, term.second) };
+      case "exists":
+        return { ...term, body: match(input, term.body) };
+      case "var":
+        return { ...term, body: match(input, term.body) };
+      case "choice":
+        return ast.choice(match(input, term.left), match(input, term.right));
+      case "if":
+        return {
+          ...term,
+          thenBody: match(input, term.thenBody),
+          elseBody: match(input, term.elseBody),
+        };
+      case "fail":
+        return term;
+      case "one": {
+        // As a term one{e} is `if (x := e) then x else fail`, matched by MIf.
+        const first = fresh();
+        return ast.conditional(
+          ast.exists(first, ast.equal(ast.variable(first), term.body)),
+          ast.sequence(ast.equal(q, ast.variable(first)), q),
+          ast.fail,
+        );
+      }
+      case "tuple": {
+        const parts = term.items.map((item) => ({ item, part: fresh(), result: fresh() }));
+        return ast.exists(
+          parts.flatMap(({ part, result }) => [part, result]),
+          ast.sequence(
+            ast.equal(q, ast.tuple(...parts.map(({ part }) => ast.variable(part)))),
+            ...parts.map(({ item, part, result }) =>
+              ast.equal(ast.variable(result), match(part, item)),
+            ),
+            ast.tuple(...parts.map(({ result }) => ast.variable(result))),
+          ),
+        );
+      }
+      default:
+        return ast.sequence(ast.equal(q, term), q);
+    }
+  };
+  return match(out, body);
+}
+
+/** `(name: int) => body`: name' checked by int, then MFun's p, `'1 = name`. */
+function intArgument(name: string, body: Expression, out = "'u1"): Atom {
+  return ast.lambda(
+    ast.typedName(name),
+    ast.exists(
+      [name, "'1", out],
+      ast.sequence(
+        ast.typed(name, intType),
+        withValue("'1", ast.variable(name), matchedResult(out, body)),
+      ),
+    ),
+  );
+}
+
+function intParameters(names: readonly string[], body: Expression, out = "'u1"): Atom {
+  return typedParameters(
+    names.map((name) => [name, ast.builtin("int")]),
+    body,
+    out,
+  );
+}
+
+function anyParameters(names: readonly string[], body: Expression, out = "'u1"): Atom {
+  return typedParameters(
+    names.map((name) => [name, ast.builtin("any")]),
+    body,
+    out,
+  );
 }
 
 export const value: Expression = ast.integer(42);
@@ -39,10 +165,33 @@ export const contradiction: Expression = ast.exists(
   ast.sequence(ast.equal(x, ast.integer(1)), ast.equal(x, ast.integer(2)), x),
 );
 
+/**
+ * `value = term` where term's match uses its input (Essential Verse's MUnif
+ * with the left side computed, as the parser writes it): `'uN := (value ⇝
+ * term); value = 'uN`, the match's own names numbered after N.
+ */
+function unifyMatched(value: string, term: Expression, result: string): Expression {
+  return ast.exists(
+    result,
+    ast.sequence(
+      ast.equal(ast.variable(result), matchAgainst(value, term, Number(result.slice(2)))),
+      ast.equal(ast.variable(value), ast.variable(result)),
+    ),
+  );
+}
+
+// The left side is computed, named $1; the right, with an unknown in it, is
+// matched against it (MTup).
 export const tupleMatching: Expression = ast.exists(
   ["x", "y"],
   ast.sequence(
-    ast.equal(ast.tuple(x, ast.integer(3)), ast.tuple(ast.integer(2), y)),
+    ast.exists(
+      "$1",
+      ast.sequence(
+        ast.equal(ast.variable("$1"), ast.tuple(x, ast.integer(3))),
+        unifyMatched("$1", ast.tuple(ast.integer(2), y), "'u1"),
+      ),
+    ),
     ast.tuple(x, y),
   ),
 );
@@ -107,13 +256,22 @@ export const constrainedSum: Expression = ast.exists(
   ast.sequence(
     ast.equal(total, ast.arithmetic("+", x, y)),
     ast.equal(total, ast.integer(12)),
-    ast.equal(
-      ast.tuple(x, y),
-      ast.choice(
-        ast.tuple(ast.integer(1), ast.integer(10)),
-        ast.choice(
-          ast.tuple(ast.integer(2), ast.integer(10)),
-          ast.tuple(ast.integer(2), ast.integer(20)),
+    // The left side is computed, named $1, and each alternative of the right
+    // is matched against it by MTup.
+    ast.exists(
+      "$1",
+      ast.sequence(
+        ast.equal(ast.variable("$1"), ast.tuple(x, y)),
+        unifyMatched(
+          "$1",
+          ast.choice(
+            ast.tuple(ast.integer(1), ast.integer(10)),
+            ast.choice(
+              ast.tuple(ast.integer(2), ast.integer(10)),
+              ast.tuple(ast.integer(2), ast.integer(20)),
+            ),
+          ),
+          "'u1",
         ),
       ),
     ),
@@ -138,13 +296,13 @@ export const reverseIndex: Expression = ast.exists(
   ),
 );
 
-/** The late binding of f must unblock its call before the choice for b can split. */
+/** The stuck call f[0] is choice-free: b's choice splits first, then each branch binds f. */
 export const delayedFunctionChoice: Expression = ast.exists(
   ["f", "a", "b"],
   ast.sequence(
     ast.equal(a, ast.apply(f, ast.integer(0))),
     ast.equal(b, ast.choice(ast.integer(10), ast.integer(20))),
-    ast.equal(f, ast.lambda("ignored", ast.choice(ast.integer(1), ast.integer(2)))),
+    ast.equal(f, anyParameters(["ignored"], ast.choice(ast.integer(1), ast.integer(2)))),
     ast.tuple(a, b),
   ),
 );
@@ -215,8 +373,8 @@ export const collectOuterChoices: Expression = ast.exists(
 );
 export const collectMapTuple: Expression = ast.letIn(
   "map",
-  ast.lambda(
-    ast.tuplePattern("f", "xs"),
+  anyParameters(
+    ["f", "xs"],
     ast.all(
       ast.exists(
         "i",
@@ -227,7 +385,7 @@ export const collectMapTuple: Expression = ast.letIn(
   ast.call(
     ast.variable("map"),
     ast.tuple(
-      intParameters(["n"], ast.arithmetic("*", ast.variable("n"), ast.integer(10))),
+      intParameters(["n"], ast.arithmetic("*", ast.variable("n"), ast.integer(10)), "'u2"),
       ast.tuple(ast.integer(2), ast.integer(4)),
     ),
   ),
@@ -325,16 +483,21 @@ export const patternMismatch: Expression = ast.letIn(
     ast.apply(ast.variable("add"), ast.variable("p")),
   ),
 );
-/** `(n: int): range => result`: the result, named `'u1`, is matched against the range. */
-const rangedInt = (result: Expression, range: Atom): Atom =>
+/**
+ * `(n: int): range => result`: the body is Essential Verse's `result |> range`,
+ * whose match in the range checks the result, named `'u1`:
+ * `check<succeeds>{ range['u1] }`.
+ */
+const rangedInt = (result: Expression, range: Atom, out = "'u1"): Atom =>
   ast.lambda(
     ast.typedName("n"),
     ast.exists(
-      ["n", "'u1"],
+      ["n", "'1", out],
       ast.sequence(
         ast.typed("n", ast.builtin("int")),
-        ast.equal(ast.variable("'u1"), result),
-        ast.typeCheck(range, ast.variable("'u1")),
+        ast.equal(ast.variable("'1"), n),
+        ast.equal(ast.variable(out), result),
+        ast.check("succeeds", ast.typeCheck(range, ast.variable(out))),
       ),
     ),
   );
@@ -443,18 +606,19 @@ const ys = ast.variable("ys");
 const h = ast.variable("h");
 const t = ast.variable("t");
 const r = ast.variable("r");
-const append = ast.lambda(
-  ast.tuplePattern("xs", "ys"),
+const append = anyParameters(
+  ["xs", "ys"],
   ast.choice(
     ast.sequence(ast.equal(xs, ast.tuple()), ys),
     ast.exists(
       ["h", "t"],
       ast.sequence(
-        ast.equal(xs, ast.tuple(h, t)),
+        unifyMatched("xs", ast.tuple(h, t), "'u1"),
         ast.letIn("r", ast.apply(ast.variable("append"), ast.tuple(t, ys)), ast.tuple(h, r)),
       ),
     ),
   ),
+  "'u6",
 );
 export const appendBackwards: Expression = ast.letIn(
   "append",
@@ -478,7 +642,7 @@ export const appendBackwards: Expression = ast.letIn(
 // fail would end the program under a fair strategy, but loop(()) runs first forever.
 export const loopHidesFailure: Expression = ast.letIn(
   "loop",
-  ast.lambda("u", ast.apply(ast.variable("loop"), ast.variable("u"))),
+  anyParameters(["u"], ast.apply(ast.variable("loop"), ast.variable("u"))),
   ast.sequence(ast.apply(ast.variable("loop"), ast.tuple()), ast.fail),
 );
 
@@ -510,16 +674,22 @@ const mixed = ast.variable("mixed");
 const keep = ast.variable("keep");
 export const typeAsArgument: Expression = ast.letIn(
   "keep",
-  ast.lambda(
-    ast.tuplePattern("t", "xs"),
-    ast.forEach(
-      ast.exists(["i", "x"], ast.sequence(ast.equal(x, ast.apply(xs, i)), ast.apply(t, x))),
-      x,
+  typedParameters(
+    [
+      ["t", ast.builtin("type")],
+      ["xs", ast.builtin("any")],
+    ],
+    // A for whose body is a name, matched against the result, is MAll.
+    ast.all(
+      ast.exists(
+        ["i", "x"],
+        ast.sequence(ast.sequence(ast.equal(x, ast.apply(xs, i)), ast.apply(t, x)), x),
+      ),
     ),
   ),
   ast.letIn(
     "nat",
-    ast.lambda("n", ast.sequence(ast.apply(intType, n), ast.compare(">=", n, int(0n)))),
+    anyParameters(["n"], ast.sequence(ast.apply(intType, n), ast.compare(">=", n, int(0n))), "'u2"),
     ast.letIn(
       "mixed",
       ast.tuple(int(3n), ast.tuple(int(1n), int(2n)), int(-1n), int(5n)),
@@ -599,7 +769,7 @@ export const refEffectOrder: Expression = ast.exists(
     ast.sequence(
       ast.call(f, r),
       write(r, int(1n)),
-      ast.equal(f, ast.lambda("q", write(ast.variable("q"), int(5n)))),
+      ast.equal(f, anyParameters(["q"], write(ast.variable("q"), int(5n)))),
       read(r),
     ),
   ),
@@ -632,27 +802,24 @@ export const annotDeclare: Expression = ast.letIn(
 const succ = ast.variable("succ");
 export const annotParameter: Expression = ast.letIn(
   "succ",
-  ast.lambda(
-    ast.typedName("x"),
-    ast.exists("x", ast.sequence(ast.typed("x", intType), ast.arithmetic("+", x, int(1n)))),
-  ),
+  intArgument("x", ast.arithmetic("+", x, int(1n))),
   ast.choice(ast.apply(succ, int(3n)), ast.apply(succ, ast.tuple(int(1n), int(2n)))),
 );
 const k = ast.variable("k");
 const double = ast.variable("double");
 export const annotUserType: Expression = ast.letIn(
   "nat",
-  ast.lambda(
-    ast.typedName("n"),
-    ast.exists("n", ast.sequence(ast.typed("n", intType), ast.compare(">=", n, int(0n)))),
-  ),
+  intArgument("n", ast.compare(">=", n, int(0n))),
   ast.letIn(
     "double",
     ast.lambda(
       ast.typedName("k"),
       ast.exists(
-        "k",
-        ast.sequence(ast.typed("k", ast.variable("nat")), ast.arithmetic("*", k, int(2n))),
+        ["k", "'1", "'u2"],
+        ast.sequence(
+          ast.typed("k", ast.variable("nat")),
+          withValue("'1", k, matchedResult("'u2", ast.arithmetic("*", k, int(2n)))),
+        ),
       ),
     ),
     ast.choice(
@@ -664,9 +831,13 @@ export const annotUserType: Expression = ast.letIn(
 const swap = ast.variable("swap");
 export const annotTypeParameter: Expression = ast.letIn(
   "swap",
-  ast.lambda(
-    ast.tuplePattern("t", ast.typedName("x"), ast.typedName("y")),
-    ast.exists(["x", "y"], ast.sequence(ast.typed("x", t), ast.typed("y", t), ast.tuple(y, x))),
+  typedParameters(
+    [
+      ["t", ast.builtin("type")],
+      ["x", t],
+      ["y", t],
+    ],
+    ast.tuple(y, x),
   ),
   ast.choice(
     ast.apply(swap, ast.tuple(intType, int(1n), int(2n))),
@@ -677,27 +848,38 @@ export const annotTypeParameter: Expression = ast.letIn(
 const nextFn = ast.variable("next");
 export const annotResult: Expression = ast.letIn(
   "succ",
-  ast.lambda(
-    ast.typedName("n"),
-    ast.exists("n", ast.sequence(ast.typed("n", intType), ast.arithmetic("+", n, int(1n)))),
-  ),
+  intArgument("n", ast.arithmetic("+", n, int(1n))),
   ast.letIn(
     "next",
-    ast.lambda(ast.typedName("x"), ast.exists("x", ast.sequence(ast.typed("x", succ), x))),
+    ast.lambda(
+      ast.typedName("x"),
+      ast.exists(
+        ["x", "'1", "'u2"],
+        ast.sequence(ast.typed("x", succ), withValue("'1", x, matchedResult("'u2", x))),
+      ),
+    ),
     ast.choice(ast.apply(nextFn, int(3n)), ast.apply(nextFn, ast.tuple(int(1n)))),
   ),
 );
 const step = ast.variable("step");
 export const annotTerms: Expression = ast.letIn(
   "step",
+  // `y := x + 1` is MDef: y is the part's match against x + 1, `'u1 = x + 1; 'u1`.
   ast.lambda(
-    ast.tuplePattern(ast.typedName("x"), "y"),
+    "'1",
     ast.exists(
-      "x",
+      ["x", "y", "x'", "'u1", "'2", "'u2"],
       ast.sequence(
+        ast.equal(ast.variable("'1"), ast.tuple(ast.variable("x'"), ast.variable("'u1"))),
         ast.typed("x", intType),
-        ast.equal(y, ast.arithmetic("+", x, int(1n))),
-        ast.tuple(x, y),
+        ast.equal(
+          y,
+          ast.sequence(
+            ast.equal(ast.variable("'u1"), ast.arithmetic("+", x, int(1n))),
+            ast.variable("'u1"),
+          ),
+        ),
+        withValue("'2", ast.tuple(x, y), matchedResult("'u2", ast.tuple(x, y))),
       ),
     ),
   ),
@@ -708,44 +890,78 @@ export const annotTerms: Expression = ast.letIn(
 );
 
 // Verse's var and set: a plain use of a var reads its current value.
-// type{(:int) => :int}: a type that wraps its argument in a contract.
-const intToInt = ast.lambda(
-  "'u1",
+// type{(:int) => :int}: a type that wraps its argument in a contract. As
+// Verse's function(x := (:int) => :int){x}, it binds x ('u3) to the
+// wrapper and MFun's p ('u4) to x, and returns x. The wrapper calls the
+// wrapped 'u1 with its own p, '2, and asserts the range: 'u5 |> int, with
+// the function type's effect.
+const intToIntWith = (effect: CheckEffect): Atom =>
   ast.lambda(
-    "'1",
+    "'u1",
     ast.exists(
-      ["'2", "'u2"],
+      ["'u3", "'u4"],
       ast.sequence(
-        ast.equal(ast.variable("'2"), ast.apply(intType, ast.variable("'1"))),
-        ast.equal(ast.variable("'u2"), ast.apply(ast.variable("'u1"), ast.variable("'2"))),
-        ast.apply(intType, ast.variable("'u2")),
+        ast.equal(
+          ast.variable("'u4"),
+          ast.equal(
+            ast.variable("'u3"),
+            ast.lambda(
+              "'1",
+              ast.exists(
+                ["'2", "'u5"],
+                ast.sequence(
+                  ast.equal(ast.variable("'2"), ast.apply(intType, ast.variable("'1"))),
+                  ast.equal(
+                    ast.variable("'u5"),
+                    ast.apply(ast.variable("'u1"), ast.variable("'2")),
+                  ),
+                  ast.ofType(ast.variable("'u5"), intType, effect),
+                ),
+              ),
+            ),
+          ),
+        ),
+        ast.variable("'u3"),
       ),
     ),
-  ),
-);
+  );
+const intToInt = intToIntWith("succeeds");
 const twice = ast.variable("twice");
 export const annotFunction: Expression = ast.letIn(
   "twice",
   ast.lambda(
-    ast.tuplePattern("f'", "x'"),
+    "'1",
     ast.exists(
-      ["f", "x"],
+      ["f", "x", "f'", "x'", "'2", "'u6"],
       ast.sequence(
+        ast.equal(ast.variable("'1"), ast.tuple(ast.variable("f'"), ast.variable("x'"))),
         ast.equal(f, ast.apply(intToInt, ast.variable("f'"))),
         ast.typed("x", intType),
-        ast.exists(
-          "$2",
-          ast.sequence(
-            ast.equal(ast.variable("$2"), ast.apply(f, x)),
-            ast.apply(f, ast.variable("$2")),
+        withValue(
+          "'2",
+          ast.tuple(f, x),
+          // (The plain function the type's term writes names its result
+          // 'u2, though only its contract is used.)
+          matchedResult(
+            "'u6",
+            ast.exists(
+              "$2",
+              ast.sequence(
+                ast.equal(ast.variable("$2"), ast.apply(f, x)),
+                ast.apply(f, ast.variable("$2")),
+              ),
+            ),
           ),
         ),
       ),
     ),
   ),
   ast.choice(
-    ast.apply(twice, ast.tuple(intParameters(["n"], ast.arithmetic("+", n, int(1n))), int(3n))),
-    ast.apply(twice, ast.tuple(intParameters(["n"], ast.tuple(n, n)), int(3n))),
+    ast.apply(
+      twice,
+      ast.tuple(intParameters(["n"], ast.arithmetic("+", n, int(1n)), "'u7"), int(3n)),
+    ),
+    ast.apply(twice, ast.tuple(intParameters(["n"], ast.tuple(n, n), "'u8"), int(3n))),
   ),
 );
 
@@ -781,9 +997,26 @@ export const varClosure: Expression = ast.declareVar(
   int(0n),
   ast.letIn(
     "next",
+    // `()` is MTup with no items: the argument must be ().
     ast.lambda(
-      ast.tuplePattern(),
-      ast.sequence(ast.set("count", ast.arithmetic("+", cur("count"), int(1n))), cur("count")),
+      "'1",
+      ast.exists(
+        ["'2", "'u1"],
+        ast.sequence(
+          ast.equal(ast.variable("'1"), ast.tuple()),
+          withValue(
+            "'2",
+            ast.tuple(),
+            matchedResult(
+              "'u1",
+              ast.sequence(
+                ast.set("count", ast.arithmetic("+", cur("count"), int(1n))),
+                cur("count"),
+              ),
+            ),
+          ),
+        ),
+      ),
     ),
     ast.letIn("a", nextCall, ast.letIn("b", nextCall, ast.tuple(a, b))),
   ),
@@ -791,22 +1024,17 @@ export const varClosure: Expression = ast.declareVar(
 
 // Declared effects do not change a run: (n: int)<succeeds> => e runs as
 // (n: int) => e, and only verify checks e against the effect.
-const positiveBody = ast.lambda(
-  ast.typedName("n"),
-  ast.exists("n", ast.sequence(ast.typed("n", intType), ast.compare(">", n, int(0n)), n)),
-);
+const positiveBody = (out: string): Atom =>
+  intArgument("n", ast.sequence(ast.compare(">", n, int(0n)), n), out);
 export const effectDeclared: Expression = ast.letIn(
   "positive",
-  positiveBody,
+  positiveBody("'u1"),
   ast.letIn(
     "double",
-    ast.lambda(
-      ast.typedName("n"),
-      ast.exists("n", ast.sequence(ast.typed("n", intType), ast.arithmetic("+", n, n))),
-    ),
+    intArgument("n", ast.arithmetic("+", n, n), "'u2"),
     ast.letIn(
       "safe",
-      positiveBody,
+      positiveBody("'u3"),
       ast.choice(
         ast.apply(double, int(5n)),
         ast.choice(
@@ -821,28 +1049,31 @@ const applyFn = ast.variable("apply");
 export const effectFunctionType: Expression = ast.letIn(
   "apply",
   ast.lambda(
-    ast.tuplePattern("f'", "x'"),
+    "'1",
     ast.exists(
-      ["f", "x"],
+      ["f", "x", "f'", "x'", "'2", "'u6"],
       ast.sequence(
-        ast.equal(f, ast.apply(intToInt, ast.variable("f'"))),
+        ast.equal(ast.variable("'1"), ast.tuple(ast.variable("f'"), ast.variable("x'"))),
+        ast.equal(f, ast.apply(intToIntWith("decides"), ast.variable("f'"))),
         ast.typed("x", intType),
-        ast.apply(f, x),
+        withValue("'2", ast.tuple(f, x), matchedResult("'u6", ast.apply(f, x))),
       ),
     ),
   ),
   ast.choice(
     ast.apply(
       applyFn,
-      ast.tuple(intParameters(["n"], ast.sequence(ast.compare(">", n, int(0n)), n)), int(3n)),
+      ast.tuple(
+        intParameters(["n"], ast.sequence(ast.compare(">", n, int(0n)), n), "'u7"),
+        int(3n),
+      ),
     ),
-    ast.apply(applyFn, ast.tuple(intParameters(["n"], ast.choice(n, int(0n))), int(3n))),
+    ast.apply(applyFn, ast.tuple(intParameters(["n"], ast.choice(n, int(0n)), "'u8"), int(3n))),
   ),
 );
 
 // Heap effects do not change a run either.
-const intParameter = (body: Expression): Atom =>
-  ast.lambda(ast.typedName("n"), ast.exists("n", ast.sequence(ast.typed("n", intType), body)));
+const intParameter = (body: Expression, out: string): Atom => intArgument("n", body, out);
 export const effectHeap: Expression = ast.declareVar(
   "total",
   int(0n),
@@ -854,11 +1085,13 @@ export const effectHeap: Expression = ast.declareVar(
         int(0n),
         ast.sequence(ast.set("t", ast.arithmetic("+", cur("t"), n)), cur("t")),
       ),
+      "'u1",
     ),
     ast.letIn(
       "add",
       intParameter(
         ast.sequence(ast.set("total", ast.arithmetic("+", cur("total"), n)), cur("total")),
+        "'u2",
       ),
       ast.letIn(
         "a",
@@ -872,8 +1105,6 @@ export const effectHeap: Expression = ast.declareVar(
 // Verification examples run as any program: the declared effects and ranges
 // are only read by verify, so these manual terms leave the declarations out
 // (a range's match is part of the body, and stays).
-const intArgument = (name: string, body: Expression): Atom =>
-  ast.lambda(ast.typedName(name), ast.exists(name, ast.sequence(ast.typed(name, intType), body)));
 const g = ast.variable("g");
 export const verifySplit: Expression = ast.letIn(
   "sign",
@@ -896,38 +1127,42 @@ export const verifyCover: Expression = ast.letIn(
   ),
   ast.apply(h, int(1n)),
 );
-/** A function with a range: its result, named `'u1`, is matched against the range. */
-const ranged = (result: Expression, range: Atom): Atom =>
+/** A function with a range: its result, named `'u1`, must have one result of the range. */
+const ranged = (result: Expression, range: Atom, out = "'u1"): Atom =>
   ast.lambda(
     ast.typedName("n"),
     ast.exists(
-      ["n", "'u1"],
+      ["n", "'1", out],
       ast.sequence(
         ast.typed("n", intType),
-        ast.equal(ast.variable("'u1"), result),
-        ast.typeCheck(range, ast.variable("'u1")),
+        ast.equal(ast.variable("'1"), n),
+        ast.equal(ast.variable(out), result),
+        ast.check("succeeds", ast.typeCheck(range, ast.variable(out))),
       ),
     ),
   );
 export const verifyDischarged: Expression = ast.letIn(
   "g",
-  ranged(n, ast.lambda("r", ast.sequence(ast.compare(">", n, int(0n)), r))),
-  ast.letIn("f", intArgument("x", ast.apply(g, x)), ast.apply(f, int(1n))),
+  // The range's own result is 'u1, g's 'u2, and f's 'u4 ('u3 is verify's input to the range).
+  ranged(n, anyParameters(["r"], ast.sequence(ast.compare(">", n, int(0n)), r)), "'u2"),
+  ast.letIn("f", intArgument("x", ast.apply(g, x), "'u4"), ast.apply(f, int(1n))),
 );
 export const verifyDeclared: Expression = ast.letIn(
   "g",
   ranged(
     ast.arithmetic("+", n, int(1n)),
     intParameters(["r"], ast.sequence(ast.compare(">", r, n), r)),
+    "'u2",
   ),
   ast.letIn(
     "f",
     intArgument(
       "x",
       ast.sequence(
-        ast.letIn("$2", ast.apply(g, x), ast.compare(">", ast.variable("$2"), x)),
+        ast.letIn("$1", ast.apply(g, x), ast.compare(">", ast.variable("$1"), x)),
         int(0n),
       ),
+      "'u4",
     ),
     ast.apply(f, int(4n)),
   ),
@@ -939,11 +1174,11 @@ export const verifyRecursion: Expression = ast.letIn(
       ast.compare("<", n, int(1n)),
       int(0n),
       ast.exists(
-        ["$2", "$3"],
+        ["$1", "$2"],
         ast.sequence(
-          ast.equal(ast.variable("$2"), ast.arithmetic("-", n, int(1n))),
-          ast.equal(ast.variable("$3"), ast.apply(f, ast.variable("$2"))),
-          ast.arithmetic("+", n, ast.variable("$3")),
+          ast.equal(ast.variable("$1"), ast.arithmetic("-", n, int(1n))),
+          ast.equal(ast.variable("$2"), ast.apply(f, ast.variable("$1"))),
+          ast.arithmetic("+", n, ast.variable("$2")),
         ),
       ),
     ),
@@ -953,7 +1188,7 @@ export const verifyRecursion: Expression = ast.letIn(
 );
 export const verifyStuck: Expression = ast.letIn(
   "f",
-  ast.lambda("x", ast.arithmetic("+", x, int(1n))),
+  anyParameters(["x"], ast.arithmetic("+", x, int(1n))),
   ast.apply(f, int(2n)),
 );
 

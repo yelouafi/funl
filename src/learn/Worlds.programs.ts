@@ -43,7 +43,7 @@ h[1]`,
 f[2]`,
     verdicts: ["stuck"],
     watch:
-      '`x` is `any`, so nothing rejects a tuple before the body runs. In the world where `x` is not an integer, `x + 1` has no rule for it (`+` only accepts integers), so the world is stuck. This is what a run of `f[()]` does too. Write `(x: int)` and the same world becomes "not a call".',
+      '`x` is `any`, so nothing rejects a tuple before the body runs. In the world where `x` is not an integer, `x + 1` has no rule for it (`+` adds `1` only to an integer), so the world is stuck. This is what a run of `f[()]` does too. Write `(x: int)` and the same world becomes "not a call".',
   },
   declared: {
     title: "Taken by declaration",
@@ -61,9 +61,9 @@ f[4]`,
   n;
 f := (x: int)<succeeds> => g[x];
 f[1]`,
-    verdicts: ["violated", "proved", "proved"],
+    verdicts: ["stuck", "proved", "proved"],
     watch:
-      "The range of `g` fails whenever `n ≤ 0`, whatever the result is, so `g` breaks its own `<succeeds>`. Now look at `f`: the world of `x ≤ 0` is discharged by that same range, and `f` is proved. But it's proved relative to `g`, and the row says so, because `f[0]` does fail in a run.",
+      "The range of `g` rejects every result whenever `n ≤ 0`, and then its check has no result, so it's stuck, and `g` breaks its declaration. Now look at `f`: the world of `x ≤ 0` is discharged by that same range, and `f` is proved. But it's proved relative to `g`, and the row says so, because `f[0]` does get stuck in a run.",
   },
   recursion: {
     title: "A recursive call",

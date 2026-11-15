@@ -107,6 +107,35 @@ export function arrayShape(item: Shape): Shape {
   return isEmpty(item) ? tupleShape([]) : limit({ ...none, array: item });
 }
 
+/** Tuples of any length and any items: what `+` must be given to append. */
+export const anyTupleShape: Shape = { ...none, array: anyShape };
+
+/**
+ * The tuples `left + right` may append to: each tuple of left followed by
+ * each tuple of right. A tuple of any length on either side gives tuples of
+ * any length, with any item either side may hold.
+ */
+export function appendShape(left: Shape, right: Shape): Shape {
+  const parts = (shape: Shape) =>
+    shape.kind === "any"
+      ? { fixed: [] as readonly (readonly Shape[])[], array: shape }
+      : { fixed: shape.tuples, array: shape.array };
+  const [first, second] = [parts(left), parts(right)];
+  let result: Shape = none;
+  for (const items of first.fixed) {
+    for (const others of second.fixed) result = join(result, tupleShape([...items, ...others]));
+  }
+  const hasTuples = (side: typeof first) => side.fixed.length > 0 || side.array !== null;
+  if ((first.array !== null || second.array !== null) && hasTuples(first) && hasTuples(second)) {
+    const items = [first, second].flatMap((side) => [
+      ...side.fixed.flat(),
+      ...(side.array === null ? [] : [side.array]),
+    ]);
+    result = join(result, arrayShape(items.reduce<Shape>(join, none)));
+  }
+  return result;
+}
+
 export function functionShape(callee: Callee): Shape {
   return { ...none, functions: [callee] };
 }

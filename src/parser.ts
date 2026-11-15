@@ -10,7 +10,7 @@ import {
   typedName,
   unreachable,
 } from "./ast.ts";
-import type { Atom, Effects, Expression, HeapEffect, Pattern } from "./ast.ts";
+import type { Atom, CheckEffect, Effects, Expression, HeapEffect, Pattern } from "./ast.ts";
 import { tokenize } from "./lexer.ts";
 import type { Token } from "./lexer.ts";
 import { ParseError } from "./source.ts";
@@ -19,19 +19,24 @@ import type { SourceRange } from "./source.ts";
 type LocatedExpression = Expression & { readonly source: SourceRange };
 type LocatedPattern = Pattern & { readonly source: SourceRange };
 
+/** A bracketed group being parsed: where it opens and the token that closes it. */
+interface Group {
+  readonly start: number;
+  readonly close: ")" | "]";
+}
+
 /** What matching a parameter adds to its function's body, gathered left to right. */
 interface ParameterMatch {
   /** The names the source binds, to reject repeats. */
   readonly visible: string[];
   /** Names bound by the body's matches rather than by the pattern, like x in `x: t`. */
   readonly declared: string[];
-  readonly statements: LocatedExpression[];
   /**
-   * The same matches for a contract (see contract), which also needs the
-   * match's value: `:t` names its result, `'2 = t['1]`, which a function's own
-   * parameter discards. The result names are declared in valueDeclared.
+   * The matches, which also name the match's value: `:t` names its result,
+   * `'2 = t['1]`, as MFun's `p := (u ⇝ at)` binds the value even when the
+   * body does not use it. The result names are declared in valueDeclared.
    */
-  readonly valueStatements: LocatedExpression[];
+  readonly statements: LocatedExpression[];
   readonly valueDeclared: string[];
   /** How many unnamed parts have been named so far. */
   anonymous: number;
@@ -46,7 +51,6 @@ interface ParameterState {
   readonly visible: number;
   readonly declared: number;
   readonly statements: number;
-  readonly valueStatements: number;
   readonly valueDeclared: number;
   readonly anonymous: number;
 }
@@ -65,6 +69,26 @@ interface MatchedParameter {
 type Contract = (wrapped: Atom) => LocatedExpression;
 
 type MatchName = Extract<Atom, { readonly kind: "variable" }> & { readonly source: SourceRange };
+
+/**
+ * Where a term is matched, the authors' DRContext. In a domain (a parameter,
+ * a type's term) `:t` applies t, `t[u]` (MColon2). In a range (a function's
+ * body, a function type's result) it is the assertion `u |><fx> t`
+ * (Mcolon1), fx being that function's effect. top is the authors' blob
+ * MTop, where a function term is its lambda: the range of a plain function,
+ * and the program's own terms (matchTop). Elsewhere, a parameter, a type's
+ * term or a function type's range, it wraps the value (MNested).
+ */
+type MatchSide =
+  | { readonly kind: "domain"; readonly top: boolean }
+  | { readonly kind: "range"; readonly effect: CheckEffect; readonly top: boolean };
+
+const inDomain: MatchSide = { kind: "domain", top: false };
+/** The program's own terms, as the reference's matchTop matches them: MTop, in the domain. */
+const atTop: MatchSide = { kind: "domain", top: true };
+
+/** How a `:t` or `x: t` term matches u: `t[u]` in a domain, the assertion in a range. */
+type TypeTerm = (input: Atom, side: MatchSide) => LocatedExpression;
 
 function declareAll(
   names: readonly string[],
@@ -187,6 +211,8 @@ function isGrouped(expression: LocatedExpression): boolean {
 interface Temporary {
   readonly name: string;
   readonly value: LocatedExpression;
+  /** A step of an operator's operands, which the operator waits for (see Equal.operand). */
+  readonly operand?: true;
 }
 
 /** Whether the core accepts the expression where an operand must be simple. */
@@ -225,13 +251,20 @@ function isLocated(expression: Expression): expression is LocatedExpression {
   return expression.source !== undefined;
 }
 
+/** `()` as written: a tuple with no items, which matches by MTup. */
+function isEmptyTuple(term: Expression): boolean {
+  return term.kind === "tuple" && term.items.length === 0;
+}
+
 /** `part = value; part`: a match against a term that is only a value. */
 function equation(part: Atom, value: Expression): LocatedExpression {
   const source = value.source ?? part.source ?? { start: 0, end: 0 };
+  // The part's occurrences stand where the term is, inside the match's range.
+  const at = part.kind === "variable" && value.source !== undefined ? { ...part, source } : part;
   return {
     kind: "sequence",
-    first: { kind: "equal", left: part, right: value, source },
-    second: part,
+    first: { kind: "equal", left: at, right: value, source },
+    second: at,
     source,
   };
 }
@@ -243,6 +276,9 @@ function equation(part: Atom, value: Expression): LocatedExpression {
 export function parse(source: string): LocatedExpression {
   return markReads(new Parser(source).parse(), source);
 }
+
+/** funl keywords the reference's parser reads as names (see mayStartSpecifier). */
+const specifierNames: ReadonlySet<string> = new Set([...builtinNames, "for", "check", "_"]);
 
 class Parser {
   private readonly source: string;
@@ -260,8 +296,20 @@ class Parser {
 
   /** Every function term's contract, for when it is matched against a value. */
   private readonly contracts = new WeakMap<Expression, Contract>();
-  /** The `:t` terms, by the builder of `t[u]` for a given u. */
-  private readonly typeTerms = new WeakMap<Expression, (input: Atom) => LocatedExpression>();
+  /** The `:t`, `x: t` and `_` terms, by the builder of their match against a given u. */
+  private readonly typeTerms = new WeakMap<Expression, TypeTerm>();
+  /**
+   * The type each `:t` and `x: t` term was written with (x is null for
+   * `:t`), for `(:t) = e`, which Essential Verse reads as an ascription.
+   */
+  private readonly writtenTypes = new WeakMap<
+    Expression,
+    { readonly name: Atom | null; readonly type: LocatedExpression }
+  >();
+  /** Ascriptions `e |> t`, whose match ignores its input (TOfTypeVD). */
+  private readonly ascriptions = new WeakSet<Expression>();
+  /** Each ascription as matched in a range (TOfTypeVR): without the final assertion. */
+  private readonly rangeAscriptions = new WeakMap<Expression, LocatedExpression>();
   /** Each tuple term's items as written, before ANF named them. */
   private readonly tupleItems = new WeakMap<Expression, readonly Expression[]>();
   /** Each equation `t1 = t2` as written, before ANF named its left side. */
@@ -281,6 +329,15 @@ class Parser {
     Expression,
     { readonly left: Expression; readonly right: Expression }
   >();
+
+  /**
+   * Terms that match as an equation whatever their form: `check<iterates>{t}`,
+   * which the parser reads as its block. Essential Verse's MCheck is
+   * `x = check<fx>{t}`, with t computed, and for iterates the check is the
+   * block itself (`mkCheck Iterates blk = mkCrl blk`): x equals t's value,
+   * rather than being matched against t.
+   */
+  private readonly expressionTerms = new WeakSet<Expression>();
 
   constructor(source: string) {
     this.source = source;
@@ -359,7 +416,7 @@ class Parser {
       return { kind: "variable", name: fresh, source: value.source };
     };
     let index = 0;
-    const node = build((operand) => {
+    const built = build((operand) => {
       const position = index++;
       const read = (atom: LocatedExpression & Atom): Atom =>
         position < lastCompound && this.readsVar(atom) ? name(atom) : atom;
@@ -373,14 +430,28 @@ class Parser {
       const value = parts?.node ?? operand;
       return isAtom(value) ? read(value) : name(value);
     });
-    if (temporaries.length === 0) return node;
-    const steps = temporaries.reduceRight<LocatedExpression>(
-      (rest, { name, value }) => ({
+    if (temporaries.length === 0) return built;
+    // In Verse an operator is a primitive applied to the tuple of its
+    // operands, and the operands' statements stay inside that argument
+    // (`intSub$[u = f[y]; <8, u>]`): the primitive reduces only once they
+    // are all gone. So an operator waits for the work of the steps that
+    // name its operands, nested operators' steps included; a call or a
+    // tuple does not (the authors' beta floats its argument's statements).
+    const primitive = built.kind === "arithmetic" || built.kind === "compare";
+    const own = primitive
+      ? temporaries.map((temporary): Temporary => ({ ...temporary, operand: true }))
+      : temporaries;
+    const waits = own.map(({ name }) => name);
+    const node: LocatedExpression =
+      built.kind === "arithmetic" || built.kind === "compare" ? { ...built, waits } : built;
+    const steps = own.reduceRight<LocatedExpression>(
+      (rest, { name, value, operand }) => ({
         kind: "sequence",
         first: {
           kind: "equal",
           left: { kind: "variable", name, source: value.source },
           right: value,
+          ...(operand === true ? { operand } : {}),
           source: value.source,
         },
         second: rest,
@@ -389,11 +460,11 @@ class Parser {
       node,
     );
     const named = declareAll(
-      temporaries.map(({ name }) => name),
+      own.map(({ name }) => name),
       steps,
       node.source,
     );
-    this.namedParts.set(named, { steps: temporaries, node });
+    this.namedParts.set(named, { steps: own, node });
     return named;
   }
 
@@ -459,6 +530,12 @@ class Parser {
     if (equation !== undefined) this.equations.set(to, equation);
     const where = this.whereTerms.get(from);
     if (where !== undefined) this.whereTerms.set(to, where);
+    if (this.expressionTerms.has(from)) this.expressionTerms.add(to);
+    const written = this.writtenTypes.get(from);
+    if (written !== undefined) this.writtenTypes.set(to, written);
+    if (this.ascriptions.has(from)) this.ascriptions.add(to);
+    const range = this.rangeAscriptions.get(from);
+    if (range !== undefined) this.rangeAscriptions.set(to, range);
   };
 
   private declareName(binder: Binder): void {
@@ -475,10 +552,9 @@ class Parser {
    * ordinary statement: its name belongs to the enclosing block, which scopes
    * it over all its statements, so a use may even come first.
    */
-  private sequence(): LocatedExpression {
+  private sequence(group?: Group): LocatedExpression {
     if (this.at("var")) return this.varDeclaration();
-    const first = this.whereExpression();
-    this.rejectStrayAnnotation();
+    const first = this.commaList(group);
     if (!this.at(";")) return first;
     this.take();
     if (this.atSequenceEnd()) return first;
@@ -492,6 +568,35 @@ class Parser {
   }
 
   /**
+   * A statement: one expression, or several separated by commas, a tuple.
+   * As in the reference parser (`List := Commas {Separator Commas}`), a
+   * comma binds tighter than a semicolon: `(a; b, c)` is `a; (b, c)`. A
+   * trailing comma before the closing bracket is allowed, so `(x,)` is a
+   * singleton. When the tuple is all a group holds, as in `f(a, b)`, it
+   * spans the brackets.
+   */
+  private commaList(group?: Group): LocatedExpression {
+    const first = this.whereExpression();
+    this.rejectStrayAnnotation();
+    if (!this.at(",")) return first;
+    const parts = [first];
+    while (this.at(",")) {
+      this.take();
+      if (this.atSequenceEnd() || this.at("]")) break;
+      parts.push(this.whereExpression());
+      this.rejectStrayAnnotation();
+    }
+    const last = parts.at(-1) ?? first;
+    const source =
+      group !== undefined && this.at(group.close)
+        ? { start: group.start, end: this.current().range.end }
+        : { start: first.source.start, end: last.source.end };
+    const tuple = this.named((atom) => ({ kind: "tuple", items: parts.map(atom), source }));
+    this.tupleItems.set(tuple, parts);
+    return tuple;
+  }
+
+  /**
    * `var x := value; body`, Verse's mutable variable. Like `:=` it scopes over
    * the rest of the sequence, which must not be empty. Plain uses of x in the
    * body read its current value; markReads rewrites them once parsing ends.
@@ -501,7 +606,9 @@ class Parser {
     const name = this.identifier();
     this.declareName({ name: name.text, range: name.range, placed: false, isVar: true });
     this.expect(":=");
-    const value = this.choice();
+    // As the reference's `Var … ':=' Def`: the value extends through a where,
+    // and a function there needs brackets.
+    const value = this.whereExpression(false);
     this.rejectStrayAnnotation();
     this.expect(";");
     if (this.atSequenceEnd()) this.error("A var needs code after it that uses it.");
@@ -515,12 +622,12 @@ class Parser {
     };
   }
 
-  /** `set x = value`: the value extends through choices, like a declaration's. */
+  /** `set x = value`: as the reference's `set … '=' Def`, the value is a declaration's. */
   private assignment(): LocatedExpression {
     const start = this.expect("set").range.start;
     const name = this.identifier();
     this.expect("=");
-    const value = this.choice();
+    const value = this.whereExpression(false);
     return {
       kind: "set",
       name: name.text,
@@ -537,11 +644,12 @@ class Parser {
   }
 
   /** `x := e`, after the name: the equation `x = e`. */
-  private definition(name: Token): LocatedExpression {
+  private definition(name: Token, functions = true): LocatedExpression {
     this.expect(":=");
     // As the reference's `Def := … ':=' (BraceInd | Def)`, the value includes
-    // a where: `x := 1 | 2 where c` is `x := ((1 | 2) where c)`.
-    const value = this.whereExpression();
+    // a where: `x := 1 | 2 where c` is `x := ((1 | 2) where c)`. Where a
+    // function may not start the declaration, it may not start its value.
+    const value = this.whereExpression(functions);
     const left: Atom = { kind: "variable", name: name.text, source: name.range };
     const definition: LocatedExpression = {
       kind: "equal",
@@ -561,37 +669,60 @@ class Parser {
    */
   private typed(name: Token, input: string): LocatedExpression {
     this.expect(":");
-    const type = this.application();
+    const type = this.comparison();
     const source = { start: name.range.start, end: type.source.end };
-    const check = (argument: Atom): LocatedExpression =>
-      this.named((atom) => ({
-        kind: "apply",
-        callee: atom(type),
-        argument,
-        source,
-        typeCheck: true,
-      }));
+    const check = this.typeMatch(type, source);
     const left: Atom = { kind: "variable", name: name.text, source: name.range };
     const annotation: LocatedExpression = {
       kind: "equal",
       left,
-      right: check({ kind: "variable", name: input, source: name.range }),
+      right: check({ kind: "variable", name: input, source: name.range }, inDomain),
       source,
     };
     // As a term, x: t is x := :t, whatever value it is matched against.
     const typeTerm: LocatedExpression = { kind: "tuple", items: [], source };
     this.typeTerms.set(typeTerm, check);
     this.definitions.set(annotation, { name: left, value: typeTerm });
+    this.writtenTypes.set(annotation, { name: left, type });
     return annotation;
   }
 
-  private choice(): LocatedExpression {
+  /**
+   * How u matches `:t`: in a domain t is applied, `t[u]` (MColon2); in a
+   * range it is the assertion `u |><fx> t` (Mcolon1), which runs as that
+   * call outside a verification.
+   */
+  private typeMatch(type: LocatedExpression, source: SourceRange): TypeTerm {
+    return (input, side) =>
+      this.named((atom) =>
+        side.kind === "domain"
+          ? { kind: "apply", callee: atom(type), argument: input, source, typeCheck: true }
+          : { kind: "ofType", value: input, type: atom(type), effect: side.effect, source },
+      );
+  }
+
+  /**
+   * The reference's `Def` level, looser than an equation: a function, a
+   * declaration `x := e` or `x: t`, `:t = e`, or an equation. As in Verse,
+   * a choice binds tighter than all of them, so `x = 1 | 7` is
+   * `x = (1 | 7)` and `x := 1 | 2` binds a choice to x.
+   *
+   * A function `p => e` may start a statement, a tuple item or a parameter
+   * item (the reference's `Expr`, whose `Fun := Def {'=>' Fun}` reads the
+   * same there), a function's body, and the value of `x := …`. The last is
+   * an approved departure: the reference's `=>` is looser than `:=`, so it
+   * reads `f := p => e` as `(f := p) => e`; funl reads `f := (p => e)`.
+   * Anywhere else (`x: t = …`, `:t = …`, `set`, `var`, a where condition)
+   * the reference would make the whole declaration the parameter, so funl
+   * asks for brackets (`functions` false).
+   */
+  private declaration(functions = true): LocatedExpression {
     if (this.startsFunction()) {
+      if (!functions) this.error("Put the function in parentheses here: (p => e).");
       const match: ParameterMatch = {
         visible: [],
         declared: [],
         statements: [],
-        valueStatements: [],
         valueDeclared: [],
         anonymous: 0,
       };
@@ -605,41 +736,65 @@ class Parser {
       }
       const effect = withDefaultCount(this.declaredEffect());
       // A range, `(p)<fx>: t => e`, in the parameters' scope.
-      const range = this.at(":") ? this.typeTerm() : null;
+      const range = this.at(":") ? this.declaredRange() : null;
       this.expect("=>");
       // The matches run first, left to right, then the body: `(x: int) => e`
       // is `x' => exists x { x = int[x']; e }`.
       const rest = this.inBlock(() => this.whereExpression());
-      // With a range the result is matched against it: `q := e; t[q]`.
-      const output = range === null ? null : this.freshMatchName(range.source);
+      // MFun matches the body against the result, `q ⇝ bt`, in the range,
+      // where `:t` is an assertion: every body, as the reference's matchFun
+      // does, so a term whose rule is an equation is `q = e; q`. A declared
+      // range makes the body `e |> t` (see rangeBody), whose e is matched in
+      // the domain.
+      const side: MatchSide = {
+        kind: "range",
+        effect: effect.effect ?? defaultEffect,
+        top: true,
+      };
+      const output = this.freshMatchName(rest.source);
       const body_ =
-        range === null || output === null
-          ? rest
-          : ({
-              kind: "sequence",
-              // This occurrence of the result's name stands where the body is.
-              first: {
-                kind: "equal",
-                left: { ...output, source: rest.source },
-                right: rest,
-                source: rest.source,
-              },
-              second: this.rangeMatch(output, range),
-              // The range is written before the arrow: the sequence spans both.
-              source: {
-                start: Math.min(range.source.start, rest.source.start),
-                end: rest.source.end,
-              },
-            } satisfies LocatedExpression);
-      // The same match on its own, for the analysis, made in this block too.
+        range === null ? this.rangeMatch(output, rest, side) : this.rangeBody(output, rest, range);
+      // t on its own, for verify to run on an unknown result, made in this block too.
       const input = range === null ? null : this.freshMatchName(range.source);
-      const rangeCheck = range === null || input === null ? null : this.rangeMatch(input, range);
-      const matched = match.statements.reduceRight<LocatedExpression>(
+      const rangeCheck =
+        range === null || input === null
+          ? null
+          : this.named((atom) => ({
+              kind: "apply",
+              callee: atom(range.type),
+              argument: input,
+              source: range.source,
+              typeCheck: true,
+            }));
+      // MFun's plain λu. p := (u ⇝ at); q ⇝ bt: p, the parameter's value,
+      // is bound even though nothing uses it. When the value is already a
+      // name of its own, as `'2 = int['1]` for `(:int)`, that equation is p's.
+      const named = value.kind === "variable" && match.valueDeclared.includes(value.name);
+      // Otherwise p is named like the parameter's unnamed parts, after them.
+      const parameterValue: MatchName | null = named
+        ? null
+        : {
+            kind: "variable",
+            name: `'${++match.anonymous}`,
+            source: value.source ?? parameter.source,
+          };
+      const domain: LocatedExpression[] =
+        parameterValue === null
+          ? match.statements
+          : [
+              ...match.statements,
+              { kind: "equal", left: parameterValue, right: value, source: parameterValue.source },
+            ];
+      const matched = domain.reduceRight<LocatedExpression>(
         (second, first) => ({
           kind: "sequence",
           first,
           second,
-          source: { start: first.source.start, end: second.source.end },
+          // A tuple parameter's p spans the parameter, around the items' matches.
+          source: {
+            start: Math.min(first.source.start, second.source.start),
+            end: Math.max(first.source.end, second.source.end),
+          },
         }),
         body_,
       );
@@ -650,7 +805,12 @@ class Parser {
         this.error(`${clash.name} is already declared in this block.`, clash.range);
       }
       const body = declareAll(
-        output === null ? match.declared : [...match.declared, output.name],
+        [
+          ...match.declared,
+          ...match.valueDeclared,
+          ...(parameterValue === null ? [] : [parameterValue.name]),
+          output.name,
+        ],
         placeBinders(matched, local, this.carried),
         matched.source,
       );
@@ -660,18 +820,19 @@ class Parser {
         parameter,
         body,
         source,
-        declared: { ...effect, domain: match.statements.length },
+        declared: { ...effect, domain: domain.length },
         ...(rangeCheck === null || input === null
           ? {}
-          : { range: { input: input.name, check: rangeCheck, domain: match.statements.length } }),
+          : { range: { input: input.name, check: rangeCheck, domain: domain.length } }),
       };
       this.contracts.set(lambda, (wrapped) => {
         // A function type's range is its body, after the arrow.
         if (range !== null) {
           this.error("A function type has its range after =>, as (:int) => :nat.", range.source);
         }
-        // MFUN's λu. p := (u ⇝ at); q := f[p]; q ⇝ bt, with p the parameter's
-        // value and q named like the parameter's unnamed parts.
+        // MFUN's λu. p := (u ⇝ at); q := f[p]; q ⇝ bt: p is bound to the
+        // parameter's value as in the plain function (the same name), and
+        // the wrapped function is called with p.
         // Fresh at each build: a nested wrapper must not capture this result.
         const q = this.freshMatchName(rest.source);
         const result = q.name;
@@ -682,23 +843,32 @@ class Parser {
           right: {
             kind: "apply",
             callee: { ...wrapped, source },
-            argument: value,
+            argument: parameterValue ?? value,
             source,
             assumed: effect,
           },
           source,
         };
         // Verify checks the call and the range match, after the domain's.
-        const steps = [...match.valueStatements, call].reduceRight<LocatedExpression>(
+        const steps = [...domain, call].reduceRight<LocatedExpression>(
           (second, first) => ({ kind: "sequence", first, second, source }),
-          this.rangeMatch(q, rest),
+          this.rangeMatch(q, rest, {
+            kind: "range",
+            effect: effect.effect ?? defaultEffect,
+            top: false,
+          }),
         );
         return {
           kind: "lambda",
           parameter,
-          declared: { ...effect, domain: match.valueStatements.length, contract: true },
+          declared: { ...effect, domain: domain.length, contract: true },
           body: declareAll(
-            [...match.declared, ...match.valueDeclared, result],
+            [
+              ...match.declared,
+              ...match.valueDeclared,
+              ...(parameterValue === null ? [] : [parameterValue.name]),
+              result,
+            ],
             placeBinders(steps, local, this.carried),
             source,
           ),
@@ -707,11 +877,20 @@ class Parser {
       });
       return lambda;
     }
-    // Each branch of a choice is a block. Whether the operand is a branch is
-    // known only after it, so its names are collected apart, then either
-    // scoped to the branch or handed to the enclosing block.
+    return this.operand(functions);
+  }
+
+  /**
+   * `left | right`, right-associative, its operands additions, as the
+   * reference's `Choose := To ['|' Choose]` (funl has no `..`). Each branch
+   * of a choice is a block. Whether the operand is a branch is known only
+   * after it, so its names (declared inside brackets, as in
+   * `(x := 1; x) | 2`) are collected apart, then either scoped to the
+   * branch or handed to the enclosing block.
+   */
+  private choice(): LocatedExpression {
     this.blocks.push([]);
-    const operand = this.operand();
+    const operand = this.addition();
     const names = this.blocks.pop();
     if (names === undefined) throw new Error("Blocks are opened and closed in pairs.");
     if (!this.at("|")) {
@@ -733,18 +912,33 @@ class Parser {
    * A declaration, `x := e` or `x: t`, or an equation. `x: t` matches a new
    * unknown x' against `:t`, so it declares x' too.
    */
-  private operand(): LocatedExpression {
+  private operand(functions: boolean): LocatedExpression {
     const marker = this.tokens[this.position + 1]?.text;
+    if (this.at(":")) return this.ascribedTerm(this.typeTerm());
     if (this.current().kind !== "identifier" || (marker !== ":=" && marker !== ":")) {
       return this.equation();
     }
     const name = this.take();
     this.declareName({ name: name.text, range: name.range, placed: true });
-    if (marker === ":=") return this.definition(name);
+    if (marker === ":=") return this.definition(name, functions);
     this.declareName({ name: typedName(name.text), range: name.range, placed: true });
     const typed = this.typed(name, typedName(name.text));
     if (this.at("=>")) this.error("Put a typed parameter in parentheses: (x: t) => ….");
-    return typed;
+    return this.ascribedTerm(typed);
+  }
+
+  /**
+   * `x: t = e` and `:t = e`, the reference's `(In | Var) '=' Def`: an
+   * ascription, as `(x: t) = e` is, with e a declaration's value. Without
+   * `=`, the term itself.
+   */
+  private ascribedTerm(term: LocatedExpression): LocatedExpression {
+    if (!this.at("=")) return term;
+    const written = this.writtenTypes.get(term);
+    if (written === undefined) throw new Error("A type term records its written type.");
+    this.take();
+    const value = this.whereExpression(false);
+    return this.ascribed(written, value, { start: term.source.start, end: value.source.end });
   }
 
   /** `n =>` or a parenthesized pattern followed by `=>`, like `(lo, hi) =>`. */
@@ -770,7 +964,7 @@ class Parser {
           const text = this.tokens[ahead]?.text;
           if (text === "(" || text === "[" || text === "{") nested++;
           else if (text === ")" || text === "]" || text === "}") nested--;
-          if (nested < 0 || (nested === 0 && (text === ";" || text === "|"))) return false;
+          if (nested < 0 || (nested === 0 && text === ";")) return false;
           if (nested === 0 && text === "=>") return true;
         }
         return false;
@@ -833,19 +1027,21 @@ class Parser {
   /**
    * A function's parameter, a term matched against the argument as in
    * Essential Verse's `λu. u ⇝ t`. Any expression is a term; it compiles to
-   * a core pattern, which names the argument's parts, plus statements run
-   * before the body. Common forms keep a direct lowering:
+   * a core pattern, the single name u of the argument, plus statements run
+   * before the body. Common forms are parsed directly, each lowered by its
+   * Verse rule:
    *
    * - A name is an occurrence of a variable in scope, as in Verse: the part
-   *   must equal it, `'1 = x`. Only `x: t` and `x := e` bind.
-   * - `(t1, t2)` splits a tuple and matches each part; as for tuples, `(t,)`
-   *   has one item and `(t)` is t.
+   *   must equal it, `'1 = x` (MVar). Only `x: t` and `x := e` bind.
+   * - `(t1, t2)` is MTup: `'3 = ('1, '2)`, then each item matched against
+   *   its part, left to right; as for tuples, `(t,)` has one item and `(t)`
+   *   is t.
    * - `x: t` is `x := :t`: the part, named x', is checked by t, and x is
-   *   bound to the result, `x = t[x']`. `x: any` binds the part to x
-   *   directly, since any returns its argument: the core pattern is x.
-   * - `:t` checks the part with t and binds nothing; `:any` adds nothing.
-   * - `x := e` binds the part to x and requires it to equal e: `x = e`.
-   * - An integer requires the part to equal it.
+   *   bound to the result, `x = t[x']` (MDef, MColon2), `x: any` included.
+   * - `:t` checks the part with t and binds nothing, `t['1]` (MColon2).
+   * - `x := e` binds x to the part's match against e, `x = ('u1 ⇝ e)` (MDef):
+   *   for a term whose rule is an equation, `x = ('u1 = e; 'u1)`.
+   * - An integer requires the part to equal it (MLit).
    * - `p where c` matches p, then runs c, whose names scope over the body.
    *
    * Any other item, like `(1 | 2)` or `(x > 7; x: int)`, is matched as
@@ -859,9 +1055,21 @@ class Parser {
     return this.occurrence(match, this.identifier());
   }
 
-  /** `(p1, p2, …)`: a tuple of items, or, with one item and no comma, that item. */
+  /**
+   * `(p1, p2, …)`: a tuple of items, or, with one item and no comma, that
+   * item. A tuple is Essential Verse's MTup, `u ⇝ (t1, t2)` being
+   * `∃x1 x2. u = (x1, x2); x1 ⇝ t1; x2 ⇝ t2`: the part is a new name u, it
+   * must be a tuple of the items' parts, and only then are the items matched,
+   * left to right. Each item's part is the name its own match starts from.
+   */
   private parameterGroup(match: ParameterMatch): MatchedParameter {
+    // A group with a statement separator is a sequence, a single term: as in
+    // the reference parser a comma binds tighter, so `(x > 7; x: int, y)` is
+    // `(x > 7; (x: int, y))`.
+    if (this.groupHasSemicolon()) return this.termItem(match, () => this.parenthesized());
     const start = this.expect("(").range.start;
+    // Where the items' matches start, for the tuple's equation to go first.
+    const statements = match.statements.length;
     const items: MatchedParameter[] = [];
     let trailingComma = false;
     while (!this.at(")")) {
@@ -876,10 +1084,40 @@ class Parser {
     if (only !== undefined && items.length === 1 && !trailingComma) {
       return { pattern: { ...only.pattern, source }, value: only.value };
     }
+    const input = `'${++match.anonymous}`;
+    const parts = items.map(({ pattern }): Atom => {
+      // Every item's core pattern is a name: the part its match starts from.
+      if (pattern.kind !== "name") throw new Error("A parameter item's pattern is a name.");
+      return { kind: "variable", name: pattern.name, source: pattern.source ?? source };
+    });
+    // The parts are MTup's ∃x1 x2: unknowns the tuple's equation determines.
+    for (const part of parts) {
+      if (part.kind === "variable") match.declared.push(part.name);
+    }
+    const split: LocatedExpression = {
+      kind: "equal",
+      left: { kind: "variable", name: input, source },
+      right: { kind: "tuple", items: parts, source },
+      source,
+    };
+    match.statements.splice(statements, 0, split);
     return {
-      pattern: { kind: "tuple", items: items.map((item) => item.pattern), source },
+      pattern: { kind: "name", name: input, source },
       value: { kind: "tuple", items: items.map((item) => item.value), source },
     };
+  }
+
+  /** Whether the bracketed group starting here holds a `;` of its own. */
+  private groupHasSemicolon(): boolean {
+    let depth = 0;
+    for (let index = this.position; index < this.tokens.length; index++) {
+      const text = this.tokens[index]?.text;
+      if (text === "(" || text === "[" || text === "{") depth++;
+      else if (text === ")" || text === "]" || text === "}") depth--;
+      if (depth === 0) return false;
+      if (depth === 1 && text === ";") return true;
+    }
+    return false;
   }
 
   /** Whether the parameter item just parsed ends here. */
@@ -910,7 +1148,6 @@ class Parser {
       visible: match.visible.length,
       declared: match.declared.length,
       statements: match.statements.length,
-      valueStatements: match.valueStatements.length,
       valueDeclared: match.valueDeclared.length,
       anonymous: match.anonymous,
     };
@@ -924,7 +1161,6 @@ class Parser {
     match.visible.length = saved.visible;
     match.declared.length = saved.declared;
     match.statements.length = saved.statements;
-    match.valueStatements.length = saved.valueStatements;
     match.valueDeclared.length = saved.valueDeclared;
     match.anonymous = saved.anonymous;
   }
@@ -935,11 +1171,11 @@ class Parser {
    * p's. c's names belong to the function, so they scope over its body.
    */
   private withWhere(match: ParameterMatch, item: MatchedParameter): MatchedParameter {
-    if (!this.at("where")) return item;
-    this.take();
-    const condition = this.whereCondition();
-    match.statements.push(condition);
-    match.valueStatements.push(condition);
+    // After a braced condition another where may follow, as in whereExpression.
+    while (this.at("where")) {
+      this.take();
+      match.statements.push(this.whereCondition());
+    }
     return item;
   }
 
@@ -948,7 +1184,6 @@ class Parser {
     const start = this.current().range.start;
     const both = (statement: LocatedExpression): void => {
       match.statements.push(statement);
-      match.valueStatements.push(statement);
     };
     const variable = (name: string, source: SourceRange): Atom => ({
       kind: "variable",
@@ -965,15 +1200,7 @@ class Parser {
       const input = `'${++match.anonymous}`;
       const source = this.current().range;
       this.take();
-      // any[u] is u: `:any` matches every part and adds nothing to the body.
-      if (this.at("any") && endsItem(next(1))) {
-        const range = { start, end: this.take().range.end };
-        return {
-          pattern: { kind: "name", name: input, source: range },
-          value: variable(input, range),
-        };
-      }
-      const type = this.application();
+      const type = this.comparison();
       const range = { start, end: type.source.end };
       const check = (): LocatedExpression =>
         this.named((atom) => ({
@@ -983,10 +1210,9 @@ class Parser {
           source: range,
           typeCheck: true,
         }));
-      match.statements.push(check());
       const result = `'${++match.anonymous}`;
       match.valueDeclared.push(result);
-      match.valueStatements.push({
+      match.statements.push({
         kind: "equal",
         left: variable(result, range),
         right: check(),
@@ -1020,17 +1246,6 @@ class Parser {
     if (next(1) === ":") {
       const name = this.take();
       match.visible.push(name.text);
-      // any[x'] is x', so `x: any` binds the part to x itself, as the core
-      // pattern x: the same run as x = any[x'], without the call.
-      if (next(1) === "any" && endsItem(next(2))) {
-        this.take();
-        const end = this.take().range.end;
-        const range = { start: name.range.start, end };
-        return {
-          pattern: { kind: "name", name: name.text, source: range },
-          value: variable(name.text, name.range),
-        };
-      }
       const input = typedName(name.text);
       const check = this.typed(name, input);
       match.declared.push(name.text);
@@ -1044,27 +1259,23 @@ class Parser {
       const name = this.take();
       match.visible.push(name.text);
       const definition = this.definition(name);
-      // Matching the part against a function term or :t, rather than
-      // requiring it to equal a value: x is the wrapped part or t's result.
+      // MDef, `u ⇝ (x := t)` is `x = (u ⇝ t)`: x is the match's value, the
+      // wrapped part for a function term, t's result for :t, and the part
+      // itself for a term whose rule is an equation, `x = (u = e; u)`.
       const term = definition.kind === "equal" ? definition.right : null;
-      const input = this.freshMatchName(name.range);
-      const matched = term === null ? null : this.domainMatch(input, term);
-      if (matched !== null) {
-        match.declared.push(name.text);
-        both({
-          ...definition,
-          kind: "equal",
-          left: variable(name.text, name.range),
-          right: matched,
-        });
-        return {
-          pattern: { kind: "name", name: input.name, source: definition.source },
-          value: variable(name.text, name.range),
-        };
-      }
-      both(definition);
+      if (term === null) throw new Error("A definition is an equation.");
+      // The part gets a fresh name: x is the match's value, which for a
+      // function term or :t is not the part itself. Its uses are where e is.
+      const input = this.freshMatchName(term.source ?? name.range);
+      match.declared.push(name.text);
+      both({
+        ...definition,
+        kind: "equal",
+        left: variable(name.text, name.range),
+        right: this.matchOrEqual(input, term, inDomain),
+      });
       return {
-        pattern: { kind: "name", name: name.text, source: definition.source },
+        pattern: { kind: "name", name: input.name, source: definition.source },
         value: variable(name.text, name.range),
       };
     }
@@ -1107,7 +1318,6 @@ class Parser {
       source: name.range,
     };
     match.statements.push(statement);
-    match.valueStatements.push(statement);
     return { pattern: { kind: "name", name: input, source: name.range }, value: part };
   }
 
@@ -1117,12 +1327,15 @@ class Parser {
    * statements run as they are and the last is matched; a choice
    * `(1 | 2)` matches either alternative.
    */
-  private termItem(match: ParameterMatch): MatchedParameter {
-    const term = this.sequence();
+  private termItem(
+    match: ParameterMatch,
+    parseTerm: () => LocatedExpression = () => this.whereExpression(),
+  ): MatchedParameter {
+    const term = parseTerm();
     const input = `'${++match.anonymous}`;
     const part: Atom = { kind: "variable", name: input, source: term.source };
     const pattern: LocatedPattern = { kind: "name", name: input, source: term.source };
-    const matched = this.domainMatch(part, term);
+    const matched = this.domainMatch(part, term, inDomain);
     if (matched === null) {
       const statement: LocatedExpression = {
         kind: "equal",
@@ -1131,14 +1344,12 @@ class Parser {
         source: term.source,
       };
       match.statements.push(statement);
-      match.valueStatements.push(statement);
       return { pattern, value: part };
     }
-    match.statements.push(matched);
     const result = `'${++match.anonymous}`;
     const value: Atom = { kind: "variable", name: result, source: term.source };
     match.valueDeclared.push(result);
-    match.valueStatements.push({ kind: "equal", left: value, right: matched, source: term.source });
+    match.statements.push({ kind: "equal", left: value, right: matched, source: term.source });
     return { pattern, value };
   }
 
@@ -1147,14 +1358,27 @@ class Parser {
    * and an annotation, and inside the value of `:=` (`Def := … ':=' Def`),
    * so `x := 1 | 2 where c` is `x := ((1 | 2) where c)` and `x: int where c`
    * is `(x: int) where c`. Its right side is a list of definitions separated
-   * by commas, a sequence (Verse's `where Defs`). Outside a match it is Essential Verse's MWhere
-   * against a fresh input, `w := e1; e2; w`: e1's value, once e2 holds.
+   * by commas, a sequence (Verse's `where Defs`), or a braced block alone
+   * (`where KeyBlock`), after which a comma belongs to the enclosing list.
+   * Outside a match it is Essential Verse's MWhere against a fresh input,
+   * `w := e1; e2; w`: e1's value, once e2 holds.
+   *
+   * `functions` says whether a function may start here without brackets
+   * (see declaration).
    */
-  private whereExpression(): LocatedExpression {
-    const left = this.choice();
-    if (!this.at("where")) return left;
-    this.take();
-    const right = this.whereCondition();
+  private whereExpression(functions = true): LocatedExpression {
+    let left = this.declaration(functions);
+    // A list condition takes any where after it into its last item; after a
+    // braced one, another where applies to the whole: `(e where {c}) where d`.
+    while (this.at("where")) {
+      this.take();
+      left = this.whereTerm(left, this.whereCondition());
+    }
+    return left;
+  }
+
+  /** `left where right` as MWhere against a fresh input: `w := left; right; w`. */
+  private whereTerm(left: LocatedExpression, right: LocatedExpression): LocatedExpression {
     const source = { start: left.source.start, end: right.source.end };
     const name = `$${++this.temporaries}`;
     const result: LocatedExpression = { kind: "variable", name, source: left.source };
@@ -1180,11 +1404,17 @@ class Parser {
 
   /** The right side of `where`: definitions separated by commas, run in turn. */
   private whereCondition(): LocatedExpression {
-    const conditions = [this.whereExpression()];
+    if (this.at("{") && this.tokens[this.position + 1]?.text === "}") {
+      // An empty block holds no condition: it gives (), as the reference's empty List.
+      const start = this.take().range.start;
+      return { kind: "tuple", items: [], source: { start, end: this.take().range.end } };
+    }
+    if (this.at("{")) return this.primary();
+    const conditions = [this.whereExpression(false)];
     this.rejectStrayAnnotation();
     while (this.at(",")) {
       this.take();
-      conditions.push(this.whereExpression());
+      conditions.push(this.whereExpression(false));
       this.rejectStrayAnnotation();
     }
     return conditions.reduceRight((second, first) => ({
@@ -1196,35 +1426,45 @@ class Parser {
   }
 
   /**
-   * Essential Verse's match `input ⇝ term` where it differs from an equation:
-   * against a function term it wraps input in that term's contract (MFUN),
-   * against `:t` it is `t[input]`, a tuple matches item by item (MTUP), a
-   * definition `x := t` binds x to the match against t (MDEF), and a choice,
-   * a sequence or a block's exists match through to their terms. Null when no
-   * part of the term matches as a term, so that input must simply equal it.
+   * Essential Verse's match `input ⇝ term`, null when the term is one whose
+   * rule is an equation, `input = term` (MVar, MLit, MPrim, MApp, MCheck):
+   * a name, an integer, a call or an operator, a check, `all` or `one`. Every
+   * other term has its own rule (see match), applied whatever its parts are.
    */
-  private domainMatch(input: Atom, term: Expression): LocatedExpression | null {
-    return this.matchesAsTerm(term) ? this.match(input, term) : null;
+  private domainMatch(input: Atom, term: Expression, side: MatchSide): LocatedExpression | null {
+    return this.matchesAsTerm(term) ? this.match(input, term, side) : null;
   }
 
-  private matchOrEqual(input: Atom, term: Expression): LocatedExpression {
-    return this.domainMatch(input, term) ?? equation(input, term);
+  private matchOrEqual(input: Atom, term: Expression, side: MatchSide): LocatedExpression {
+    return this.domainMatch(input, term, side) ?? equation(input, term);
   }
 
-  private match(input: Atom, term: Expression): LocatedExpression {
+  private match(input: Atom, term: Expression, side: MatchSide): LocatedExpression {
     const source = term.source ?? input.source ?? { start: 0, end: 0 };
     const contract = this.contracts.get(term);
-    if (contract !== undefined) return contract(input);
+    if (contract !== undefined) {
+      // In a plain function's range (MFun with blob MTop) a function term
+      // is its lambda, which the input is left to equal.
+      // At MTop (a plain function's range, and the program's own terms) MFun
+      // leaves the input alone: the match's value is the lambda itself.
+      return side.top ? located(term, source) : contract(input);
+    }
+    // TOfTypeVD (TOfTypeVR in a range): the ascription is computed, whatever the input.
+    if (this.ascriptions.has(term)) {
+      const inRange = this.rangeAscriptions.get(term);
+      return located(side.kind === "range" && inRange !== undefined ? inRange : term, source);
+    }
     const typeTerm = this.typeTerms.get(term);
-    if (typeTerm !== undefined) return typeTerm(input);
-    const items = this.tupleItems.get(term);
-    if (items !== undefined) return this.tupleMatch(input, items, source);
+    if (typeTerm !== undefined) return typeTerm(input, side);
+    // `()` is MTup with no items: the input must be (), and the value is ().
+    const items = this.tupleItems.get(term) ?? (isEmptyTuple(term) ? [] : undefined);
+    if (items !== undefined) return this.tupleMatch(input, items, source, side);
     const definition = this.definitions.get(term);
     if (definition !== undefined) {
       return {
         kind: "equal",
         left: definition.name,
-        right: this.matchOrEqual(input, definition.value),
+        right: this.matchOrEqual(input, definition.value, side),
         source,
       };
     }
@@ -1239,7 +1479,7 @@ class Parser {
           first: {
             kind: "equal",
             left: result,
-            right: this.matchOrEqual(input, where.left),
+            right: this.matchOrEqual(input, where.left, side),
             source,
           },
           second: { kind: "sequence", first: where.right, second: result, source },
@@ -1249,54 +1489,109 @@ class Parser {
       );
     }
     const unification = this.equations.get(term);
-    if (unification !== undefined) {
-      // Both sides match the input, and their values must agree.
-      const left = this.freshMatchName(source);
-      const right = this.freshMatchName(source);
-      return declareAll(
-        [left.name, right.name],
-        {
-          kind: "sequence",
-          first: { kind: "equal", left, right: this.matchOrEqual(input, unification.left), source },
-          second: {
-            kind: "sequence",
-            first: {
-              kind: "equal",
-              left: right,
-              right: this.matchOrEqual(input, unification.right),
-              source,
-            },
-            second: { kind: "equal", left, right, source },
-            source,
-          },
-          source,
-        },
-        source,
-      );
-    }
+    if (unification !== undefined) return this.unifyMatch(input, unification, side, source);
+    if (this.expressionTerms.has(term)) return equation(input, term);
     switch (term.kind) {
       case "sequence":
-        // Earlier statements run as they are; the last is the term.
-        return { ...term, second: this.matchOrEqual(input, term.second), source };
+        // MSemi: earlier statements run as they are; the last is the term.
+        return { ...term, second: this.matchOrEqual(input, term.second, side), source };
       case "var":
         // The var's value is computed as usual; its body is the term.
-        return { ...term, body: this.matchOrEqual(input, term.body), source };
+        return { ...term, body: this.matchOrEqual(input, term.body, side), source };
       case "exists": {
-        const body = this.matchOrEqual(input, term.body);
+        const body = this.matchOrEqual(input, term.body, side);
         // The match may replace the only use, like x' in a branch `x: int`.
         if (!freeVariables(body).has(term.name)) return located(body, source);
         return { ...term, body, source };
       }
       case "choice":
+        // MChoice: each branch is a block, so the names it declares stay in it.
         return {
           kind: "choice",
-          left: this.matchOrEqual(input, term.left),
-          right: this.matchOrEqual(input, term.right),
+          left: this.matchOrEqual(input, term.left, side),
+          right: this.matchOrEqual(input, term.right, side),
           source,
         };
+      case "if":
+        // MIf: the condition is computed as it is, its names scope over the
+        // then branch, and each branch, a block, is matched against input.
+        return {
+          ...term,
+          thenBody: this.matchOrEqual(input, term.thenBody, side),
+          elseBody: this.matchOrEqual(input, term.elseBody, side),
+          source,
+        };
+      case "for":
+        return this.forMatch(input, term, source, side);
+      case "one": {
+        // As a term, one{e} is `if (x := e) then x else fail` (the
+        // reference's srcToTerm), matched by MIf: x is e's first value, and
+        // input must equal it.
+        const first = this.freshMatchName(source);
+        return {
+          kind: "if",
+          condition: {
+            kind: "exists",
+            name: first.name,
+            body: { kind: "equal", left: first, right: term.body, source },
+            source,
+          },
+          thenBody: equation(input, first),
+          elseBody: { kind: "fail", source },
+          source,
+        };
+      }
+      case "fail":
+        // Mfail: nothing matches fail.
+        return { ...term, source };
       default:
         return equation(input, term);
     }
+  }
+
+  /**
+   * Essential Verse's MFor, `x ⇝ for(t0){t1}`. When t1 is a name i it is
+   * MAll, `x = all{t0; i}`. Otherwise the reference's
+   * `(x, y) = iter FOR {t0; λw. w ⇝ {t1}} ((), ()); y`: at each success of
+   * t0 in turn a fresh unknown w, x's next item, is matched against t1 in
+   * that success's context, before t0's next success. The core's for does
+   * this itself when it has an input (see the for expression): its rounds
+   * match their items, x must be the tuple of the items once t0 has no
+   * success left, and the for's value, y, is the tuple of the matches'.
+   */
+  private forMatch(
+    input: Atom,
+    term: Extract<Expression, { readonly kind: "for" }>,
+    source: SourceRange,
+    side: MatchSide,
+  ): LocatedExpression {
+    if (term.body.kind === "variable") {
+      // MAll: t0's names scope over i, as they do over a for's body.
+      const { names, checks } = splitCondition(term.condition);
+      const collected: LocatedExpression = {
+        kind: "all",
+        body: declareAll(
+          names,
+          {
+            kind: "sequence",
+            first: located(checks, source),
+            second: located(term.body, source),
+            source,
+          },
+          source,
+        ),
+        source,
+      };
+      return equation(input, collected);
+    }
+    const item = this.freshMatchName(source);
+    return {
+      kind: "for",
+      condition: term.condition,
+      body: this.matchOrEqual(item, term.body, side),
+      input: { argument: input, item: item.name },
+      source,
+    };
   }
 
   /**
@@ -1308,6 +1603,7 @@ class Parser {
     input: Atom,
     items: readonly Expression[],
     source: SourceRange,
+    side: MatchSide,
   ): LocatedExpression {
     const parts = items.map((item) => ({
       item,
@@ -1317,14 +1613,15 @@ class Parser {
     const steps: LocatedExpression[] = [
       {
         kind: "equal",
-        left: input,
+        // The input's occurrence stands where the tuple is.
+        left: input.kind === "variable" ? { ...input, source } : input,
         right: { kind: "tuple", items: parts.map(({ part }) => part), source },
         source,
       },
       ...parts.map(({ part, result, item }): LocatedExpression => ({
         kind: "equal",
         left: result,
-        right: this.matchOrEqual(part, item),
+        right: this.matchOrEqual(part, item, side),
         source,
       })),
     ];
@@ -1344,51 +1641,105 @@ class Parser {
     return { kind: "variable", name: `'u${++this.wrapped}`, source };
   }
 
-  /** Whether matching against the term differs from an equation (see domainMatch). */
+  /**
+   * Whether the term has a rule of its own rather than an equation (see
+   * domainMatch). The rule applies whatever the term's parts are: `1 | 2`
+   * is MChoice, `(u ⇝ 1) | (u ⇝ 2)`, not `u = (1 | 2)`.
+   */
   private matchesAsTerm(term: Expression): boolean {
-    if (this.contracts.has(term) || this.typeTerms.has(term)) return true;
-    // MTUP and MUNIF are structural: a tuple matches item by item, rejecting
-    // a wrong item before computing later ones, and an equation matches both
-    // sides, whatever the parts are.
-    if (this.tupleItems.has(term) || this.equations.has(term) || this.whereTerms.has(term)) {
+    if (this.expressionTerms.has(term)) return false;
+    if (
+      isEmptyTuple(term) ||
+      this.ascriptions.has(term) ||
+      this.contracts.has(term) ||
+      this.typeTerms.has(term) ||
+      this.tupleItems.has(term) ||
+      this.equations.has(term) ||
+      this.whereTerms.has(term) ||
+      this.definitions.has(term)
+    ) {
       return true;
     }
-    const definition = this.definitions.get(term);
-    if (definition !== undefined) return this.matchesAsTerm(definition.value);
     switch (term.kind) {
       case "var":
-        return this.matchesAsTerm(term.body);
       case "exists":
-        return this.matchesAsTerm(term.body);
       case "sequence":
-        return this.matchesAsTerm(term.second);
       case "choice":
-        return this.matchesAsTerm(term.left) || this.matchesAsTerm(term.right);
+      case "if":
+      case "for":
+      case "one":
+      case "fail":
+        return true;
       default:
         return false;
     }
   }
 
+  /** `: t` after a function's parameter and effects: t and the span of the range. */
+  private declaredRange(): { readonly type: LocatedExpression; readonly source: SourceRange } {
+    const start = this.expect(":").range.start;
+    const type = this.comparison();
+    return { type, source: { start, end: type.source.end } };
+  }
+
   /**
-   * A contract's `q ⇝ bt` for the wrapped function's result q: `:t` is
-   * checked, `t[q]` (Essential Verse asserts it, and outside its verifier the
-   * assertion is that call), and any other term must equal q.
+   * A body e with a declared range t: Essential Verse's `e |> t` (TOfType)
+   * matched in the range (TOfTypeVR, the rewriter assuming verified code):
+   * `q := e; check<succeeds>{ t[q] }`. e is computed, and its result must
+   * have exactly one t result, which is the call's; a result t rejects
+   * breaks the check, whatever the function's effect.
    */
-  private rangeMatch(result: Atom, term: LocatedExpression): LocatedExpression {
-    const matched = this.domainMatch(result, term);
-    if (matched !== null) return matched;
+  private rangeBody(
+    result: MatchName,
+    body: LocatedExpression,
+    range: { readonly type: LocatedExpression; readonly source: SourceRange },
+  ): LocatedExpression {
+    const check = this.named((atom) => ({
+      kind: "check",
+      effect: "succeeds",
+      body: {
+        kind: "apply",
+        callee: atom(range.type),
+        // This occurrence of the result stands where the range is written.
+        argument: { ...result, source: range.source },
+        source: range.source,
+        typeCheck: true,
+      },
+      source: range.source,
+    }));
     return {
       kind: "sequence",
-      first: { kind: "equal", left: result, right: term, source: term.source },
-      second: result,
-      source: term.source,
+      // This occurrence of the result's name stands where the body is.
+      first: {
+        kind: "equal",
+        left: { ...result, source: body.source },
+        right: body,
+        source: body.source,
+      },
+      second: check,
+      // The range is written before the arrow: the sequence spans both.
+      source: {
+        start: Math.min(range.source.start, body.source.start),
+        end: body.source.end,
+      },
     };
+  }
+
+  /**
+   * A range's `q ⇝ bt`, for a function type's wrapped result q or a plain
+   * function's own: `:t` is the assertion `q |><fx> t`, other terms match
+   * by their rules (see match), and a term whose rule is an equation must
+   * equal q.
+   */
+  private rangeMatch(result: Atom, term: LocatedExpression, side: MatchSide): LocatedExpression {
+    return this.domainMatch(result, term, side) ?? equation(result, term);
   }
 
   /**
    * `type{t}`, Essential Verse's `function(x := t){x}`: a type whose check
    * matches its argument against the term t. A function term wraps the
-   * argument in a contract, `:t` applies t, and any other term must equal it.
+   * argument in a contract, `:t` applies t, other terms match by their rules
+   * (see match), and a term whose rule is an equation must equal it.
    */
   private typeOf(): LocatedExpression {
     const start = this.expect("type").range.start;
@@ -1397,36 +1748,52 @@ class Parser {
     const term = this.inBlock(() => this.sequence());
     const end = this.expect("}").range.end;
     const source = { start, end };
-    const argument: Atom = { kind: "variable", name: input, source };
     const match = (part: Atom): LocatedExpression =>
-      this.domainMatch(part, term) ?? {
+      this.domainMatch(part, term, inDomain) ?? {
         kind: "sequence",
         first: { kind: "equal", left: part, right: term, source: term.source },
         second: part,
         source,
       };
+    // MDef and MFun's p: `p := (x := (u ⇝ t))`, binding x to the match's
+    // value, which the function returns (or, as a contract, compares).
+    const domain = (part: Atom, defined: MatchName, value: MatchName): LocatedExpression => ({
+      kind: "equal",
+      left: value,
+      right: { kind: "equal", left: defined, right: match(part), source },
+      source,
+    });
+    const argument: Atom = { kind: "variable", name: input, source };
+    const defined = this.freshMatchName(source);
+    const value = this.freshMatchName(source);
     const lambda: LocatedExpression = {
       kind: "lambda",
       parameter: { kind: "name", name: input, source },
-      body: match(argument),
+      // λu. p := (x := (u ⇝ t)); x
+      body: declareAll(
+        [defined.name, value.name],
+        { kind: "sequence", first: domain(argument, defined, value), second: defined, source },
+        source,
+      ),
       source,
     };
     // As the function term (x := t) => x, matching a value f against
-    // type{t} wraps it too: λu. p := (u ⇝ t); q := f[p]; q = p.
+    // type{t} wraps it too: λu. p := (x := (u ⇝ t)); q := f[p]; q = x.
     this.contracts.set(lambda, (wrapped) => {
       const part = this.freshMatchName(source);
+      const defined = this.freshMatchName(source);
       const value = this.freshMatchName(source);
       const result = this.freshMatchName(source);
-      const names = [value.name, result.name];
+      const names = [defined.name, value.name, result.name];
       const steps: LocatedExpression[] = [
-        { kind: "equal", left: value, right: match(part), source },
+        domain(part, defined, value),
         {
           kind: "equal",
           left: result,
           right: { kind: "apply", callee: { ...wrapped, source }, argument: value, source },
           source,
         },
-        { kind: "equal", left: result, right: value, source },
+        { kind: "equal", left: result, right: defined, source },
       ];
       const body = steps.reduceRight<LocatedExpression>(
         (second, first) => ({ kind: "sequence", first, second, source }),
@@ -1462,48 +1829,498 @@ class Parser {
   /** `:t` as an expression, `∃u. u ⇝ :t`: t applied to a new unknown, t's result. */
   private typeTerm(): LocatedExpression {
     const start = this.expect(":").range.start;
-    const type = this.application();
+    const type = this.comparison();
     const source = { start, end: type.source.end };
-    const check = (input: Atom): LocatedExpression =>
-      this.named((atom) => ({
-        kind: "apply",
-        callee: atom(type),
-        argument: input,
-        source,
-        typeCheck: true,
-      }));
+    const check = this.typeMatch(type, source);
     const unknown = `$${++this.temporaries}`;
     const node: LocatedExpression = {
       kind: "exists",
       name: unknown,
-      body: check({ kind: "variable", name: unknown, source }),
+      body: check({ kind: "variable", name: unknown, source }, inDomain),
       source,
     };
     this.typeTerms.set(node, check);
+    this.writtenTypes.set(node, { name: null, type });
     return node;
   }
 
+  /**
+   * `t1 = t2`, left-associative as the reference's
+   * `Eq := NotEq {'=' NotEq}`: `x = y = 3` is `(x = y) = 3`.
+   */
   private equation(): LocatedExpression {
-    const left = this.comparison();
-    if (!this.at("=")) return left;
-    this.take();
-    const right = this.comparison();
-    const equation = this.named((atom) => ({
-      kind: "equal",
-      left: atom(left),
-      right,
-      source: { start: left.source.start, end: right.source.end },
-    }));
-    this.equations.set(equation, { left, right });
-    return equation;
+    let left = this.comparison();
+    while (this.at("=")) {
+      this.take();
+      const right = this.comparison();
+      const source = { start: left.source.start, end: right.source.end };
+      // `(:t) = e` and `(x: t) = e` are definitions in Essential Verse, not
+      // equations (DSTY1/2, DSWILD2): `e |> t`, and `x := e |> t`.
+      const written = this.writtenTypes.get(left);
+      if (written !== undefined) {
+        left = this.ascribed(written, right, source);
+        continue;
+      }
+      const first = left;
+      const plain = this.named((atom) => ({ kind: "equal", left: atom(first), right, source }));
+      this.equations.set(plain, { left: first, right });
+      const node = this.unification(plain, first, right, source);
+      this.equations.set(node, { left: first, right });
+      left = node;
+    }
+    return left;
   }
 
+  /**
+   * Essential Verse's `e |> t` matched in a domain, as the rewriter runs
+   * verified code (TOfTypeVD, the counterpart of the range's TOfTypeVR):
+   * `y := e; check<succeeds>{ t[y] }; y |> t`. Its match ignores the input
+   * it is matched against, and its value is the assertion's, t's result.
+   * With a name, `x := (e |> t)`.
+   */
+  private ascribed(
+    written: { readonly name: Atom | null; readonly type: LocatedExpression },
+    value: LocatedExpression,
+    source: SourceRange,
+  ): LocatedExpression {
+    const result: MatchName = {
+      kind: "variable",
+      name: `$${++this.temporaries}`,
+      source: value.source,
+    };
+    const type = written.type;
+    const typeName: MatchName | null = isAtom(type)
+      ? null
+      : { kind: "variable", name: `$${++this.temporaries}`, source: type.source };
+    const typeAtom: Atom = typeName ?? (isAtom(type) ? type : { kind: "tuple", items: [] });
+    const assertion: LocatedExpression = {
+      kind: "sequence",
+      first: { kind: "equal", left: result, right: value, source: value.source },
+      second: {
+        kind: "sequence",
+        first: {
+          kind: "check",
+          effect: "succeeds",
+          body: { kind: "apply", callee: typeAtom, argument: result, source, typeCheck: true },
+          source,
+        },
+        second: { kind: "ofType", value: result, type: typeAtom, effect: "succeeds", source },
+        source,
+      },
+      source,
+    };
+    const steps: LocatedExpression =
+      typeName === null
+        ? assertion
+        : {
+            kind: "sequence",
+            first: { kind: "equal", left: typeName, right: type, source: type.source },
+            second: assertion,
+            source,
+          };
+    const declared = [result.name, ...(typeName === null ? [] : [typeName.name])];
+    const node = declareAll(declared, steps, source);
+    this.ascriptions.add(node);
+    // In a range the rewriter stops at the check (TOfTypeVR), whose one result is the value.
+    const check =
+      assertion.kind === "sequence" && assertion.second.kind === "sequence"
+        ? assertion.second.first
+        : assertion;
+    const inRange: LocatedExpression = {
+      kind: "sequence",
+      first: assertion.kind === "sequence" ? assertion.first : assertion,
+      second: check,
+      source,
+    };
+    this.rangeAscriptions.set(
+      node,
+      declareAll(
+        declared,
+        typeName === null
+          ? inRange
+          : {
+              kind: "sequence",
+              first: { kind: "equal", left: typeName, right: type, source: type.source },
+              second: inRange,
+              source,
+            },
+        source,
+      ),
+    );
+    if (written.name === null) return node;
+    const definition: LocatedExpression = {
+      kind: "equal",
+      left: written.name,
+      right: node,
+      source,
+    };
+    this.definitions.set(definition, { name: written.name, value: node });
+    return definition;
+  }
+
+  /**
+   * An equation as a term of the program, Essential Verse's MUnif against a
+   * fresh u (matchTop): `(u ⇝ t1) = (u ⇝ t2)`, both sides matched against
+   * the same input, left first. Matching a term against a fresh unknown is
+   * computing it, and where the match's value is the input itself
+   * (valueIsInput), the left side's match is u computed: then only the
+   * right side's match is written, against that value, `r := (l ⇝ t2); l =
+   * r`, and only where it uses its input (usesInput). Otherwise the
+   * equation is the plain one, which those two rules make it equal to.
+   */
+  private unification(
+    plain: LocatedExpression,
+    left: LocatedExpression,
+    right: LocatedExpression,
+    source: SourceRange,
+  ): LocatedExpression {
+    const computedLeft = this.valueIsInput(left);
+    if (computedLeft && !this.usesInput(right)) return plain;
+    if (!computedLeft) {
+      const input = this.freshMatchName(source);
+      return declareAll([input.name], this.match(input, plain, atTop), source);
+    }
+    const named = left.kind === "variable" && !this.readsVar(left);
+    const value: MatchName = named
+      ? { kind: "variable", name: left.name, source: left.source }
+      : { kind: "variable", name: `$${++this.temporaries}`, source: left.source };
+    const steps: LocatedExpression = this.reachesEquation(right)
+      ? {
+          kind: "sequence",
+          first: this.meetsIn(value, right, value, atTop, source),
+          second: value,
+          source,
+        }
+      : this.meetsIn(value, right, value, atTop, source);
+    if (named) return steps;
+    return declareAll(
+      [value.name],
+      {
+        kind: "sequence",
+        first: { kind: "equal", left: value, right: left, source: left.source },
+        second: steps,
+        source,
+      },
+      source,
+    );
+  }
+
+  /**
+   * MUnif, `u ⇝ (t1 = t2)` is `(u ⇝ t1) = (u ⇝ t2)`, as the rewriter goes on
+   * with it. A left side whose rule is an equation is `u = t1`, and by Norm4
+   * u itself is then the value the right side meets; any other left side's
+   * match gives that value. The right side meets it (meetsIn).
+   */
+  private unifyMatch(
+    input: Atom,
+    unification: { readonly left: Expression; readonly right: Expression },
+    side: MatchSide,
+    source: SourceRange,
+  ): LocatedExpression {
+    if (!this.matchesAsTerm(unification.left)) {
+      return {
+        kind: "sequence",
+        first: { kind: "equal", left: input, right: unification.left, source },
+        second: {
+          kind: "sequence",
+          first: this.meetsIn(input, unification.right, input, side, source),
+          second: input,
+          source,
+        },
+        source,
+      };
+    }
+    const left = this.freshMatchName(source);
+    return declareAll(
+      [left.name],
+      {
+        kind: "sequence",
+        first: {
+          kind: "equal",
+          left,
+          right: this.matchOrEqual(input, unification.left, side),
+          source,
+        },
+        second: {
+          kind: "sequence",
+          first: this.meetsIn(left, unification.right, input, side, source),
+          second: left,
+          source,
+        },
+        source,
+      },
+      source,
+    );
+  }
+
+  /**
+   * `v = (u ⇝ t)`: the value v meets the term's match against the input u.
+   * Where the match is itself an equation the rewriter's Norm2 splits it,
+   * `v = (e1 = e2)` being `v = e1; v = e2`, so each part meets v and the
+   * parts are not compared with each other: an equation term, and the `u =
+   * e` of a term whose rule is an equation (`v = u; v = e`). It is reached
+   * through the rules that hand the value on: Norm1 (`v = (e1; e2)` is `e1; v
+   * = e2`), a choice or an `if` once it is resolved, a block's binders
+   * floating out, and MDef (`v = (k := t)` is `v = k; v = (u ⇝ t)`). Any
+   * other term is matched against u, `r := (u ⇝ t); v = r`.
+   */
+  private meetsIn(
+    value: Atom,
+    term: Expression,
+    input: Atom,
+    side: MatchSide,
+    source: SourceRange,
+  ): LocatedExpression {
+    const sequence = (first: LocatedExpression, second: LocatedExpression): LocatedExpression => ({
+      kind: "sequence",
+      first,
+      second,
+      source,
+    });
+    const same =
+      value.kind === "variable" && input.kind === "variable" && value.name === input.name;
+    if (!this.matchesAsTerm(term)) {
+      // `u = e`, split: v = u; v = e.
+      const meetsTerm: LocatedExpression = { kind: "equal", left: value, right: term, source };
+      return same
+        ? meetsTerm
+        : sequence({ kind: "equal", left: value, right: input, source }, meetsTerm);
+    }
+    // With v not u itself, any tail's `u = e` is split; with v = u only an
+    // equation's. A term the parser recorded (a tuple, a where, a type, a
+    // named operand) has its own rule, not its core's shape.
+    const splits = !same || this.reachesEquation(term);
+    const unification = splits ? this.equations.get(term) : undefined;
+    const definition = splits ? this.definitions.get(term) : undefined;
+    if (
+      unification !== undefined ||
+      definition !== undefined ||
+      (splits && this.handsValueOn(term))
+    ) {
+      if (unification !== undefined) {
+        return sequence(
+          this.meetsIn(value, unification.left, input, side, source),
+          this.meetsIn(value, unification.right, input, side, source),
+        );
+      }
+      if (definition !== undefined) {
+        return sequence(
+          { kind: "equal", left: value, right: definition.name, source },
+          this.meetsIn(value, definition.value, input, side, source),
+        );
+      }
+      switch (term.kind) {
+        case "sequence":
+          return { ...term, second: this.meetsIn(value, term.second, input, side, source), source };
+        case "var":
+        case "exists":
+          return { ...term, body: this.meetsIn(value, term.body, input, side, source), source };
+        case "choice":
+          return {
+            kind: "choice",
+            left: this.meetsIn(value, term.left, input, side, source),
+            right: this.meetsIn(value, term.right, input, side, source),
+            source,
+          };
+        case "if":
+          return {
+            ...term,
+            thenBody: this.meetsIn(value, term.thenBody, input, side, source),
+            elseBody: this.meetsIn(value, term.elseBody, input, side, source),
+            source,
+          };
+        default:
+          break;
+      }
+    }
+    const result = this.freshMatchName(source);
+    return declareAll(
+      [result.name],
+      sequence(
+        { kind: "equal", left: result, right: this.match(input, term, side), source },
+        { kind: "equal", left: value, right: result, source },
+      ),
+      source,
+    );
+  }
+
+  /** Whether the term hands its value on as written: not a term with a rule of its own. */
+  private handsValueOn(term: Expression): boolean {
+    return !(
+      this.tupleItems.has(term) ||
+      this.typeTerms.has(term) ||
+      this.contracts.has(term) ||
+      this.whereTerms.has(term) ||
+      this.ascriptions.has(term) ||
+      this.namedParts.has(term) ||
+      this.expressionTerms.has(term)
+    );
+  }
+
+  /**
+   * Whether an equation is reached through the rules `meetsIn` follows: an
+   * equation itself, a sequence's last statement, a choice's or an `if`'s
+   * branches, an exists or var body, a definition's value.
+   */
+  private reachesEquation(term: Expression): boolean {
+    if (this.expressionTerms.has(term)) return false;
+    if (this.equations.has(term)) return true;
+    const definition = this.definitions.get(term);
+    if (definition !== undefined) return this.reachesEquation(definition.value);
+    if (this.matchesAsTerm(term) === false) return false;
+    switch (term.kind) {
+      case "sequence":
+        return this.reachesEquation(term.second);
+      case "var":
+      case "exists":
+        return this.reachesEquation(term.body);
+      case "choice":
+        return this.reachesEquation(term.left) || this.reachesEquation(term.right);
+      case "if":
+        return this.reachesEquation(term.thenBody) || this.reachesEquation(term.elseBody);
+      default:
+        return false;
+    }
+  }
+
+  /**
+   * Whether matching the term against a fresh input gives that input as
+   * its value, so that the match is the term computed. Not for `:t`, whose
+   * value is t's result, nor a for with an input (MFor), whose value is the
+   * tuple of its rounds' values.
+   */
+  private valueIsInput(term: Expression): boolean {
+    if (this.expressionTerms.has(term) || this.contracts.has(term)) return true;
+    if (this.typeTerms.has(term) || this.ascriptions.has(term)) return false;
+    const items = this.tupleItems.get(term);
+    if (items !== undefined) return items.every((item) => this.valueIsInput(item));
+    const unification = this.equations.get(term);
+    if (unification !== undefined) {
+      return this.valueIsInput(unification.left) && this.valueIsInput(unification.right);
+    }
+    const definition = this.definitions.get(term);
+    if (definition !== undefined) return this.valueIsInput(definition.value);
+    const where = this.whereTerms.get(term);
+    if (where !== undefined) return this.valueIsInput(where.left);
+    switch (term.kind) {
+      case "sequence":
+        return this.valueIsInput(term.second);
+      case "var":
+      case "exists":
+        return this.valueIsInput(term.body);
+      case "choice":
+        return this.valueIsInput(term.left) && this.valueIsInput(term.right);
+      case "if":
+        return this.valueIsInput(term.thenBody) && this.valueIsInput(term.elseBody);
+      case "for":
+        return term.body.kind === "variable";
+      default:
+        return true;
+    }
+  }
+
+  /**
+   * Whether matching the term against an input uses that input otherwise
+   * than to equal the term's value: MTup binds it to a tuple of new parts
+   * before the items are matched, `:t` applies t to it, MFor counts its
+   * items, and MUnif matches another term against it, here or through the
+   * rules that pass the input on (MSemi, MChoice, MIf, MWhere, MDef).
+   */
+  private usesInput(term: Expression): boolean {
+    if (this.expressionTerms.has(term) || this.contracts.has(term)) return false;
+    const items = this.tupleItems.get(term);
+    if (items !== undefined) return true;
+    if (this.typeTerms.has(term) || this.equations.has(term)) return true;
+    const definition = this.definitions.get(term);
+    if (definition !== undefined) return this.usesInput(definition.value);
+    const where = this.whereTerms.get(term);
+    if (where !== undefined) return this.usesInput(where.left);
+    switch (term.kind) {
+      case "sequence":
+        return this.usesInput(term.second);
+      case "var":
+      case "exists":
+        return this.usesInput(term.body);
+      case "choice":
+        return this.usesInput(term.left) || this.usesInput(term.right);
+      case "if":
+        return this.usesInput(term.thenBody) || this.usesInput(term.elseBody);
+      case "for":
+        // MAll, for a name as the body, equates the input with an all.
+        return term.body.kind !== "variable";
+      default:
+        return false;
+    }
+  }
+
+  /**
+   * The reference's comparisons, each right-associative and looser than a
+   * choice: `Less := Greater ['<' | "<=" Less]` over
+   * `Greater := Choose ['>' | ">=" Greater]`. So `x < 1 | 2` is
+   * `x < (1 | 2)` and `1 < 2 < 3` is `1 < (2 < 3)`. A comparison's value is
+   * its left operand, so a chain holds when each step does, and a chain
+   * may turn: `3 > 2 < 5` is `(3 > 2) < 5`. One the reference parses as a
+   * specifier is rejected (see greater). funl has no `<>`.
+   */
   private comparison(): LocatedExpression {
-    const left = this.addition();
-    const operator = this.current().text;
-    if (operator !== "<" && operator !== "<=" && operator !== ">" && operator !== ">=") return left;
-    this.take();
-    const right = this.addition();
+    return this.comparisonAfter(null);
+  }
+
+  /**
+   * A comparison, `Less := Greater ['<' | "<=" Less]`. After a `<` that
+   * may open the reference's specifier, `specifier` is that `<`.
+   */
+  private comparisonAfter(specifier: Token | null): LocatedExpression {
+    const left = this.greater(specifier);
+    if (!this.at("<") && !this.at("<=")) return left;
+    const operator = this.take();
+    const next = operator.text === "<" && this.mayStartSpecifier(operator) ? operator : null;
+    const right = this.comparisonAfter(next);
+    return this.compared(left, operator.text === "<" ? "<" : "<=", right);
+  }
+
+  /**
+   * `a > b`, `a >= b`. After a `<` that may open a specifier, the
+   * reference's `Spec := '<' Choose '>'` takes `< b >` as one when a `>`
+   * follows the choice: `x < y > 0` is a parse error there and
+   * `x < y >= 0` is `x<y> = 0`. funl has no specifiers, so it rejects
+   * exactly those chains and reads every other one as the reference does.
+   */
+  private greater(specifier: Token | null): LocatedExpression {
+    const left = this.choice();
+    if (!this.at(">") && !this.at(">=")) return left;
+    if (specifier !== null) {
+      this.error(
+        "Essential Verse reads < … > here as a specifier; put parentheses around one comparison.",
+        { start: specifier.range.start, end: this.current().range.end },
+      );
+    }
+    return this.compared(left, this.take().text === ">" ? ">" : ">=", this.greater(null));
+  }
+
+  /**
+   * Whether the reference's specifier `'<' Choose` can start after this
+   * `<`: with no space before the next token, or before a name, which its
+   * parser reads after spaces, unless a space follows an index before `<`. Names include the builtins (`type` among them) and funl's `for`,
+   * `check` and `_`, which are not reserved there (measured).
+   */
+  private mayStartSpecifier(operator: Token): boolean {
+    const next = this.current();
+    if (next.kind === "eof") return false;
+    // After an index, `a[i]`, its postfix loop reads no space first, so a
+    // specifier must touch the `]` (measured: `g[2] < x > 0` is a chain).
+    const before = this.tokens[this.position - 2];
+    if (before?.text === "]" && before.range.end !== operator.range.start) return false;
+    if (next.range.start === operator.range.end) return true;
+    if (next.kind === "identifier") return true;
+    return specifierNames.has(next.text);
+  }
+
+  private compared(
+    left: LocatedExpression,
+    operator: "<" | "<=" | ">" | ">=",
+    right: LocatedExpression,
+  ): LocatedExpression {
     return this.named((atom) => ({
       kind: "compare",
       operator,
@@ -1594,7 +2411,11 @@ class Parser {
     this.expect("{");
     const body = this.inBlock(() => this.sequence());
     const end = this.expect("}").range.end;
-    if (effect === "iterates") return this.regrouped(body, { start, end });
+    if (effect === "iterates") {
+      const block = this.regrouped(body, { start, end });
+      this.expressionTerms.add(block);
+      return block;
+    }
     return { kind: "check", effect, body, source: { start, end } };
   }
 
@@ -1615,6 +2436,9 @@ class Parser {
       this.take();
       return { kind: "variable", name: token.text, source: token.range };
     }
+    // `type{t}` is a type built from a term; `type` on its own is the
+    // built-in type of types, as in shipped Verse (see TypeName).
+    if (this.at("type") && this.tokens[this.position + 1]?.text === "{") return this.typeOf();
     const builtin = builtinNames.find((name) => name === token.text);
     if (builtin !== undefined) {
       this.take();
@@ -1627,7 +2451,6 @@ class Parser {
     if (this.at("_")) return this.wildcardTerm();
     if (this.at("exists")) return this.exists();
     if (this.at("check")) return this.check();
-    if (this.at("type")) return this.typeOf();
     if (this.at(":")) return this.typeTerm();
     if (this.at("set")) return this.assignment();
     if (this.at("if")) return this.conditional();
@@ -1717,18 +2540,13 @@ class Parser {
     if (this.at(close)) {
       return { kind: "tuple", items: [], source: { start, end: this.take().range.end } };
     }
-    const first = this.sequence();
-    if (!this.at(",")) return this.regrouped(first, { start, end: this.expect(close).range.end });
-    const parts = [first];
-    while (this.at(",")) {
-      this.take();
-      if (this.at(close)) break;
-      parts.push(this.sequence());
+    const content = this.sequence({ start, close });
+    // A tuple that is the whole group already spans the brackets (commaList).
+    if (this.tupleItems.has(content) && content.source.start === start) {
+      this.expect(close);
+      return content;
     }
-    const source = { start, end: this.expect(close).range.end };
-    const tuple = this.named((atom) => ({ kind: "tuple", items: parts.map(atom), source }));
-    this.tupleItems.set(tuple, parts);
-    return tuple;
+    return this.regrouped(content, { start, end: this.expect(close).range.end });
   }
 }
 
@@ -1806,7 +2624,19 @@ function markReads(program: LocatedExpression, source: string): LocatedExpressio
       }
       case "for": {
         const inner = without(vars, splitCondition(node.condition).names);
-        return { ...node, condition: visit(node.condition, inner), body: visit(node.body, inner) };
+        if (node.input === undefined) {
+          return {
+            ...node,
+            condition: visit(node.condition, inner),
+            body: visit(node.body, inner),
+          };
+        }
+        return {
+          ...node,
+          condition: visit(node.condition, inner),
+          body: visit(node.body, without(inner, [node.input.item])),
+          input: { ...node.input, argument: atom(node.input.argument, vars) },
+        };
       }
       case "sequence":
         return { ...node, first: visit(node.first, vars), second: visit(node.second, vars) };
@@ -1819,6 +2649,8 @@ function markReads(program: LocatedExpression, source: string): LocatedExpressio
         return { ...node, left: atom(node.left, vars), right: atom(node.right, vars) };
       case "apply":
         return { ...node, callee: atom(node.callee, vars), argument: atom(node.argument, vars) };
+      case "ofType":
+        return { ...node, value: atom(node.value, vars), type: atom(node.type, vars) };
       case "fail":
         return node;
       default:

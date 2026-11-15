@@ -1,4 +1,4 @@
-import { patternText, unreachable } from "./ast.ts";
+import { parameterSource, unreachable } from "./ast.ts";
 import type { Pattern } from "./ast.ts";
 import type { Environment, RefId, Value, Variable, VariableId } from "./runtime.ts";
 import { markedSkolemText, resolveSkolem } from "./world.ts";
@@ -456,7 +456,7 @@ export function formatValue(
       return `(${contents}${resolved.items.length === 1 ? "," : ""})`;
     }
     case "closure":
-      return `<function ${patternText(resolved.parameter)}>`;
+      return `<function ${parameterSource(resolved.lambda ?? resolved)}>`;
     case "builtin":
       return resolved.name;
     case "ref":

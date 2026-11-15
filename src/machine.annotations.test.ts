@@ -83,23 +83,59 @@ describe("type annotations", () => {
     [
       "(x: int, y: any) => y",
       // No count written: <succeeds>, as in Verse, marked as the parser's default.
+      // A tuple is MTup: the argument '1 must be (x', y'), then each item is
+      // matched, y: any as y = any[y'] like any other y: t. Last, MFun's p,
+      // '2, is bound to the parameter's value, and MFun's q, 'u1, is the
+      // body's match against the result.
       ast.lambda(
-        ast.tuplePattern(ast.typedName("x"), "y"),
-        ast.exists("x", ast.sequence(ast.typed("x", ast.builtin("int")), ast.variable("y"))),
-        { effect: "succeeds", defaulted: true, domain: 1 },
+        "'1",
+        ast.exists(
+          ["x", "y", "x'", "y'", "'2", "'u1"],
+          ast.sequence(
+            ast.equal(ast.variable("'1"), ast.tuple(ast.variable("x'"), ast.variable("y'"))),
+            ast.typed("x", ast.builtin("int")),
+            ast.typed("y", ast.builtin("any")),
+            ast.equal(ast.variable("'2"), ast.tuple(ast.variable("x"), ast.variable("y"))),
+            ast.equal(ast.variable("'u1"), ast.variable("y")),
+            ast.variable("'u1"),
+          ),
+        ),
+        { effect: "succeeds", defaulted: true, domain: 4 },
       ),
     ],
     [
       "(0, :int, z := 1 | 2)<iterates> => z",
+      // z := 1 | 2 binds z to the part's match against the choice (MDef),
+      // which matches each branch (MChoice): z = ('u1 ⇝ 1) | ('u1 ⇝ 2).
+      // The tuple's own name is '4: :int numbers its result '3 too, and
+      // MFun's p, bound to the parameter's value ('1, '3, z), is '5.
       ast.lambda(
-        ast.tuplePattern("'1", "'2", "z"),
-        ast.sequence(
-          ast.equal(ast.variable("'1"), ast.integer(0)),
-          ast.typeCheck(ast.builtin("int"), ast.variable("'2")),
-          ast.equal(ast.variable("z"), ast.choice(ast.integer(1), ast.integer(2))),
-          ast.variable("z"),
+        "'4",
+        ast.exists(
+          ["z", "'1", "'2", "'u1", "'3", "'5", "'u2"],
+          ast.sequence(
+            ast.equal(
+              ast.variable("'4"),
+              ast.tuple(ast.variable("'1"), ast.variable("'2"), ast.variable("'u1")),
+            ),
+            ast.equal(ast.variable("'1"), ast.integer(0)),
+            ast.equal(ast.variable("'3"), ast.typeCheck(ast.builtin("int"), ast.variable("'2"))),
+            ast.equal(
+              ast.variable("z"),
+              ast.choice(
+                ast.sequence(ast.equal(ast.variable("'u1"), ast.integer(1)), ast.variable("'u1")),
+                ast.sequence(ast.equal(ast.variable("'u1"), ast.integer(2)), ast.variable("'u1")),
+              ),
+            ),
+            ast.equal(
+              ast.variable("'5"),
+              ast.tuple(ast.variable("'1"), ast.variable("'3"), ast.variable("z")),
+            ),
+            ast.equal(ast.variable("'u2"), ast.variable("z")),
+            ast.variable("'u2"),
+          ),
         ),
-        { effect: "iterates", domain: 3 },
+        { effect: "iterates", domain: 5 },
       ),
     ],
   ])("desugars %s", (source, expected) => {

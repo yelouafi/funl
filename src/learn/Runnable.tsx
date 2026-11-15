@@ -182,7 +182,7 @@ function Answers({ outcome }: { readonly outcome: RunOutcome }) {
       return (
         <>
           {answers}
-          <span className={styles.bad}>{none ? "" : " then "}error: a check broke</span>
+          <span className={styles.bad}>{none ? "" : " then "}error: searches nest too deep</span>
         </>
       );
     case "limited":

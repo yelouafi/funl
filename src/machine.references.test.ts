@@ -101,17 +101,17 @@ describe("references", () => {
   });
 
   describe("alternatives in turn", () => {
-    it("holds an alternative's reference operations until the earlier ones finish", () => {
-      // The first alternative waits for y from outside, so the second runs meanwhile.
+    it("runs an alternative only once the earlier ones finish", () => {
+      // The first alternative waits for y, which never comes. Head-first, as
+      // Essential Verse's iter ALL, the second never starts, write included.
       const source = "exists y { r := alloc(0); all { (y = 1; 1) | write(r, 2) } }";
-      expect(messages(source)).toContain(
-        "all · root.1: write waits for earlier alternatives to finish: a success hands its heap on to the next.",
-      );
+      expect(run(source).status).toBe("stuck");
+      expect(messages(source).some((message) => message.startsWith("all · root.1"))).toBe(false);
     });
 
-    it("lets a later alternative run its other work meanwhile", () => {
-      // The first alternative waits for y from outside the all; the second
-      // computes, then reads once the first has written.
+    it("runs a later alternative on the heap the earlier one left", () => {
+      // The first alternative waits for y from outside the all; once it has
+      // written, the second runs and reads what it wrote.
       const source =
         "exists y { r := alloc(0); c := all { (y = 1; write(r, 7); 1) | (z := 2 + 3; n := read(r); (z, n)) }; y = 1; t := read(r); (c, t) }";
       expect(answers(source)).toEqual(["((1, (5, 7)), 7)"]);
@@ -123,15 +123,17 @@ describe("references", () => {
     });
 
     it.each([
-      // A search started before the fork waits for the alternative's turn too.
+      // A search started before the fork waits for the alternative's turn
+      // too. (An all: a one or an if waiting there would hold the fork back,
+      // as Essential Verse's iter IF is not choice-free.)
       [
-        "exists g { r := alloc(0); c := all { exists f { a := one { n := f(); write(r, n); n }; f = (g | (() => 2)); a } }; g = (() => 1); t := read(r); (c, t) }",
-        ["((1, 2), 2)"],
+        "exists g { r := alloc(0); c := all { exists f { a := all { n := f(); write(r, n); n }; f = (g | (() => 2)); a } }; g = (() => 1); t := read(r); (c, t) }",
+        ["(((1,), (2,)), 2)"],
       ],
       // ...and starts from the heap handed on, not the one it captured.
       [
-        "exists f { r := alloc(0); a := one { f(); n := read(r); m := n + 1; write(r, m); m }; f = ((() => 1) | (() => 2)); t := read(r); (a, t) }",
-        ["(1, 1)", "(2, 2)"],
+        "exists f { r := alloc(0); a := all { f(); n := read(r); m := n + 1; write(r, m); m }; f = ((() => 1) | (() => 2)); t := read(r); (a, t) }",
+        ["((1,), 1)", "((2,), 2)"],
       ],
       // An unknown from outside the search stays connected to it.
       [
@@ -146,12 +148,12 @@ describe("references", () => {
       // A search that wrote before the fork commits only in its turn, keeping
       // the heap it entered with.
       [
-        "exists g { r := alloc(0); c := all { exists f { one { write(r, 0); f > 0 }; f = (g | 1); n := read(r); m := n + 1; write(r, m); n } }; g = 1; c }",
+        "exists g { r := alloc(0); c := all { exists f { all { write(r, 0); f > 0 }; f = (g | 1); n := read(r); m := n + 1; write(r, m); n } }; g = 1; c }",
         ["(0, 0)"],
       ],
       // A rebased search keeps the earlier alternative's allocations.
       [
-        "r := alloc(0); c := all { exists f { one { write(r, 0); f > 0 }; f = (1 | 2); if (f = 1) then { alloc(7) } else { 0 } } }; q := c[0]; read(q)",
+        "r := alloc(0); c := all { exists f { all { write(r, 0); f > 0 }; f = (1 | 2); if (f = 1) then { alloc(7) } else { 0 } } }; q := c[0]; read(q)",
         ["7"],
       ],
       // Each branch allocates a fresh reference.
@@ -167,10 +169,13 @@ describe("references", () => {
       expect(run(source, 300).status).toBe("limited");
     });
 
-    it("ignores a failed alternative's writes when deciding whether a commit must wait", () => {
+    it("never starts a later alternative behind one that waits for good", () => {
+      // The for's condition writes before the fork. The first branch waits
+      // for g, which never comes; the second, where the condition fails and
+      // the loop would run, never starts.
       const source =
-        "loop := () => loop(); exists g { r := alloc(0); all { exists f { a := if (write(r, 0); f = 0) then { 0 } else { one { loop() } }; f = (g | 1); a } } }";
-      expect(run(source, 400).status).toBe("limited");
+        "loop := () => loop(); exists g { r := alloc(0); all { exists f { a := for (write(r, 0); f = 0) { 0 }; f = (g | 1); if (a = ()) then { one { loop() } } else { 0 } } } }";
+      expect(run(source, 400).status).toBe("stuck");
     });
 
     it("compares shared closure captures in linear time", () => {
@@ -186,6 +191,15 @@ describe("references", () => {
   });
 
   describe("program order", () => {
+    it("forks a later choice before a call that waits for its function, then hands the heap on", () => {
+      // The waiting call f[0] is choice-free, as in Essential Verse, so the
+      // choice forks first; in each branch the call runs once f is known,
+      // and the second branch starts from the heap the first left.
+      const source =
+        "r := alloc(0); exists f { a := f[0]; b := (1 | 2); f = ((z: any) => { n := read(r); m := n + 1; write(r, m); n }); (a, b) }";
+      expect(answers(source)).toEqual(["(0, 1)", "(1, 2)"]);
+    });
+
     it("runs a later write after an earlier call that might write", () => {
       const source =
         "exists f { r := alloc(0); f(r); write(r, 1); f = ((q: any) => write(q, 5)); read(r) }";

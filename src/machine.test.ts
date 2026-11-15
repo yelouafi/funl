@@ -52,18 +52,20 @@ describe("choice and branch isolation", () => {
     expectAnswers(ast.letIn("x", ast.fail, ast.integer(42)), []);
   });
 
-  it("keeps lexical choice order when an earlier call is initially unknown", () => {
+  it("lets a later choice overtake a call whose function is unknown, as Essential Verse", () => {
+    // A stuck call is choice-free (Verse measured K2): b's choice splits first.
     const result = new Machine(delayedFunctionChoice).run();
     expect(result.status).toBe("complete");
     expect(result.answers.map((answer) => answer.text)).toEqual([
       "(1, 10)",
-      "(1, 20)",
       "(2, 10)",
+      "(1, 20)",
       "(2, 20)",
     ]);
+    // The choice never waits for the call.
     expect(
       result.events.some((event) => event.kind === "suspend" && event.operation === "choose"),
-    ).toBe(true);
+    ).toBe(false);
   });
 });
 
@@ -106,7 +108,10 @@ describe("unification", () => {
     expectAnswers(ast.equal(ast.integer(1), ast.tuple()), []);
   });
 
-  it("rejects tuple cycles, including cycles through aliases", () => {
+  // Essential Verse has no occurs check: `x = (x, 1)` is an equation no rule
+  // reduces (measured: `x:any; x = (x, 1); 5` is stuck), until x gets a value
+  // elsewhere (`x = (x, 1); x = (1, 1)` fails).
+  it("holds a tuple cycle, including one through aliases, until the unknown is known", () => {
     for (const program of [
       ast.exists("x", ast.equal(x, ast.tuple(ast.integer(1), x))),
       ast.exists(
@@ -115,22 +120,39 @@ describe("unification", () => {
       ),
     ]) {
       const result = new Machine(program).run();
-      expect(result.status).toBe("complete");
+      expect(result.status).toBe("stuck");
       expect(result.answers).toEqual([]);
-      expect(result.events.some((event) => event.message.includes("Occurs check"))).toBe(true);
+      expect(result.events.some((event) => event.message.includes("contains itself"))).toBe(true);
     }
+    const known = ast.exists(
+      "x",
+      ast.sequence(
+        ast.equal(x, ast.tuple(x, ast.integer(1))),
+        ast.equal(x, ast.tuple(ast.integer(1), ast.integer(1))),
+      ),
+    );
+    expect(new Machine(known).run()).toMatchObject({ status: "complete", answers: [] });
   });
 
-  it("does not drop reflexive equality until the unknown is known to be data", () => {
+  it("holds reflexive equality at once, as Essential Verse's EqVal does", () => {
     const program = ast.exists("x", ast.sequence(ast.equal(x, x), ast.equal(x, ast.integer(5)), x));
     expectAnswers(program, ["5"]);
-    expect(new Machine(ast.exists("x", ast.equal(x, x))).run().status).toBe("stuck");
+    // Measured R1: `x:any; x = x; 5` gives 5 (the VC paper waits instead).
+    expect(new Machine(ast.exists("x", ast.equal(x, x))).run().status).toBe("complete");
   });
 
-  it("keeps function equality unsupported even when reflexive equality appears first", () => {
+  it("keeps the equality of two different functions unsupported", () => {
+    // f = f holds at once; f, now the identity, is not compared with another function.
+    const g = ast.variable("g");
     const program = ast.exists(
-      "f",
-      ast.sequence(ast.equal(f, f), ast.equal(f, ast.lambda("x", x)), ast.integer(1)),
+      ["f", "g"],
+      ast.sequence(
+        ast.equal(f, f),
+        ast.equal(f, ast.lambda("x", x)),
+        ast.equal(g, ast.lambda("y", ast.variable("y"))),
+        ast.equal(f, g),
+        ast.integer(1),
+      ),
     );
     const result = new Machine(program).run();
     expect(result.status).toBe("stuck");
@@ -140,6 +162,20 @@ describe("unification", () => {
         .flatMap((branch) => branch.work)
         .some((work) => work.waiting?.reason === "unsupported"),
     ).toBe(true);
+    // The same function, reached through two names, equals itself.
+    expect(
+      new Machine(
+        ast.exists(
+          ["f", "g"],
+          ast.sequence(
+            ast.equal(f, ast.lambda("x", x)),
+            ast.equal(g, f),
+            ast.equal(f, g),
+            ast.integer(1),
+          ),
+        ),
+      ).run().status,
+    ).toBe("complete");
   });
 });
 
@@ -365,16 +401,19 @@ describe("inspection and bounded execution", () => {
     expect(result.answers.map((answer) => answer.text)).toEqual(["(?x#1, ?x#1)"]);
   });
 
-  it("does not publish a later solution ahead of an unresolved earlier branch", () => {
+  it("does not run a later alternative behind an unresolved earlier one", () => {
+    // Head-first, as Essential Verse's iter ALL (measured: 42 is never reduced).
     const stuck = ast.exists("x", ast.arithmetic("+", x, ast.integer(1)));
     const result = new Machine(
       ast.choice(ast.integer(1), ast.choice(stuck, ast.integer(42))),
     ).run();
     expect(result.status).toBe("stuck");
     expect(result.answers.map((answer) => answer.text)).toEqual(["1"]);
-    expect(result.snapshot.branches.map((branch) => [branch.status, branch.output])).toContainEqual(
-      ["succeeded", "42"],
-    );
+    expect(result.snapshot.branches.map((branch) => branch.status)).toEqual([
+      "succeeded",
+      "stuck",
+      "running",
+    ]);
   });
 
   it("supports single stepping and detached inspection snapshots", () => {

@@ -21,7 +21,7 @@ import type { FunctionReport, VerifyOptions } from "../verify.ts";
 import { witnesses } from "../world.ts";
 
 /** How a call ends: its number of results, or the way it does not finish. */
-type Ending = number | "stuck" | "error" | "limited";
+type Ending = number | "stuck" | "limited";
 
 export interface Replay {
   readonly report: FunctionReport;
@@ -93,13 +93,11 @@ function claim(world: WorldOutcome): Claim {
     // The effect is checked per alternative of the parameter's matches
     // (the authors' `u ⇝ at` stays outside the check), but a call runs them
     // all: its count is the sum over them, which one world does not say.
-    // How the call ends otherwise it does say. An alternative that breaks
-    // a check is the call's error; one that is stuck leaves the call
-    // stuck, unless another breaks a check.
+    // That it is stuck it does say: the call runs them head-first, as
+    // iter ALL does, so it is stuck from the first alternative that is.
     const alone = claimAlone(world);
-    const [only] = alone.kind === "ending" ? alone.endings : [];
-    if (only === "error") return alone;
-    if (only === "stuck") return ending("stuck", "error");
+    const endings = alone.kind === "ending" ? alone.endings : [];
+    if (endings.includes("stuck")) return ending("stuck");
     return {
       kind: "none",
       reason:
@@ -109,8 +107,7 @@ function claim(world: WorldOutcome): Claim {
   return claimAlone(world);
 }
 
-const HELD =
-  "its check ended with no result or a broken check while a match never finishes: no ending is read";
+const HELD = "its check ended with no result while a match never finishes: no ending is read";
 
 /** The claim of a world whose argument has no other world. */
 function claimAlone(world: WorldOutcome): Claim {
@@ -128,9 +125,6 @@ function claimAlone(world: WorldOutcome): Claim {
       if (stuckBy(world) === "declaration") {
         return { kind: "none", reason: "it waits on a call taken by its declaration" };
       }
-      // A held check is verify's: the run has none, and does as the body
-      // does. Results wait on the matches; no result fails the run; a
-      // check that broke inside the body is the run's error.
       // A held check is verify's: only results that wait on the matches
       // are read from such a world (heldEnding).
       if (heldEnding(world) === "inconclusive") return { kind: "none", reason: HELD };
@@ -144,20 +138,11 @@ function claimAlone(world: WorldOutcome): Claim {
         ? { kind: "none", reason: "it has no check to count" }
         : ending(world.check.results);
     case "error":
-      if (world.errorBesideBody) {
-        return {
-          kind: "none",
-          reason: "its matches end with an error that a body failing first forestalls in a run",
-        };
-      }
-      // The function's own count breaks no check at run time; a check
-      // inside the body or the parameter's matches does.
-      if (world.errorIn === "check" && world.check?.finished === true) {
-        return ending(world.check.results);
-      }
-      // A check broken in the body past a choice of the matches: a call
-      // whose body fails later skips the choice, and ends with no result.
-      return world.forked && world.errorIn !== "matches" ? ending("error", 0) : ending("error");
+      // Only the function's own check ends a world with an error: its count,
+      // which breaks no check at run time.
+      return world.check === null
+        ? { kind: "none", reason: "it has no check to count" }
+        : ending(world.check.results);
     case "pruned":
     case "running":
       return { kind: "unfinished" };
@@ -168,9 +153,9 @@ function run(source: string): Ending {
   // Bounded as an example's run is: a run the host cannot hold counts as cut.
   const result = boundedRun(parse(source), 50_000);
   if (result === null) return "limited";
-  if (result.status === "stuck" || result.status === "error" || result.status === "limited") {
-    return result.status;
-  }
+  // The only error is the machine's nesting limit: a run cut short.
+  if (result.status === "error") return "limited";
+  if (result.status === "stuck" || result.status === "limited") return result.status;
   const results = result.answers[0]?.value;
   return results?.kind === "tuple" ? results.items.length : 0;
 }

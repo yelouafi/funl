@@ -68,7 +68,7 @@ export const snippets = {
     `positive := (n: int)<decides> => { n > 0; n };
 positive[5] | positive[-1] | positive(-1)`,
     ["5"],
-    { status: "error", debug: "checkedCall" },
+    { status: "stuck", debug: "checkedCall" },
   ),
   occurrence: snippet(`x := 3;\nf := (x) => x + 1;\nf[3] | f[5]`, ["4"]),
   backwards: snippet(`f := (x: any)<decides> => { x = 7; x };\nexists y { f[y]; y }`, ["7"]),
@@ -152,7 +152,7 @@ exists a, b { w = append[a, b]; (a, b) }`,
   }),
   keep: snippet(
     `nat := (n: int)<decides> => { n >= 0; n };
-keep := (t: any, xs: tuple) =>
+keep := (t: type, xs: tuple) =>
   for (exists i, x { x = xs[i]; t[x] }) { x };
 mixed := (3, (1, 2), -1, 5);
 keep(int, mixed) | keep(nat, mixed)`,
@@ -311,7 +311,7 @@ f[2]`,
   g := (u: int)<succeeds> => (1, c);
   f := (x: int)<succeeds> => {
     r := g[x];
-    (r = (1, 2) | r = (1, 3));
+    ((r = (1, 2)) | (r = (1, 3)));
     1
   };
   f[0]

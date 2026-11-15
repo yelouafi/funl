@@ -43,14 +43,14 @@ describe("function contracts", () => {
     expect(answers(source)).toEqual(expected);
   });
 
-  it("errors when f(x) on a wrapper gets other than one result", () => {
+  it("is stuck when f(x) on a wrapper gets other than one result", () => {
     // The wrapper calls g[x], a plain call; f(x) checks the wrapper's results.
     expect(
       run(`apply := (g: ${intToInt}, x: any) => g(x); apply(((n: any) => (n,)), 3)`).status,
-    ).toBe("error");
+    ).toBe("stuck");
     expect(
       run(`apply := (g: ${intToInt}, x: any) => g(x); apply[((n: any) => n | n + 1), 3]`).status,
-    ).toBe("error");
+    ).toBe("stuck");
   });
 
   it("shows the wrapper's checks in the trace", () => {
@@ -58,13 +58,25 @@ describe("function contracts", () => {
       `apply := (g: ${intToInt}, x: any) => g[x]; apply[((n: any) => (n,)), 3]`,
     ).events.map((event) => event.message);
     expect(messages).toContain("int holds: '1 (is 3) is an integer, so the check returns it.");
-    expect(messages.at(-1)).toBe("int fails: 'u2 (is (3,)) is a tuple.");
+    expect(messages).toContain("Assertion 'u5 |> int runs as the call int['u5].");
+    expect(messages.at(-1)).toBe("int fails: 'u5 (is (3,)) is a tuple.");
   });
 
   it("compiles the wrapper as MFUN does: match the domain, call, match the range", () => {
+    // type{t} is function(x := t){x}: x ('u3) is the wrapper, p ('u4) is x.
+    // In the wrapper, p is '2, the domain's value, and the range's :int is
+    // the assertion 'u5 |> int (Mcolon1).
     expect(printCore(parse(intToInt)).text).toBe(
-      "(('u1: any) => (('1: any) => {\n  exists '2 {\n    exists 'u2 {\n      '2 = int['1];\n      'u2 = 'u1['2];\n      int['u2]\n    }\n  }\n}))",
+      "(('u1: any) => {\n  exists 'u3 {\n    exists 'u4 {\n      'u4 = {\n        'u3 = (('1: any) => {\n          exists '2 {\n            exists 'u5 {\n              '2 = int['1];\n              'u5 = 'u1['2];\n              'u5 |> int\n            }\n          }\n        })\n      };\n      'u3\n    }\n  }\n})",
     );
+  });
+
+  it("binds MFUN's p to the parameter's value and calls the wrapped function with it", () => {
+    // λu. p := (u ⇝ at); q := f[p]; q ⇝ bt: for a tuple parameter p is the
+    // tuple of its items' values, named like the parameter's parts.
+    const core = printCore(parse("type{(a: int, b: int) => :int}")).text;
+    expect(core).toContain("'2 = (a, b);");
+    expect(core).toContain("'u5 = 'u1['2];");
   });
 });
 
@@ -120,8 +132,9 @@ describe("type{t}", () => {
 
 describe("equations as terms", () => {
   it("match both sides and unify the results", () => {
-    // Both sides become int, and comparing two functions is unsupported.
-    expect(run("type{exists x, y { x = y }}[int]").status).toBe("stuck");
+    // Both sides become int, the same function, so they unify (measured
+    // Q2: the rewriter gives int).
+    expect(run("type{exists x, y { x = y }}[int]").answers.map((a) => a.text)).toEqual(["int"]);
   });
 });
 

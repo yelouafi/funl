@@ -119,11 +119,21 @@ describe("var and set", () => {
       ast.integer(0),
       ast.letIn(
         "f",
-        ast.lambda(ast.tuplePattern(), ast.current("x"), {
-          effect: "succeeds",
-          defaulted: true,
-          domain: 0,
-        }),
+        // `()` is MTup with no items: '1 = (), then MFun's p, '2 = (), and
+        // MFun's q, the read matched against the result.
+        ast.lambda(
+          "'1",
+          ast.exists(
+            ["'2", "'u1"],
+            ast.sequence(
+              ast.equal(ast.variable("'1"), ast.tuple()),
+              ast.equal(ast.variable("'2"), ast.tuple()),
+              ast.equal(ast.variable("'u1"), ast.current("x")),
+              ast.variable("'u1"),
+            ),
+          ),
+          { effect: "succeeds", defaulted: true, domain: 2 },
+        ),
         ast.tuple(ast.current("x"), ast.variable("f")),
       ),
     );

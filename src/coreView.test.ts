@@ -32,11 +32,13 @@ describe("the core view", () => {
     // f(x) is check<succeeds>{f[x]}: the core shows the check and the plain call.
     [
       "f := (x: int) => x; f(1)",
-      "exists f {\n  f = ((x': any) => {\n    exists x {\n      x = int[x'];\n      x\n    }\n  });\n  check<succeeds> { f[1] }\n}",
+      "exists f {\n  f = ((x': any) => {\n    exists x {\n      exists '1 {\n        exists 'u1 {\n          x = int[x'];\n          '1 = x;\n          'u1 = x;\n          'u1\n        }\n      }\n    }\n  });\n  check<succeeds> { f[1] }\n}",
     ],
     [
       "f := (a: any, b: any) => a; f[1, 2] | f[] | f[(3,)]",
-      "exists f {\n  f = ((a: any, b: any) => a);\n  (f[1, 2] | (f[] | f[(3,)]))\n}",
+      // A tuple parameter is MTup: '1 = (a', b'), then each item's match,
+      // then MFun's p, the parameter's value '2.
+      "exists f {\n  f = (('1: any) => {\n    exists a {\n      exists b {\n        exists a' {\n          exists b' {\n            exists '2 {\n              exists 'u1 {\n                '1 = (a', b');\n                a = any[a'];\n                b = any[b'];\n                '2 = (a, b);\n                'u1 = a;\n                'u1\n              }\n            }\n          }\n        }\n      }\n    }\n  });\n  (f[1, 2] | (f[] | f[(3,)]))\n}",
     ],
     ["check<decides> { 1 | 2 }", "check<decides> { (1 | 2) }"],
     ["var x := 0; set x = x + 1; x", "var x := 0 {\n  set x = read[x] + 1;\n  read[x]\n}"],
@@ -47,8 +49,9 @@ describe("the core view", () => {
     ["var x := 0; (set x = 1) | 2", "var x := 0 { ({ set x = 1 } | 2) }"],
     ["var x := 0; set x = (1 | 2)", "var x := 0 { set x = (1 | 2) }"],
     [
+      // An equation on the right is split (the rewriter's Norm2): x = y, then x = 1.
       "exists x, y { x = (y = 1); (x, y) }",
-      "exists x {\n  exists y {\n    x = { y = 1 };\n    (x, y)\n  }\n}",
+      "exists x {\n  exists y {\n    x = y;\n    x = 1;\n    x;\n    (x, y)\n  }\n}",
     ],
     [
       "if (y := 1; y > 0) then { y } else { 0 }",
@@ -64,9 +67,14 @@ describe("the core view", () => {
   const readable = catalog.filter(
     (example) => !example.source.includes("var ") && !/['$]/.test(core(example.source)),
   );
-  it.each(readable)("prints $id as a program that parses to the same core", ({ source }) => {
-    const text = core(source);
-    expect(core(text)).toBe(text);
+  // (Not always the same core: `x := (3, 8)` prints as the equation `x = (3,
+  // 8)`, which is matched as a term, MTup, when it is parsed again.)
+  it.each(readable)("prints $id as a program that runs as the source does", ({ source }) => {
+    const run = (program: string) => {
+      const result = new Machine(parse(program)).run(2000);
+      return [result.status, ...result.answers.map((answer) => answer.text)];
+    };
+    expect(run(core(source))).toEqual(run(source));
   });
 
   it("maps a highlighted source range onto the matching core code", () => {

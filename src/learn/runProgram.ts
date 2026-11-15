@@ -30,8 +30,9 @@ export interface RunOutcome {
   readonly verified: boolean;
   /**
    * For a stuck run, the message of an operation that has no rule for the
-   * value it was given (`>=` on a tuple), which no binding can unblock; null
-   * when the run is only waiting on unknowns.
+   * value it was given (`>=` on a tuple), or of a check with the wrong
+   * count, which no binding can unblock; null when the run is only waiting
+   * on unknowns.
    */
   readonly stuckOn: string | null;
   /** Why the source was rejected, and where. */
@@ -95,10 +96,15 @@ export function runProgram(
   }
 }
 
-/** The first operation of a stuck branch that waits on no unknown but on a value it can't take. */
+/**
+ * What a stuck branch waits on when it is not an unknown: a value it can't
+ * take, or a check with the wrong count (named in the branch's diagnostic,
+ * from wherever it is under the branch).
+ */
 function unsupportedBlocker(
   branches: readonly {
     readonly status: string;
+    readonly diagnostic: string | null;
     readonly work: readonly {
       readonly waiting: { readonly reason: string; readonly message: string } | null;
     }[];
@@ -109,6 +115,8 @@ function unsupportedBlocker(
     for (const task of branch.work) {
       if (task.waiting?.reason === "unsupported") return task.waiting.message;
     }
+    const broken = branch.diagnostic?.match(/^No runnable work remains: (.*)$/)?.[1];
+    if (broken !== undefined) return broken;
   }
   return null;
 }

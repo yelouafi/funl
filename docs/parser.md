@@ -15,27 +15,29 @@ the manual AST examples remain independent references for testing.
 | `(expression)`                       | Grouping                                                                          |
 | `exists x, y { expression }`         | Introduce fresh logical variables                                                 |
 | `x := expression; body`              | Introduce `x`, equate it with the expression, then evaluate the body              |
-| `x: type; body`                      | `x := :type`: `exists x, x' { x = type[x']; body }`, x the type's result          |
-| `:type`                              | An unknown of the type: `exists u { type[u] }`                                    |
+| `x: t; body`                         | `x := :t`: `exists x, x' { x = t[x']; body }`, x the type's result                |
+| `:t`                                 | An unknown of the type: `exists u { t[u] }`                                       |
 | `type{term}`                         | A type matching its argument against term; a function term wraps it (a contract)  |
 | `(p1, p2) => body`                   | The parameter is a term matched against the argument; see README                  |
-| `(x: any) => body`                   | Bind the argument to `x`; a bare name `x` in a parameter is an occurrence         |
+| `(x: any) => body`                   | `(x': any) => exists x { x = any[x']; body }`; a bare name `x` is an occurrence   |
 | `e1 where e2`                        | `e1`'s value once `e2` holds; in a parameter, `e2`'s names reach the body         |
 | `var x := expression; body`          | A var: a reference holding the value; plain `x` reads it                          |
 | `set x = expression`                 | Write a var in scope; returns `()`                                                |
 | `expression = expression`            | Unification; not assignment or Boolean comparison                                 |
 | `first; second`                      | Evaluate both; return the second result                                           |
-| `left \| right`                      | Ordered choice, retaining duplicate results                                       |
+| `left \| right`                      | Ordered choice, retaining duplicate results; tighter than `=` and comparisons     |
 | `all { expression }`                 | Collect a local search into one tuple                                             |
 | `one { expression }`                 | Return the first successful value and prune later alternatives                    |
 | `fail`                               | Explicit failure                                                                  |
 | `int`, `tuple`                       | Built-in types: functions returning their argument or failing                     |
 | `any`                                | The type of every value: returns its argument, never fails or waits               |
+| `type`                               | The type of types: returns a function (closure, built-in, `type{…}`), else fails  |
 | `_`                                  | In a term matched against a value, matches anything and binds nothing             |
 | `alloc(v)`, `read(r)`, `write(r, v)` | Create, read and update a reference; plain calls, not checked                     |
-| `a + b`, `a - b`, `a * b`            | Integer arithmetic                                                                |
-| `a < b`, `<=`, `>`, `>=`             | Filter; return the left operand on success                                        |
+| `a + b`, `a - b`, `a * b`            | Integer arithmetic; `+` also appends two tuples, `(1, 2) + (3,)` is `(1, 2, 3)`   |
+| `a < b`, `<=`, `>`, `>=`             | Filter; return the left operand on success; chains, as `0 < x < 20`               |
 | `x => expression`                    | `(x) => expression`: x is an occurrence; use parentheses when embedded            |
+| `x: t = expression`                  | `(x: t) = expression`, an ascription; `:t = expression` likewise                  |
 | `callee[argument]`                   | The plain call (core application): may fail or give several results; indexing too |
 | `callee(argument)`                   | `check<succeeds> { callee[argument] }`: the call must give exactly one result     |
 | `check<effect> { expression }`       | Collect the results; `succeeds` needs one, `decides` at most one, `fails` none    |
@@ -43,15 +45,32 @@ the manual AST examples remain independent references for testing.
 | `// comment`                         | Line comment                                                                      |
 
 `exists`, `fail`, `all`, `one`, `if`, `then`, `else`, `for`, `var`, `set`, `check`, `type`, `where`, `_`,
-`int`, `tuple`, `any`, `alloc`, `read`, and `write` are reserved. Whitespace and newlines separate tokens but do
+`int`, `tuple`, `any`, `alloc`, `read`, and `write` are reserved. `type` is
+both: followed by `{` (after any space) it starts `type{…}`, and anywhere else
+it is the built-in type of types, as in `t: type`, `:type`, `type[v]` and
+`type{(:type) => :int}`. No other reading of `type {` parses, since a built-in
+is never followed by a block. Whitespace and newlines separate tokens but do
 not sequence expressions. Use semicolons. A final semicolon is optional in a
 program or parenthesized/braced expression. Tuple lists allow a trailing comma.
 There are no strings, Boolean literals, division, or general unary negation yet.
 
+**Approved departures: syntax the reference rejects.** funl accepts three
+forms the authors' parser gives a parse error on (measured):
+
+- A trailing comma, `(x,)` and `(1, 2,)`. `(x,)` is funl's singleton tuple,
+  and how funl prints one; the reference writes it `array{x}`.
+- `:t` after `=`, as in `x = :int`. The reference reads `y := :int`,
+  `(:int) = 3`, `(3, :int)` and `f[:int]`, but not `x = :int`; funl reads `:t`
+  as the same unknown wherever an expression goes.
+- A bare block or a `set` as an operand: `x := {1} | 2`, `1 + {2}`,
+  `y = set x = 5`. funl's braces only group, so `{1}` is `1`, and a `set`
+  gives `()`.
+
 Application always has one argument: `f()` and `f[]` pass the empty tuple, and
 `f(x, y)` and `f[x, y]` pass a tuple, as in Verse. `f[x]` is the core
 application. `f(x)` wraps it in `check<succeeds> { … }`, a search whose result
-count must be exactly one (otherwise the branch stops with an error), except
+count must be exactly one (otherwise the check is stuck, as in Essential
+Verse), except
 for `alloc`, `read` and `write`, whose calls always give one result. A
 check's other effects are written directly: `check<decides> { e }` and
 `check<fails> { e }`.
@@ -87,25 +106,212 @@ order, choices keep their order (`f(1 | 2) + (10 | 20)` gives `11`, `21`, `12`,
 var used before a later named operand is read in a step of its own, so
 `var x := 0; x + { set x = 1; x }` reads `0` and gives `1`.
 
-From tightest to loosest, precedence is application/indexing, multiplication,
-addition/subtraction, comparison, equation, choice, `where`, sequence. Equations and
-comparisons do not chain. Choice and sequence associate to the right, matching
-the existing AST examples. A lambda's body extends through choices; use braces
-or parentheses to include a sequence in its body.
+Precedence follows the authors' parser (`parser/Parser/Verse.hs`), for every
+operator funl has. From tightest to loosest:
 
-In particular, `x = 1 | 2` means `(x = 1) | 2`. Write `x = (1 | 2)` to constrain
-`x` to a choice. The right side of `:=` extends through choices, so
-`x := 1 | 2; x` binds a choice to `x`.
+| Level          | Operators                              | Associativity | Reference rule                   |
+| -------------- | -------------------------------------- | ------------- | -------------------------------- |
+| call, index    | `f(x)`, `f[x]`                         | left          | `Call := Base {Postfix}`         |
+| multiplication | `*`                                    | left          | `Mul`                            |
+| addition       | `+`, `-`                               | left          | `Add`                            |
+| choice         | `\|`                                   | right         | `Choose := To ['\|' Choose]`     |
+| greater        | `>`, `>=`                              | right         | `Greater := Choose [… Greater]`  |
+| less           | `<`, `<=`                              | right         | `Less := Greater [… Less]`       |
+| equation       | `=`                                    | left          | `Eq := NotEq {'=' NotEq}`        |
+| declaration    | `x := e`, `x: t`, `x: t = e`, `:t = e` | right         | `Def`                            |
+| `where`        | `e where c, …`, `e where {c}`          | left (blocks) | `Def … 'where' (KeyBlock\|Defs)` |
+| `set`, `var`   | `set x = e`, `var x := e`              |               | `Var … ('='\|':=') Def`          |
+| function       | `p => e`                               | right         | `Fun := Def {'=>' Fun}`          |
+| tuple          | `,`                                    |               | `Commas := Expr {',' Expr}`      |
+| sequence       | `;`                                    | right         | `List := Commas {';' Commas}`    |
+
+So a choice binds tighter than a comparison or an equation: `x = 1 | 7` is
+`x = (1 | 7)`, `x < 1 | 2` is `x < (1 | 2)`, `a | b = c` is `(a | b) = c`, and
+`x := 1 | 2; x` binds a choice to `x`. Write `(x = 1) | (x = 2)` for a choice of
+equations. A comparison gives its left operand, and comparisons chain to the
+right, so `0 < x < 20` is `0 < (x < 20)`, which holds when both do. A chain may
+turn, grouped as the reference groups it, `>` inside `<`: `3 > 2 < 5` is
+`(3 > 2) < 5` and `1 < (x) > 0` is `1 < ((x) > 0)`. The reference's parser
+also reads `< c >` after an operand as a specifier
+(`Spec := '<' Choose '>'`), and such a chain is an error in funl, asking for
+parentheses: after a `<` (not `<=`), when a `>` or `>=` follows the choice
+`c`, and `c` starts right after the `<` (no space, as in `1 <(x) > 0`) or
+starts with a name (as in `x < y > 0`, `1 < g[2] > 0`, `1 < x + 1 > 0`). The
+builtins and `for`, `check`, `type` and `_` count as names there; `exists`,
+`one`, `all`, `if` and `fail` do not. A space between an index and the `<`
+prevents the specifier: `g[2] < x > 0` is a chain. There the reference gives a
+parse error, or reads `x < y >= 0` as `x<y> = 0`, which its tester cannot run;
+funl rejects all of these and reads every other chain as the reference does
+(measured). `x = y = 3` is `(x = y) = 3`. A comma binds tighter than a semicolon, so `(1; 2, 3)` is
+`1; (2, 3)`, and a parameter list with a `;` of its own, like
+`(x: int, y > 7; y: int)`, is one sequence term, `(x: int, y > 7); y: int`. The
+type in `x: t` and `:t` extends through comparisons and choices, as the
+reference's `In` takes a `NotEq`: `:int > 4` is `:(int > 4)`; write
+`(:int) > 4` for an unknown int above 4. A declaration is not an operand:
+`1 | x := 2`, which the reference reads as `(1 | x) := 2`, is an error, as
+there (its desugarer rejects that left side, `Bad LHS to :=`; likewise
+`1 + x := 2`).
+
+**Approved departure: `:=` around a function.** In the reference `=>` is looser
+than `:=`, so `f := (x: int) => x + 1` is `(f := (x: int)) => x + 1`, a function
+whose parameter is the term `f := x: int`, and `f` stays unbound (measured: a
+later `f[2]` is stuck, while `f := ((x: int) => x + 1); f[2]` gives `3`). funl
+reads `f := p => e` as `f := (p => e)`, as the guide and every example write a
+definition: with Verse's reading each one would need parentheses. Otherwise a
+function may start only where the reference reads it the same way: a
+statement, a tuple item, a parameter item, or another function's body.
+Elsewhere it needs brackets: as an operand, as in `f = (x => x)` or
+`1 | x => x` (which the reference reads as `(1 | x) => x`), and after
+`x: t =`, `:t =`, `set x =`, `var x :=` or `where`, where the reference would
+make the whole declaration its parameter. The rule reaches a `:=` nested
+there too: `x := 1 where f := (y: int) => y`, `x: any = f := (y: int) => y`,
+`set x = f := p => e` and `var x := f := p => e` are errors. This is approved
+with the departure above: a program the reference reads differently is
+rejected, never given another meaning. A function's body extends through
+choices and `where`; use braces or parentheses to include a sequence in it.
+
+`set x = e` and `var x := e; body` take a declaration's value, as the
+reference's `Var` does: `set x = 1 | 2 where c` sets `x` to
+`((1 | 2) where c)`.
+
+funl has no `/`, `..`, `->`, `<>`, `|||`, `not`, `and`, `or`, `&`, `is` or `@`,
+whose places in the reference table are left free.
 
 `where` follows the reference parser (`Def where Defs`, with
 `Def := … ':=' (BraceInd | Def)`): it is looser than a choice and an
 annotation, and the value of `:=` includes it, so `x := 1 | 2 where x > 1` is
 `x := ((1 | 2) where x > 1)` and `x: int where c` is `(x: int) where c`. Its
-right side is a list of statements separated by commas, so in a parameter list or a tuple it takes the items after
-it: `(x: int where x > 0, y: int)` is one parameter whose condition declares
-`y`. A lambda's body includes a `where` after it. `e1 where e2` lowers to
+right side is either a braced block alone or a list of statements separated by
+commas (`where (KeyBlock | Defs)`). A list, in a parameter list or a tuple,
+takes the items after it, while after a block a comma belongs to the
+enclosing list: `(x: int where {x > 0}, y: int)` is two parameters, and
+`(x: int where x > 0, y: int)` is one parameter whose condition declares
+`y`. Another `where` may follow a block, applying to the whole:
+`e where {c} where d` is `(e where {c}) where d`, in a parameter item too, and
+`where {}` holds no condition. After a list, a later `where` belongs to its
+last item. A lambda's body includes a `where` after it. `e1 where e2` lowers to
 `exists $1 { $1 = e1; e2; $1 }`; matched against a value it is MWhere,
 `w := (u ⇝ e1); e2; w`.
+
+A parameter term follows Essential Verse's match rules for every form that
+has one, whatever its parts: a choice is MChoice, `(u ⇝ 1) | (u ⇝ 2)`, a
+sequence MSemi, an `if` MIf (the condition computed, the branch it takes
+matched) and a `for` MFor. MFor is the core `for` with an input,
+`u ⇝ for (t0) 'u1 => { 'u1 ⇝ t1 }`: each round matches a fresh unknown 'u1
+against t1, u must be the tuple of those unknowns once t0 has no success left,
+and the value is the tuple of the matches' values. A name as the body is MAll,
+`u = all { t0; i }`. `one{e}` is the reference's
+`if (x := e) then x else fail`, matched by MIf:
+`if (exists x { x = e }) then { u = x; u } else { fail }`. Names, integers,
+calls, operators, `check` and `all` are equations, `u = e`.
+
+Every function's core pattern is a single name, as Essential Verse's
+`λu. u ⇝ t`. A tuple parameter is MTup: `(x: int, y: any) => e` is
+`('1: any) => exists x, y, x', y' { '1 = (x', y'); x = int[x']; y = any[y']; e }`,
+the split first, then each item matched against its part. `x: any` and `:any`
+are `x = any[x']` and `'2 = any['1]`, like any other type, and `x := e` is MDef,
+`x = ('u1 ⇝ e)`: for an `e` computed, `x = { 'u1 = e; 'u1 }`. Last comes
+MFun's `p := (u ⇝ at)`: a new name bound to the parameter's value, as the
+reference's lambda binds it, though nothing uses it, here `'2 = (x, y)`; a
+parameter whose value already has a name of its own, like `(:int)`'s
+`'2 = int['1]`, adds nothing. `type{t}` is Essential Verse's
+`function(x := t){x}`: `('u1: any) => exists 'u2, 'u3 { 'u3 = ('u2 = ('u1 ⇝ t)); 'u2 }`,
+and as a contract it calls the wrapped function on `'u3` and requires the
+result to equal `'u2`. A function term matched against a value `f` is MFun's
+wrapper, `λu. p := (u ⇝ at); q := f[p]; q ⇝ bt`: `p` is named as in the plain
+function, and `f` is called on it.
+
+Where a term is matched matters for `:t`, as the reference's `DRContext` says.
+In a domain (a parameter, a `type{t}`'s term) `u ⇝ :t` applies `t`, `t[u]`
+(MColon2). In a range (a function type's `bt`, and a function's own body,
+which MFun matches against its result `q`, with the function's effect fx) it
+is the assertion `q |><fx> t` (Mcolon1), the core's `ofType`, printed so in
+the Core view, with `<succeeds>` left out. Outside a verification the
+assertion runs as the call `t[q]`, as the rewriter's `reduceOfType` does.
+Every plain function's body is written as that match, as the reference's
+matchFun does: a term whose rule is an equation is `'u1 = e; 'u1`, a tuple is
+MTup on the result, an `if` matches each branch, and so on. In a plain
+function's range a function term is its lambda (MFun with blob MTop); in a
+function type's range it wraps, as in a domain. So the body of
+`(x: any) => (:int, :int)` ends, after the parameter's matches, with MTup on a
+new `'u1`: `'u1 = ('u2, 'u4); 'u3 = 'u2 |> int; 'u5 = 'u4 |> int; ('u3, 'u5)`.
+
+A declared range `(p)<fx>: t => e` is the reference's body `e |> t`
+(TOfType), which matched in the range is `y := e; check<succeeds>{ t[y] }`
+(TOfTypeVR: the rewriter running verified code, as funl's run compares to
+it): `'u1 = e; check<succeeds> { t['u1] }`, with `e` computed as an
+expression (matched in the domain) and `t` named before the check when it is
+not an atom. What reads the
+argument's shape (verify's grid and path conditions, the display of a
+function value) puts the split back into a pattern (`parameterPattern`).
+
+### Statements as terms
+
+Essential Verse turns the whole program into a term and reduces `matchTop t`,
+`{u. u ⇝ t}` with u new, in a domain and with the blob MTop (a function term is
+its lambda there, not a contract); every statement of a block and every
+computed part (a call's callee and argument, a definition's value, a check's
+body) is `matchTop` of a new unknown again. Matching a term against a new
+unknown is computing it, for every rule but MUnif: `t1 = t2` is `(u ⇝ t1) =
+(u ⇝ t2)`, both sides matched against the same input, left first. So funl
+writes only equations as matches, and only those whose match differs from
+computing them, where a side uses its input otherwise than to equal its
+value: a tuple (MTup binds the input to a tuple of new
+parts before the items are matched), `:t` (t is applied to the input itself),
+a `for` with a body that is not a name (MFor), another equation, and those
+reached through a sequence's last statement, the branches of a choice or an
+`if`, a `where`'s left side and a definition's value. With the left side a
+name, or computed (its match against a new input gives that input), the
+right side is matched against it:
+
+```text
+x = ((x,),)    →   exists 'u1 { 'u1 = (x ⇝ ((x,),)); x = 'u1 }
+```
+
+where `x ⇝ ((x,),)` is MTup on x: `x = ('u2,); 'u3 = ('u2 ⇝ (x,)); ('u3,)`.
+x is a tuple of one new part before that part meets x, so `x = ((x,),); x[0]
+= 9` fails, as in the rewriter, where computing the tuple first left the
+equation blocked on x, and the program stuck. Otherwise (a `:t` on the left)
+both sides are matched against a new `'u1`. A tuple, of integers or not,
+matches by MTup. An equation reached on the right side is split, as the
+rewriter's Norm2 (`v = (e1 = e2)` is `v = e1; v = e2`): `x = (a = b)` is `x =
+(x ⇝ a); x = (x ⇝ b)`, the two parts meeting x and not each other (an outer x,
+rigid in a search, then waits in both, where comparing the parts would fail).
+The value is handed on to it as the rewriter does (`meetsIn` in the parser):
+through a block's last statement (Norm1), the branches of a choice and an
+`if`, an `exists` or `var` body, and a definition, `x = (k := e)` being `x =
+k; x ⇝ e` (MDef, then Norm2). The same holds wherever an equation is matched
+against an input u (a parameter, a function body's tail against q, a
+`where`): a left side whose rule is an equation is `u = t1`, and u is then
+the value (Norm4); and the `u = e` of a part whose rule is an equation is
+split too, `v = u; v = e`, so `((y: any,) = 3) => 5` fails on an unknown
+argument, as in the rewriter. A term with a rule of its own (a tuple, a
+`where`, a type) is matched by that rule there, not split by its core's shape.
+At MTop a function term leaves its input alone, its value being the lambda
+(MFun with blob MTop), and `()` is MTup with no items: the input must be `()`,
+and the value is `()`. Measured Y0 to Y7, Z12 to Z21, and NR1 to NP12
+in `src/machine.verse.test.ts`.
+
+**Approved departure: equations are written as matches only where it
+matters.** Essential Verse matches every equation, `(u ⇝ t1) = (u ⇝ t2)` with
+a new u. funl keeps two shortcuts, each giving the match's results: an
+equation whose sides do not use their input is the plain equation
+(`usesInput`); and a left side whose match against a new input gives that
+input is computed, and the right side matched against its value
+(`valueIsInput`). (A third, matching a tuple of integers as the equation with
+it, was dropped: such a tuple is MTup like any other.) Why:
+the Core view stays readable and the step counts small; every program
+measured agrees (`src/machine.verse.test.ts`). The literal match costs: the
+first fork of the "Constrained sum" example comes at step 55 instead of 25.
+
+**Ascriptions.** `(:t) = e` and `(x: t) = e` are not equations in Essential
+Verse but definitions (DSTY1/2, DSWILD2): `e |> t` and `x := e |> t`, with the
+effect `<succeeds>` (the rewriter ignores the one written). As the rewriter
+runs verified code, an ascription matched in a domain is TOfTypeVD, `y := e;
+check<succeeds>{ t[y] }; y |> t`, and in a range TOfTypeVR, the same without
+the last assertion; either way its input is not used. Measured C6, E11, E13,
+N6, N7, W5, Y90, Z5 to Z8, AS1 to AS6.
+`x := e` is MDef, `x = (u ⇝ e)` with u new: e computed, as before. Measured: `src/machine.verse.test.ts`, S1 to S26, T1 to T13.
 
 ## Lowering and scope
 
@@ -134,7 +340,26 @@ unbound variables, including inside function bodies, and throws a
 `ScopeError` with the name's source range. Thus `parse("missing")` succeeds,
 while constructing a machine from it rejects the unbound name. A name in a
 parameter is an occurrence, so one that is unbound there, as in
-`(y) => 1`, gets a message suggesting `y: any`. A syntactically valid program can still fail, suspend, or exhaust
+`(y) => 1`, gets a message suggesting `y: any`.
+
+**Approved departure: an unbound name is an error.** Essential Verse takes a
+name declared nowhere as an unknown constant, a skolem (`initialBlk` in
+reduction/Red.hs), so `1 | (x := 2); x`, whose last `x` is declared only in
+the choice's right branch, gives `(x, x)` there. funl rejects the program:
+the check catches a misspelt name, and the guide relies on it.
+
+An operator's compound operands are named by steps before it, `8 - (3 * y; 3)`
+becoming `$1 = (3 * y; 3); 8 - $1`, and the operator
+waits until every step naming one of its operands, nested operators' steps
+included, has no work left (`Equal.operand`, `waits` on the arithmetic or
+comparison node). This is Essential Verse's reading: there an operator is a
+primitive applied to the tuple of its operands, whose statements stay inside
+the argument (`intSub$[u0 = intMul$[<3, u1>]; <8, 3>]`), and a primitive
+reduces only when its argument is a value. So `y: any; 2 = 8 - (3 * y; 3)` is
+stuck rather than failed. A call names its operands too but does not wait
+for its argument: the rewriter's beta takes an argument with statements in it.
+⚠ Not approved, not modelled: the rewriter does wait for statements in a call's
+callee (`y: any; 99 = (3 * y, 2)[1]` is stuck there; funl fails). A syntactically valid program can still fail, suspend, or exhaust
 its execution budget.
 
 ## Source ranges and errors

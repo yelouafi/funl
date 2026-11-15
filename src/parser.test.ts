@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { unreachable } from "./ast.ts";
+import { bodySpine, unreachable } from "./ast.ts";
 import type { Expression } from "./ast.ts";
 import { printCore } from "./coreView.ts";
 import { examples } from "./examples.ts";
@@ -50,6 +50,8 @@ function children(expression: Expression): readonly Expression[] {
       return [expression.left, expression.right];
     case "apply":
       return [expression.callee, expression.argument];
+    case "ofType":
+      return [expression.value, expression.type];
     case "if":
       return [expression.condition, expression.thenBody, expression.elseBody];
     case "for":
@@ -152,18 +154,71 @@ describe("parsed programs", () => {
     expect(result.answers.map((answer) => answer.text)).toEqual(answers);
   });
 
+  it("reads type on its own as the built-in, and type followed by { as type{…}", () => {
+    expect(parse("type")).toMatchObject({ kind: "builtin", name: "type" });
+    expect(parse("type{:int}").kind).toBe("lambda");
+    // Across a space or a line too: no other reading of `type {` parses (`int {1}` does not).
+    expect(parse("type {:int}").kind).toBe("lambda");
+    expect(new Machine(parse("t: type\n{ 1 }")).run().answers.map((a) => a.text)).toEqual(["1"]);
+    expect(() => parse("t: int\n{ 1 }")).toThrow("Expected end of program.");
+    // In every place a built-in type can be written.
+    const runs = (source: string) =>
+      new Machine(parse(source)).run().answers.map((answer) => answer.text);
+    expect(runs("t: type; t = int; t[5]")).toEqual(["5"]);
+    expect(runs("x: type = int; x")).toEqual(["int"]);
+    expect(runs("f := (:type) => 1; f[int] | f[2]")).toEqual(["1"]);
+    expect(runs("type[type{:int}][3]")).toEqual(["3"]);
+    expect(runs("F := type{(:type) => :int}; f: F = ((t: type) => t[3]); f(int)")).toEqual(["3"]);
+    expect(runs("(type, int)")).toEqual(["(type, int)"]);
+    // Reserved, as the other built-ins are.
+    expect(() => parse("type := 3; type")).toThrow();
+    expect(() => parse("f := (type: any) => 1; 0")).toThrow();
+  });
+
   it("retains suspension and validates scope separately from syntax", () => {
     expect(new Machine(parse("exists x { x + 1 }")).run().status).toBe("stuck");
     expect(parse("missing").kind).toBe("variable");
     expect(() => new Machine(parse("missing"))).toThrow("Unbound variable: missing");
   });
 
-  it("associates choices to the right and gives equations tighter precedence", () => {
+  it("associates choices to the right and gives them tighter precedence than equations", () => {
+    // As Essential Verse's parser: `1 = (1 | (2 | 3))`.
     const expression = parse("1 = 1 | 2 | 3");
-    expect(expression.kind).toBe("choice");
-    if (expression.kind !== "choice") throw new Error("Expected choice");
-    expect(expression.left.kind).toBe("equal");
-    expect(expression.right.kind).toBe("choice");
+    const right = expression.kind === "exists" ? expression.body : expression;
+    const choice = right.kind === "sequence" ? right.first : right;
+    const value = choice.kind === "equal" ? choice.right : choice;
+    expect(value.kind).toBe("choice");
+    if (value.kind !== "choice") throw new Error("Expected choice");
+    expect(value.right.kind).toBe("choice");
+  });
+
+  it.each([
+    // Measured against the authors' tester (docs/verse precedence, P*/Q*).
+    ["x: any; x = 1 | 7; x", ["1", "7"]],
+    ["x := 1 | 2; x", ["1", "2"]],
+    ["x: any; x | 6 = 5; x", ["5"]],
+    ["x := 0; x < 1 | 2", ["0", "0"]],
+    ["3 < 1 | 5", ["3"]],
+    ["1 | 2 < 3", ["1", "2"]],
+    ["1 + 2 | 10 * 3", ["3", "30"]],
+    ["1 < 2 < 3", ["1"]],
+    ["1 < 3 < 2", []],
+    ["3 > 2 > 1", ["3"]],
+    ["x: any; y: any; x = y = 3; (x, y)", ["(3, 3)"]],
+    ["x: any; x = 1 | 2 = 2; x", ["2"]],
+    ["1 | 2 = 1 | 2", ["1", "2"]],
+    ["(1; 2, 3)", ["(2, 3)"]],
+    ["(1, 2; 3)", ["3"]],
+    ["x: int = 3; x", ["3"]],
+    ["x: int = 2 | 3; x", ["2", "3"]],
+    ["5 <= 4 | 6", ["5"]],
+    ["3 > 2 < 5", ["3"]],
+    ["x := 2; x > 1 | 0 < 3", ["2", "2"]],
+    ["3 > 2 >= 1", ["3"]],
+    ["1 <= 2 < 3", ["1"]],
+  ])("reads %s with Essential Verse's precedence", (source, expected) => {
+    const result = new Machine(parse(source)).run();
+    expect(result.answers.map((answer) => answer.text)).toEqual(expected);
   });
 });
 
@@ -222,7 +277,10 @@ describe("source origins", () => {
     const source = "f := ((x: any) => x + 1); f";
     const answer = new Machine(parse(source)).run().answers[0]?.value;
     if (answer?.kind !== "closure") throw new Error("Expected closure");
-    expect(sourceText(source, answer.body)).toBe("x + 1");
+    // The body starts with the parameter's match, x = any[x'], at `x: any`.
+    expect(sourceText(source, answer.body)).toBe("x: any) => x + 1");
+    const domain = answer.lambda?.declared?.domain ?? 0;
+    expect(sourceText(source, bodySpine(answer.body, domain).rest)).toBe("x + 1");
   });
 });
 
@@ -255,8 +313,26 @@ describe("parse errors", () => {
     "f := 1 => 1; f",
     "(x, y => x",
     "-x",
-    "1 = 1 = 1",
-    "1 < 2 < 3",
+    "1 | x := 2",
+    "1 | x => x",
+    // A function needs brackets where the reference would make the whole
+    // declaration its parameter.
+    "x: any = (y: int) => y; 0",
+    ":any = (y: int) => y",
+    "x := 1 where (y: int) => y; x",
+    "var f := (x: int) => x; f[1]",
+    "var f := 0; set f = (x: int) => x; 0",
+    "1 where {2 = 2} | 5",
+    "x := 1 where {2 = 2} | 5; x",
+    "x: any; x = 1 where {2 = 2} = 1; x",
+    // A nested := in those positions too.
+    "x := 1 where f := (y: int) => y; x",
+    "x: any = f := (y: int) => y; x",
+    "var x := 0; set x = f := (y: int) => y; 0",
+    "var x := f := (y: int) => y; 0",
+    // Where the reference reads < … > as a specifier.
+    "x := 2; y := 3; x < y > 0",
+    "x := 2; y := 3; x < y >= 0",
     "(1,2)[0",
   ])("rejects invalid syntax: %s", (source) => {
     expect(() => parse(source)).toThrow(ParseError);
@@ -268,7 +344,10 @@ describe("parse errors", () => {
     const lambda =
       program.kind === "exists" && program.body.kind === "sequence" ? program.body.first : null;
     const body =
-      lambda?.kind === "equal" && lambda.right.kind === "lambda" ? lambda.right.body : null;
+      lambda?.kind === "equal" && lambda.right.kind === "lambda"
+        ? bodySpine(lambda.right.body, lambda.right.declared?.domain ?? 0).rest
+        : null;
+    // The block after the parameter's match, x = any[x'].
     expect(body?.source).toEqual({ start: 17, end: 30 });
   });
 
@@ -299,7 +378,7 @@ describe("parse errors", () => {
 
   it("flattens a grouped operand's steps, and leaves plain variables in place", () => {
     expect(printCore(parse("f := (x: any) => x; f(1 + 2 * 3)")).text).toBe(
-      "exists f {\n  f = ((x: any) => x);\n  exists $1 {\n    exists $2 {\n      $1 = 2 * 3;\n      $2 = 1 + $1;\n      check<succeeds> { f[$2] }\n    }\n  }\n}",
+      "exists f {\n  f = ((x': any) => {\n    exists x {\n      exists '1 {\n        exists 'u1 {\n          x = any[x'];\n          '1 = x;\n          'u1 = x;\n          'u1\n        }\n      }\n    }\n  });\n  exists $1 {\n    exists $2 {\n      $1 = 2 * 3;\n      $2 = 1 + $1;\n      check<succeeds> { f[$2] }\n    }\n  }\n}",
     );
     expect(printCore(parse("y := 5; y + (1 + 2)")).text).toBe(
       "exists y {\n  y = 5;\n  exists $1 {\n    $1 = 1 + 2;\n    y + $1\n  }\n}",
@@ -406,15 +485,15 @@ describe("declared effects", () => {
   it("records the effect and how many parameter matches come first", () => {
     expect(lambdaOf("f := (n: any)<decides> => n; f").declared).toEqual({
       effect: "decides",
-      domain: 0,
+      domain: 2,
     });
     expect(lambdaOf("f := (n: int, m: int)<succeeds> => n; f").declared).toEqual({
       effect: "succeeds",
-      domain: 2,
+      domain: 4,
     });
     expect(lambdaOf("f := (n: any)<iterates> => n; f").declared).toEqual({
       effect: "iterates",
-      domain: 0,
+      domain: 2,
     });
   });
 
@@ -422,16 +501,16 @@ describe("declared effects", () => {
     expect(lambdaOf("f := (n: any) => n; f").declared).toEqual({
       effect: "succeeds",
       defaulted: true,
-      domain: 0,
+      domain: 2,
     });
     expect(lambdaOf("f := (n: int)<reads> => n; f").declared).toEqual({
       effect: "succeeds",
       defaulted: true,
       heap: ["reads"],
-      domain: 1,
+      domain: 2,
     });
     // The core shows the function as written.
-    expect(printCore(parse("f := (n: any) => n; f")).text).toContain("((n: any) => n)");
+    expect(printCore(parse("f := (n: any) => n; f")).text).toContain("((n': any) => {");
   });
 
   it("reads check<iterates>{e} as e's block, which allows any count", () => {
@@ -468,39 +547,49 @@ describe("declared effects", () => {
     expect(lambdaOf("f := (n: any)<decides><writes><reads> => n; f").declared).toEqual({
       effect: "decides",
       heap: ["reads", "writes"],
-      domain: 0,
+      domain: 2,
     });
     expect(lambdaOf("f := (n: any)<computes> => n; f").declared).toEqual({
       effect: "succeeds",
       defaulted: true,
       heap: [],
-      domain: 0,
+      domain: 2,
     });
     expect(lambdaOf("f := (n: any)<transacts><fails> => n; f").declared).toEqual({
       effect: "fails",
       heap: ["reads", "writes", "allocates"],
-      domain: 0,
+      domain: 2,
     });
     expect(printCore(parse("f := (n: any)<allocates><succeeds> => n; f")).text).toContain(
-      "(n: any)<succeeds><allocates> =>",
+      "(n': any)<succeeds><allocates> =>",
     );
     expect(printCore(parse("f := (n: any)<transacts> => n; f")).text).toContain(
-      "(n: any)<transacts> =>",
+      "(n': any)<transacts> =>",
     );
   });
 
-  it("matches the result against a declared range, which may mention the parameters", () => {
+  it("checks the result against a declared range, which may mention the parameters", () => {
     const run = (source: string) =>
       new Machine(parse(source)).run().answers.map((answer) => answer.text);
     const nat = "nat := ((k: any) => { k >= 0; k }); ";
-    expect(run(`${nat}f := (n: int)<decides>: nat => n - 5; all{ f[3] | f[7] }`)).toEqual(["(2,)"]);
+    // Essential Verse's `e |> t` in the range is check<succeeds>{t[q]}: a
+    // result outside the range breaks the check, whatever the effect (the
+    // rewriter is stuck on `nat(k:any) := {k >= 0; k}; f(n:int)<decides>:nat
+    // := n - 5; f[3]`), and t's one result is the call's.
+    expect(run(`${nat}f := (n: int)<decides>: nat => n - 5; all{ f[7] }`)).toEqual(["(2,)"]);
+    const broken = new Machine(parse(`${nat}f := (n: int)<decides>: nat => n - 5; f[3]`)).run();
+    expect(broken.status).toBe("stuck");
+    expect(printCore(parse(`${nat}f := (n: int): nat => n; f`)).text).toContain(
+      "check<succeeds> { nat['u2] }",
+    );
     expect(run(`${nat}f := (n: int): nat => n; f[4]`)).toEqual(["4"]);
     expect(run("g := (n: int)<succeeds>: ((r: any) => { r > n; r }) => n + 1; g(4)")).toEqual([
       "5",
     ]);
     // A range that changes the value gives what it returns.
     expect(run("f := (n: int): ((r: any) => r * 10) => n; f[4]")).toEqual(["40"]);
-    expect(lambdaOf(`f := (n: any)<decides>: int => n; f`).range?.domain).toBe(0);
+    // The range's domain is the parameter's matches: n = any[n'], then MFun's '1 = n.
+    expect(lambdaOf(`f := (n: any)<decides>: int => n; f`).range?.domain).toBe(2);
     expect(lambdaOf(`f := (n: any) => n; f`).range).toBeUndefined();
   });
 

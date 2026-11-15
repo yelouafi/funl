@@ -6,7 +6,6 @@
  * here changes one (docs/verify-machine.md).
  */
 import { checkedBody } from "./ast.ts";
-import type { Expression } from "./ast.ts";
 import { reachesUnknown } from "./declaration.ts";
 import { codeSnippet } from "./describe.ts";
 import type { AbandonCause, Branch, BranchStatus, SearchState, Task } from "./machine.state.ts";
@@ -63,33 +62,12 @@ export interface WorldOutcome {
      */
     readonly open: boolean;
   } | null;
-  /** The check inside the world that broke, with its message; null when none did. */
-  readonly broken: { readonly message: string; readonly source: SourceRange | null } | null;
-  /**
-   * For a world that ended in an error: whether the function's own check
-   * gave it (a wrong count, or a check that broke inside the body), or the
-   * parameter's matches did (a check that broke inside a type).
-   */
-  readonly errorIn: "check" | "matches" | null;
   /**
    * For a world that failed: whether the function's own check failed it (a
    * `check<decides>` or `<fails>` with no result), or the parameter's
    * matches did, which is then not a call.
    */
   readonly failedIn: "check" | "matches" | null;
-  /**
-   * For a world that ended with an error in the parameter's matches:
-   * whether a call may end otherwise. The ordinary machine ends a branch on
-   * whichever it reaches first, and a body that fails before the matches
-   * reach their error ends the call with no result (with `t := (n => { (n
-   * >= 0; n) | check<succeeds>{ fail } })`, every call of `(x: t)<decides>
-   * => fail` ends so). The world cannot say which comes first in a run: its
-   * body starts later than a call's, inside the check. It is known to be
-   * the error only where the body cannot fail at all (it is a value), or
-   * had already given a result when the error came. Otherwise this is set,
-   * and the world is read as unknown (readWorlds in src/verify.ts).
-   */
-  readonly errorBesideBody: boolean;
   /**
    * Whether the parameter's matches are done, so only the check is left. A
    * world stuck with a match still waiting, as `x: nat` waits on a tuple
@@ -99,11 +77,11 @@ export interface WorldOutcome {
    */
   readonly matched: boolean;
   /**
-   * Whether the check has ended, with a wrong count or a broken check
-   * inside, and is held back because a parameter's match is not done (the
-   * machine does not end the world on it). A run on such an argument has
-   * no check to end it: it fails, errors or is stuck as the body leaves
-   * it, and only results that wait on the matches are read from the world (heldEnding in src/verify.ts).
+   * Whether the check has ended with a wrong count, and is held back
+   * because a parameter's match is not done (the machine does not end the
+   * world on it). A run on such an argument has no check to end it: it
+   * fails or is stuck as the body leaves it, and only results that wait on
+   * the matches are read from the world (heldEnding in src/verify.ts).
    */
   readonly checkHeld: boolean;
   /**
@@ -113,7 +91,7 @@ export interface WorldOutcome {
    * verification makes that wait: it runs the body inside the function's
    * `check<fx>`, a search, which may read the unknowns around it and not
    * bind them; a call runs the body beside the matches, in one branch, and
-   * binds it. So whatever the world went on to do, stuck, failed, broken or
+   * binds it. So whatever the world went on to do, stuck, failed or
    * counted, it did without a binding every call makes, and it says nothing
    * of a call (readWorlds in src/verify.ts).
    */
@@ -151,7 +129,7 @@ export function verificationsIn(
   seen: Map<SearchRequest, (readonly WorldOutcome[])[]> = new Map(),
 ): Verification[] {
   const found: Verification[] = [];
-  for (const branch of state.branches) {
+  for (const branch of reached(state)) {
     for (const entry of branch.searches.values()) {
       if (entry.request.kind !== "verify") {
         found.push(...verificationsIn(entry.state, seen));
@@ -166,6 +144,22 @@ export function verificationsIn(
     }
   }
   return found;
+}
+
+/**
+ * The branches a search has run up to now. all and check run head-first
+ * (nextBranch in src/machine.ts): an alternative behind one that is stuck or
+ * broke a check has not run since its fork, so its copies of verifications
+ * are what they were there, waiting on what the alternative would supply,
+ * and say nothing of the run.
+ */
+function reached(state: SearchState): readonly Branch[] {
+  if (state.kind !== "all" && state.kind !== "check") return state.branches;
+  const first = state.branches.findIndex(
+    (branch) =>
+      branch.status !== "succeeded" && branch.status !== "failed" && branch.status !== "pruned",
+  );
+  return first === -1 ? state.branches : state.branches.slice(0, first + 1);
 }
 
 /**
@@ -211,7 +205,6 @@ function worldOutcome(lambda: Lambda, world: Branch): WorldOutcome {
       entry.request.body === obligation.body,
   ) ?? [undefined, undefined];
   const inner = check?.state.branches ?? [];
-  const broken = firstBroken(world);
   const beside = world.work.filter((task) => task.id !== checkTask);
   const checkHolder = world.work.find((task) => task.id === checkTask);
   const checkHeld =
@@ -219,10 +212,8 @@ function worldOutcome(lambda: Lambda, world: Branch): WorldOutcome {
     checkHolder.waiting !== null &&
     beside.length > 0 &&
     inner.length > 0 &&
-    // Every alternative has ended, or one broke a check, which ends the
-    // check whatever its other alternatives were still doing.
-    (inner.every((branch) => branch.status !== "running" && branch.status !== "stuck") ||
-      inner.some((branch) => firstBroken(branch) !== null));
+    // Every alternative has ended (a check broken inside one leaves it stuck).
+    inner.every((branch) => branch.status !== "running" && branch.status !== "stuck");
   return {
     id: world.id,
     status: world.status,
@@ -257,53 +248,18 @@ function worldOutcome(lambda: Lambda, world: Branch): WorldOutcome {
                 branch.status === "succeeded" && reachesUnknown(branch.store, branch.output),
             ),
           },
-    broken:
-      broken === null
-        ? null
-        : {
-            message: broken.diagnostic ?? "A check broke.",
-            source: broken.lastStep?.source ?? null,
-          },
-    errorIn:
-      world.status !== "error"
-        ? null
-        : errorTask(world) === checkTask && checkTask !== undefined
-          ? "check"
-          : "matches",
     failedIn:
       world.status !== "failed"
         ? null
         : world.lastStep?.taskId === checkTask && checkTask !== undefined
           ? "check"
           : "matches",
-    errorBesideBody:
-      world.status === "error" &&
-      !(errorTask(world) === checkTask && checkTask !== undefined) &&
-      obligation !== undefined &&
-      !isValue(obligation.body) &&
-      !inner.some((branch) => branch.status === "succeeded"),
     matched: beside.length === 0,
     checkHeld,
     bindsAcrossCheck: inner.some((branch) => bindsMadeByMatches(world, branch)),
     // What a held check waits on is the matches: its own wait says nothing more.
     waiting: world.status === "stuck" ? waitingWork(world, checkHeld ? beside : world.work) : [],
   };
-}
-
-/** Whether a body is a value as written, which cannot fail: `1`, `x`, `(x, 2)`, a function. */
-function isValue(body: Expression): boolean {
-  switch (body.kind) {
-    case "exists":
-      return isValue(body.body);
-    case "integer":
-    case "variable":
-    case "tuple":
-    case "lambda":
-    case "builtin":
-      return true;
-    default:
-      return false;
-  }
 }
 
 /**
@@ -325,29 +281,6 @@ function bindsMadeByMatches(world: Branch, inCheck: Branch): boolean {
     const now = dereference(world.store, { kind: "variable", id: outer });
     return now.kind === "variable" && !world.store.outerVariables.has(now.id);
   });
-}
-
-/**
- * The task of an errored branch that the error came from: the one whose
- * search holds the branch that broke, or else the one whose step ended the
- * branch.
- */
-function errorTask(branch: Branch): number | null {
-  for (const [task, entry] of branch.searches) {
-    if (entry.state.branches.some((inner) => firstBroken(inner) !== null)) return task;
-  }
-  return branch.lastStep?.taskId ?? null;
-}
-
-/** The innermost branch with an error under a branch: where a check broke. */
-function firstBroken(branch: Branch): Branch | null {
-  for (const entry of branch.searches.values()) {
-    for (const inner of entry.state.branches) {
-      const found = firstBroken(inner);
-      if (found !== null) return found;
-    }
-  }
-  return branch.status === "error" ? branch : null;
 }
 
 /** The work a stuck branch waits on, down through the searches that wait with it. */
@@ -426,7 +359,13 @@ export function assumedInto(
 ): Extract<Transition, { kind: "progress" | "blocked" | "discharge" | "unmodelled" }> {
   // A range is written as a type, and its match is that type applied to the result.
   const { body } = request;
-  const range = codeSnippet(body.kind === "apply" && body.typeCheck === true ? body.callee : body);
+  const range = codeSnippet(
+    body.kind === "apply" && body.typeCheck === true
+      ? body.callee
+      : body.kind === "ofType"
+        ? body.type
+        : body,
+  );
   const stuck = state.branches.filter((branch) => branch.status === "stuck");
   if (stuck.length > 0) {
     if (stuck.every(waitsForever)) {

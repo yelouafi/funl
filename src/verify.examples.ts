@@ -28,9 +28,9 @@
  *
  * This module does not depend on verify: verify uses it.
  */
-import { checkedBody, subexpressions } from "./ast.ts";
+import { checkedBody, parameterPattern, subexpressions } from "./ast.ts";
 import type { Expression, Pattern } from "./ast.ts";
-import { DEPTH_LIMIT_MESSAGE, Machine } from "./machine.ts";
+import { Machine } from "./machine.ts";
 import type { BranchSnapshot, MachineSnapshot, RunResult } from "./machine.ts";
 import { parse } from "./parser.ts";
 import type { Lambda } from "./runtime.ts";
@@ -95,7 +95,8 @@ export const farInteger = /\d{3}/;
  */
 export function stuckInBody(snapshot: MachineSnapshot, obligation: Expression): string | null {
   for (const { call, check, matched } of checkedCalls(snapshot, obligation)) {
-    if (call.status !== "stuck" || !matched) continue;
+    // Stuck on the checked form's own count is that form's: countsBy reads it.
+    if (call.status !== "stuck" || !matched || checkBroke(call, check)) continue;
     return waitingIn(check.snapshot.branches).join(" ") || "Its check waits.";
   }
   return null;
@@ -108,16 +109,21 @@ export function stuckInBody(snapshot: MachineSnapshot, obligation: Expression): 
  * so the call is stuck, as it is when a callee run inline gets stuck. Null
  * when the matches are done (stuckInBody) or the run is not stuck.
  *
- * A run has no held check (WorldOutcome.checkHeld): where the check ends
- * with an error while a match waits, the checked run is an error
- * (stuckBehindCheck).
+ * A run has no held check (WorldOutcome.checkHeld): where the function's
+ * own check ends with a wrong count while a match waits, that is the
+ * checked form's, not the call's, and is read apart (stuckBehindCheck).
  */
 export function stuckInMatches(snapshot: MachineSnapshot, obligation: Expression): string | null {
   const body = new Set(
     checkedCalls(snapshot, obligation).flatMap(({ call, matched }) => (matched ? [call] : [])),
   );
+  const ownCheckBroke = new Set(
+    checkedCalls(snapshot, obligation).flatMap(({ call, check }) =>
+      checkBroke(call, check) ? [call] : [],
+    ),
+  );
   for (const call of callBranches(snapshot)) {
-    if (call.status !== "stuck" || body.has(call)) continue;
+    if (call.status !== "stuck" || body.has(call) || ownCheckBroke.has(call)) continue;
     const waits = call.work.flatMap((work) => {
       const search = call.searches?.find((found) => found.taskId === work.id);
       const inner = search === undefined ? [] : waitingIn(search.snapshot.branches);
@@ -130,41 +136,65 @@ export function stuckInMatches(snapshot: MachineSnapshot, obligation: Expression
 }
 
 /**
- * For a run that ends in an error: whether the error is the function's own
- * check seeing results while a parameter's match still waits, on an
- * argument the parameter neither takes nor rejects (`x: nat` on a tuple).
- * That check is verify's: a run has none, and each of the body's results
- * waits on the matches there, so the run is stuck in them, not an error.
+ * For a stuck run of a checked call: whether the function's own check saw
+ * results while a parameter's match still waits, and is stuck on their
+ * count, on an argument the parameter neither takes nor rejects (`x: nat`
+ * on a tuple). That check is verify's: a run has none, and each of the
+ * body's results waits on the matches there, so the run is stuck in them.
  * (With no result the check's count is the run's: it fails, a call with
- * none.) A check that broke inside the body or the matches is the run's
- * own error.
+ * none.)
  */
 export function stuckBehindCheck(snapshot: MachineSnapshot, obligation: Expression): boolean {
   return checkedCalls(snapshot, obligation).some(
     ({ call, check, matched }) =>
-      errorFrom(call, check) === "check" &&
+      checkBroke(call, check) &&
       !matched &&
       check.snapshot.branches.some((branch) => branch.status === "succeeded"),
   );
 }
 
 /**
- * Where the error of an errored call branch comes from. "check": the
- * function's own check saw a wrong count, which only the checked form
- * does. "body": a check inside the body broke. "matches": anything else,
- * that is, the parameter's matches (a check that broke inside a type); a
- * run has that error too. Null for a branch that did not error.
+ * The first check stuck on its count in a run of the injected call, by its
+ * message (the program's own searches around the call are not the call's);
+ * null when none is.
  */
-function errorFrom(
-  call: BranchSnapshot,
-  check: SearchSnapshot | undefined,
-): "check" | "body" | "matches" | null {
-  if (call.status !== "error") return null;
-  for (const search of call.searches ?? []) {
-    if (firstBroken(search.snapshot.branches) === null) continue;
-    return search.taskId === check?.taskId ? "body" : "matches";
+export function brokenCheckInCall(snapshot: MachineSnapshot): string | null {
+  return brokenCheckOf(callBranches(snapshot));
+}
+
+/**
+ * The first check stuck on its count under these branches, by its
+ * message, down through the searches of the stuck ones; null when none is.
+ */
+function brokenCheckOf(branches: readonly BranchSnapshot[]): string | null {
+  for (const branch of branches) {
+    if (branch.status !== "stuck") continue;
+    for (const work of branch.work) {
+      if (work.waiting?.reason === "broken") return work.waiting.message;
+    }
+    const inner = brokenCheckOf(
+      (branch.searches ?? []).flatMap((search) => search.snapshot.branches),
+    );
+    if (inner !== null) return inner;
   }
-  return check !== undefined && call.lastStep?.taskId === check.taskId ? "check" : "matches";
+  return null;
+}
+
+/**
+ * The message of the checked form's own check where it is stuck on its
+ * count in a run of the injected call; null where it is not.
+ */
+export function ownCheckBroken(snapshot: MachineSnapshot, obligation: Expression): string | null {
+  for (const { call, check } of checkedCalls(snapshot, obligation)) {
+    const work = call.work.find((found) => found.id === check.taskId);
+    if (work?.waiting?.reason === "broken") return work.waiting.message;
+  }
+  return null;
+}
+
+/** Whether the function's own check, in the checked form, is stuck on its count. */
+function checkBroke(call: BranchSnapshot, check: SearchSnapshot): boolean {
+  return call.work.some((work) => work.id === check.taskId && work.waiting?.reason === "broken");
 }
 
 type SearchSnapshot = NonNullable<BranchSnapshot["searches"]>[number];
@@ -243,9 +273,8 @@ function waitingWorkIn(
 
 /**
  * What a run of a call shows of the function, as a finding would say it: it
- * is stuck, in the body or in the parameter's matches, a check broke,
- * inside the body or inside the parameter's matches, or the body gave this
- * many results. Null when the run shows nothing: it was cut short, the
+ * is stuck, in the body or in the parameter's matches (a check with the
+ * wrong count there among the reasons), or the body gave this many results. Null when the run shows nothing: it was cut short, the
  * parameter's matches rejected the argument, or the program never got to
  * the call.
  */
@@ -259,20 +288,11 @@ export type Shown =
        */
       readonly at: readonly (SourceRange | null)[];
     }
-  | {
-      readonly kind: "broken";
-      /**
-       * Where the check that broke is written, where the call's own run
-       * says (`shownOn`): a function may break several checks, and a call
-       * is an example of the one it breaks.
-       */
-      readonly at: SourceRange | null;
-    }
   | { readonly kind: "count"; readonly results: number };
 
 /**
  * How a call ends as the program runs it, read from a run of `plainCallOf`:
- * stuck, with an error, or with this many results in all, over every
+ * stuck, or with this many results in all, over every
  * alternative of the parameter's matches. Null when the run does not say:
  * it was cut short (by the step budget or the machine's nesting limit), or
  * the program never got to the call.
@@ -284,23 +304,13 @@ export type Ending =
       /** Where each piece of work it waits on is written. */
       readonly at: readonly (SourceRange | null)[];
     }
-  | { readonly kind: "error"; readonly message: string; readonly at: SourceRange | null }
   | { readonly kind: "results"; readonly total: number };
 
 export function endingOf(result: RunResult): Ending | null {
   if (result.status === "limited") return null;
   const calls = callBranches(result.snapshot);
-  // A check that breaks is the run's error, whatever a branch beside it does.
-  const broken = firstBroken(calls);
-  if (broken !== null) {
-    return broken.diagnostic === DEPTH_LIMIT_MESSAGE
-      ? null
-      : {
-          kind: "error",
-          message: broken.diagnostic ?? "A check broke.",
-          at: broken.lastStep?.source ?? null,
-        };
-  }
+  // The only error is the machine's nesting limit, which cut the run short.
+  if (calls.some((call) => call.status === "error")) return null;
   if (calls.some((call) => call.status === "stuck")) {
     const waiting = waitingWorkIn(calls);
     return {
@@ -316,8 +326,8 @@ export function endingOf(result: RunResult): Ending | null {
 
 /**
  * What a call shows of the function, from its two runs. The plain run says
- * how the call ends, and nothing else does: a stuck or a broken call is one
- * the program's own run leaves stuck or broken. Where the plain run ends
+ * how the call ends, and nothing else does: a stuck call is one the
+ * program's own run leaves stuck. Where the plain run ends
  * with results, the checked run says how many the body gave in one
  * alternative of the matches (the plain run's total is the sum over them,
  * and none at all is also what a rejected argument gives). The matches
@@ -332,8 +342,6 @@ export function shownOn(ending: Ending | null, counts: () => readonly number[]):
   switch (ending.kind) {
     case "stuck":
       return [{ kind: "stuck", at: ending.at }];
-    case "error":
-      return [{ kind: "broken", at: ending.at }];
     case "results":
       return [...new Set(counts())]
         .filter((results) => results <= ending.total)
@@ -358,18 +366,6 @@ export function countsBy(result: RunResult, obligation: Expression): number[] {
       ? [inner.filter((branch) => branch.status === "succeeded").length]
       : [];
   });
-}
-
-/** The innermost branch with an error under these branches: where a check broke. */
-function firstBroken(branches: readonly BranchSnapshot[]): BranchSnapshot | null {
-  for (const branch of branches) {
-    const inner = firstBroken(
-      (branch.searches ?? []).flatMap((search) => search.snapshot.branches),
-    );
-    if (inner !== null) return inner;
-    if (branch.status === "error") return branch;
-  }
-  return null;
 }
 
 /**
@@ -620,7 +616,9 @@ export function exampleSearch(program: Expression, steps: number = EXAMPLE_STEPS
 }
 
 function candidates(program: Expression, lambda: Lambda): string[] {
-  const all = [...new Set([...GRID_ARGUMENTS, ...boundaryValues(program, lambda.parameter)])];
+  const all = [
+    ...new Set([...GRID_ARGUMENTS, ...boundaryValues(program, parameterPattern(lambda))]),
+  ];
   const size = (argument: string): bigint | null => {
     if (!/^-?\d+$/.test(argument)) return null;
     const value = BigInt(argument);

@@ -306,9 +306,9 @@ const rows: readonly Row[] = [
     id: "HO2",
     source: "f := (g: type{(:int)<succeeds> => :int})<succeeds> => g(())",
     effect: "succeeds",
-    expected: "fail",
+    expected: "stuck",
     today: "fail",
-    machine: "fail",
+    machine: "stuck",
     because: "this function fails",
     needs: "none",
     authors: "fail",
@@ -323,7 +323,7 @@ const rows: readonly Row[] = [
     source:
       "gg := (x: nat)<succeeds> => 1; f := (h: type{(:int)<succeeds> => :int}, x: int)<succeeds> => h(x)",
     effect: "succeeds",
-    expected: "fail",
+    expected: "stuck",
     today: "fail",
     machine: "fail",
     because: "a function of this type may fail",
@@ -351,7 +351,7 @@ const rows: readonly Row[] = [
     source:
       "gg := (x: int)<succeeds> => (); f := (h: type{(:int)<succeeds> => :int}, x: int)<succeeds> => h(x)",
     effect: "succeeds",
-    expected: "fail",
+    expected: "stuck",
     today: "fail",
     machine: "fail",
     because: "a function of this type",
@@ -464,10 +464,10 @@ const rows: readonly Row[] = [
     id: "call-not",
     source: "half := (n: nat)<succeeds> => n; f := (x: int)<succeeds> => half(x)",
     effect: "succeeds",
-    expected: "fail",
+    expected: "stuck",
     today: "fail",
-    machine: "fail",
-    because: "may error",
+    machine: "stuck",
+    because: "may get stuck",
     needs: "none",
     authors: "fail",
   },
@@ -500,7 +500,7 @@ const rows: readonly Row[] = [
     id: "down-not",
     source: "f := (n: nat)<succeeds> => if (n < 0) then { 0 } else { f(n - 1) }",
     effect: "succeeds",
-    expected: "fail",
+    expected: "stuck",
     today: "fail",
     machine: "inconclusive",
     because: "this function fails",
@@ -527,19 +527,20 @@ const rows: readonly Row[] = [
   },
   {
     // A type that declares its effect and range is taken by its declaration
-    // and verified on its own. Its range rejects what is not an integer, so
-    // no call of it is stuck (a failure ends the run while `>=` waits), and
-    // f is proved relative to it. The authors reject the type itself
-    // (`strict(n:any)<closed><decides>:nat := { n >= 0; n }`, alone).
+    // and verified on its own, and f is proved relative to it. Its body
+    // asks for an integer first: without int[n], a tuple reaches the range
+    // while `>=` waits, which breaks the range's check (it is stuck), and both
+    // verifiers reject strict (the authors measured on
+    // `strict(n:any)<closed><decides>:nat := { n >= 0; n }`).
     id: "nat-declared",
     source:
-      "strict := (n: any)<decides>: nat => { n >= 0; n }; f := (x: strict)<succeeds> => { x >= 0; x }",
+      "strict := (n: any)<decides>: nat => { int[n]; n >= 0; n }; f := (x: strict)<succeeds> => { x >= 0; x }",
     effect: "succeeds",
     expected: "pass",
     today: "pass",
     machine: "pass",
     needs: "none",
-    authors: "fail",
+    authors: "pass",
     args: ["0", "1", "5"],
   },
   // ---- ours, from review: more facts (6a, 6b)
@@ -841,10 +842,11 @@ const rows: readonly Row[] = [
     id: "range-bad",
     source: "f := (n: int)<succeeds>: nat => n - 5",
     effect: "succeeds",
-    expected: "fail",
+    expected: "stuck",
     today: "fail",
-    machine: "fail",
-    because: "this function may fail",
+    machine: "stuck",
+    // The range's check, check<succeeds>{nat[q]}, breaks for n < 5.
+    because: "may get stuck",
     needs: "none",
     authors: "fail",
   },
@@ -897,7 +899,7 @@ const rows: readonly Row[] = [
     expected: "pass",
     today: "fail",
     machine: "pass",
-    because: "this function may fail",
+    because: "may get stuck",
     needs: "beyond",
     authors: "fail",
     args: ["0", "1", "5"],
@@ -925,7 +927,7 @@ const rows: readonly Row[] = [
     expected: "pass",
     today: "fail",
     machine: "inconclusive",
-    because: "may error",
+    because: "may get stuck",
     needs: "beyond",
     authors: "timeout",
     args: ["0", "1", "4"],
@@ -962,8 +964,9 @@ function call(row: Row, argument: string): "kept" | "broke" | "stuck" | "limited
   const result = new Machine(parse(`${prelude}${row.source}; all{f[${argument}]}`)).run(20_000);
   if (result.status === "stuck") return "stuck";
   if (result.status === "limited") return "limited";
-  // An error is a check that saw the wrong count, inside f or at a contract.
-  if (result.status === "error") return "broke";
+  // A check that saw the wrong count is stuck. An error is only the
+  // machine's nesting limit, a resource limit like the step budget.
+  if (result.status === "error") return "limited";
   const results = result.answers[0]?.value;
   const n = results?.kind === "tuple" ? results.items.length : 0;
   const { min, max } = allowed[row.effect];
@@ -1066,14 +1069,15 @@ describe("verdict table", () => {
         held.finished += run.finished;
       }
     }
-    expect(worlds).toEqual({ replayed: 189, runs: 706, unreplayed: 11 });
+    expect(worlds).toEqual({ replayed: 190, runs: 710, unreplayed: 11 });
     // The grid: 44 fixed arguments (8 of them far from zero) and the
     // boundaries each program writes. A run that does not finish is one cut
     // short by its step budget or the nesting limit (recursion from far out).
     // The prelude's nat and three are declared (<decides>) in every row, so
     // the grid holds them to runs once per row as well.
     expect(held).toEqual({ functions: 186, runs: 8184, finished: 8175 });
-  });
+    // Every row's grid and replay: the longest test here.
+  }, 20_000);
 
   it("the machine mode differs from the analysis only on the rows listed", () => {
     const differing = rows
@@ -1086,6 +1090,10 @@ describe("verdict table", () => {
       "T4: fail today, stuck in machine mode",
       "T44: pass today, stuck in machine mode",
       "Rec2: pass today, stuck in machine mode",
+      // A check with the wrong count is stuck, as in Essential Verse; the
+      // analysis still reports it as an error (HO2, call-not, range-bad).
+      "HO2: fail today, stuck in machine mode",
+      "call-not: fail today, stuck in machine mode",
       "nat-loose: pass today, stuck in machine mode",
       // A case split where the analysis joins, a comparison woken by a
       // binding, and a call followed into its body: false diagnostics today.
@@ -1097,6 +1105,7 @@ describe("verdict table", () => {
       // the analysis does not carry across the call.
       "range-down: fail today, pass in machine mode",
       "call-range: fail today, pass in machine mode",
+      "range-bad: fail today, stuck in machine mode",
       // Bounds on a sum and a product from their operands' bounds, which the
       // analysis's numbers do not carry.
       "range-sum: fail today, pass in machine mode",

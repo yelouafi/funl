@@ -87,9 +87,10 @@ describe("types as checks", () => {
   });
 
   it("unifies a fresh check's result, as an identity function would", () => {
-    // Comparing the function inside (int,) with itself is unsupported either way.
-    expect(run("p := (int,); p = tuple[p]; 1").status).toBe("stuck");
-    expect(run("p := (int,); p = ((v: any) => v)(p); 1").status).toBe("stuck");
+    // The function inside (int,) is compared with itself, which holds, as
+    // Essential Verse's EqVal (measured Q1, Q3: 1).
+    expect(run("p := (int,); p = tuple[p]; 1").answers.map((a) => a.text)).toEqual(["1"]);
+    expect(run("p := (int,); p = ((v: any) => v)(p); 1").answers.map((a) => a.text)).toEqual(["1"]);
   });
 
   it("treats a type as a function in unification", () => {
@@ -129,6 +130,63 @@ describe("types as checks", () => {
       ast.apply(ast.builtin("tuple"), x),
     );
     expect(new Machine(program).run().answers.map((answer) => answer.text)).toEqual(["(2,)"]);
+  });
+});
+
+describe("type, the type of types", () => {
+  // As in shipped Verse; Essential Verse's prelude has no `type` (see TypeName).
+  it.each([
+    // It holds of every function: a built-in type, itself, a closure, a type{…}, a built-in.
+    ["type[int]", ["int"]],
+    ["type[type]", ["type"]],
+    ["type[any]", ["any"]],
+    ["type[(x: any) => x]", ["<function x>"]],
+    ["type[type{:int}][3]", ["3"]],
+    ["type[alloc]", ["alloc"]],
+    // And of nothing else: an integer, a tuple (even (), though it can be indexed), a reference.
+    ["type[3]", []],
+    ["type[(1, 2)]", []],
+    ["type[()]", []],
+    ["r := alloc(1); type[r]", []],
+    ["x := (1 | int | (2,) | tuple); type[x]", ["int", "tuple"]],
+    // A parameter or a name that is a type, then applied.
+    ["t: type; t = int; t[5]", ["5"]],
+    ["(t: type) = tuple; t[(1,)] | t[1]", ["(1,)"]],
+    [
+      "id := (t: type, x: any) => t[x]; id[int, 5] | id[int, (1, 2)] | id[tuple, (1, 2)]",
+      ["5", "(1, 2)"],
+    ],
+    ["id := (t: type, x: any) => t[x]; id[3, 5]", []],
+    [
+      "nat := type{ n: int; n >= 0; n }; id := (t: type, x: any) => t[x]; id[nat, 3] | id[nat, -1]",
+      ["3"],
+    ],
+    // Run backwards: an unknown is returned at once, and the check waits for it.
+    ["exists x { y := type[x]; x = int; y[4] }", ["4"]],
+    ["exists x { type[x]; x = 3 }", []],
+    ["id := (t: type, x: any) => t[x]; t: any; r := id[t, 3]; t = int; r", ["3"]],
+    // A contract whose domain is :type.
+    ["f: type{(:type) => :int} = ((t: type) => t[3]); f(int) | f[3]", ["3"]],
+    ["f: type{(:type) => :type} = ((t: type) => t); g := f(int); g[2]", ["2"]],
+  ] satisfies [string, string[]][])("runs %s", (source, expected) => {
+    expect(answers(source)).toEqual(expected);
+  });
+
+  it("waits on an unknown, and explains a failed check", () => {
+    const waiting = run("exists x { type[x] }");
+    expect(waiting.status).toBe("stuck");
+    expect(waiting.events.find((event) => event.kind === "suspend")?.message).toBe(
+      "type waits until its argument is known.",
+    );
+    expect(run("type[3]").events.at(-1)?.message).toBe("type fails: 3 is an integer.");
+    expect(run("type[(1, 2)]").events.at(-1)?.message).toBe("type fails: (1, 2) is a tuple.");
+  });
+
+  it("supports manual ASTs", () => {
+    const program = ast.apply(ast.builtin("type"), ast.builtin("int"));
+    expect(new Machine(program).run().answers.map((answer) => answer.text)).toEqual(["int"]);
+    const failing = ast.apply(ast.builtin("type"), ast.integer(3));
+    expect(new Machine(failing).run().answers).toEqual([]);
   });
 });
 

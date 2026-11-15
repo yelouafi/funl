@@ -237,8 +237,8 @@ increment(4)`,
     source: `positive := (n: int)<decides> => { n > 0; n };
 positive[5] | positive[-1] | positive(-1)`,
     insight:
-      "Verse has two calls. f[x] is the plain call: it may fail, or give several results, like any expression. f(x) is check<succeeds>{f[x]}: its results are collected, and anything but exactly one is an error, not a failure. So positive[-1] fails quietly, while positive(-1) stops the program with an error. <decides> says positive may fail; without it, positive would be <succeeds>.",
-    expectedStatus: "error",
+      "Verse has two calls. f[x] is the plain call: it may fail, or give several results, like any expression. f(x) is check<succeeds>{f[x]}: its results are collected, and anything but exactly one leaves the check stuck, not failed: Essential Verse has no rule for a wrong count. So positive[-1] fails quietly, while positive(-1) is stuck, and the program with it. <decides> says positive may fail; without it, positive would be <succeeds>.",
+    expectedStatus: "stuck",
     expectedAnswers: ["5"],
   },
   {
@@ -291,8 +291,8 @@ positive[5] | positive[-1] | positive(-1)`,
     id: "delayedFunctionChoice",
     group: "Putting it together",
     title: "Delayed function choice",
-    concept: "Preserving result order",
-    description: "An earlier call gets to choose first.",
+    concept: "Choice order",
+    description: "A stuck call lets a later choice go first.",
     source: `exists f, a, b {
   a = f[0];
   b = (10 | 20);
@@ -300,9 +300,9 @@ positive[5] | positive[-1] | positive(-1)`,
   (a, b)
 }`,
     insight:
-      "The call f[0] may introduce a choice; f(0) would require exactly one result. The later choice for b waits until f is known, preserving the same answer order as Independent choices.",
+      "f[0] waits for f. A stuck call is choice-free, as in Essential Verse, so b's choice splits first; each branch then binds f and calls it. f(0) would require exactly one result.",
     expectedStatus: "complete",
-    expectedAnswers: ["(1, 10)", "(1, 20)", "(2, 10)", "(2, 20)"],
+    expectedAnswers: ["(1, 10)", "(2, 10)", "(1, 20)", "(2, 20)"],
   },
   {
     id: "collectResults",
@@ -620,7 +620,7 @@ if (x > 1) then { x > 9 } else { 0 }`,
 p := ((1, 2) | (3, 4, 5));
 add[p]`,
     insight:
-      "The call creates a and b and matches the argument against (a: int, b: int). (1, 2) fits; the three-item tuple cannot match a pair, so that call fails like any other failed equation. add(p) would make that an error instead.",
+      "The call creates a and b and matches the argument against (a: int, b: int). (1, 2) fits; the three-item tuple cannot match a pair, so that call fails like any other failed equation. add(p) would leave the call stuck instead.",
     expectedStatus: "complete",
     expectedAnswers: ["3"],
   },
@@ -785,7 +785,7 @@ fail`,
     description: "Apply int and tuple to values of each kind.",
     source: `int[3] | int[(1, 2)] | tuple[(1, 2)]`,
     insight:
-      "In Verse a type is a partial identity function: it returns its argument when the argument has the type, and fails otherwise. So checking a type is just a call, f[x], and a failed check is an ordinary failure. int((1, 2)) would be an error.",
+      "In Verse a type is a partial identity function: it returns its argument when the argument has the type, and fails otherwise. So checking a type is just a call, f[x], and a failed check is an ordinary failure. int((1, 2)) would be stuck.",
     expectedStatus: "complete",
     expectedAnswers: ["3", "(1, 2)"],
   },
@@ -821,7 +821,7 @@ exists i { int[i]; i > 0; xs[i] }`,
     title: "Types as arguments",
     concept: "Your own types",
     description: "Pass built-in and user-defined types to the same filter.",
-    source: `keep := (t: any, xs: any) => for (exists i, x { x = xs[i]; t[x] }) { x };
+    source: `keep := (t: type, xs: any) => for (exists i, x { x = xs[i]; t[x] }) { x };
 nat := (n: any)<decides> => { int[n]; n >= 0 };
 mixed := (3, (1, 2), -1, 5);
 keep(int, mixed) | keep(nat, mixed)`,
@@ -887,7 +887,7 @@ m := n + 1;
 write(r, m);
 m`,
     insight:
-      "An alternative's reads and writes wait until the alternatives before it have finished, then it runs on the heap of the last one that succeeded, so the second reads 1 and the third 2. This is how Verse threads the store (VC Appendix F). A failed alternative's writes are dropped with its branch.",
+      "The alternatives run in order: each starts once the ones before it have finished, on the heap of the last one that succeeded, so the second reads 1 and the third 2. This is how Verse threads the store (VC Appendix F). A failed alternative's writes are dropped with its branch.",
     expectedStatus: "complete",
     expectedAnswers: ["1", "2", "3"],
   },
@@ -992,10 +992,10 @@ double[3] | double[-1] | double[(1,)]`,
     title: "A type as a parameter",
     concept: "Types are values",
     description: "One parameter is a type, and the others are annotated with it.",
-    source: `swap := (t: any, x: t, y: t) => (y, x);
+    source: `swap := (t: type, x: t, y: t) => (y, x);
 swap[int, 1, 2] | swap[tuple, (), 3]`,
     insight:
-      "A type is an ordinary value, so an annotation can name a parameter: x: t matches with whatever t the caller passed. This mirrors Verse's swap(t:type, x:t, y:t). The second call fails because 3 is not a tuple.",
+      "A type is an ordinary value, so an annotation can name a parameter: x: t matches with whatever t the caller passed. This is shipped Verse's swap(t:type, x:t, y:t). The second call fails because 3 is not a tuple.",
     expectedStatus: "complete",
     expectedAnswers: ["(2, 1)"],
   },
@@ -1182,7 +1182,7 @@ h[1]`,
 f := (x: int)<succeeds> => g[x];
 f[1]`,
     insight:
-      "Verifying f, the call g[x] is not run: g declares an effect and a range, so its result is a new unknown and the range is run on it. Where x <= 0 the range rejects every result, so no finished call of g comes back and that world is discharged: it stands for no argument, if g keeps its declaration. So f is proved relative to g. But g is violated: its own range fails for n <= 0. The row says so, because f[0] does fail in a run.",
+      "Verifying f, the call g[x] is not run: g declares an effect and a range, so its result is a new unknown and the range is run on it. Where x <= 0 the range rejects every result, so no finished call of g comes back and that world is discharged: it stands for no argument, if g keeps its declaration. So f is proved relative to g. But g may get stuck: for n <= 0 its own range rejects its result, so the range's check has no result and is stuck, whatever g declares. The row says so, because f[0] is stuck in a run.",
     expectedStatus: "complete",
     expectedAnswers: ["1"],
     verifies: 2,

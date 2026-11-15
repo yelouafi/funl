@@ -67,7 +67,8 @@ describe("for", () => {
   });
 
   it("nests a round's label inside its call", () => {
-    const result = run("f := (n: any) => for (x := (n | 5)) { x }; f[1]");
+    // (With a name as the body, the body's match is MAll: an all, with no rounds.)
+    const result = run("f := (n: any) => for (x := (n | 5)) { x + 1 }; f[1]");
     const bindings = result.snapshot.branches[0]?.bindings ?? [];
     expect(
       bindings.filter((binding) => binding.name === "x").map((binding) => binding.frame),
@@ -109,6 +110,25 @@ describe("for", () => {
     expect(result.events.find((event) => event.kind === "commit")?.message).toBe(
       "Condition never holds, so for gives ().",
     );
+  });
+
+  it("gives its tuple only once every body is a value, as Essential Verse's IFor", () => {
+    // Round 1's x + 1 waits for x, which only the tuple could give.
+    const result = run(
+      "x: any; ys := for (i := 1 | 2) { if (i = 1) then { x + 1 } else { 7 } }; x = ys[1]; ys",
+    );
+    expect(result.status).toBe("stuck");
+    expect(result.snapshot.branches[0]?.work.map((task) => task.waiting?.message)).toContain(
+      "for waits: round 1's body is unfinished, so its tuple is not complete yet.",
+    );
+    // An unknown is a value: the tuple holds it, and a later equation binds it.
+    expect(
+      run(
+        "x: any; ys := for (i := 1 | 2) { if (i = 1) then { x } else { 7 } }; x = ys[1]; ys",
+      ).answers.map((answer) => answer.text),
+    ).toEqual(["(7, 7)"]);
+    // A body's failure fails the for, even before the tuple is there.
+    expect(run("x: any; y := for (i := 1 | (x = 7; 2)) { i > 1 }; y").answers).toEqual([]);
   });
 
   it.each([

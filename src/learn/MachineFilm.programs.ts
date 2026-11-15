@@ -42,7 +42,7 @@ x := (1 | 2 | 3);
 set n = n + x;
 n`,
     watch:
-      "All 3 alternatives exist at once, but a read or a write waits until every alternative before it has finished. Then it runs on the heap that the last success left: 1, then 3, then 6.",
+      "All 3 alternatives exist at once, but each one runs only once every alternative before it has finished. Then it runs on the heap that the last success left: 1, then 3, then 6.",
   },
   {
     title: "one commits and prunes",

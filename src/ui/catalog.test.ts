@@ -7,8 +7,10 @@ import { catalog } from "./catalog.ts";
 
 describe("teaching examples", () => {
   it.each(catalog)("$id matches its teaching notes within a small execution budget", (example) => {
-    // Small enough to step through; recursive examples need the most.
-    const result = new Machine(parse(example.source)).run(160);
+    // Small enough to step through; recursive examples need the most, and
+    // each parameter's MTup match and value (MFun's p), and the body's match
+    // against the result (MFun's q), add steps to every call.
+    const result = new Machine(parse(example.source)).run(500);
     expect(result.status).toBe(example.expectedStatus);
     expect(result.answers.map((answer) => answer.text)).toEqual(example.expectedAnswers);
     expect(result.snapshot.branches.length).toBeLessThanOrEqual(4);
@@ -20,9 +22,9 @@ describe("teaching examples", () => {
     verifyCover: ["h: proved"],
     // A range written as a function term is a function too, and verified.
     verifyDischarged: [
-      "g: violated",
+      "g: stuck",
       "function at line 1: proved",
-      "f: proved, relative to g, which may fail",
+      "f: proved, relative to g, which may get stuck",
     ],
     verifyDeclared: ["g: proved", "function at line 1: proved", "f: proved"],
     verifyRecursion: ["f: proved"],
@@ -48,7 +50,7 @@ describe("teaching examples", () => {
       const only = declaredFunctions(program)[example.verifies ?? -1];
       if (only === undefined) throw new Error("The example names no declared function.");
       const machine = verifyingMachine(program, { ...VERDICT_LIMITS, only });
-      const result = machine.run(200);
+      const result = machine.run(300);
       // The program gives what it gives without the verification beside it.
       expect(result.status).toBe(example.expectedStatus);
       expect(result.answers.map((answer) => answer.text)).toEqual(example.expectedAnswers);

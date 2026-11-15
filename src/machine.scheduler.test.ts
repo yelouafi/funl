@@ -52,7 +52,7 @@ describe("scheduler inspection", () => {
     const machine = sumMachine();
     const before = machine.run(7);
     const additionId = before.snapshot.branches[0]?.work[0]?.id;
-    const forked = machine.run(10);
+    const forked = machine.run(18);
     const fork = forked.events.at(-1);
     expect(fork?.kind).toBe("fork");
     expect(forked.snapshot.nextStep).toEqual({
@@ -65,7 +65,7 @@ describe("scheduler inspection", () => {
       expect(branch.work.some((task) => task.id === fork?.taskId)).toBe(false);
       expect(new Set(branch.work.map((task) => task.id)).size).toBe(branch.work.length);
     }
-    const failed = machine.run(6);
+    const failed = machine.run(29);
     expect(failed.events.at(-1)?.kind).toBe("failed");
     expect(failed.snapshot.nextStep?.branchId).toBe("root.1");
     const firstBranch = failed.snapshot.branches[0];

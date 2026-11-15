@@ -79,7 +79,7 @@ were when it was written; the sixth round moved some (its "Restructured").
   checked body against a proved function, not one stuck in the matches".
 - **R3, findings on an unreliable callee.** `relative` only turned
   "proved" into unknown, so a finding from a world that took an open
-  result for a known value was kept (`r := g[x]; (r = 1 | r = 2)` with `g`
+  result for a known value was kept (`r := g[x]; ((r = 1) | (r = 2))` with `g`
   returning an unknown: "may fail", where the run has two results). It is
   now per world: a world that relies on a callee whose results may hold
   unknowns, or of which nothing is reported (its verdict is unknown, or no
@@ -194,7 +194,7 @@ identical to main. What it found:
   finding is unrefuted (F2)".
 - **F3, a proved function contradicted through a late-bound capture.** The
   open question of stage 2: `exists c { g := (u: int)<succeeds> => (1, c);
-  f := (x: int)<succeeds> => { r := g[x]; (r = (1, 2) | r = (1, 3)); 1 };
+  f := (x: int)<succeeds> => { r := g[x]; ((r = (1, 2)) | (r = (1, 3))); 1 };
   f[0] }` proved both, and the run has two answers. The machine now
   records each declared function the program's own run calls while
   something it captures, directly or through a captured function, is still
