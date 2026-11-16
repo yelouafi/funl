@@ -2,7 +2,12 @@ import { describe, expect, it } from "vite-plus/test";
 import { Machine } from "../machine.ts";
 import { parse } from "../parser.ts";
 import { findExample } from "./catalog.ts";
-import { ambiguousNames, ambiguousNamesIn } from "./variableNames.ts";
+import {
+  ambiguousNames,
+  ambiguousNamesIn,
+  isInternalName,
+  withoutInternalUnknowns,
+} from "./variableNames.ts";
 
 function namesAfter(source: string, steps?: number): ReadonlySet<string> {
   const result = new Machine(parse(source)).run(steps);
@@ -42,5 +47,23 @@ describe("ambiguousNamesIn", () => {
   it("keeps the number only for a name printed with two ids", () => {
     const ambiguous = ambiguousNamesIn(["(?a#1, ?b#2)", "?a#1 is not known", "(?b#5, 3)"]);
     expect([...ambiguous]).toEqual(["b"]);
+  });
+});
+
+describe("internal names", () => {
+  it("are the lowering's $ and ' names, never a source identifier", () => {
+    expect(isInternalName("$1")).toBe(true);
+    expect(isInternalName("'u3")).toBe(true);
+    expect(isInternalName("x")).toBe(false);
+    expect(isInternalName("u1")).toBe(false);
+  });
+});
+
+describe("values with the lowering's unknowns hidden", () => {
+  it("leaves them anonymous, and a value that is only one reads as unknown", () => {
+    expect(withoutInternalUnknowns("(?'u2#5, 3)")).toBe("(_, 3)");
+    expect(withoutInternalUnknowns("?$1#4")).toBeNull();
+    expect(withoutInternalUnknowns("?'u2#8")).toBeNull();
+    expect(withoutInternalUnknowns("(?x#2, 1)")).toBe("(?x#2, 1)");
   });
 });

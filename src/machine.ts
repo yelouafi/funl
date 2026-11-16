@@ -2163,6 +2163,7 @@ function recordEvent(state: SearchState, branch: Branch, details: EventDetails):
     taskId: details.taskId ?? null,
     internal,
     bound: newlyBound(branch.store, details.unboundBefore),
+    changed: changedCells(branch.store, details.unboundBefore),
     // Fork children inherit the parent's fork event as their last step.
     branchStart: branch.lastStep === null || branch.lastStep.branchId !== branch.id,
     bodyStart: details.bodyStart ?? false,
@@ -2178,6 +2179,77 @@ function recordEvent(state: SearchState, branch: Branch, details: EventDetails):
 
 function unboundCells(store: Store): ReadonlySet<number> {
   return new Set([...store.cells].flatMap(([id, cell]) => (cell.binding === null ? [id] : [])));
+}
+
+/**
+ * The cells whose value, read through the store, changed in this step. Bindings
+ * are write-once, so a cell changes only when it was bound in this step or its
+ * value reaches such a cell through aliases and tuple parts. Only steps that
+ * bind something are walked, each cell once.
+ */
+function changedCells(
+  store: Store,
+  unboundBefore: ReadonlySet<number> | undefined,
+): StepEvent["changed"] {
+  if (unboundBefore === undefined) return [];
+  const boundNow = new Set(
+    [...unboundBefore].filter((id) => (store.cells.get(id)?.binding ?? null) !== null),
+  );
+  if (boundNow.size === 0) return [];
+  // Per cell: whether its value reaches a cell bound in this step, and the
+  // unbound cell it reads as when it is a chain of aliases (null otherwise).
+  // Memoized, so a step is linear in the cells and tuple items it walks.
+  interface Reach {
+    readonly changed: boolean;
+    readonly unknown: VariableId | null;
+  }
+  const reaches = new Map<VariableId, Reach>();
+  const cellReach = (id: VariableId): Reach => {
+    const known = reaches.get(id);
+    if (known !== undefined) return known;
+    // A placeholder in case of a cycle; only closures close one, and the walk
+    // stops at closures, so it is never read.
+    reaches.set(id, { changed: false, unknown: null });
+    const binding = store.cells.get(id)?.binding ?? null;
+    const reach: Reach =
+      binding === null
+        ? { changed: false, unknown: id }
+        : binding.kind === "variable"
+          ? cellReach(binding.id)
+          : { changed: valueChanged(binding), unknown: null };
+    const result = boundNow.has(id) ? { changed: true, unknown: reach.unknown } : reach;
+    reaches.set(id, result);
+    return result;
+  };
+  const valueChanged = (value: Value): boolean => {
+    switch (value.kind) {
+      case "variable":
+        return cellReach(value.id).changed;
+      case "tuple":
+        return value.items.some(valueChanged);
+      case "integer":
+      case "closure":
+      case "builtin":
+      case "ref":
+      case "skolem":
+        return false;
+      default:
+        return unreachable(value);
+    }
+  };
+  const changed: { id: number; name: string; unknownAs: string | null }[] = [];
+  for (const [id, cell] of store.cells) {
+    const binding = cell.binding;
+    if (binding === null) continue;
+    // A cell bound before this step to a leaf (an integer, a closure, …) can't change.
+    if (binding.kind !== "variable" && binding.kind !== "tuple" && !boundNow.has(id)) continue;
+    const reach = cellReach(id);
+    if (!reach.changed) continue;
+    const unknownAs =
+      reach.unknown === null ? null : (store.cells.get(reach.unknown)?.name ?? null);
+    changed.push({ id, name: cell.name, unknownAs });
+  }
+  return changed;
 }
 
 function newlyBound(

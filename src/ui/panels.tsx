@@ -7,7 +7,7 @@ import type { SearchSegment } from "./branchLocation.ts";
 import { RuntimeText } from "./RuntimeText.tsx";
 import { innermostEvent, isKeyEvent } from "./eventSignificance.ts";
 import { BranchBadge, CallFrame } from "./branchLabels.tsx";
-import { AmbiguousNamesContext } from "./variableNames.ts";
+import { AmbiguousNamesContext, isInternalName, withoutInternalUnknowns } from "./variableNames.ts";
 import { conditionText } from "../verdicts.ts";
 import { NO_ASSUMPTIONS, dischargedNote } from "./worlds.ts";
 import styles from "./App.module.css";
@@ -39,6 +39,12 @@ function knownValue(
   return fromOuter === null ? null : { text: fromOuter, pending: true };
 }
 
+function bindingsByIdOf(
+  branch: BranchSnapshot,
+): ReadonlyMap<number, BranchSnapshot["bindings"][number]> {
+  return new Map(branch.bindings.map((binding) => [binding.id, binding]));
+}
+
 /** A variable's name, with its id only when another variable shares the name. */
 function variableLabel(
   bindings: ReadonlyMap<number, Binding>,
@@ -47,7 +53,7 @@ function variableLabel(
 ): string {
   const name = bindings.get(id)?.name;
   if (name === undefined) return `#${id}`;
-  if (name.startsWith("$")) return `intermediate value #${id}`;
+  if (isInternalName(name)) return `intermediate value #${id}`;
   return ambiguous.has(name) ? `${name} #${id}` : name;
 }
 
@@ -68,7 +74,7 @@ function WaitingOn({
         const binding = bindings.get(id);
         const name = binding?.name ?? `#${id}`;
         const known = knownValue(bindings, id, outer);
-        const label = name.startsWith("$") ? "intermediate value" : name;
+        const label = isInternalName(name) ? "intermediate value" : name;
         return (
           <span
             key={id}
@@ -130,7 +136,7 @@ export function Inspector({
    * argument, in the order assumed. Null outside one.
    */
   readonly assumptions: readonly string[] | null;
-  /** Whether bindings include internal $ variables; kept across examples by the app. */
+  /** Whether bindings include the lowering's $ and ' variables; kept across examples by the app. */
   readonly showInternal: boolean;
   readonly onShowInternalChange: (show: boolean) => void;
 }) {
@@ -141,15 +147,34 @@ export function Inspector({
   const inCondition = searchKind !== undefined && searchesCondition(searchKind);
   const bindingsId = useId();
   const tasksId = useId();
+  // With the lowering's variables hidden, a value that only points at one of them
+  // reads as unknown, and its parts as `_`: the debugger names nothing it hides.
   const bindings =
-    branch?.bindings.filter((binding) => showInternal || !binding.name.startsWith("$")) ?? [];
+    branch?.bindings
+      .filter((binding) => showInternal || !isInternalName(binding.name))
+      .map((binding) => {
+        if (showInternal) return binding;
+        const linkedTo =
+          binding.aliasOf === null ? undefined : bindingsByIdOf(branch).get(binding.aliasOf);
+        return {
+          ...binding,
+          binding: binding.binding === null ? null : withoutInternalUnknowns(binding.binding),
+          aliasOf: linkedTo !== undefined && isInternalName(linkedTo.name) ? null : binding.aliasOf,
+        };
+      }) ?? [];
   const bindingsById = new Map(branch?.bindings.map((binding) => [binding.id, binding]));
   const ambiguous = useContext(AmbiguousNamesContext);
   // A search event's bindings belong to the inner store, shown when its branch is selected.
   const justBound = new Set(
     recentEvents
       .filter((event) => event.branchId === branch?.id && !event.searchEvent)
-      .flatMap((event) => event.bound.map((variable) => variable.id)),
+      // With hidden variables hidden, pointing at one of them changes nothing visible.
+      .flatMap((event) => event.changed)
+      .filter(
+        (variable) =>
+          showInternal || variable.unknownAs === null || !isInternalName(variable.unknownAs),
+      )
+      .map((variable) => variable.id),
   );
   const nextHere = nextEvent?.branchId === branch?.id ? nextEvent : undefined;
   // Step numbers are local to this search level, like the events passed in.
@@ -217,7 +242,7 @@ export function Inspector({
                     <tr
                       key={binding.id}
                       data-just-bound={justBound.has(binding.id) || undefined}
-                      title={justBound.has(binding.id) ? "Bound by the last step" : undefined}
+                      title={justBound.has(binding.id) ? "Changed by the last step" : undefined}
                     >
                       <td>
                         {binding.frame !== null && <CallFrame frame={binding.frame} />}
@@ -244,8 +269,17 @@ export function Inspector({
                                   className={styles.alias}
                                   title="A search copies outer values in when its task runs again."
                                 >
-                                  outside: <RuntimeText text={outerValue(binding.outerId) ?? ""} />,
-                                  copied in when the search resumes
+                                  outside:{" "}
+                                  <RuntimeText
+                                    text={
+                                      showInternal
+                                        ? (outerValue(binding.outerId) ?? "")
+                                        : (withoutInternalUnknowns(
+                                            outerValue(binding.outerId) ?? "",
+                                          ) ?? "unknown")
+                                    }
+                                  />
+                                  , copied in when the search resumes
                                 </small>
                               )}
                           </>

@@ -1,4 +1,5 @@
 import type { StepEvent } from "../machine.ts";
+import { isInternalName } from "./variableNames.ts";
 
 /** A search event wraps the transition that actually happened inside `all`. */
 export function innermostEvent(event: StepEvent): StepEvent {
@@ -14,7 +15,7 @@ const computations: ReadonlySet<StepEvent["operation"]> = new Set([
 
 /**
  * Key events change what the program knows or which branches exist: a source
- * variable gets a value, a primitive computes, work waits or resumes, a choice
+ * variable (not one the lowering made) gets a value, a primitive computes, work waits or resumes, a choice
  * forks, a branch starts (so each alternative opens with its first task
  * pending, like the program does at step 0), the body an if selected starts
  * (so it is seen pending after the decision), or a branch ends. Scheduling and wiring steps between them are not key.
@@ -27,5 +28,11 @@ export function isKeyEvent(event: StepEvent): boolean {
   if (inner.branchStart || inner.bodyStart) return true;
   if (inner.kind !== "progress") return true;
   if (computations.has(inner.operation)) return true;
-  return inner.bound.some((variable) => !variable.name.startsWith("$"));
+  // A source variable's value changes, directly or through the unknowns it reaches,
+  // unless it only now reads as one of the lowering's hidden unknowns.
+  return inner.changed.some(
+    (variable) =>
+      !isInternalName(variable.name) &&
+      !(variable.unknownAs !== null && isInternalName(variable.unknownAs)),
+  );
 }

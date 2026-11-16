@@ -1,6 +1,26 @@
 import { createContext } from "react";
 import type { MachineSnapshot, StepEvent } from "../machine.ts";
 
+/**
+ * Names the lowering makes, not the program: `$1` for an intermediate value and
+ * `'u1` for the parts a match introduces. Source identifiers can contain
+ * neither `$` nor `'`. The debugger hides them by default; the machine treats
+ * them like any other variable.
+ */
+export function isInternalName(name: string): boolean {
+  return name.startsWith("$") || name.startsWith("'");
+}
+
+/**
+ * A printed value with the lowering's unknowns left anonymous, for the views
+ * that hide them: `(?'u2#5, 3)` reads `(_, 3)`, and a value that is only such an
+ * unknown reads as null, i.e. unknown.
+ */
+export function withoutInternalUnknowns(text: string): string | null {
+  const anonymous = text.replace(/\?([$'][A-Za-z0-9_$']*)#\d+/g, "_");
+  return anonymous === "_" ? null : anonymous;
+}
+
 /** How the machine prints an unknown variable: `?name#id`. */
 export const variableToken = /\?([A-Za-z_$][A-Za-z0-9_$]*)#(\d+)/g;
 

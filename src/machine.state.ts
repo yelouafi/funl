@@ -184,6 +184,19 @@ export interface StepEvent {
   readonly internal: boolean;
   /** Variables of this branch's store that acquired a binding during this step. */
   readonly bound: readonly { readonly id: number; readonly name: string }[];
+  /**
+   * Variables whose value, read through the store, changed during this step:
+   * the ones bound in it, and the ones already bound whose value reaches one of
+   * those through aliases and tuple parts (after `x = 'u2`, the step `'u2 = 2`
+   * changes x). `unknownAs` names the unknown it still reads as, or is null when
+   * it has a value. Debugger metadata only, so Step can stop where a source
+   * variable changes and skip the lowering's plumbing.
+   */
+  readonly changed: readonly {
+    readonly id: number;
+    readonly name: string;
+    readonly unknownAs: string | null;
+  }[];
   /** The branch's own first transition: the root's first step or an alternative starting. */
   readonly branchStart: boolean;
   /** The first transition of the body an if selected, so it can be seen pending first. */
