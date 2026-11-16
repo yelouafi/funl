@@ -21,6 +21,36 @@ export function withoutInternalUnknowns(text: string): string | null {
   return anonymous === "_" ? null : anonymous;
 }
 
+/**
+ * Code text with the names the lowering made written `_₁`, `_₂`, …, for the
+ * views that hide them: `'1 = n; 'u1 = n + 1; 'u1` reads `_₁ = n; _₂ = n + 1;
+ * _₂`. `numbers` is the numbering so far, owned by the caller and extended
+ * here in order of first appearance, so one name keeps its number across rows
+ * and steps. The bare names (`'1`, `'u1`, `$1`) and the printed unknowns
+ * (`?'u2#8`) of one name share a number; a primed source name like `x'` stays,
+ * since its prime follows the name. Subscripts can't be read as a source name.
+ * A name cut short by `…` has no number: `_…`.
+ */
+export function withoutInternalNames(
+  text: string,
+  numbers: Map<string, number> = new Map(),
+): string {
+  const numbered = (name: string): string => {
+    const number = numbers.get(name) ?? numbers.size + 1;
+    numbers.set(name, number);
+    return `_${String(number).replace(/\d/g, (digit) => subscripts[Number(digit)] ?? digit)}`;
+  };
+  return text.replace(
+    /\?([$'][A-Za-z0-9_$']*)#\d+|(?<![\w'$?])(['$][A-Za-z0-9_]+)(?![A-Za-z0-9_…])|(?<![\w'$?])['$][A-Za-z0-9_]*(?=…)/g,
+    (_token, printed: string | undefined, bare: string | undefined) => {
+      const name = printed ?? bare;
+      return name === undefined ? "_" : numbered(name);
+    },
+  );
+}
+
+const subscripts = ["₀", "₁", "₂", "₃", "₄", "₅", "₆", "₇", "₈", "₉"];
+
 /** How the machine prints an unknown variable: `?name#id`. A name may carry primes, `x'` or `'u2`. */
 export const variableToken = /\?([A-Za-z_$'][A-Za-z0-9_$']*)#(\d+)/g;
 

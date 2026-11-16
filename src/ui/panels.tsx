@@ -7,7 +7,12 @@ import type { SearchSegment } from "./branchLocation.ts";
 import { RuntimeText } from "./RuntimeText.tsx";
 import { innermostEvent, isKeyEvent } from "./eventSignificance.ts";
 import { BranchBadge, CallFrame } from "./branchLabels.tsx";
-import { AmbiguousNamesContext, isInternalName, withoutInternalUnknowns } from "./variableNames.ts";
+import {
+  AmbiguousNamesContext,
+  isInternalName,
+  withoutInternalNames,
+  withoutInternalUnknowns,
+} from "./variableNames.ts";
 import { conditionText } from "../verdicts.ts";
 import { NO_ASSUMPTIONS, dischargedNote } from "./worlds.ts";
 import styles from "./App.module.css";
@@ -114,6 +119,7 @@ export function Inspector({
   waitingForOuter,
   assumptions,
   showInternal,
+  internalNumbers,
   onShowInternalChange,
   onHoverSource,
   onFocusSource,
@@ -138,6 +144,8 @@ export function Inspector({
   readonly assumptions: readonly string[] | null;
   /** Whether bindings include the lowering's $ and ' variables; kept across examples by the app. */
   readonly showInternal: boolean;
+  /** How hidden names are numbered in task text, kept for the whole run of a program. */
+  readonly internalNumbers: Map<string, number>;
   readonly onShowInternalChange: (show: boolean) => void;
 }) {
   const searchKind = searchPath.at(-1)?.kind;
@@ -397,7 +405,13 @@ export function Inspector({
                     <div className={styles.taskContent}>
                       <div className={styles.taskHeading}>
                         <code>
-                          <RuntimeText text={task.description} />
+                          <RuntimeText
+                            text={
+                              showInternal
+                                ? task.description
+                                : withoutInternalNames(task.description, internalNumbers)
+                            }
+                          />
                         </code>
                         {task.frame !== null && <CallFrame frame={task.frame} />}
                       </div>

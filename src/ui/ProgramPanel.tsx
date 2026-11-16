@@ -16,7 +16,7 @@ import type { SourceHighlight } from "./sourceHighlight.ts";
 import styles from "./App.module.css";
 
 function Syntax({ text }: { readonly text: string }) {
-  return text.split(/([A-Za-z_]\w*|\b\d+\b|\|)/g).map((token, index) => (
+  return text.split(/('?[A-Za-z_][\w']*|'\d+|\$\w+|\b\d+\b|\|)/g).map((token, index) => (
     <span
       key={index}
       data-token={

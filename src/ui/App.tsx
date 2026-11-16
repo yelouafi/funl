@@ -127,6 +127,9 @@ function Workbench({
   // Which kind of Step produced the displayed state; it decides what counts as
   // the batch of transitions to highlight. Trace clicks show a single transition.
   const [granularity, setGranularity] = useState<"key" | "single">("key");
+  // Hidden names in task text are numbered once per program (the workbench is
+  // remade for each example), so a name reads the same in every row and step.
+  const internalNumbers = useRef(new Map<string, number>()).current;
   const current = machine.current;
   // Verdicts belong to the program, not to a run: keep showing them while a
   // new machine starts.
@@ -446,6 +449,7 @@ function Workbench({
             waitingForOuter={enclosingBranch(snapshot, searchPath)?.status === "running"}
             assumptions={(location && enclosingWorld(snapshot, location)?.assumptions) ?? null}
             showInternal={view.showInternalVariables}
+            internalNumbers={internalNumbers}
             onShowInternalChange={(showInternalVariables) =>
               onViewChange({ showInternalVariables })
             }
