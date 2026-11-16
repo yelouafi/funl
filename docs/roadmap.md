@@ -67,17 +67,6 @@ A reference operation inside a verification abandons its world, so the verdict
 is inconclusive, and heap effects are parsed but not checked. A proposed design
 is in [verify.md](verify.md#open-questions-and-known-limits).
 
-## Other differences not yet decided
-
-These differ from Essential Verse and have no decision yet
-([departures.md](departures.md)):
-
-- **A skolem applied as a function that is not a type.** The authors'
-  rewriter gives a fresh skolem as the result (`VSkolApply`); funl's verify
-  does not model the call, so `f(t: any, x: any)<decides> := t[x]` is
-  inconclusive. A call to a type is taken as `<decides>` (approved,
-  [departures.md](departures.md#type-is-a-built-in-type)).
-
 ## Remaining sugar
 
 Verse sugar that funl does not parse: ranges `a..b`, `set x += 1`, and options

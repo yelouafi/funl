@@ -1059,7 +1059,7 @@ when `n ≤ 0`, e.g. `safe[0]`. Without `<succeeds>` written the finding reads
   matched: a function made only inside another function's body, or only on a
   path that fails first, is not verified there either. funl lists it as
   inconclusive ("not verified on its own"); the rewriter says nothing of it
-  (see [departures](departures.md#recorded-as-decided-in-verify)). Code outside any
+  (see [departures](departures.md#how-verify-reports)). Code outside any
   function may still fail anywhere.
 - **`check<iterates>{e}`** allows any count, and is `e`'s block: nothing is
   collected, as the reference rewriter makes such a check. An `<iterates>`
@@ -1098,7 +1098,7 @@ not an integer, which the parameter rejects.
   so `n ≥ 0` and `n ≠ 0` give `n ≥ 1`. A sum, difference or product of
   unknowns is a new unknown with the bounds its operands' bounds give, so
   `x * 2 >= x` is proved for a natural `x`. The authors' solver does neither
-  (see [departures](departures.md#verifys-design-not-yet-decided)).
+  (see [departures](departures.md#a-sharper-solver)).
 - **Case splits.** `one{ (x > 5; 1) | (x <= 5; 2) }` is proved: each world
   has one result. The analysis, which joins the two alternatives, would flag
   it; this is why verify runs on the machine rather than on the analysis.

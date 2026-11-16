@@ -8,17 +8,13 @@ funl does something else. What funl lacks altogether (constructs it does not
 read or run) is in [feature-map.md](feature-map.md); this page is about what
 it does differently.
 
-The entries fall into four groups, by status:
+The entries fall into two groups:
 
 - [Approved departures](#approved-departures): each is a deliberate choice,
   made with its trade-off stated and approved.
 - [Extensions](#extensions-beyond-the-authors-implementation): what funl adds
   where the authors' implementation has nothing, following VC or shipped
   Verse.
-- [Recorded as decided in verify](#recorded-as-decided-in-verify): verify's
-  design, recorded as decided with no approver named.
-- [Differences not yet decided](#differences-not-yet-decided): known
-  differences that have no decision yet.
 
 Each entry says what funl does, what Verse does, and why. The language itself
 is described in [language.md](language.md), with its terms (VC, shipped
@@ -250,6 +246,51 @@ The authors' parser accepts no `<iterates>` on `check`, and only `<fails>`,
 block, as the reference rewriter would make such a check
 (`mkCheck Iterates blk = mkCrl blk`).
 
+#### How verify reports
+
+These show more than the authors' verify does, never a different verdict.
+A comparison the world's facts already decide does not split the world: a
+discharged copy is a message in the trace, not a branch. A stuck world is a
+verdict of its own (stuck, "may get stuck"), where the rewriter rejects the
+function as it rejects a broken effect. Functions the run never makes are not
+verified, as in the authors' design, and funl lists them as inconclusive
+("not verified on its own"), where the authors say nothing of them.
+
+#### Inconclusive where verify cannot be sure
+
+Verify claims proved only when it holds for every argument. Where running
+cannot follow the program exactly, the verdict is inconclusive, with the
+reason, where the rewriter unfolds a recursion without end, times out, or
+assumes a result. This covers: recursion with no declared range, and one
+through an ascription in a branch; a budget that ends a verification, and a
+program run cut by its step budget; a call to an unknown function that is
+neither typed nor a type (`f(t: any, x: any)<decides> := t[x]`, where the
+authors' `VSkolApply` gives one fresh result); references; a function called
+before its captures are bound (`early-call`); a body that binds an unknown
+the parameter's type made (`binds-across-check`); a call taken by
+declaration that waits behind earlier choices (`declaration-waits`), or
+falls outside its hypotheses; an `<iterates>` callee, a call holding an
+unknown, and a caller of an inconclusive callee. Each is described in
+[verify.md](verify.md#approved).
+
+#### A sharper solver
+
+The fact solver sharpens a bound with a disequality and keeps bounds on
+sums, differences and products, so with
+`nat(n: any)<decides> := { int[n]; n >= 0; n }`,
+`f(x: nat)<succeeds> := { x * 2 >= x; 1 }` is proved, where the authors'
+solver makes the product a fresh unknown and rejects `f`. (On `x + 1 > x`
+the rewriter rejects from an overflow in its solver; funl follows the
+slides. That is not a departure.)
+
+#### A `<fails>` ascription fails
+
+In a caller's verification, a callee declared `<fails>` whose value is an
+ascription gives no result:
+`g(n: int)<fails> := (n > -5; :int = n); f(x: int)<decides> := { g[x]; x }`
+proves `f`. The rewriter stops with an error there (`<fails>` intersected
+with `<succeeds>`).
+
 #### Findings are reported, not rejected
 
 A function that breaks its declared effect gets a finding, and the program
@@ -332,71 +373,6 @@ whose core `Effect` has count effects only, does not.
 The Core view's inferred shapes and result counts are funl's own design, not
 from the references. Nothing is enforced and no verdict uses them; they show
 a static reading beside the dynamic one.
-
-<a id="design-differences-in-verify"></a>
-
-## Recorded as decided in verify
-
-These are verify's design, recorded as decided in its design notes with no
-approver named. Each is described, with its reason, in
-[verify.md](verify.md#recorded-as-decided). A _world_ is one copy of a
-verification, with the assumptions that led to it.
-
-- A comparison the world's facts already decide does not split the world.
-  Verdicts are the same; a discharged copy is a message, not a branch.
-- Functions the run never makes are not verified, as in the authors' design,
-  and are listed as inconclusive; the authors say nothing of them.
-- A stuck world is a verdict of its own, not a rejection like any other.
-- Verdicts come from running only: with no fallback and no summaries,
-  recursion with no declared range is inconclusive (the rewriter does not
-  end), and a budget ends a verification as inconclusive (the tester times
-  out).
-- A function the run calls before its captures are bound is inconclusive
-  (`early-call`).
-- A call taken by declaration waits as a choice does: it is taken only once
-  the parameter's matches are done and no earlier work may still choose, and
-  a stuck world where it waits is inconclusive (`declaration-waits`).
-
-## Differences not yet decided
-
-These differ from Essential Verse, and no decision has been made about them.
-
-### A recursion through an ascription in a branch
-
-`g(n: int)<succeeds> := if (n < 1) then { 0 } else { :int = g(n - 1) }` has
-no declared range (its body is not one ascription), so its recursive call is
-not taken by its declaration, and verify finds it inconclusive. The rewriter
-unfolds the recursion and accepts `g`.
-
-### A skolem applied as a function that is not a type
-
-The authors' rewriter gives a call of a skolem a fresh skolem result
-(`VSkolApply`). funl's verify does not model such a call where neither a
-function type nor `type` stands for it: `f(t: any, x: any)<decides> := t[x]`
-is inconclusive. A call to a type is the approved
-[`type` entry](#type-is-a-built-in-type).
-
-### Verify's design not yet decided
-
-These parts of verify's design differ from the authors' and carry no
-decision. Each is described in [verify.md](verify.md#not-yet-decided):
-
-- A cut run proves nothing: when the run's step budget cuts it, every
-  function is inconclusive.
-- The fact solver sharpens bounds with disequalities and keeps bounds on
-  sums, differences and products. (On `x + 1 > x` the rewriter rejects from
-  an overflow in its solver; funl follows the slides. That is not a
-  departure.)
-- A call is taken by its declaration only under stated hypotheses, and
-  Skolemise is held to the same ones; a statement such as `z: any := (x, 1)`,
-  which forgets a tuple, is inconclusive, and a `<fails>` ascription fails.
-- A world whose body waits to bind an unknown the parameter's type made is
-  inconclusive (`binds-across-check`).
-- A function that uses references is inconclusive.
-- An `<iterates>` callee is inlined, not taken by its declaration; a call
-  holding an unknown is inlined, or given up; a caller of a callee whose
-  verdict is inconclusive, or whose results may hold unknowns, is
-  inconclusive.
 
 ## Where funl follows Essential Verse over the VC paper
 

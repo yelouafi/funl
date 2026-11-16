@@ -519,8 +519,9 @@ the argument (`intSub$[u0 = intMul$[<3, u1>]; <8, 3>]`), and a primitive
 reduces only when its argument is a value. So `y: any; 2 = 8 - (3 * y; 3)` is
 stuck rather than failed. A call names its operands too but does not wait
 for its argument: the rewriter's beta takes an argument with statements in it.
-⚠ Not approved, not modelled: the rewriter does wait for statements in a call's
-callee (`y: any; 99 = (3 * y, 2)[1]` is stuck there; funl fails). A syntactically valid program can still fail, suspend, or exhaust
+⚠ Approved: the rewriter does wait for statements in a call's callee
+(`y: any; 99 = (3 * y, 2)[1]` is stuck there; funl fails; see
+[departures](departures.md#a-call-does-not-wait-for-statements-in-its-callee)). A syntactically valid program can still fail, suspend, or exhaust
 its execution budget.
 
 ## Source ranges and errors

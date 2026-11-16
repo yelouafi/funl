@@ -170,17 +170,15 @@ this design on the Machine ([verify.md](verify.md)).
 
 ## Largest gaps
 
-1. **Differences from Essential Verse not yet decided**, listed in
-   [departures.md](departures.md#differences-not-yet-decided).
-2. **References inside a verification.** Declared effects are checked by
+1. **References inside a verification.** Declared effects are checked by
    running the Machine on an unknown argument, but a reference operation there
    makes the verdict inconclusive.
-3. **Recursive `<iterates>` functions.** Verify never takes a recursive call
+2. **Recursive `<iterates>` functions.** Verify never takes a recursive call
    to an `<iterates>` function by its declaration, so generators such as
    `range` and `from` are inconclusive. The authors' rewriter does not define
    this case either.
-4. **Fairness.** funl is not normalizing, and neither is Essential Verse's
+3. **Fairness.** funl is not normalizing, and neither is Essential Verse's
    rewriter. A fair-scheduler option would show the trade-off of VC §3.7.
-5. **Top-level `one` vs all answers.** funl returns every answer, as Essential
+4. **Top-level `one` vs all answers.** funl returns every answer, as Essential
    Verse does; VC's program rule takes the first. A toggle would show the
    difference.

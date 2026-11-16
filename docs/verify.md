@@ -615,12 +615,12 @@ All but (g)'s `for` body make verify prove less than the rewriter. (f), (g)
 and (h) close soundness holes where Verse's own rule proves callers whose
 runs fail.
 
-Also conservative, and not approved as such (see "Departures from the
-authors"): a recursion through an ascription in a branch has no range (its
+Also conservative (approved with the other inconclusive cases, "Departures
+from the authors"): a recursion through an ascription in a branch has no range (its
 body is not one ascription), so it is inconclusive (E1); a statement `z: any
 := (x, 1)` forgets a tuple, and indexing an unknown tuple is not modelled
-(E15). A `<fails>` ascription fails, where `<fails>` intersected with
-`<succeeds>` is an error in the rewriter.
+(E15). And a `<fails>` ascription fails, where `<fails>`
+intersected with `<succeeds>` is an error in the rewriter.
 
 Measured with the rewriter's verify at `d0eabab` ("rejects" is its verdict on
 the caller `f`). funl's verdicts on VD1-VD6, S1-S4, P1-P16, R3-1 and A1 are
@@ -920,9 +920,8 @@ plays no part here.
 ## Departures from the authors
 
 Verdicts are Essential Verse's except where a line says otherwise. Each
-departure is in one of three groups, as in [departures.md](departures.md):
-approved by the user; recorded as decided in verify's design, with no
-approver named; or not yet decided.
+departure below is approved by the user, as listed in
+[departures.md](departures.md).
 
 ### Approved
 
@@ -948,13 +947,6 @@ approver named; or not yet decided.
   one result and is not stuck. Essential Verse has no `type`, and its
   `VSkolApply` gives a skolem's call exactly one fresh result; a type's call
   here may also give none.
-
-The stuck-type rule ("What is a call": a run stuck in the parameter's type is
-the function's, unless the type declares its effect and range) is also the
-user's decision; it follows the authors.
-
-### Recorded as decided
-
 - **Ask before splitting.** An entailed comparison does not split, so a
   discharged copy is a trace message, not a branch. Verdicts are the same.
 - **Functions with no closure.** As theirs, verify checks every function
@@ -965,6 +957,10 @@ user's decision; it follows the authors.
   failing path, is not verified there either). funl lists the others as
   inconclusive; theirs says nothing.
 - **Stuck is a verdict of its own**, not a rejection like any other.
+
+Where running cannot be sure, the verdict is inconclusive, with the reason;
+verify claims proved only for every argument. Approved as one principle:
+
 - **Verdicts come from running only.** A function running cannot decide is
   inconclusive, with the reasons: no fallback to the analysis, and no
   summary for a recursive call, so rangeless recursion is inconclusive, where
@@ -976,23 +972,14 @@ user's decision; it follows the authors.
   once the parameter's matches are done and no earlier work may still
   choose, and a stuck world where it waits is inconclusive
   (`declaration-waits`).
-
-### Not yet decided
-
 - **A cut run proves nothing**: every function is inconclusive when the
   run's step budget cuts it.
-- **The solver** sharpens a bound with a disequality (row range-down), and a
-  computed integer keeps the bounds its operands give, for sums, differences
-  and products (rows range-sum, mult), where theirs is a fresh unknown. On
-  offsets (`x + 1 > x`) theirs rejects from an overflow; funl follows the
-  slides (not a departure, "Three-way comparison").
 - **Calls taken by declaration** only for a closure the program's run made,
   only if the argument and captures hold no unknown, and only if the matches
   make no contract ("The hypotheses of a declaration"); theirs fires where
   the rewriter reaches it.
 - **Skolemise, beyond (a)-(h)**: held to the same hypotheses, and waiting as a
-  call taken by declaration does (c); E15 inconclusive; a `<fails>`
-  ascription fails.
+  call taken by declaration does (c); E15 inconclusive.
 - **`binds-across-check`.** A world whose body waits to bind an unknown the
   parameter's type made is inconclusive. The rewriter's answer on such
   programs is not measured.
@@ -1009,6 +996,18 @@ user's decision; it follows the authors.
   authors give its result a fresh skolem; funl is inconclusive, as for
   `f(t: any, x: any)<decides> := t[x]` ("Verify does not model a call to an
   unknown value with no function type").
+- **The solver** sharpens a bound with a disequality (row range-down), and a
+  computed integer keeps the bounds its operands give, for sums, differences
+  and products (rows range-sum, mult), where theirs is a fresh unknown. On
+  offsets (`x + 1 > x`) theirs rejects from an overflow; funl follows the
+  slides (not a departure, "Three-way comparison").
+- **A `<fails>` ascription fails** in a caller's verification, where
+  `<fails>` intersected with `<succeeds>` is an error in the rewriter
+  ("Skolemise").
+
+The stuck-type rule ("What is a call": a run stuck in the parameter's type is
+the function's, unless the type declares its effect and range) is also the
+user's decision; it follows the authors.
 
 Not departures: heap effects are parsed and not checked, a choice in the
 parameter's matches is verified per alternative, and a check with the wrong
@@ -1047,8 +1046,6 @@ count is stuck, all as theirs.
   stuck since it calls `f` inside `all{ … }`, where `c` is rigid; a call at
   top level binds `c` and returns. A body that binds a capture itself is
   outside proviso 2. Inconclusive instead?
-- **The choices not yet decided** ("Departures from the authors"): keep or
-  revisit.
 - **Discharged copies in the debugger.** Should a comparison the world
   already decides show as a pruned branch in the tree, for teaching, although
   no state is copied for it?
