@@ -26,7 +26,9 @@ function Syntax({ text }: { readonly text: string }) {
             ? "choice"
             : /^\d+$/.test(token)
               ? "number"
-              : "plain"
+              : /^['$]/.test(token)
+                ? "internal"
+                : "plain"
       }
     >
       {token}

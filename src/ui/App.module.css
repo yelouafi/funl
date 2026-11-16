@@ -780,6 +780,19 @@ button.treeRow:hover,
   color: var(--unknown-dim);
   font-size: 0.8em;
 }
+/* The lowering's names ('u1, '1, $1) are real but plumbing: shown, quietly, in a
+   muted colour that stays legible. An internal unknown keeps its dashed outline. */
+.variableChip[data-internal] {
+  border-color: var(--line);
+  background: none;
+  color: var(--muted);
+}
+.variableChip[data-internal] small {
+  color: var(--muted);
+}
+.internalName {
+  color: var(--muted);
+}
 /* A skolem is a constant: a solid chip, where an unknown variable's is dashed. */
 .skolemChip {
   display: inline-block;

@@ -7,12 +7,7 @@ import type { SearchSegment } from "./branchLocation.ts";
 import { RuntimeText } from "./RuntimeText.tsx";
 import { innermostEvent, isKeyEvent } from "./eventSignificance.ts";
 import { BranchBadge, CallFrame } from "./branchLabels.tsx";
-import {
-  AmbiguousNamesContext,
-  isInternalName,
-  withoutInternalNames,
-  withoutInternalUnknowns,
-} from "./variableNames.ts";
+import { AmbiguousNamesContext, isInternalName } from "./variableNames.ts";
 import { conditionText } from "../verdicts.ts";
 import { NO_ASSUMPTIONS, dischargedNote } from "./worlds.ts";
 import styles from "./App.module.css";
@@ -44,12 +39,6 @@ function knownValue(
   return fromOuter === null ? null : { text: fromOuter, pending: true };
 }
 
-function bindingsByIdOf(
-  branch: BranchSnapshot,
-): ReadonlyMap<number, BranchSnapshot["bindings"][number]> {
-  return new Map(branch.bindings.map((binding) => [binding.id, binding]));
-}
-
 /** A variable's name, with its id only when another variable shares the name. */
 function variableLabel(
   bindings: ReadonlyMap<number, Binding>,
@@ -58,7 +47,7 @@ function variableLabel(
 ): string {
   const name = bindings.get(id)?.name;
   if (name === undefined) return `#${id}`;
-  if (isInternalName(name)) return `intermediate value #${id}`;
+  if (name.startsWith("$")) return `intermediate value #${id}`;
   return ambiguous.has(name) ? `${name} #${id}` : name;
 }
 
@@ -79,7 +68,7 @@ function WaitingOn({
         const binding = bindings.get(id);
         const name = binding?.name ?? `#${id}`;
         const known = knownValue(bindings, id, outer);
-        const label = isInternalName(name) ? "intermediate value" : name;
+        const label = name.startsWith("$") ? "intermediate value" : name;
         return (
           <span
             key={id}
@@ -119,7 +108,6 @@ export function Inspector({
   waitingForOuter,
   assumptions,
   showInternal,
-  internalNumbers,
   onShowInternalChange,
   onHoverSource,
   onFocusSource,
@@ -144,8 +132,6 @@ export function Inspector({
   readonly assumptions: readonly string[] | null;
   /** Whether bindings include the lowering's $ and ' variables; kept across examples by the app. */
   readonly showInternal: boolean;
-  /** How hidden names are numbered in task text, kept for the whole run of a program. */
-  readonly internalNumbers: Map<string, number>;
   readonly onShowInternalChange: (show: boolean) => void;
 }) {
   const searchKind = searchPath.at(-1)?.kind;
@@ -155,21 +141,8 @@ export function Inspector({
   const inCondition = searchKind !== undefined && searchesCondition(searchKind);
   const bindingsId = useId();
   const tasksId = useId();
-  // With the lowering's variables hidden, a value that only points at one of them
-  // reads as unknown, and its parts as `_`: the debugger names nothing it hides.
   const bindings =
-    branch?.bindings
-      .filter((binding) => showInternal || !isInternalName(binding.name))
-      .map((binding) => {
-        if (showInternal) return binding;
-        const linkedTo =
-          binding.aliasOf === null ? undefined : bindingsByIdOf(branch).get(binding.aliasOf);
-        return {
-          ...binding,
-          binding: binding.binding === null ? null : withoutInternalUnknowns(binding.binding),
-          aliasOf: linkedTo !== undefined && isInternalName(linkedTo.name) ? null : binding.aliasOf,
-        };
-      }) ?? [];
+    branch?.bindings.filter((binding) => showInternal || !isInternalName(binding.name)) ?? [];
   const bindingsById = new Map(branch?.bindings.map((binding) => [binding.id, binding]));
   const ambiguous = useContext(AmbiguousNamesContext);
   // A search event's bindings belong to the inner store, shown when its branch is selected.
@@ -277,17 +250,8 @@ export function Inspector({
                                   className={styles.alias}
                                   title="A search copies outer values in when its task runs again."
                                 >
-                                  outside:{" "}
-                                  <RuntimeText
-                                    text={
-                                      showInternal
-                                        ? (outerValue(binding.outerId) ?? "")
-                                        : (withoutInternalUnknowns(
-                                            outerValue(binding.outerId) ?? "",
-                                          ) ?? "unknown")
-                                    }
-                                  />
-                                  , copied in when the search resumes
+                                  outside: <RuntimeText text={outerValue(binding.outerId) ?? ""} />,
+                                  copied in when the search resumes
                                 </small>
                               )}
                           </>
@@ -405,13 +369,7 @@ export function Inspector({
                     <div className={styles.taskContent}>
                       <div className={styles.taskHeading}>
                         <code>
-                          <RuntimeText
-                            text={
-                              showInternal
-                                ? task.description
-                                : withoutInternalNames(task.description, internalNumbers)
-                            }
-                          />
+                          <RuntimeText text={task.description} />
                         </code>
                         {task.frame !== null && <CallFrame frame={task.frame} />}
                       </div>

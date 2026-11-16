@@ -1,7 +1,7 @@
 import { useContext } from "react";
 import type { ReactNode } from "react";
 import styles from "./App.module.css";
-import { AmbiguousNamesContext } from "./variableNames.ts";
+import { AmbiguousNamesContext, isInternalName } from "./variableNames.ts";
 
 /** Render the machine's printable values without looking up today's bindings:
  * a trace entry must continue to show what was known when that step happened. */
@@ -10,7 +10,10 @@ export function RuntimeText({ text }: { readonly text: string }) {
   const parts: ReactNode[] = [];
   let offset = 0;
   // A skolem is printed between ⟨ and ⟩ (markedSkolemText); its name may be any text.
-  const tokens = /\?([A-Za-z_$'][A-Za-z0-9_$']*)#(\d+)|(?<![\w#'])(-?\d+)\b|(→)|⟨([^⟨⟩]*)⟩/g;
+  // A bare name the lowering made ('1, 'u1, $1, or one cut short, '…) is shown
+  // quietly, like an internal unknown's chip: it's real, but it's plumbing.
+  const tokens =
+    /\?([A-Za-z_$'][A-Za-z0-9_$']*)#(\d+)|(?<![\w'$?#])(['$](?:[A-Za-z0-9_]+|(?=…)))|(?<![\w#'$])(-?\d+)\b|(→)|⟨([^⟨⟩]*)⟩/g;
   for (const match of text.matchAll(tokens)) {
     parts.push(text.slice(offset, match.index));
     const name = match[1];
@@ -26,13 +29,24 @@ export function RuntimeText({ text }: { readonly text: string }) {
           title={label}
           data-variable-name={name}
           data-variable-id={id}
+          data-internal={isInternalName(name) || undefined}
         >
           <span aria-hidden="true">{name}</span>
           {ambiguous.has(name) && <small aria-hidden="true">#{id}</small>}
         </span>,
       );
-    } else if (match[5] !== undefined) {
-      const label = `${match[5]}: an unknown constant of this verification; nothing binds it`;
+    } else if (match[3] !== undefined) {
+      parts.push(
+        <span
+          key={match.index}
+          className={styles.internalName}
+          title="A name the lowering made, not one in the program"
+        >
+          {match[3]}
+        </span>,
+      );
+    } else if (match[6] !== undefined) {
+      const label = `${match[6]}: an unknown constant of this verification; nothing binds it`;
       parts.push(
         <span
           key={match.index}
@@ -40,15 +54,15 @@ export function RuntimeText({ text }: { readonly text: string }) {
           role="img"
           aria-label={label}
           title={label}
-          data-skolem={match[5]}
+          data-skolem={match[6]}
         >
-          <span aria-hidden="true">{match[5]}</span>
+          <span aria-hidden="true">{match[6]}</span>
         </span>,
       );
-    } else if (match[3] !== undefined) {
+    } else if (match[4] !== undefined) {
       parts.push(
         <span key={match.index} className={styles.knownValue}>
-          {match[3]}
+          {match[4]}
         </span>,
       );
     } else {

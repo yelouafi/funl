@@ -135,6 +135,10 @@ pre {
 [data-token="comment"] {
   color: var(--syntax-comment);
 }
+/* A name the lowering made, in the core view: shown, quietly. */
+[data-token="internal"] {
+  color: var(--muted);
+}
 #root {
   isolation: isolate;
 }
