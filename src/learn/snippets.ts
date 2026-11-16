@@ -76,13 +76,27 @@ export const snippets = {
   ),
 
   // 4. Functions
-  dup: snippet(`dup := (x: any) => (x, x);\ndup[3]`, ["(3, 3)"], { debug: "functionCall" }),
+  square: snippet(`square(x: int) := x * x;\nsquare[4]`, ["16"], { debug: "functionCall" }),
+  add: snippet(`add(x: int, y: int) := x + y;\nadd[2, 3]`, ["5"]),
+  wrongArgument: snippet(`square(x: int) := x * x;\nsquare[3] | square[(1, 2)] | square[5]`, [
+    "9",
+    "25",
+  ]),
+  positive: snippet(`positive(n: int)<decides> := { n > 0; n };\npositive[5] | positive[-1]`, [
+    "5",
+  ]),
+  around: snippet(`around(n: int)<iterates> := (n - 1 | n | n + 1);\naround[10]`, [
+    "9",
+    "10",
+    "11",
+  ]),
   calls: snippet(
     `positive(n: int)<decides> := { n > 0; n };
-positive[5] | positive[-1] | positive(-1)`,
+positive(5) | positive(-1)`,
     ["5"],
     { status: "stuck", debug: "checkedCall" },
   ),
+  anonymous: snippet(`((x: int) => x * x)[4]`, ["16"]),
   occurrence: snippet(`x := 3;\nf(x) := x + 1;\nf[3] | f[5]`, ["4"]),
   backwards: snippet(`f(x: any)<decides> := { x = 7; x };\nexists y { f[y]; y }`, ["7"]),
   backwardsChecked: snippet(`f(x: any)<decides> := { x = 7; x };\nexists y { f(y); y }`, [], {

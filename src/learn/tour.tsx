@@ -203,30 +203,119 @@ export const tour: Part = {
       title: "Functions and two ways to call",
       body: (
         <>
-          <p>
-            A function is written <code>parameter =&gt; body</code>, and <code>f[x]</code> calls it.
-            Let's start with a simple one:
-          </p>
-          <Run id="dup">
-            Read <code>x: any</code> as "<code>x</code>, any value". The call binds the parameter{" "}
-            <code>x</code> to 3, and gives the value of the body.
+          <p>Let's start with something familiar, a function that squares an integer:</p>
+          <Run id="square">
+            <code>x: int</code> declares the parameter <code>x</code>, which only accepts integers.
+            Note the square brackets in the call, <code>square[4]</code> (parentheses call too, and
+            we'll see the difference below).
+          </Run>
+          <p>Several parameters are separated by commas, as usual:</p>
+          <Run id="add">
+            In fact <code>add</code> takes a single argument, the tuple <code>(2, 3)</code>, and its
+            parameter <code>(x: int, y: int)</code> is a tuple too.
           </Run>
           <p>
-            Since we'll name a lot of functions, we'll use a shorter way to write them, Verse's{" "}
-            <em>definition form</em>: <code>f(p) := e</code> means <code>f := (p =&gt; e)</code>. So{" "}
-            <code>dup</code> is just <code>dup(x: any) := (x, x)</code>. It looks like a call, but
-            the <code>:=</code> after it makes it a definition. We'll use this form from now on.
+            What if the argument isn't an integer? Then the call simply fails, and like any failure,
+            the alternatives around it absorb it:
           </p>
-          <Aside label="departure">
-            Verse reads <code>f := p =&gt; e</code> as <code>(f := p) =&gt; e</code>, so there{" "}
-            <code>dup</code> needs parentheses, <code>dup := ((x: any) =&gt; (x, x))</code>. Here
-            funl departs from Verse, and reads <code>dup</code>, the way we wrote it, as a
-            definition.
+          <Run id="wrongArgument">
+            <code>square[(1, 2)]</code> fails, and we're left with the 2 other results.
+          </Run>
+          <h3>How many results</h3>
+          <p>
+            A body may fail too, which means a call may fail even on the right kind of argument. A
+            function says so with its <T k="effect" />, written after the parameter:
+          </p>
+          <Run id="positive">
+            <code>&lt;decides&gt;</code> says a call gives at most one result, i.e. it may fail.
+            Here <code>positive[-1]</code> fails.
+          </Run>
+          <p>
+            A body may also give several results. That's <code>&lt;iterates&gt;</code>:
+          </p>
+          <Run id="around">
+            <code>&lt;iterates&gt;</code> says a call gives any number of results.
+          </Run>
+          <Aside label="in Verse">
+            Verse, as it stands today, has no <code>&lt;iterates&gt;</code> function: the reference
+            rewriter accepts only the other 3 effects on a function. Here funl departs from it.
           </Aside>
           <p>
-            Why not just <code>dup(x) := (x, x)</code>? Because a parameter is not a list of names
-            to declare. It's a term matched against the argument, like one side of an equation. A
-            bare name in it is an <em>occurrence</em> of a variable already in scope, and only{" "}
+            With no effect written, as in <code>square</code>, a function claims exactly one result
+            for every argument it accepts. That's <code>&lt;succeeds&gt;</code>.
+          </p>
+          <p>
+            Note that an effect doesn't change what a call does, the run doesn't even look at it.
+            It's a claim about every call, and funl checks it with <em>verify</em>, which runs
+            beside every example of this guide. When a function breaks its claim, the finding shows
+            up under the code. We'll see findings in the section on effects, and how verify works in
+            Part III.
+          </p>
+          <Aside label="in Verse">
+            In Verse these claims are checked before the program runs, and a program that breaks one
+            is rejected. We'll see how in Part III.
+          </Aside>
+          <h3>The other call</h3>
+          <p>
+            Until now we've called with brackets. <code>f(x)</code> is the other way to call, and it
+            insists on exactly one result:
+          </p>
+          <Run id="calls">
+            <code>positive(5)</code> gives one result, so far so good. But <code>positive(-1)</code>{" "}
+            gives none.
+          </Run>
+          <p>
+            Notice that <code>positive(-1)</code> doesn't fail, it gets <em>stuck</em>. It's
+            important to distinguish between the 2. A failure is a normal result, the alternatives
+            around it just absorb it. A stuck call means the program claimed something false, and
+            nothing around it can absorb it.
+          </p>
+          <p>
+            Under the hood <code>f(x)</code> is just <code>check&lt;succeeds&gt; {"{ f[x] }"}</code>
+            , which runs the call on the side, counts the results, and insists on one. When the
+            count is wrong, the check stays as it is, and the result line says which check it was
+            and what it got.
+          </p>
+          <Aside label="the rest of the branch">
+            A stuck check doesn't stop the rest of its branch. So if something else in it fails, the
+            whole branch fails anyway, and <code>check&lt;succeeds&gt; {"{ fail }"}; fail</code>{" "}
+            simply has no answer. A stuck check only matters when nothing else decides the branch.
+          </Aside>
+          <p>
+            So <code>f(x)</code> suits a <code>&lt;succeeds&gt;</code> function like{" "}
+            <code>square</code>, since it only insists on what the function already claims. For
+            example, <code>square(4)</code> gives 16 as well. A function that may fail or give
+            several results we call with <code>f[x]</code>.
+          </p>
+          <h3>Functions without a name</h3>
+          <p>
+            A function doesn't need a name. <code>(x: int) =&gt; x * x</code> is <code>square</code>{" "}
+            on its own, and we can call it right away:
+          </p>
+          <Run id="anonymous">We'll use this form to pass a function to another one.</Run>
+          <h3>Running backwards</h3>
+          <p>
+            So far, functions behave much like in any language. Now let's see what's different.
+            Parameters are logic variables like any other. So nothing prevents us from giving a call
+            an unknown and letting the body constrain it. In other words, the function runs
+            backwards.
+          </p>
+          <Run id="backwards">
+            <code>x: any</code> declares a parameter that accepts any value. The equation{" "}
+            <code>x = 7</code> in the body binds the caller's <code>y</code>. Since <code>f</code>{" "}
+            fails on any other argument, it is <code>&lt;decides&gt;</code>.
+          </Run>
+          <Run id="backwardsChecked">
+            Hmm... the same program with <code>f(y)</code> is stuck. A check is a search, and a
+            search isn't allowed to bind unknowns from outside it. We'll come back to this rule in
+            the next section.
+          </Run>
+          <h3>Parameters are terms</h3>
+          <p>
+            You may wonder why we write <code>x: int</code> or <code>x: any</code>, and never just{" "}
+            <code>square(x) := x * x</code>. That's because a parameter isn't a list of names to
+            declare. It's a term matched against the argument, like one side of an equation. A bare
+            name in it is an <em>occurrence</em> of a variable already in scope, and only{" "}
             <code>x: t</code> (or <code>x := e</code>) declares a new one.
           </p>
           <Run id="occurrence">
@@ -240,67 +329,6 @@ export const tour: Part = {
             parameter's term, and a bare name there is an occurrence.
           </Aside>
           <p>
-            Like any other expression, a body may fail or give several results, which means a call
-            may too. So a function says how many results a call gives. This is its <T k="effect" />,
-            written after the parameter. With no effect written, a function claims exactly one
-            result (it's <code>&lt;succeeds&gt;</code>), like <code>dup</code>.{" "}
-            <code>&lt;decides&gt;</code> says at most one, i.e. the call may fail, and{" "}
-            <code>&lt;iterates&gt;</code> says any number. Here's a function that may fail:
-          </p>
-          <Run id="calls">
-            Like <code>x: any</code>, <code>n: int</code> declares the parameter, but it only
-            accepts integers (we'll see what <code>:</code> really does in the section on types).
-            Now the calls. <code>f[x]</code> is the plain call: whatever the body does, the call
-            does. <code>f(x)</code> insists on exactly one result. The third call breaks that
-            promise.
-          </Run>
-          <p>
-            Notice that the third call doesn't fail, it gets <em>stuck</em>. It's important to
-            distinguish between the 2. A failure is a normal result, the alternatives around it just
-            absorb it. A stuck call means the program claimed something false, so there's no rule to
-            go on with, and no search moves past it. Under the hood <code>f(x)</code> is just{" "}
-            <code>check&lt;succeeds&gt; {"{ f[x] }"}</code>: run the call as a nested search, count
-            the results, and insist on one. When the count is wrong, the check stays as it is, and
-            the result line says which check it was and what it got.
-          </p>
-          <p>
-            The rest of the branch still runs, though. So if something else in it fails, the whole
-            branch fails anyway: <code>check&lt;succeeds&gt; {"{ fail }"}; fail</code> simply has no
-            answer. A stuck check only matters when nothing else decides the branch.
-          </p>
-          <p>
-            Note that the stuck check doesn't come from the effect of <code>positive</code>. An
-            effect doesn't change what a call does, the run doesn't even look at it. It is a claim
-            about every call, and funl checks it with <em>verify</em>, which runs beside every
-            example of this guide. When a function breaks its claim, the finding shows up under the
-            code. <code>positive</code> keeps its claim, so there's nothing to show here. We'll see
-            findings in the section on effects, and how verify works in Part III.
-          </p>
-          <p>
-            This is also how the 2 calls fit with effects. <code>f(x)</code> on a{" "}
-            <code>&lt;succeeds&gt;</code> function insists on what the function already claims. A{" "}
-            <code>&lt;decides&gt;</code> or <code>&lt;iterates&gt;</code> function we call with{" "}
-            <code>f[x]</code>, as we did with <code>positive[5]</code>.
-          </p>
-          <Aside label="in Verse">
-            In Verse these claims are checked before the program runs, and a program that breaks one
-            is rejected. We'll see how in Part III.
-          </Aside>
-          <p>
-            Parameters are logic variables like any other. So nothing prevents us from giving a call
-            an unknown and letting the body constrain it. In other words, the function runs
-            backwards.
-          </p>
-          <Run id="backwards">
-            The equation <code>x = 7</code> in the body binds the caller's <code>y</code>. Since{" "}
-            <code>f</code> fails on any other argument, it is <code>&lt;decides&gt;</code>.
-          </Run>
-          <Run id="backwardsChecked">
-            Hmm... the same program with <code>f(y)</code> is stuck. A check is a search, and a
-            search isn't allowed to bind unknowns from outside it. We'll come back to this rule in
-            the next section.
-          </Run>
-          <p>
             Since a parameter is a term, it can be any expression, even a choice. Then the match
             alone binds the caller's unknown, and the body has nothing to do with it.
           </p>
@@ -308,9 +336,10 @@ export const tour: Part = {
             <code>f</code> accepts 1 and 2 (so <code>f[3]</code> fails). Called on the unknown{" "}
             <code>y</code>, the match offers both, and we get 2 answers.
           </Run>
+          <h3>Tuples are functions</h3>
           <p>
             A tuple is also something we can apply: <code>xs[i]</code> indexes it. What about an
-            unknown index? Indexing does the only sensible thing, it offers every position.
+            unknown index? Then indexing offers every position.
           </p>
           <Run id="indexAll">
             This is how we iterate in funl, we don't need bounds or a counter.
@@ -318,11 +347,6 @@ export const tour: Part = {
           <Run id="indexReverse">
             And this is how we search: constrain the element, then read off the index.
           </Run>
-          <Aside label="patterns">
-            A parameter can also be a tuple, <code>f(lo: int, hi: int) := …</code>. Several
-            arguments are just one tuple: <code>f[a, b]</code>. An argument of the wrong shape fails
-            the call.
-          </Aside>
         </>
       ),
     },
@@ -453,10 +477,6 @@ export const tour: Part = {
             every later square passes the test too, and the machine has no way to know the sequence
             never ends.
           </Run>
-          <Aside label="in Verse">
-            Verse, as it stands today, has no <code>&lt;iterates&gt;</code> function: the reference
-            rewriter accepts only the other 3 effects on a function. Here funl departs from it.
-          </Aside>
           <p>
             Since parameters can be unknown, a recursive function is really a relation (lists here
             are nested pairs ending in <code>()</code>).
@@ -722,8 +742,7 @@ export const tour: Part = {
           </p>
           <Aside label="in Verse">
             The slides write a function as <code>function(p){"{ e }"}</code>, and a definition as{" "}
-            <code>f(p) := e</code>, as we do. Verse also has <code>p =&gt; e</code>, which needs
-            parentheses in a definition, as we saw with <code>dup</code>.
+            <code>f(p) := e</code>, as we do. Verse also has <code>p =&gt; e</code>.
           </Aside>
           <p>
             A choice is a choice of matches: <code>i ~&gt; (3 | 4)</code> is{" "}
