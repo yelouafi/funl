@@ -102,6 +102,13 @@ positive(5) | positive(-1)`,
   backwardsChecked: snippet(`f(x: any)<decides> := { x = 7; x };\nexists y { f(y); y }`, [], {
     status: "stuck",
   }),
+  tens: snippet(`tens(x := (1 | 2 | 3)) := x * 10;\ntens[2] | tens[5]`, ["20"]),
+  tensBackwards: snippet(`tens(x := (1 | 2 | 3)) := x * 10;\nexists y { tens[y] = 20; y }`, ["2"]),
+  tensTable: snippet(`tens(x := (1 | 2 | 3)) := x * 10;\nexists y { (y, tens[y]) }`, [
+    "(1, 10)",
+    "(2, 20)",
+    "(3, 30)",
+  ]),
   choiceDomain: snippet(`f(1 | 2) := 77;\nexists y { f[y]; y }`, ["1", "2"]),
   indexAll: snippet(`xs := (3, 8, 9);\nexists i { (i, xs[i]) }`, ["(0, 3)", "(1, 8)", "(2, 9)"], {
     debug: "tupleIndex",

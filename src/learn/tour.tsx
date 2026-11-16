@@ -310,13 +310,50 @@ export const tour: Part = {
             search isn't allowed to bind unknowns from outside it. We'll come back to this rule in
             the next section.
           </Run>
-          <h3>Parameters are terms</h3>
+          <h3>Finite domains</h3>
           <p>
-            You may wonder why we write <code>x: int</code> or <code>x: any</code>, and never just{" "}
-            <code>square(x) := x * x</code>. That's because a parameter isn't a list of names to
-            declare. It's a term matched against the argument, like one side of an equation. A bare
-            name in it is an <em>occurrence</em> of a variable already in scope, and only{" "}
-            <code>x: t</code> (or <code>x := e</code>) declares a new one.
+            A parameter doesn't have to accept a whole type like <code>int</code>. It can list a few
+            values:
+          </p>
+          <Run id="tens">
+            <code>x := (1 | 2 | 3)</code> declares <code>x</code> and says what it can be. So{" "}
+            <code>tens</code> is only defined on 1, 2 and 3, and <code>tens[5]</code> fails. Think
+            of it as a lookup table.
+          </Run>
+          <p>
+            Since we know the whole domain, we can ask the table backwards: which argument gives 20?
+            (With <code>square</code> the same question would just wait, since the machine doesn't
+            list the integers.)
+          </p>
+          <Run id="tensBackwards">The equation picks the one row that gives 20.</Run>
+          <p>With nothing to constrain the argument, the call offers every row of the table:</p>
+          <Run id="tensTable">
+            We get the whole table, one result per value of the domain, in order.
+          </Run>
+          <p>When the body doesn't use the argument, the parameter doesn't even need a name:</p>
+          <Run id="choiceDomain">
+            <code>f</code> accepts 1 and 2 (so <code>f[3]</code> fails). Called on the unknown{" "}
+            <code>y</code>, the parameter alone offers both, and we get 2 answers.
+          </Run>
+          <h3>Tuples are functions</h3>
+          <p>
+            A tuple is also a function on a finite domain, its positions: <code>xs[i]</code> indexes
+            it. So an unknown index works like the unknown arguments above, and indexing offers
+            every position.
+          </p>
+          <Run id="indexAll">
+            This is how we iterate in funl, we don't need bounds or a counter.
+          </Run>
+          <Run id="indexReverse">
+            And this is how we search: constrain the element, then read off the index.
+          </Run>
+          <h3>Parameters are expressions</h3>
+          <p>
+            You may wonder why we never write just <code>square(x) := x * x</code>. That's because a
+            parameter isn't a list of names to declare. It's a term matched against the argument,
+            like one side of an equation. A bare name in it is an <em>occurrence</em> of a variable
+            already in scope, and only <code>x: t</code> (or <code>x := e</code>) declares a new
+            one.
           </p>
           <Run id="occurrence">
             The <code>x</code> of the parameter is the <code>x</code> of the first line, so{" "}
@@ -329,24 +366,11 @@ export const tour: Part = {
             parameter's term, and a bare name there is an occurrence.
           </Aside>
           <p>
-            Since a parameter is a term, it can be any expression, even a choice. Then the match
-            alone binds the caller's unknown, and the body has nothing to do with it.
+            In other words, a parameter is just an expression. In <code>f(e) := body</code>,{" "}
+            <code>e</code> can be a declaration like <code>x: int</code>, a value like{" "}
+            <code>3</code>, a choice like <code>1 | 2</code>, or a tuple of these, and a call
+            matches its argument against it. We'll see how far this goes in the section on patterns.
           </p>
-          <Run id="choiceDomain">
-            <code>f</code> accepts 1 and 2 (so <code>f[3]</code> fails). Called on the unknown{" "}
-            <code>y</code>, the match offers both, and we get 2 answers.
-          </Run>
-          <h3>Tuples are functions</h3>
-          <p>
-            A tuple is also something we can apply: <code>xs[i]</code> indexes it. What about an
-            unknown index? Then indexing offers every position.
-          </p>
-          <Run id="indexAll">
-            This is how we iterate in funl, we don't need bounds or a counter.
-          </Run>
-          <Run id="indexReverse">
-            And this is how we search: constrain the element, then read off the index.
-          </Run>
         </>
       ),
     },
