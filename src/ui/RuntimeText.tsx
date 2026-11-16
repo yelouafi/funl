@@ -10,7 +10,7 @@ export function RuntimeText({ text }: { readonly text: string }) {
   const parts: ReactNode[] = [];
   let offset = 0;
   // A skolem is printed between ⟨ and ⟩ (markedSkolemText); its name may be any text.
-  const tokens = /\?([A-Za-z_$][A-Za-z0-9_$]*)#(\d+)|(?<![\w#])(-?\d+)\b|(→)|⟨([^⟨⟩]*)⟩/g;
+  const tokens = /\?([A-Za-z_$'][A-Za-z0-9_$']*)#(\d+)|(?<![\w#])(-?\d+)\b|(→)|⟨([^⟨⟩]*)⟩/g;
   for (const match of text.matchAll(tokens)) {
     parts.push(text.slice(offset, match.index));
     const name = match[1];

@@ -21,8 +21,8 @@ export function withoutInternalUnknowns(text: string): string | null {
   return anonymous === "_" ? null : anonymous;
 }
 
-/** How the machine prints an unknown variable: `?name#id`. */
-export const variableToken = /\?([A-Za-z_$][A-Za-z0-9_$]*)#(\d+)/g;
+/** How the machine prints an unknown variable: `?name#id`. A name may carry primes, `x'` or `'u2`. */
+export const variableToken = /\?([A-Za-z_$'][A-Za-z0-9_$']*)#(\d+)/g;
 
 /**
  * Names that more than one variable shares in some scope, so their `#id` is

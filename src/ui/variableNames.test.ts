@@ -67,3 +67,9 @@ describe("values with the lowering's unknowns hidden", () => {
     expect(withoutInternalUnknowns("(?x#2, 1)")).toBe("(?x#2, 1)");
   });
 });
+
+describe("primed names", () => {
+  it("are read as variables, like x' and 'u2", () => {
+    expect(ambiguousNamesIn(["(?x'#1, ?x'#4)", "?'u2#8"])).toEqual(new Set(["x'"]));
+  });
+});
