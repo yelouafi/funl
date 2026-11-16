@@ -3,10 +3,10 @@ import type { Part } from "./parts.tsx";
 import { Run } from "./Runnable.tsx";
 import { T } from "./Term.tsx";
 
-/** The authors' slides and Simon Peyton Jones's lecture notes, kept in the repository. */
-const tasteOfVerse =
-  "https://github.com/yelouafi/funl/blob/main/docs/verse/SPJ_Verse-Slide%201.pdf";
-const lecture1 = "https://github.com/yelouafi/funl/blob/main/docs/verse/SPJ_lecture1_Notes.pdf";
+/** The authors' slides and Simon Peyton Jones's lecture notes, from his OPLSS 2026 lectures. */
+const lectures = "https://simon.peytonjones.org/oplss-26/";
+const lecture1 =
+  "https://www.cs.uoregon.edu/research/summerschool/summer26/_lectures/SPJ_lecture1_Notes.pdf";
 
 export const tour: Part = {
   id: "tour",
@@ -14,15 +14,12 @@ export const tour: Part = {
   title: "The language",
   lede: (
     <>
-      In this part we're going to learn funl, a small language built on the ideas of Verse. In this
-      guide, Verse means <T k="essentialVerse" />, the latest version of the language by its
-      authors, defined on GitHub. It grew out of the calculus of <T k="vc">the VC paper</T> (ICFP
-      2023), and it is not shipped Verse, the language Epic released in UEFN. There are 3 things
-      that set funl apart from the functional languages you may know. An expression can give zero,
-      one or many values. Variables are bound by equations, in any order. And there are no booleans:
-      an expression either succeeds or fails, and that is the control flow. We'll go through small
-      programs, one feature at a time. All the programs below are live: you can edit them and they
-      run again on the real machine.
+      In this part we're going to learn the ideas of <T k="essentialVerse">Verse</T> through funl.
+      There are 3 things that set them apart from the functional languages you may know. An
+      expression can give zero, one or many values. Variables are bound by equations, in any order.
+      And there are no booleans: an expression either succeeds or fails, and that is the control
+      flow. We'll go through small programs, one feature at a time. All the programs below are live:
+      you can edit them and they run again on the real machine.
     </>
   ),
   sections: [
@@ -96,11 +93,9 @@ export const tour: Part = {
             answer comes first.
           </p>
           <p>
-            Before we go on, here's a small puzzle from the authors' slides,{" "}
-            <a href={tasteOfVerse}>
-              <em>A taste of Verse</em>
-            </a>{" "}
-            (slide 14). What does <code>0 &lt; x &lt; 20</code> do?
+            Before we go on, here's a small puzzle from{" "}
+            <a href={lectures}>the slides of the first lecture</a>, <em>A taste of Verse</em> (slide
+            14). What does <code>0 &lt; x &lt; 20</code> do?
           </p>
           <Run id="chain">
             <code>&lt;</code> groups to the right, so this is <code>0 &lt; (x &lt; 20)</code>. The
@@ -615,7 +610,8 @@ export const tour: Part = {
             often a <T k="partialIdentity" />: it returns its argument if the argument belongs to
             the type, and fails otherwise. <code>int</code>, <code>tuple</code>, <code>any</code>{" "}
             and <code>type</code> are built in (<code>any</code> accepts every value, and{" "}
-            <code>type</code> every function, so every type).
+            <code>type</code> every function not declared <code>&lt;iterates&gt;</code>, so every
+            type).
           </p>
           <Run id="typeFilter">
             A type check is a call, and a failed check is an ordinary failure. So a type filters
@@ -632,7 +628,9 @@ export const tour: Part = {
           <Run id="keep">
             <code>nat</code> checks its argument and returns it, or fails, so like most types it is{" "}
             <code>&lt;decides&gt;</code>. <code>keep</code> filters a tuple by whatever type we hand
-            it, and <code>t: type</code> says that <code>t</code> is one.
+            it, and <code>t: type</code> says that <code>t</code> is one. A type gives at most one
+            result, so <code>type</code> holds of any function except one declared{" "}
+            <code>&lt;iterates&gt;</code>.
           </Run>
           <Aside label="departure">
             Here funl departs from Verse, which has no built-in <code>type</code>: there{" "}

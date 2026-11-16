@@ -1,6 +1,6 @@
 /*
  * The bounded argument grid, the second oracle for verify's machine mode
- * (docs/verify-machine.md). Replay holds each world to runs on its
+ * (docs/verify.md). Replay holds each world to runs on its
  * witnesses, but a world that took a call by its declaration has none: its
  * path speaks of a result no argument determines. So the verdict itself is
  * held to runs: a function reported `proved` is run on the ordinary machine
@@ -254,8 +254,9 @@ export function declaredNames(definitions: string): string[] {
 /**
  * Whether every declaration a proved function relies on is proved too,
  * through the declarations those rely on; null when one is not. `typed`
- * says the function's own parameter has a function type, which it assumes
- * its argument keeps. A callee's function type is the callee's assumption:
+ * says the function's own parameter has a function type, or a part of its
+ * argument is called as a type, which it assumes its argument keeps. A
+ * callee's function type is the callee's assumption:
  * a caller is never proved through it without showing it (the call is run
  * instead, src/declaration.ts), so it does not restrict the caller's
  * arguments.
@@ -263,7 +264,9 @@ export function declaredNames(definitions: string): string[] {
 function reliedOn(reports: VerifyReport, start: Lambda): { readonly typed: boolean } | null {
   const seen = new Set<Lambda>([start]);
   const pending = [start];
-  let typed = false;
+  // A call to a part of the argument that `type` holds of assumes that type
+  // gives at most one result, as a function type assumes its declaration.
+  let typed = reports.of(start)?.worlds.some((world) => world.callsType) ?? false;
   for (let lambda = pending.pop(); lambda !== undefined; lambda = pending.pop()) {
     for (const callee of reports.of(lambda)?.relies ?? []) {
       if (seen.has(callee)) continue;

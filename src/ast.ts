@@ -63,7 +63,7 @@ export function isTypeName(name: BuiltinName): name is TypeName {
  * How many results `check<effect>{e}` requires of e, as in Essential Verse:
  * succeeds exactly one, decides at most one, fails none, and iterates any
  * number (the reference rewriter's Effect: Fails, Succeeds, Decides,
- * Iterates). A count outside that is an error, not a failure. Verse's
+ * Iterates). A count outside that leaves the check stuck, not failed. Verse's
  * `f(x)` is `check<succeeds>{f[x]}`.
  */
 export type CheckEffect = "succeeds" | "decides" | "fails" | "iterates";
@@ -107,7 +107,8 @@ export interface Effects {
 /**
  * A function's declared effects, `(p)<fx> => e`. As in Essential Verse they do
  * not change a run: the authors' rewriter ignores <fx> outside verify, and
- * only verify checks the body against it. domain counts the statements at the
+ * only verify checks the body against it. funl's one exception: `type[f]`
+ * fails when f is declared <iterates> (docs/departures.md). domain counts the statements at the
  * start of the body, along its spine of sequences (through exists), that match
  * the parameter; verify checks the rest, as `p := (u ⇝ at); check<fx>{…}`.
  */

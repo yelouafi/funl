@@ -1,5 +1,5 @@
 /*
- * Calls taken by declaration, inside a verification (docs/verify-machine.md,
+ * Calls taken by declaration, inside a verification (docs/verify.md,
  * "Calls"): the body is not run, and what the function declares stands for
  * it, as the authors' Skolemise does for a declared range.
  *
@@ -7,7 +7,7 @@
  * hypotheses. Each one is established where the call is made (`discharge`),
  * or the call is not taken by declaration: it is run instead, which is
  * exact, or, where running it would not end (recursion) or cannot be done
- * (an unknown function), the verdict is unknown.
+ * (an unknown function), the verdict is inconclusive.
  *
  * Three policies say which declaration a call could be taken by:
  * a function type around an unknown function (`contractAroundSkolem`), a
@@ -34,8 +34,8 @@ import type {
 } from "./runtime.ts";
 import { bindVariable, dereference, freshVariable, instantiatePattern } from "./store.ts";
 import type { Store } from "./store.ts";
-import { ask, isArgumentPart, partName, relying, resultSkolem } from "./world.ts";
-import type { Question } from "./world.ts";
+import { ask, isArgumentPart, partName, relying, resultSkolem, typeResultSkolem } from "./world.ts";
+import type { Question, World } from "./world.ts";
 
 /**
  * What verify knows, at a step inside a verification, beyond the store: the
@@ -381,16 +381,83 @@ function iteratesRefusal(what: string): Refusal {
 }
 
 /**
+ * A call to an unknown function that `type` holds of (the world's question
+ * "type"), taken as one result or none, as <decides>, with no range: the
+ * world splits into one where the call gives no result and one where it
+ * gives one, an unknown of which nothing is known (finishTypeCall).
+ * Essential Verse's VSkolApply gives exactly one; funl's type may fail
+ * (docs/departures.md).
+ *
+ * A call to a type is assumed to give at most one result and not to get
+ * stuck. For a closure that holds by its declaration, which `type` reads:
+ * it rejects one declared <iterates>. A `type{e}` term and a built-in
+ * declare nothing and pass `type` all the same (`type{1 | 1}` gives two
+ * results), so for them it is only assumed, as a function type is.
+ *
+ * The hypotheses of a declaration, as for a function type
+ * (contractAroundSkolem): count, the function is part of the argument,
+ * which the verification assumes gives at most one result (proviso 1); step,
+ * the argument holds no unknown the body could bind; domain, there are no
+ * matches to run; known-result, settled by trustsOpenResult in the report,
+ * as the result may be anything.
+ */
+export function callToType(
+  store: Store,
+  world: World,
+  operation: Apply,
+  callee: Extract<Value, { kind: "skolem" }>,
+): Transition {
+  if (!isArgumentPart(world, callee.id)) {
+    return {
+      kind: "unmodelled",
+      message:
+        "Verify takes a call to an unknown type as <decides> only where the type is part of the argument, whose types verify assumes give at most one result.",
+    };
+  }
+  if (operation.late === true || reachesUnknown(store, operation.argument)) {
+    return withUnknown({ store, callee, operation }, "call to an unknown type", "type");
+  }
+  const name = callLabel(store, operation);
+  return {
+    kind: "progress",
+    message: `Call ${name}, a type: it is taken as one result or none, as <decides>.`,
+    operations: [
+      {
+        kind: "type-call",
+        name: operation.name,
+        argument: operation.argument,
+        destination: operation.destination,
+        result: null,
+      },
+    ],
+  };
+}
+
+/** A call that verify neither runs nor takes yet: its callee may be a skolem. */
+interface HeldCall {
+  readonly store: Store;
+  readonly callee: Value;
+  readonly operation: Apply;
+}
+
+/**
  * A call that can be neither run nor taken by declaration, for an unknown
  * it holds. Reached first with the unknown, it waits, marked: the body
  * would have run with it. Should the unknown come, what the body did with
  * it meanwhile is not known, and the world is given up.
  */
-function withUnknown({ store, callee, operation }: Site, what: string): Refusal {
+function withUnknown(
+  { store, callee, operation }: HeldCall,
+  what: string,
+  standsFor: "declaration" | "type" = "declaration",
+): Refusal {
   if (operation.late !== true) {
     return {
       kind: "progress",
-      message: `This ${what} holds an unknown: it cannot be taken by declaration.`,
+      message:
+        standsFor === "type"
+          ? `This ${what} holds an unknown: it cannot be taken as the type's one result or none.`
+          : `This ${what} holds an unknown: it cannot be taken by declaration.`,
       operations: [{ ...operation, late: true }],
     };
   }
@@ -404,7 +471,10 @@ function withUnknown({ store, callee, operation }: Site, what: string): Refusal 
     kind: "blocked",
     blocker: {
       reason: "unknown",
-      message: `This ${what} holds an unknown, which no declaration speaks of.`,
+      message:
+        standsFor === "type"
+          ? `This ${what} holds an unknown, which the type may bind.`
+          : `This ${what} holds an unknown, which no declaration speaks of.`,
       variables: [],
     },
   };
@@ -647,14 +717,11 @@ export function finishByDeclaration(
     };
   }
   if (!choiceAllowed) {
-    return {
-      kind: "blocked",
-      blocker: {
-        reason: "choice-order",
-        message: `${operation.ascribed === undefined ? `${name} is taken by its declaration` : `${what} is skolemised`}, and waits as its body may: an earlier computation may still introduce a choice.`,
-        variables: [],
-      },
-    };
+    return waitsAsChoice(
+      operation.ascribed === undefined
+        ? `${name} is taken by its declaration`
+        : `${what} is skolemised`,
+    );
   }
   const callee = operation.call.lambda;
   const open = operation.result === null ? openAscription(store, operation) : null;
@@ -683,15 +750,16 @@ export function finishByDeclaration(
     };
   }
   if (declaration.effect === "decides") {
-    const question: Question = { kind: "returns", skolem: operation.result };
-    const answer = ask(holder.current, question);
-    if (answer === "unknown") return { kind: "assume", question };
-    if (answer === "false") {
-      return { kind: "failure", message: `${what} fails here, as <decides> allows.` };
-    }
+    const failed = returnsSplit(
+      holder.current,
+      operation.result,
+      `${what} fails here, as <decides> allows.`,
+    );
+    if (failed !== null) return failed;
   }
   const result: Value = { kind: "skolem", id: operation.result, offset: 0n };
-  const input = freshVariable(store, declaration.range.input, name);
+  const { range } = declaration;
+  const input = freshVariable(store, range.input, name);
   bindVariable(store, input, result);
   return {
     kind: "progress",
@@ -702,13 +770,85 @@ export function finishByDeclaration(
     operations: [
       {
         kind: "assume",
-        check: declaration.range.check,
+        check: range.check,
         callee: operation.name,
         ...(operation.ascribed === undefined
           ? {}
           : { ruledOutBy: `the ascription :${operation.ascribed} in ${operation.name}` }),
-        environment: new Map(operation.environment).set(declaration.range.input, input.id),
+        environment: new Map(operation.environment).set(range.input, input.id),
         destination: operation.destination,
+      },
+    ],
+  };
+}
+
+/**
+ * A step that stands for a body which may fork waits as a choice does:
+ * behind earlier work that may still choose (see finishByDeclaration).
+ */
+function waitsAsChoice(what: string): Transition {
+  return {
+    kind: "blocked",
+    blocker: {
+      reason: "choice-order",
+      message: `${what}, and waits as its body may: an earlier computation may still introduce a choice.`,
+      variables: [],
+    },
+  };
+}
+
+/**
+ * The split of a call taken as one result or none: on whether it returned,
+ * its result being this skolem. The step that asks, as a failure where it
+ * did not return, or null to go on with the result.
+ */
+function returnsSplit(world: World, result: SkolemId, fails: string): Transition | null {
+  const question: Question = { kind: "returns", skolem: result };
+  const answer = ask(world, question);
+  if (answer === "unknown") return { kind: "assume", question };
+  return answer === "false" ? { kind: "failure", message: fails } : null;
+}
+
+/**
+ * The rest of a call to an unknown type (callToType): as the rest of a
+ * call taken by declaration, it waits as a choice does, since the type's
+ * body may fork, then splits on whether the call returns. There are no
+ * matches to wait for, and no range: the result is a new skolem of which
+ * nothing is known, whose own "returns" is this call's alone.
+ */
+export function finishTypeCall(
+  store: Store,
+  operation: Extract<Operation, { kind: "type-call" }>,
+  choiceAllowed: boolean,
+): Transition {
+  if (store.world === null) throw new Error("A call to a type is taken so only in a verify.");
+  const holder = store.world;
+  const name = callLabel(store, { ...operation, name: partName(operation.name) ?? "…" });
+  if (!choiceAllowed)
+    return waitsAsChoice(`${name}, a call to a type, is taken as one result or none`);
+  if (operation.result === null) {
+    const [world, result] = typeResultSkolem(holder.current, name);
+    holder.current = world;
+    return {
+      kind: "progress",
+      message: `${name} is not run: a type gives at most one result, and its result, if it has one, is an unknown value.`,
+      operations: [{ ...operation, result }],
+    };
+  }
+  const failed = returnsSplit(
+    holder.current,
+    operation.result,
+    `${name} fails here: a type may reject its argument.`,
+  );
+  if (failed !== null) return failed;
+  return {
+    kind: "progress",
+    message: `${name} returns an unknown value, of which nothing is known.`,
+    operations: [
+      {
+        kind: "unify",
+        left: operation.destination,
+        right: { kind: "skolem", id: operation.result, offset: 0n },
       },
     ],
   };

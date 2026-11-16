@@ -457,7 +457,7 @@ const measured: readonly Measured[] = [
   },
   { id: "W6", source: "t(i: int)<decides> := (3, 7)[i]; exists i { i = :t }", ...done() },
   // An equation on the right is split (Norm2): each part meets x, not the
-  // other part, so an outer x inside a search waits in both (review round 1).
+  // other part, so an outer x inside a search waits in both.
   {
     id: "Q1",
     source: "x: any; all{ y: any; z: any; x = ((y,) = (z,)); y = 1; z = 2 }",
@@ -474,7 +474,7 @@ const measured: readonly Measured[] = [
     ...stuck,
   },
   // Norm2 through the rules that hand the value on (Norm1, a resolved
-  // choice or if, a block, MDef): each part meets x (review round 2).
+  // choice or if, a block, MDef): each part meets x.
   {
     id: "Y0",
     source: "x: any; all{ y: any; z: any; w: any; x = { 1; (y,) = (z,) }; y = 1; z = 2 }; 5",
@@ -600,7 +600,7 @@ const measured: readonly Measured[] = [
   { id: "AS4", source: "f((a: any) = 3) := a; f[7]", ...done("3") },
   { id: "AS5", source: "y: any; :int = y; y = 4; y", ...done("4") },
   { id: "AS6", source: "t(k: any) := (k | k + 1); :t = 3", ...stuck },
-  // Norm2 in a match (review round 3): a body's tail `x = T` meets T with q
+  // Norm2 in a match: a body's tail `x = T` meets T with q
   // as the value (R*), and the `u = e` of a part whose rule is an equation
   // is split too, `v = u; v = e` (P*).
   {
@@ -668,7 +668,7 @@ const measured: readonly Measured[] = [
     source: "f(a: any, (y: any,) = 3) := 5; x: any; all{ f[1, x] }",
     ...done("()"),
   },
-  // Review round 4: a tuple of integers matched against a rigid input
+  // A tuple of integers matched against a rigid input
   // gives the tuple as its value (CT*); a where or a part with binders on
   // the right keeps its own rule (W*, H2, L*).
   { id: "CT1", source: "f((3,) = 3) := 5; x: any; all{ f[x] }", ...done("()") },
@@ -741,7 +741,7 @@ const measured: readonly Measured[] = [
     source: "f(if (1 = 1) then { ((3,) = (a: any,)) } else { 3 }) := 5; f[(3,)]",
     ...done("5"),
   },
-  // Review round 5: at MTop a function term leaves its input alone, its
+  // At MTop a function term leaves its input alone, its
   // value is the lambda (FT*); `()` is MTup with no items (E1, E3, P40).
   {
     id: "FT1",
@@ -1003,7 +1003,7 @@ const measured: readonly Measured[] = [
   },
   { id: "TE3", source: "x: any; all{ x = ((() = 3) where 1 = 1); 5 }", ...done("()") },
   // The check ahead also leaves alone what work it does not run may alias:
-  // a later call, choice or search (review round 7, D*).
+  // a later call, choice or search.
   { id: "R7D1", source: "x: any; all{ w: any; v := (w | w); w = x; v = 1; v = 2 }; 5", ...stuck },
   {
     id: "R7D2",
@@ -1273,7 +1273,7 @@ const measured: readonly Measured[] = [
   },
   { id: "PC53", source: "all{ (x := 1 where {2 > 1}, 7) }", ...done("((1, 7),)") },
   { id: "PC54", source: "all{ (1 where 2 = 2, 3) }", ...done("(1,)") },
-  // Review round 2 (review-prec/r2.cmp): a where after a braced condition
+  // A where after a braced condition
   // applies to the whole, in parameters too; `where {}` holds nothing.
   { id: "R1", source: "all{ x := 5 where {x > 1} where x < 9; x }", ...done("(5,)") },
   { id: "R2", source: "all{ x: any; x = 5 where {x > 1} where {x < 9}; x }", ...done("(5,)") },
@@ -1407,7 +1407,7 @@ const measured: readonly Measured[] = [
   { id: "OBR23", source: "all{ y:any; (8 - (3 * y; 3)) = 2 }", ...stuck },
   { id: "OBR24", source: "all{ y:any; 8 - (y = 1; 3) - (3 * y; 1) }", ...done("(4,)") },
   // An operator waits with a fork around too: the check ahead of a fork
-  // (failureAhead) counts its operand work as pending (review round 1).
+  // (failureAhead) counts its operand work as pending.
   { id: "OFF1", source: "all{ y:any; c := (1 | 2); 7 = 8 - (3 * y; 3) }", ...stuck },
   { id: "OFF2", source: "all{ y:any; c := (1 | 2); 8 < (3 * y; 3) }", ...stuck },
   {
@@ -1427,7 +1427,7 @@ const measured: readonly Measured[] = [
   { id: "OFF10", source: "all{ y:any; c := (1 | 2); 7 = 8 - (3 * y; 3); y = 1 }", ...done("()") },
   { id: "OFF11", source: "all{ c := (1 | 2); 7 = 8 - (c; 3) }", ...done("()") },
   { id: "OFF12", source: "all{ y:any; c := (1 | 2); 5 = 8 - (y = 1; 3) }", ...done("(5, 5)") },
-  // `99 = …` observes whether the operator ran: it fails if so (review round 1).
+  // `99 = …` observes whether the operator ran: it fails if so.
   { id: "OWM4", source: "all{ y:any; 99 = (0 < (3 * y; 5)) }", ...stuck },
   { id: "OWM6", source: "all{ y:any; 99 = 8 - ((y, 1) = (y, 1); 3) }", ...done("()") },
   {
@@ -1494,7 +1494,7 @@ const measured: readonly Measured[] = [
   { id: "OWK41", source: "all{ y:any; if (99 = 8 - (3 * y; 3)) then { 1 } else { 2 } }", ...stuck },
   { id: "OWK42", source: "all{ y:any; 99 = 8 - (if (y = 1) then { 3 } else { 3 }) }", ...stuck },
   // Operand work the check ahead does not run (a call, a search, a choice)
-  // still holds the operator there (review round 2).
+  // still holds the operator there.
   {
     id: "OG1",
     source: "all{ y:any; g(a:any) := 3 * a; c := (1 | 2); 7 = 8 - (g[y]; 3) }",
@@ -1720,7 +1720,7 @@ describe("Essential Verse's measured results", () => {
 
   // Any declaration followed by `=>` is a parameter (`Fun := Def {'=>'
   // Fun}`), and a where's conditions stop at the parameter's own arrow
-  // (q15.cmp, q16.cmp, measured; review round 3 L3-L8).
+  // (q15.cmp, q16.cmp, measured).
   it.each([
     ["M2", "all{ f := (int => 7); f[int] }", ["(7,)"]],
     ["M3", "all{ f := x: int => x; 1 }", ["(1,)"]],
@@ -1896,7 +1896,7 @@ describe("Essential Verse's measured results", () => {
     }
   });
 
-  it("leaves a var's later read alone in the check ahead, as the run without the fork (review round 8)", () => {
+  it("leaves a var's later read alone in the check ahead, as the run without the fork", () => {
     // No Verse spelling for references: the reference is funl's own run of the
     // same program without the unrelated choice, which is stuck.
     const pairs: readonly (readonly [string, string])[] = [
@@ -1949,7 +1949,7 @@ describe("Essential Verse's verify on broken checks", () => {
 
 describe("Essential Verse's verify on ascriptions (Skolemise)", () => {
   // Measured with the rewriter's verify (vd.cmp, vd2.cmp, and the rows of
-  // docs/verify-machine.md, "Skolemise"): an assertion `e |> t` a verify
+  // docs/verify.md, "Skolemise"): an assertion `e |> t` a verify
   // reaches is skolemised, e dropped. A callee's range ascription is,
   // wherever its body's value comes from it (TOfTypeXR): a declared range,
   // the end of a block, each branch of an if, a name bound as the whole

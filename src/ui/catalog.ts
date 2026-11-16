@@ -1139,7 +1139,7 @@ double(n: int)<succeeds> := n + n;
 safe(n: int)<succeeds> := { n > 0; n };
 double[5] | positive[-1] | safe[3]`,
     insight:
-      "An effect says how many results a call may give: <succeeds> exactly one, <decides> at most one, <fails> none. As in Essential Verse it does not change a run; verify checks it, running each body on an unknown argument after the parameter matches. n > 0 may fail, which <decides> allows and <succeeds> does not, so safe gets a diagnostic below the code although safe[3] runs fine. A function with no count effect is <succeeds>, as in Verse, and verified as such; <iterates> allows any number of results.",
+      "An effect says how many results a call may give: <succeeds> exactly one, <decides> at most one, <fails> none. As in Essential Verse it does not change a run, except that type rejects a function declared <iterates>; verify checks it, running each body on an unknown argument after the parameter matches. n > 0 may fail, which <decides> allows and <succeeds> does not, so safe gets a diagnostic below the code although safe[3] runs fine. A function with no count effect is <succeeds>, as in Verse, and verified as such; <iterates> allows any number of results.",
     expectedStatus: "complete",
     expectedAnswers: ["10", "3"],
   },
@@ -1169,7 +1169,7 @@ a := count(2);
 b := add(3);
 a + b`,
     insight:
-      "Heap effects say what state outside a call a function may touch: <reads>, <writes>, <allocates>, <transacts> for all three, <computes> for none. They come from shipped Verse; the authors' rewriter has no side effects. count's var t is made in each call and never leaves it, so count touches nothing outside and is <computes>. add writes total, which <writes> allows, but also reads it, which it does not. Verify does not check heap effects: they are parsed and accepted, as in the authors' front end, whose core checks counts only. Like counts, heap effects do not change a run.",
+      "Heap effects say what state outside a call a function may touch: <reads>, <writes>, <allocates>, <transacts> for all three, <computes> for none. They come from shipped Verse; the authors' rewriter has no side effects. count's var t is made in each call and never leaves it, so count touches nothing outside and is <computes>. add writes total, which <writes> allows, but also reads it, which it does not. Verify does not check heap effects: they are parsed and accepted, as in the authors' front end, whose core checks counts only. Heap effects do not change a run.",
     expectedStatus: "complete",
     expectedAnswers: ["5"],
   },

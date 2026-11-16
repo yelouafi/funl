@@ -1,50 +1,53 @@
 # Source parser
 
 `parse(source)` returns the core `Expression` accepted by `new Machine(...)`.
-This is a small surface language for our experimental machine, not a full Verse
-parser. It adds no evaluation rules. The browser parses its displayed examples;
-the manual AST examples remain independent references for testing.
+It reads a small surface language for the machine ([machine.md](machine.md)),
+not full Verse, and adds no evaluation rules: every form lowers to the core.
+The browser parses its displayed examples; the tests also build manual ASTs as
+independent references.
 
 ## Syntax
 
-| Form                                 | Meaning                                                                           |
-| ------------------------------------ | --------------------------------------------------------------------------------- |
-| `123`, `-123`                        | Exact arbitrary-precision integer literals                                        |
-| `x`, `some_name2`                    | Variables; ASCII letters/underscore, then letters/digits/underscore               |
-| `()`, `(x,)`, `(x, y)`               | Empty, singleton, and larger tuples                                               |
-| `(expression)`                       | Grouping                                                                          |
-| `exists x, y { expression }`         | Introduce fresh logical variables                                                 |
-| `x := expression; body`              | Introduce `x`, equate it with the expression, then evaluate the body              |
-| `x: t; body`                         | `x := :t`: `exists x, x' { x = t[x']; body }`, x the type's result                |
-| `:t`                                 | An unknown of the type: `exists u { t[u] }`; no operand, see below                |
-| `type{term}`                         | A type matching its argument against term; a function term wraps it (a contract)  |
-| `(p1, p2) => body`                   | The parameter is a term matched against the argument; see README                  |
-| `(x: any) => body`                   | `(x': any) => exists x { x = any[x']; body }`; a bare name `x` is an occurrence   |
-| `f(p) := body`                       | Verse's definition form: `f := (p => body)`; see Definitions below                |
-| `f(p)<fx>: t := body`                | `f := ((p)<fx> => (body \|> t))`: the function with the declared range `t`        |
-| `e1 where e2`                        | `e1`'s value once `e2` holds; in a parameter, `e2`'s names reach the body         |
-| `var x := expression; body`          | A var: a reference holding the value; plain `x` reads it                          |
-| `set x = expression`                 | Write a var in scope; returns `()`                                                |
-| `expression = expression`            | Unification; not assignment or Boolean comparison                                 |
-| `first; second`                      | Evaluate both; return the second result                                           |
-| `left \| right`                      | Ordered choice, retaining duplicate results; tighter than `=` and comparisons     |
-| `all { expression }`                 | Collect a local search into one tuple                                             |
-| `one { expression }`                 | Return the first successful value and prune later alternatives                    |
-| `fail`                               | Explicit failure                                                                  |
-| `int`, `tuple`                       | Built-in types: functions returning their argument or failing                     |
-| `any`                                | The type of every value: returns its argument, never fails or waits               |
-| `type`                               | The type of types: returns a function (closure, built-in, `type{…}`), else fails  |
-| `_`                                  | In a term matched against a value, matches anything and binds nothing             |
-| `alloc(v)`, `read(r)`, `write(r, v)` | Create, read and update a reference; plain calls, not checked                     |
-| `a + b`, `a - b`, `a * b`            | Integer arithmetic; `+` also appends two tuples, `(1, 2) + (3,)` is `(1, 2, 3)`   |
-| `a < b`, `<=`, `>`, `>=`             | Filter; return the left operand on success; chains, as `0 < x < 20`               |
-| `x => expression`                    | `(x) => expression`: x is an occurrence; use parentheses when embedded            |
-| `x: t = expression`                  | `(x: t) = expression`, an ascription; `:t = expression` likewise                  |
-| `callee[argument]`                   | The plain call (core application): may fail or give several results; indexing too |
-| `callee(argument)`                   | `check<succeeds> { callee[argument] }`: the call must give exactly one result     |
-| `check<effect> { expression }`       | Collect the results; `succeeds` needs one, `decides` at most one, `fails` none    |
-| `{ first; second }`                  | Group an expression or sequence, including function bodies                        |
-| `// comment`                         | Line comment                                                                      |
+| Form                                 | Meaning                                                                                                    |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| `123`, `-123`                        | Exact arbitrary-precision integer literals                                                                 |
+| `x`, `some_name2`                    | Variables; ASCII letters/underscore, then letters/digits/underscore                                        |
+| `()`, `(x,)`, `(x, y)`               | Empty, singleton, and larger tuples                                                                        |
+| `(expression)`                       | Grouping                                                                                                   |
+| `exists x, y { expression }`         | Introduce fresh logical variables                                                                          |
+| `x := expression; body`              | Introduce `x`, equate it with the expression, then evaluate the body                                       |
+| `x: t; body`                         | `x := :t`: `exists x, x' { x = t[x']; body }`, x the type's result                                         |
+| `:t`                                 | An unknown of the type: `exists u { t[u] }`; no operand, see below                                         |
+| `type{term}`                         | A type matching its argument against term; a function term wraps it (a contract)                           |
+| `(p1, p2) => body`                   | The parameter is a term matched against the argument; see [language.md](language.md)                       |
+| `(x: any) => body`                   | `(x': any) => exists x { x = any[x']; body }`; a bare name `x` is an occurrence                            |
+| `f(p) := body`                       | Verse's definition form: `f := (p => body)`; see Definitions below                                         |
+| `f(p)<fx>: t := body`                | `f := ((p)<fx> => (body \|> t))`: the function with the declared range `t`                                 |
+| `e1 where e2`                        | `e1`'s value once `e2` holds; in a parameter, `e2`'s names reach the body                                  |
+| `var x := expression; body`          | A var: a reference holding the value; plain `x` reads it                                                   |
+| `set x = expression`                 | Write a var in scope; returns `()`                                                                         |
+| `expression = expression`            | Unification; not assignment or Boolean comparison                                                          |
+| `first; second`                      | Evaluate both; return the second result                                                                    |
+| `left \| right`                      | Ordered choice, retaining duplicate results; tighter than `=` and comparisons                              |
+| `all { expression }`                 | Collect a local search into one tuple                                                                      |
+| `one { expression }`                 | Return the first successful value and prune later alternatives                                             |
+| `if (c) then { a } else { b }`       | `b` unless `c` succeeds; `c`'s names reach `a`; braces and `else` required                                 |
+| `for (c) { body }`                   | The tuple of `body`'s values, one per success of `c`; braces required                                      |
+| `fail`                               | Explicit failure                                                                                           |
+| `int`, `tuple`                       | Built-in types: functions returning their argument or failing                                              |
+| `any`                                | The type of every value: returns its argument, never fails or waits                                        |
+| `type`                               | The type of types: returns a function (closure, built-in, `type{…}`) not declared `<iterates>`, else fails |
+| `_`                                  | In a term matched against a value, matches anything and binds nothing                                      |
+| `alloc(v)`, `read(r)`, `write(r, v)` | Create, read and update a reference; plain calls, not checked                                              |
+| `a + b`, `a - b`, `a * b`            | Integer arithmetic; `+` also appends two tuples, `(1, 2) + (3,)` is `(1, 2, 3)`                            |
+| `a < b`, `<=`, `>`, `>=`             | Filter; return the left operand on success; chains, as `0 < x < 20`                                        |
+| `x => expression`                    | `(x) => expression`: x is an occurrence; use parentheses when embedded                                     |
+| `x: t = expression`                  | `(x: t) = expression`, an ascription; `:t = expression` likewise                                           |
+| `callee[argument]`                   | The plain call (core application): may fail or give several results; indexing too                          |
+| `callee(argument)`                   | `check<succeeds> { callee[argument] }`: the call must give exactly one result                              |
+| `check<effect> { expression }`       | Collect the results; `succeeds` needs one, `decides` at most one, `fails` none                             |
+| `{ first; second }`                  | Group an expression or sequence, including function bodies                                                 |
+| `// comment`                         | Line comment                                                                                               |
 
 `exists`, `fail`, `all`, `one`, `if`, `then`, `else`, `for`, `var`, `set`, `check`, `type`, `where`, `_`,
 `int`, `tuple`, `any`, `alloc`, `read`, and `write` are reserved. `type` is
@@ -54,10 +57,12 @@ it is the built-in type of types, as in `t: type`, `:type`, `type[v]` and
 is never followed by a block. Whitespace and newlines separate tokens but do
 not sequence expressions. Use semicolons. A final semicolon is optional in a
 program or parenthesized/braced expression. Tuple lists allow a trailing comma.
-There are no strings, Boolean literals, division, or general unary negation yet.
+There are no strings, Boolean literals, or division, and `-` negates only an
+integer literal (`-123`, `5 - -3`); `-x` is an error.
 
-**Approved departures: syntax the reference rejects.** funl accepts three
-forms the authors' parser gives a parse error on (measured):
+**Approved departures: syntax the reference rejects** (see
+[departures.md](departures.md)). funl accepts three forms the authors' parser
+gives a parse error on (measured):
 
 - A trailing comma, `(x,)` and `(1, 2,)`. `(x,)` is funl's singleton tuple,
   and how funl prints one; the reference writes it `array{x}`.
@@ -113,8 +118,9 @@ The operands are named before a call's check, as the authors' desugaring pulls
 them out of `f(a)`, so `f(g(x))` is `$1 = check<succeeds> { g[x] };
 check<succeeds> { f[$1] }`.
 
-The names start with `$`, which source cannot write, and the debugger shows
-them as intermediate values (see **Show internal variables**). Each step keeps
+The names start with `$`, which source cannot write. The debugger's bindings
+list shows them only when its "Show internal variables" checkbox is on. Each
+step keeps
 the source range of the operand it names. Because the steps run in source
 order, choices keep their order (`f(1 | 2) + (10 | 20)` gives `11`, `21`, `12`,
 `22`) and so do reference operations. A plain variable stays where it is, but a
@@ -251,7 +257,7 @@ effects, a `:=` or a `:` follows; otherwise `f(…)` is a call.
   (through the names the body declares) has its range, whichever way it is
   written. An ascription elsewhere in a body's value (after statements, in
   an if's branches, bound to a name) is the same node, which a caller's
-  verification skolemises (`docs/verify-machine.md`, "Skolemise").
+  verification skolemises ([verify.md](verify.md)).
   Matched against a value, as a parameter `g(f(x: int): int := 3) := …`
   is (MFUN's contract), its body is that ascription `e |> t`, which ignores
   the wrapped call's result.
@@ -271,7 +277,7 @@ effects, a `:=` or a `:` follows; otherwise `f(…)` is a call.
   `f := (p => (:u |> t))`. Verify reads `:t` in the function's own body
   by running t, not by the reference's Skolemise, so it finds such a
   function stuck where the reference accepts it as a signature (a
-  departure, (b) in `docs/verify-machine.md`, "Skolemise"); a caller's
+  departure, (b) in [verify.md](verify.md)); a caller's
   verification skolemises it.
 - `f` is in scope in its body, as for `f := …`, so it may recurse.
 - The definition is no exception to `Fun := Def {'=>' Fun}`: in
@@ -310,10 +316,8 @@ than `:=`, so `f := (x: int) => x + 1` is `(f := (x: int)) => x + 1`, a function
 whose parameter is the term `f := x: int`, and `f` stays unbound (measured: a
 later `f[2]` is stuck, while `f := ((x: int) => x + 1); f[2]` gives `3`). funl
 reads `f := p => e` as `f := (p => e)`, so that a definition written with `=>`
-needs no parentheses: the guide and the examples once wrote every definition
-that way. They now use Verse's definition form, `f(p) := e`, except where the
-`=>` spelling is the point (the guide's first function, `dup`). funl does so
-for every parameter above (`f := x: int => x` is `f := (x: int => x)`), except
+needs no parentheses. funl does so for every parameter above
+(`f := x: int => x` is `f := (x: int => x)`), except
 one with a `where` outside brackets, where the reference makes the whole
 declaration the parameter: `x := 1 where (y: int) => y` and
 `x := 1 where f := (y: int) => y` are errors asking for brackets. So are a
@@ -425,7 +429,7 @@ x = ((x,),)    →   exists 'u1 { 'u1 = (x ⇝ ((x,),)); x = 'u1 }
 
 where `x ⇝ ((x,),)` is MTup on x: `x = ('u2,); 'u3 = ('u2 ⇝ (x,)); ('u3,)`.
 x is a tuple of one new part before that part meets x, so `x = ((x,),); x[0]
-= 9` fails, as in the rewriter, where computing the tuple first left the
+= 9` fails, as in the rewriter; computing the tuple first would leave the
 equation blocked on x, and the program stuck. Otherwise (a `:t` on the left)
 both sides are matched against a new `'u1`. A tuple, of integers or not,
 matches by MTup. An equation reached on the right side is split, as the
@@ -453,11 +457,11 @@ a new u. funl keeps two shortcuts, each giving the match's results: an
 equation whose sides do not use their input is the plain equation
 (`usesInput`); and a left side whose match against a new input gives that
 input is computed, and the right side matched against its value
-(`valueIsInput`). (A third, matching a tuple of integers as the equation with
-it, was dropped: such a tuple is MTup like any other.) Why:
+(`valueIsInput`). A tuple, of integers or not, is always matched by MTup. Why:
 the Core view stays readable and the step counts small; every program
-measured agrees (`src/machine.verse.test.ts`). The literal match costs: the
-first fork of the "Constrained sum" example comes at step 55 instead of 25.
+measured agrees (`src/machine.verse.test.ts`). Matching every equation
+literally would move the first fork of the "Constrained sum" example from
+step 25 to step 55.
 
 **Ascriptions.** `(:t) = e` and `(x: t) = e` are not equations in Essential
 Verse but definitions (DSTY1/2, DSWILD2): `e |> t` and `x := e |> t`, with the
@@ -468,7 +472,7 @@ the last assertion, inside an `ascription` node with the function's effect,
 which a caller's verification skolemises (TOfTypeXR); either way its input is
 not used. Measured C6, E11, E13,
 N6, N7, W5, Y90, Z5 to Z8, AS1 to AS6.
-`x := e` is MDef, `x = (u ⇝ e)` with u new: e computed, as before. Measured: `src/machine.verse.test.ts`, S1 to S26, T1 to T13.
+`x := e` is MDef, `x = (u ⇝ e)` with u new: e computed. Measured: `src/machine.verse.test.ts`, S1 to S26, T1 to T13.
 
 ## Lowering and scope
 
@@ -555,59 +559,13 @@ This includes tuple-index choices and the unification that checks a calculated
 result. Entering a function body switches to the body's definition-site range;
 binding its parameter retains the call-site range.
 
-Suspension and branch copies preserve ranges. Each branch snapshot also retains
-its `lastStep`, independently of the UI's bounded trace. New branches inherit the
-fork event, including its parent branch identity. Whole-branch `succeeded` and
+Suspension and branch copies preserve ranges. Whole-branch `succeeded` and
 `stuck` events have `source: null`; manual ASTs without source metadata also
-produce null origins.
-
-The debugger highlights the source of the next transition, which the worker
-knows exactly from a lookahead on a copy of the machine; once nothing remains to
-run, it shows the selected branch's last step instead. By default it follows the
-branch of the next transition. Manual selection allows inspection while paused;
-Step and Run resume following the scheduler. Hovering or keyboard-focusing a task
-or trace entry previews that entry's source, including entries from other
-branches. Leaving the preview restores the default highlight.
-
-Tasks also carry an `id`, and events carry `taskId` (null for branch-wide events).
-IDs survive suspension and copying into child branches; qualify them with the
-branch ID. Replacements receive new IDs even when they share the same source
-range, so execution feedback never mistakes newly generated work for the task
-that created it. Each task also records `created`, the step (in its search's
-numbering) whose transition created it; the UI tags tasks created by the last
-Step as new.
-
-`MachineSnapshot.nextStep` describes the scheduler's next action: an `attempt`
-with branch/task IDs, a branch `complete`/`stuck` transition, or null when finished.
-It is read-only inspection of the same revision check used by the scheduler.
-An eligible task may still block, and a retry can be skipped silently before
-the next observable event comes from a later task. This metadata drives automatic
-branch selection; it is not a prediction of the next successful operation or
-trace event.
-
-Pending tasks and events expose an `internal` flag for fresh unused-result
-bindings. Classification is based on the operation and current store, not its
-description. Ordinary constraints, output production, potentially failing
-unification, evaluation, choices, and suspension remain visible. Branch snapshots
-retain `lastVisibleStep` as well as `lastStep`, so filtering does not leave source
-highlighting or task markers pointing at hidden bookkeeping.
-
-The core `step()` and `run()` APIs remain raw. The browser's default Step executes the pending transition, then stops before
-the next key event (including commitment). Small step stops before the next
-shown transition. Both retain all intermediate events. Automatic
-skipping is bounded at 10,000 transitions per request. Run budgets and transition
-numbers still count every raw transition; filtering never deletes execution.
+produce null origins. How the debugger uses these ranges, and the other fields
+of tasks, events and snapshots, is in [machine.md](machine.md) (Results and
+inspection, Browser debugger).
 
 Syntax errors throw `ParseError` (a `SyntaxError` subclass) with `range`, one-based
 `line` and `column`, and a message. Columns count UTF-16 code units; LF, CRLF, and
 CR line endings are recognized. Missing input points to a zero-width range at
-EOF. Parsing stops at the first error; editor recovery is not implemented yet.
-
-Inner transitions are wrapped as `search` events with a `searchEvent` containing
-the child's local event. The wrapper has a global step number, the enclosing
-branch/task IDs, the child's source range, its bookkeeping flag, and the
-`all`/`one` search kind.
-Each branch snapshot retains its `searches`, keyed by the owning task ID, with
-the search kind and recursive snapshots for local inspection even after
-collection or commitment. Pruned branches retain their pending work. Branch and task
-IDs inside a search belong to that search, not the enclosing machine.
+EOF. Parsing stops at the first error; there is no error recovery.

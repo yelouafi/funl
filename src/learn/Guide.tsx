@@ -1,5 +1,6 @@
 import { Popover } from "@base-ui/react/popover";
 import { useEffect, useState } from "react";
+import { intro } from "./intro.tsx";
 import type { Part } from "./parts.tsx";
 import { ShowsInconclusiveContext } from "./Runnable.tsx";
 import { runner } from "./runner.tsx";
@@ -7,7 +8,7 @@ import { tour } from "./tour.tsx";
 import { verifier } from "./verifier.tsx";
 import styles from "./Guide.module.css";
 
-const parts: readonly Part[] = [tour, runner, verifier];
+const parts: readonly Part[] = [intro, tour, runner, verifier];
 
 /** A place in the guide, written in the address as `#/part/section`. */
 interface Place {
@@ -17,7 +18,7 @@ interface Place {
 
 function placeOf(hash: string): Place {
   const [, partId, sectionId] = hash.split("/");
-  const part = parts.find((item) => item.id === partId) ?? tour;
+  const part = parts.find((item) => item.id === partId) ?? intro;
   const section = part.sections.find((item) => item.id === sectionId);
   return { part, section: section?.id ?? null };
 }
@@ -142,7 +143,7 @@ export function Guide() {
       </a>
       <header className={styles.top}>
         <SectionsMenu part={part} reading={reading} />
-        <a className={styles.brand} href="#/tour">
+        <a className={styles.brand} href="#/intro">
           funl <span>/ guide</span>
         </a>
         <nav className={styles.partNav} aria-label="Parts">
@@ -168,7 +169,7 @@ export function Guide() {
           <header className={styles.partHead}>
             <p className={styles.kicker}>{part.kicker}</p>
             <h1>{part.title}</h1>
-            <p className={styles.lede}>{part.lede}</p>
+            {part.lede !== undefined && <p className={styles.lede}>{part.lede}</p>}
           </header>
           <ShowsInconclusiveContext value={part.showsInconclusive === true}>
             {part.sections.map((section, index) => (

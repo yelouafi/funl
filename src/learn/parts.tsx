@@ -13,8 +13,8 @@ export interface Part {
   readonly id: string;
   readonly kicker: string;
   readonly title: string;
-  /** What the part is for, in the rail and under its title. */
-  readonly lede: ReactNode;
+  /** What the part is for, under its title. The introduction has none. */
+  readonly lede?: ReactNode;
   readonly sections: readonly Section[];
   /**
    * Whether its examples list the functions verify couldn't conclude about.

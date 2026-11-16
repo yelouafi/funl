@@ -12,7 +12,7 @@
  * separate tool and feeds nothing here.
  *
  * "proved" claims that no call on a ground argument breaks the effect or
- * gets stuck (docs/verify-machine.md, the soundness statement).
+ * gets stuck (docs/verify.md, the soundness statement).
  *
  * Everything returned is plain data, so it can cross a worker boundary.
  */

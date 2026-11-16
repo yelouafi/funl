@@ -176,6 +176,8 @@ export function describeOperation(store: Store, operation: Operation): string {
       return `Verify (${patternText(parameterPattern(operation.lambda))} => …)`;
     case "opaque":
       return `${operation.name}[${show(operation.argument)}] by its declaration → ${to(operation.destination)}`;
+    case "type-call":
+      return `${operation.name}[${show(operation.argument)}], a type: one result or none → ${to(operation.destination)}`;
     case "assume":
       return `Assume the range ${expressionText(operation.check)} → ${to(operation.destination)}`;
     case "for-next":

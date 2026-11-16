@@ -179,11 +179,51 @@ describe("type, the type of types", () => {
     expect(run("type[(1, 2)]").events.at(-1)?.message).toBe("type fails: (1, 2) is a tuple.");
   });
 
+  it("rejects a function declared <iterates>: a type gives at most one result", () => {
+    expect(answers("two(x: any)<iterates> := x | x; type[two]")).toEqual([]);
+    expect(answers("type[(x: any)<iterates> => x]")).toEqual([]);
+    expect(run("two(x: any)<iterates> := x | x; type[two]").events.at(-1)?.message).toBe(
+      "type fails: two (is <function x>) is declared <iterates>, and a type gives at most one result.",
+    );
+    // A type{…} term and a built-in declare no count, and pass, whatever they give.
+    expect(answers("t := type{1 | 1}; all{type[t][1]}")).toEqual(["(1, 1)"]);
+    expect(answers("type[read]; type[write]; 1")).toEqual(["1"]);
+    // A function with no count written is <succeeds>, and the other counts are types.
+    expect(answers("type[(x: any) => x][1]")).toEqual(["1"]);
+    expect(answers("d(x: any)<decides> := x; type[d][1]")).toEqual(["1"]);
+    expect(answers("n(x: any)<fails> := { x = 1; x = 2 }; type[n][1]")).toEqual([]);
+    expect(answers("type[int][1]")).toEqual(["1"]);
+    // A function type's wrapper declares its type's count.
+    expect(
+      answers("g: type{(:any)<iterates> => :any} = ((x: any)<iterates> => x); type[g]"),
+    ).toEqual([]);
+    expect(
+      answers("g: type{(:any)<decides> => :any} = ((x: any)<decides> => x); type[g][2]"),
+    ).toEqual(["2"]);
+    // A parameter `t: type` rejects it at the match: no call, no result.
+    expect(
+      answers("two(x: any)<iterates> := x | x; f(t: type, x: any)<decides> := t[x]; f[two, 1]"),
+    ).toEqual([]);
+    // Once bound, an unknown is checked the same way.
+    expect(answers("two(x: any)<iterates> := x | x; exists t { type[t]; t = two }")).toEqual([]);
+  });
+
   it("supports manual ASTs", () => {
     const program = ast.apply(ast.builtin("type"), ast.builtin("int"));
     expect(new Machine(program).run().answers.map((answer) => answer.text)).toEqual(["int"]);
     const failing = ast.apply(ast.builtin("type"), ast.integer(3));
     expect(new Machine(failing).run().answers).toEqual([]);
+    // A function term built by hand, with no declared count, declares no <iterates>.
+    const bare = ast.apply(ast.builtin("type"), ast.lambda("x", ast.variable("x")));
+    expect(new Machine(bare).run().answers).toHaveLength(1);
+    const iterates = ast.apply(
+      ast.builtin("type"),
+      ast.lambda("x", ast.choice(ast.variable("x"), ast.variable("x")), {
+        effect: "iterates",
+        domain: 0,
+      }),
+    );
+    expect(new Machine(iterates).run().answers).toEqual([]);
   });
 });
 

@@ -79,7 +79,7 @@ import type { Comparison, Facts, Term as Number_ } from "./solver.ts";
  * recursion give the writes; the whole analysis repeats until the contents
  * stop growing.
  *
- * Each path also carries facts about its integers (docs/domains.md): a ground
+ * Each path also carries facts about its integers (docs/verify.md, "The analysis"): a ground
  * value has a number, a constant or a symbol plus an offset, and a comparison
  * or equation on numbered values asks the facts whether it holds, fails or
  * may do either, and adds itself to them on success. Facts travel with the
@@ -160,8 +160,8 @@ export interface Signature {
  * the captures it has where the program makes it: the join over its
  * verifies, each of which analyzes the body on an unknown argument from
  * outside. Unlike a signature it does not depend on the calls the program
- * happens to make, so it holds at a call the analysis never saw; verify's
- * machine mode takes a recursive call by it (docs/verify-machine.md).
+ * happens to make, so it holds at a call the analysis never saw. Verify
+ * does not use it (docs/verify.md, "The analysis").
  */
 export interface Summary {
   readonly range: Shape;
@@ -1866,7 +1866,9 @@ class Analysis {
               ? arrayShape(anyShape)
               : unknownFunction;
         const shape = this.shapeOf(argument);
-        if (isEmpty(meet(shape, type))) {
+        // `type` rejects a function declared <iterates>.
+        const held = callee.name === "type" ? withoutIterating(shape) : shape;
+        if (isEmpty(meet(held, type))) {
           // A value outside the type certainly fails it; stuck work's does not.
           const definite = !isEmpty(shape) && !this.mayHoldUnknowns(argument);
           return {
@@ -1879,13 +1881,21 @@ class Analysis {
         // An unknown is returned at once and its check waits: the cell now
         // holds only values of the type, so a later binding in this search is
         // where it may fail. An outer search's unknown may be bound by that
-        // search to anything, so there the check only decides.
+        // search to anything, so there the check only decides. So may
+        // `type`'s: a function shape does not say whether the function it
+        // is bound to later is declared <iterates>, which `type` rejects.
         if (target.kind === "cell" && this.store.get(target.id)?.binding === "free") {
           this.narrowTerm(target, type);
-          return { term: target, count: this.isFree(target.id) ? once : maybe };
+          return {
+            term: target,
+            count: this.isFree(target.id) && callee.name !== "type" ? once : maybe,
+          };
         }
         const narrowed = this.narrowTerm(argument, type);
-        const sure = within(shape, type) && !this.hidesUnknowns(argument);
+        const sure =
+          within(shape, type) &&
+          !this.hidesUnknowns(argument) &&
+          (callee.name !== "type" || !mayIterate(shape));
         return { term: narrowed, count: sure ? once : maybe };
       }
       case "any":
@@ -3983,4 +3993,33 @@ function liveSymbols(store: Store): Set<number> {
   };
   for (const cell of store.values()) if (cell.term !== null) visit(cell.term, 0);
   return live;
+}
+
+/** Whether a known callee is a function term declared <iterates>, which `type` rejects. */
+function iterates(callee: Callee): boolean {
+  return (
+    callee.kind === "closure" &&
+    callee.closure.lambda.kind === "lambda" &&
+    callee.closure.lambda.declared?.effect === "iterates"
+  );
+}
+
+/**
+ * Whether a function of this shape may be declared <iterates>: an unknown
+ * function may be, and so may a known lambda that says so.
+ */
+function mayIterate(shape: Shape): boolean {
+  if (shape.kind === "any") return true;
+  const { functions } = shape;
+  if (functions === null) return false;
+  return functions === "unknown" || functions.some(iterates);
+}
+
+/** The shape without the known functions declared <iterates>. */
+function withoutIterating(shape: Shape): Shape {
+  if (shape.kind === "any" || shape.functions === null || shape.functions === "unknown") {
+    return shape;
+  }
+  const kept = shape.functions.filter((callee) => !iterates(callee));
+  return { ...shape, functions: kept.length === 0 ? null : kept };
 }

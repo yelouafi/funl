@@ -183,7 +183,7 @@ f[1]`;
     expect(result.diagnostics.map((diagnostic) => diagnostic.subject)).toEqual(["g"]);
   });
 
-  it("says a proof is relative to a broken callee of its callee (round 2, 4)", () => {
+  it("says a proof is relative to a broken callee of its callee", () => {
     // t is stuck on a tuple; u is proved relative to t, and f through u:
     // f[()] is stuck in t.
     const source = `
@@ -511,7 +511,7 @@ f(x: int)<succeeds> := { g[x]; fail };
   });
 });
 
-describe("verdicts: the sixth review round", () => {
+describe("verdicts: budgets and edge cases", () => {
   const digits = "1|2|3|4|5|6|7|8|9";
   /** A loop of some 900 steps, between a function's definition and the rest of the program. */
   const loop = `for (i := ${digits}) { for (j := ${digits}) { i + j } }`;

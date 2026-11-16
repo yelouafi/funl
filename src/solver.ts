@@ -1,5 +1,5 @@
 /*
- * Facts about integers, for verify's step 6 (docs/domains.md).
+ * Facts about integers, for verify (docs/verify.md, "The solver").
  *
  * A fact compares two terms, each a variable plus a constant or a constant
  * alone: `x < y + 2`, `x = 3`, `x ≠ y`. All but `≠` are difference

@@ -2,7 +2,7 @@
  * Runs of a declared function on concrete arguments, in its checked form:
  * what the grid oracle holds a "proved" to (src/testing/grid.oracle.ts), and where
  * verify looks for an example of a finding whose world gave none
- * (docs/verify-machine.md, "An example for every finding").
+ * (docs/verify.md, "An example for every finding").
  *
  * A world's path condition can be one no argument satisfies: the facts keep
  * only bounds of a product, so `y := x * x; y < 0` is a world. A finding from
@@ -28,7 +28,7 @@
  *
  * This module does not depend on verify: verify uses it.
  */
-import { checkedBody, parameterPattern, subexpressions } from "./ast.ts";
+import { bodySpine, checkedBody, parameterPattern, subexpressions } from "./ast.ts";
 import type { Expression, Pattern } from "./ast.ts";
 import { Machine } from "./machine.ts";
 import type { BranchSnapshot, MachineSnapshot, RunResult } from "./machine.ts";
@@ -617,7 +617,11 @@ export function exampleSearch(program: Expression, steps: number = EXAMPLE_STEPS
 
 function candidates(program: Expression, lambda: Lambda): string[] {
   const all = [
-    ...new Set([...GRID_ARGUMENTS, ...boundaryValues(program, parameterPattern(lambda))]),
+    ...new Set([
+      ...typeArguments(lambda),
+      ...GRID_ARGUMENTS,
+      ...boundaryValues(program, parameterPattern(lambda)),
+    ]),
   ];
   const size = (argument: string): bigint | null => {
     if (!/^-?\d+$/.test(argument)) return null;
@@ -639,4 +643,43 @@ function candidates(program: Expression, lambda: Lambda): string[] {
           : -1;
     })
     .map(({ argument }) => argument);
+}
+
+/**
+ * Arguments for a parameter with parts annotated `: type`: `int` or `tuple`
+ * there, and `0` or `()` elsewhere, so that a call to the type can reject
+ * its argument (`f[int, ()]`). The grid holds no function, and a type is
+ * one. Only for a single type, or a tuple pattern of up to 3 parts.
+ */
+function typeArguments(lambda: Lambda): string[] {
+  const parameter = parameterPattern(lambda);
+  const items = parameter.kind === "tuple" ? parameter.items : [parameter];
+  if (items.length > 3) return [];
+  const { matches } = bodySpine(lambda.body, lambda.declared?.domain ?? 0);
+  const typed = new Set<string>();
+  for (const match of matches) {
+    const check = match.kind === "equal" ? match.right : match;
+    if (
+      check.kind === "apply" &&
+      check.typeCheck === true &&
+      check.callee.kind === "builtin" &&
+      check.callee.name === "type" &&
+      check.argument.kind === "variable"
+    ) {
+      typed.add(check.argument.name);
+    }
+  }
+  const choices = items.map((item) =>
+    item.kind !== "tuple" && typed.has(item.name) ? ["int", "tuple"] : ["0", "()"],
+  );
+  if (!items.some((item) => item.kind !== "tuple" && typed.has(item.name))) return [];
+  const combinations = choices.reduce<string[][]>(
+    (partial, options) => partial.flatMap((prefix) => options.map((option) => [...prefix, option])),
+    [[]],
+  );
+  return combinations.map((parts) =>
+    parameter.kind === "tuple"
+      ? `(${parts.join(", ")}${parts.length === 1 ? "," : ""})`
+      : parts.join(""),
+  );
 }

@@ -1,8 +1,8 @@
 # The guide's voice
 
-The prose of the guide (`src/learn/tour.tsx`, `runner.tsx`, `verifier.tsx`, the
-captions, figure notes and `glossary.ts`) is written in the author's own voice,
-the one of his blog (fnayre.github.io, posts from 2018 to 2023). Anyone editing
+The prose of the guide (`src/learn/intro.tsx`, `tour.tsx`, `runner.tsx`,
+`verifier.tsx`, the captions, figure notes and `glossary.ts`) is written in the
+author's own voice, the one of his blog (fnayre.github.io, posts from 2018 to 2023). Anyone editing
 the guide, human or agent, should match it. These notes come from reading all
 the posts and from two reviews of the guide.
 
@@ -38,7 +38,8 @@ Parts I and II are the accepted reference: read a few sections before writing.
 One name per referent, everywhere in the guide:
 
 - **Verse** is Essential Verse, the authors' latest version, defined on
-  GitHub. Part I says so once; after that, bare "Verse" means only this.
+  GitHub. The introduction says so once; after that, bare "Verse" means only
+  this.
 - **The VC paper** (short: **VC**) is the ICFP 2023 calculus (Augustsson et
   al.). Name it only where a point really comes from the paper.
 - **Shipped Verse** is Epic's released language (in UEFN), always written in

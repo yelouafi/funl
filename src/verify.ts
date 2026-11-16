@@ -1,5 +1,5 @@
 /*
- * Verify as a mode of the machine (docs/verify-machine.md): the program runs
+ * Verify as a mode of the machine (docs/verify.md): the program runs
  * on the real machine, and each function with a count effect (every function
  * term the parser reads: none written is <succeeds>) is also run, where it is made, on a skolem argument, splitting into worlds
  * where the body asks something of it. This module starts that run and
@@ -130,12 +130,17 @@ export type InconclusiveReason =
   | { readonly kind: "unverified-callee" }
   /** A world took a call by the declaration of a function whose results may hold unknowns. */
   | { readonly kind: "open-callee-results" }
-  /** A world took the result of a function argument for a known value (trustsOpenResult). */
+  /** A world took the result of a function argument, or of a type in it, for a known value (trustsOpenResult). */
   | { readonly kind: "open-argument-result" }
   /** Verify gave up on a world: a budget of the verification, or a step it does not model. */
   | { readonly kind: "abandoned"; readonly cause: AbandonCause; readonly message: string }
   /** A call taken by its declaration waits, which says nothing of the run (stuckBy). */
-  | { readonly kind: "declaration-waits"; readonly message: string }
+  | {
+      readonly kind: "declaration-waits";
+      readonly message: string;
+      /** Every call that waits is a call to an unknown type, not one taken by declaration. */
+      readonly typeCall: boolean;
+    }
   /** The body waits to bind an unknown the parameter's type made, which only verify's check forbids (WorldOutcome.bindsAcrossCheck). */
   | { readonly kind: "binds-across-check" }
   /** The check ended with no result while a parameter's match never finishes (heldEnding). */
@@ -154,11 +159,13 @@ export function inconclusiveText(reason: InconclusiveReason): string {
     case "open-callee-results":
       return "It takes a call by the declaration of a function whose results may hold unknowns.";
     case "open-argument-result":
-      return "It takes for a known value the result of a function argument whose type allows a tuple or a function, which may hold unknowns.";
+      return "It takes for a known value the result of a function argument that may be a tuple or a function, which may hold unknowns: its function type allows one, or it is known only to be a type.";
     case "abandoned":
       return reason.message;
     case "declaration-waits":
-      return `A call taken by its declaration waits: ${reason.message}`;
+      return reason.typeCall
+        ? `A call to an unknown type, which verify does not run, waits: ${reason.message}`
+        : `A call taken by its declaration waits: ${reason.message}`;
     case "held-ending":
       return "Its parameter's match never finishes on some argument, and how such a call then ends cannot be read from the verification.";
     case "binds-across-check":
@@ -589,7 +596,11 @@ function readWorlds(made: Made, worlds: readonly WorldOutcome[], standing: Stand
             matchesStuck(world);
             break;
           case "declaration":
-            inconclusiveFor({ kind: "declaration-waits", message: waits(world) });
+            inconclusiveFor({
+              kind: "declaration-waits",
+              message: waits(world),
+              typeCall: world.waiting.every((work) => !work.declared || work.typeCall),
+            });
             break;
           case "run":
             stuck.push(world);
@@ -639,7 +650,7 @@ function readWorlds(made: Made, worlds: readonly WorldOutcome[], standing: Stand
  * The function itself is such a callee where it calls itself: a recursive
  * call is taken by induction, which holds only of a function that keeps
  * its declaration. One with a finding does not, so its own range may have
- * discharged a real run, and no finding of it is definite (round 4, A′).
+ * discharged a real run, and no finding of it is definite.
  * The verdict asked is the one of the round before, as for any callee. A
  * function type is the argument's to keep.
  *
@@ -862,6 +873,7 @@ function parameterFacts(lambda: Lambda): ParameterFacts {
   const parameter = parameterPattern(lambda);
   visit(parameter, "argument");
   const integers = new Set<string>();
+  const types = new Set<string>();
   const { matches } = bodySpine(lambda.body, lambda.declared?.domain ?? 0);
   for (const match of matches) {
     const check = match.kind === "equal" ? match.right : match;
@@ -869,14 +881,14 @@ function parameterFacts(lambda: Lambda): ParameterFacts {
       check.kind === "apply" &&
       check.typeCheck === true &&
       check.callee.kind === "builtin" &&
-      check.callee.name === "int" &&
+      (check.callee.name === "int" || check.callee.name === "type") &&
       check.argument.kind === "variable"
     ) {
       const name = shown.get(check.argument.name);
-      if (name !== undefined) integers.add(name);
+      if (name !== undefined) (check.callee.name === "int" ? integers : types).add(name);
     }
   }
-  return { integers, length: parameter.kind === "tuple" ? parameter.items.length : null };
+  return { integers, types, length: parameter.kind === "tuple" ? parameter.items.length : null };
 }
 
 /** Why a world waits, in the machine's words. */

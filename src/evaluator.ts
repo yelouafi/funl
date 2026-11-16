@@ -30,7 +30,9 @@ import {
   ascriptionOpen,
   callByDeclaration,
   declarationAt,
+  callToType,
   finishByDeclaration,
+  finishTypeCall,
   madeAt,
   outsideVerify,
 } from "./declaration.ts";
@@ -203,7 +205,7 @@ function evaluate(
     : transition;
 }
 
-/** Stage 1 of docs/verify-machine.md: a verification gives up at a reference. */
+/** A verification gives up at a reference (docs/verify.md, "Heap effects and references"). */
 const unmodelledReferences: Transition = {
   kind: "unmodelled",
   message: "Verify does not model references yet.",
@@ -808,13 +810,17 @@ function apply(
       );
     }
     case "skolem": {
-      // Only a contract's wrapper says what an unknown function does
-      // (callByDeclaration). One that `type` holds of, as `t: type`, is
-      // known to be a function, but not what it does: it may be any type,
-      // or any other function.
+      // A contract's wrapper says what an unknown function does
+      // (callByDeclaration), and so does `type`: one it holds of, as
+      // `t: type`, gives at most one result (callToType). Knowing only that
+      // it is a function, as `t = f` can tell, says nothing of what it does.
       if (store.world === null) throw new Error("A skolem exists only inside a verification.");
+      const world = store.world.current;
+      if (ask(world, { kind: "type", skolem: callee.id }) === "true") {
+        return callToType(store, world, operation, callee);
+      }
       const question: Question = { kind: "is", skolem: callee.id, is: "function" };
-      const known = ask(store.world.current, question) === "true";
+      const known = ask(world, question) === "true";
       return {
         kind: "unmodelled",
         message: known
@@ -927,7 +933,8 @@ function kindOf(value: Exclude<Value, Variable>): string {
  * wrapper, or a built-in. Built-ins count whether they check (`int`, `type`)
  * or use references (`alloc`), as they are all applied like any function. A
  * tuple is applicable too, as an index lookup, but it is not a type, and
- * neither is `()`, the empty tuple.
+ * neither is `()`, the empty tuple. A type also gives at most one result,
+ * so `type` rejects a closure declared <iterates> (iteratesText).
  */
 const typeKind: Readonly<Record<Exclude<TypeName, "any">, Kind>> = {
   int: "int",
@@ -1008,8 +1015,21 @@ function checkType(
     if (answer === "false") {
       return { kind: "failure", message: `${type} fails: ${shown} is not ${kindText[wanted]}.` };
     }
+    if (type === "type") {
+      // A function, and then a type, or a function declared <iterates>.
+      const typed: Question = { kind: "type", skolem: argument.id };
+      const isType = ask(store.world.current, typed);
+      if (isType === "unknown") return { kind: "assume", question: typed };
+      if (isType === "false") return { kind: "failure", message: iteratesText(shown) };
+    }
   } else if (valueKind(argument) !== wanted) {
     return { kind: "failure", message: `${type} fails: ${shown} is ${kindOf(argument)}.` };
+  } else if (
+    type === "type" &&
+    argument.kind === "closure" &&
+    argument.lambda?.declared?.effect === "iterates"
+  ) {
+    return { kind: "failure", message: iteratesText(shown) };
   }
   // A check that waited has already returned its argument. Unifying a tuple
   // with itself would compare its items, which may be unknown or functions,
@@ -1023,6 +1043,15 @@ function checkType(
     left: operation.destination,
     right: argument,
   });
+}
+
+/**
+ * Why `type` rejects a function: it declares <iterates>. A closure built by
+ * hand, with no function term, declares nothing, and passes, as a
+ * built-in does.
+ */
+function iteratesText(shown: string): string {
+  return `type fails: ${shown} is declared <iterates>, and a type gives at most one result.`;
 }
 
 function waitFor(variable: Variable, message: string): Transition {
@@ -1207,6 +1236,8 @@ export function executeOperation(
       return apply(store, operation, effectWait, inside);
     case "opaque":
       return finishByDeclaration(store, operation, inside, choiceAllowed);
+    case "type-call":
+      return finishTypeCall(store, operation, choiceAllowed);
     case "assume":
       return {
         kind: "collect",
@@ -1337,8 +1368,10 @@ export function mayChoose(operation: Operation, store: Store | null = null): boo
     // (finishByDeclaration), but is no barrier itself: what holds it back is
     // earlier work, which holds later choices back too; and one that waits
     // for good on its parameter's matches leaves a world that says nothing
-    // unless later work fails it, which fails the run as well.
+    // unless later work fails it, which fails the run as well. So does a
+    // call to a type.
     case "assume":
+    case "type-call":
       return false;
     // Skolemise's step is a barrier, though, while what it would drop reads
     // an unknown: that part would have run from where the ascription is,
@@ -1382,6 +1415,8 @@ export function mayUseReferences(store: Store, operation: Operation): boolean {
     case "verify":
     case "opaque":
     case "assume":
+    // Inside a verification, where references are not modelled.
+    case "type-call":
       return false;
     default:
       return unreachable(operation);
@@ -1406,6 +1441,7 @@ export function runsBeforeFork(store: Store, operation: Operation): boolean {
     case "for-result":
     case "verify":
     case "opaque":
+    case "type-call":
     case "assume":
       return false;
     case "apply": {

@@ -3,7 +3,7 @@
  * each branch of a `verify` search is a world, and this module says how a
  * world ended, what a stuck one waits on, and when a verification and the
  * assumption of a declared range end. The machine runs the searches; nothing
- * here changes one (docs/verify-machine.md).
+ * here changes one (docs/verify.md).
  */
 import { checkedBody } from "./ast.ts";
 import { reachesUnknown } from "./declaration.ts";
@@ -44,6 +44,12 @@ export interface WorldOutcome {
    * function, which may hold unknowns (see trustsOpenResult).
    */
   readonly trustsOpenResult: boolean;
+  /**
+   * Whether the world took a call to an unknown function of the argument
+   * that `type` holds of as <decides> (World.typeResults): its path speaks
+   * of a result no argument determines.
+   */
+  readonly callsType: boolean;
   /**
    * The function's `check<fx>`, once the world reached it: how many results
    * its body gave, and whether it could finish counting them. Null for a
@@ -105,8 +111,13 @@ export interface Waiting {
   readonly message: string;
   readonly source: SourceRange | null;
   readonly reason: Blocker["reason"];
-  /** The work is a call taken by declaration, or its range: verify's own waiting, not a run's. */
+  /**
+   * The work is a call taken by declaration, or its range, or a call to an
+   * unknown type: verify's own waiting, not a run's.
+   */
   readonly declared: boolean;
+  /** Of those, a call to an unknown type (callToType in src/declaration.ts). */
+  readonly typeCall: boolean;
 }
 
 /** One verification a run started: the function term, and its worlds so far. */
@@ -229,6 +240,7 @@ function worldOutcome(lambda: Lambda, world: Branch): WorldOutcome {
       world.store.world !== null &&
       world.dropped !== "discharged" &&
       trustsOpenResult(world.store.world.current),
+    callsType: (world.store.world?.current.typeResults.size ?? 0) > 0,
     check:
       check === undefined
         ? null
@@ -288,10 +300,18 @@ function waitingWork(branch: Branch, tasks: readonly Task[] = branch.work): Wait
   const found: Waiting[] = [];
   for (const task of tasks) {
     if (task.waiting === null) continue;
+    const { operation } = task;
+    // A late call with a skolem callee is a call to a type held back.
+    const typeCall =
+      operation.kind === "type-call" ||
+      (operation.kind === "apply" &&
+        operation.late === true &&
+        dereference(branch.store, operation.callee).kind === "skolem");
     const declared =
-      task.operation.kind === "opaque" ||
-      task.operation.kind === "assume" ||
-      (task.operation.kind === "apply" && task.operation.late === true);
+      typeCall ||
+      operation.kind === "opaque" ||
+      operation.kind === "assume" ||
+      (operation.kind === "apply" && operation.late === true);
     const entry = branch.searches.get(task.id);
     const inner =
       task.waiting.blocker.reason === "search" && entry !== undefined
@@ -300,10 +320,10 @@ function waitingWork(branch: Branch, tasks: readonly Task[] = branch.work): Wait
             .flatMap((child) => waitingWork(child))
         : [];
     if (inner.length > 0) {
-      found.push(...inner.map((work) => (declared ? { ...work, declared } : work)));
+      found.push(...inner.map((work) => (declared ? { ...work, declared, typeCall } : work)));
     } else {
       const { message, reason } = task.waiting.blocker;
-      found.push({ message, source: task.source, reason, declared });
+      found.push({ message, source: task.source, reason, declared, typeCall });
     }
   }
   return found;

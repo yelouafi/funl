@@ -1,5 +1,5 @@
 /*
- * Replay, the first oracle for verify's machine mode (docs/verify-machine.md):
+ * Replay, the first oracle for verify's machine mode (docs/verify.md):
  * a world claims how every argument its path condition allows runs, so such
  * arguments, run on the ordinary machine, must end the same way. A mismatch
  * means a symbolic step disagrees with the concrete one it stands for. Used
@@ -119,6 +119,9 @@ function claimAlone(world: WorldOutcome): Claim {
   }
   if (world.relies.length > 0) {
     return { kind: "none", reason: "its path takes a call by its declaration" };
+  }
+  if (world.callsType) {
+    return { kind: "none", reason: "its path takes a call to an unknown type as <decides>" };
   }
   switch (world.status) {
     case "stuck":

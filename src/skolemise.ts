@@ -1,7 +1,7 @@
 /*
  * Essential Verse's Skolemise (`reduceOfType` in reduction/Red.hs,
- * 1771-1789), for the ascriptions a verification reaches
- * (docs/verify-machine.md, "Skolemise").
+ * 1771-1791), for the ascriptions a verification reaches
+ * (docs/verify.md, "Skolemise").
  *
  * In the authors' rewriter an assertion `e |><fx> t` reached inside a
  * verify, once t is a value, becomes `z = t[sk]` for a fresh skolem sk: e is
@@ -172,7 +172,7 @@ function inCallee(
  * Skolemise of an ascription in a function made inside the verification
  * by a callee's code (a factory's result, a curried definition's inner
  * function, a contract's wrapper made there), departure (d) of
- * docs/verify-machine.md, "Skolemise". The authors verify such a function
+ * docs/verify.md, "Skolemise". The authors verify such a function
  * where it is made and skolemise its ascription; funl verifies no function
  * there, so nothing stands behind the ascription. It runs as written,
  * which is exact (its count, failures and bindings are the run's), and

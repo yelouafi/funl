@@ -195,7 +195,7 @@ describe("parsed programs", () => {
   });
 
   it.each([
-    // Measured against the authors' tester (docs/verse precedence, P*/Q*).
+    // Measured against the authors' tester (its precedence, P*/Q*).
     ["x: any; x = 1 | 7; x", ["1", "7"]],
     ["x := 1 | 2; x", ["1", "2"]],
     ["x: any; x | 6 = 5; x", ["5"]],

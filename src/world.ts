@@ -1,5 +1,5 @@
 /*
- * A world: one copy of a verification (docs/verify-machine.md), as the
+ * A world: one copy of a verification (docs/verify.md), as the
  * authors' `verify(R; A){ … }` carries its skolems R and assumptions A.
  *
  * A skolem is an unknown constant, so what is assumed about it holds
@@ -57,7 +57,16 @@ export type Question =
    * Whether a call taken by its declared `<decides>` returned: the skolem is
    * its result, should it have one (the authors' two copies of Skolemise).
    */
-  | { readonly kind: "returns"; readonly skolem: SkolemId };
+  | { readonly kind: "returns"; readonly skolem: SkolemId }
+  /**
+   * Whether a skolem known to be a function is a type: `type` holds of it,
+   * so it is not a closure declared <iterates>. A call to it is then
+   * assumed to give at most one result (callToType in src/declaration.ts).
+   * Only `type[t]` asks it, so only a type check makes a skolem a type
+   * (checkType in src/evaluator.ts); not being one means being declared
+   * <iterates>.
+   */
+  | { readonly kind: "type"; readonly skolem: SkolemId };
 
 interface Skolem {
   /** How traces and path conditions show it: a parameter's name, or the sum that made it. */
@@ -70,6 +79,8 @@ interface Skolem {
   readonly notLengths: ReadonlySet<number>;
   /** For the result of a call taken by declaration: whether the call returned, once assumed. */
   readonly returned: boolean | null;
+  /** For a function: whether it is a type, once assumed (the question "type"). */
+  readonly type: boolean | null;
 }
 
 /** The arithmetic a computed skolem stands for, over terms of the facts. */
@@ -116,6 +127,14 @@ export interface World {
    * them either, so a world with one has no witness.
    */
   readonly ascribed: ReadonlySet<SkolemId>;
+  /**
+   * The skolems that stand for results of calls to an unknown function
+   * that `type` holds of, taken as <decides> (callToType in
+   * src/declaration.ts). The verdict holds as far as the function keeps
+   * its declaration, as for a function type, and no argument determines
+   * them, so a world with one has no witness.
+   */
+  readonly typeResults: ReadonlySet<SkolemId>;
 }
 
 /**
@@ -141,12 +160,20 @@ export function newWorld(argumentName: string): World {
     results: new Map(),
     relies: new Set(),
     ascribed: new Set(),
+    typeResults: new Set(),
   };
 }
 
 function unknownSkolem(name: string, kinds: ReadonlySet<Kind> = everyKind): Skolem {
   // A name made from printed values (`g[x]`, `x * 2`) names its skolems plainly.
-  return { name: unmarked(name), kinds, items: null, notLengths: new Set(), returned: null };
+  return {
+    name: unmarked(name),
+    kinds,
+    items: null,
+    notLengths: new Set(),
+    returned: null,
+    type: null,
+  };
 }
 
 function skolemAt(world: World, id: SkolemId): Skolem {
@@ -311,6 +338,32 @@ export function resultSkolem(world: World, name: string, callee: Lambda): [World
   ];
 }
 
+/**
+ * A new skolem for the result of a call to an unknown type
+ * (World.typeResults). Each call has its own result, and its own "returns",
+ * so a call written alike again is numbered: `t[x]`, then `t[x] (call 2)`,
+ * and the path condition does not read `t[x] returns, t[x] fails`.
+ */
+export function typeResultSkolem(world: World, name: string): [World, SkolemId] {
+  const id = world.next;
+  const plain = unmarked(name);
+  const earlier = [...world.typeResults].filter(
+    (result) =>
+      skolemAt(world, result).name === plain ||
+      skolemAt(world, result).name.startsWith(`${plain} (call `),
+  ).length;
+  const numbered = earlier === 0 ? name : `${name} (call ${earlier + 1})`;
+  return [
+    {
+      ...world,
+      skolems: new Map(world.skolems).set(id, unknownSkolem(numbered)),
+      next: id + 1,
+      typeResults: new Set(world.typeResults).add(id),
+    },
+    id,
+  ];
+}
+
 /** A new skolem for an ascription's value (World.ascribed). */
 export function ascribedSkolem(world: World, name: string): [World, SkolemId] {
   const id = world.next;
@@ -327,17 +380,23 @@ export function ascribedSkolem(world: World, name: string): [World, SkolemId] {
 
 /**
  * Whether the world took for a known value the result of an unknown function
- * behind a function type, where the type lets it be more than an integer.
+ * behind a function type, where the type lets it be more than an integer,
+ * or of an unknown function `type` holds of, whose result may be anything.
  * A skolem is a known constant; a real function of that type may return a
  * tuple or a function holding an unknown (`q => exists y { (1, y) }` keeps
  * `(:int)<succeeds> => :tuple`), and no verification of the argument stands
  * behind the assumption, as one does for a declared function's results.
  */
 export function trustsOpenResult(world: World): boolean {
-  return [...world.results].some(([id, callee]) => {
+  const open = (id: SkolemId): boolean => {
     const { kinds } = skolemAt(world, id);
-    return callee.declared?.contract === true && !(kinds.size === 1 && kinds.has("int"));
-  });
+    return !(kinds.size === 1 && kinds.has("int"));
+  };
+  // A type declares no range at all: its result may be anything.
+  return (
+    [...world.results].some(([id, callee]) => callee.declared?.contract === true && open(id)) ||
+    [...world.typeResults].some(open)
+  );
 }
 
 /**
@@ -400,6 +459,11 @@ export function ask(world: World, question: Question): "true" | "false" | "unkno
       const { returned } = skolemAt(world, question.skolem);
       return returned === null ? "unknown" : returned ? "true" : "false";
     }
+    case "type": {
+      const { kinds, type } = skolemAt(world, question.skolem);
+      if (!kinds.has("function")) return "false";
+      return type === null ? "unknown" : type ? "true" : "false";
+    }
   }
 }
 
@@ -445,6 +509,21 @@ export function assume(world: World, question: Question, answer: boolean): World
       const skolem = skolemAt(world, question.skolem);
       if (skolem.returned !== null && skolem.returned !== answer) return "unsat";
       const skolems = new Map(world.skolems).set(question.skolem, { ...skolem, returned: answer });
+      return { ...world, skolems, assumed, asked };
+    }
+    case "type": {
+      // Not a type: a function declared <iterates>, as `type` is asked only
+      // of a function. A type is a function.
+      const skolem = skolemAt(world, question.skolem);
+      if (!skolem.kinds.has("function") || (skolem.type !== null && skolem.type !== answer)) {
+        return "unsat";
+      }
+      const kinds = answer ? new Set<Kind>(["function"]) : skolem.kinds;
+      const skolems = new Map(world.skolems).set(question.skolem, {
+        ...skolem,
+        kinds,
+        type: answer,
+      });
       return { ...world, skolems, assumed, asked };
     }
   }
@@ -535,6 +614,8 @@ export function questionText(world: World, question: Question, answer: boolean):
       return `${skolemAt(world, question.skolem).name} is ${answer ? "" : "not "}a tuple of ${question.length}`;
     case "returns":
       return `${skolemAt(world, question.skolem).name} ${answer ? "returns" : "fails"}`;
+    case "type":
+      return `${skolemAt(world, question.skolem).name} ${answer ? "is a type" : "is declared <iterates>"}`;
   }
 }
 
@@ -542,6 +623,8 @@ export function questionText(world: World, question: Question, answer: boolean):
 export interface ParameterFacts {
   /** The parts annotated `: int`, by name: `x` of `(x: int)`. */
   readonly integers: ReadonlySet<string>;
+  /** The parts annotated `: type`, by name: `t` of `(t: type)`. */
+  readonly types: ReadonlySet<string>;
   /** The length of the parameter's tuple pattern; null when it is not one. */
   readonly length: number | null;
 }
@@ -550,7 +633,9 @@ export interface ParameterFacts {
  * The path condition with only what is worth showing: an assumption the
  * later ones imply is left out (`x <= 5` beside `x <= 3`), and so is one
  * the parameter already says of every argument it takes (`x is an integer`
- * for `x: int`, `argument is a tuple of 2` for `(x, y)`). It describes the
+ * for `x: int`, `t is a type` for `t: type`, `argument is a tuple of 2` for
+ * `(x, y)`), and so is `t is a function` beside `t is a type` or `t is
+ * declared <iterates>`. It describes the
  * same arguments of the function as the whole condition does. Comparisons
  * are compared with each other only, not with the bounds of what was
  * computed: leaving one in is harmless.
@@ -575,9 +660,20 @@ export function minimalCondition(world: World, parameter: ParameterFacts): strin
       kept = kept.filter((other) => other !== step);
     }
   }
+  // "t is a type" and "t is declared <iterates>" each say t is a function.
+  const functions = new Set(
+    steps.flatMap(({ question }) => (question.kind === "type" ? [question.skolem] : [])),
+  );
+  // What `t: type` says of every argument the function takes.
+  const typed = (id: SkolemId): boolean =>
+    isArgumentPart(world, id) && parameter.types.has(skolemAt(world, id).name);
   return kept
     .filter(({ question, answer }) => {
       if (!answer) return true;
+      if (question.kind === "is" && question.is === "function") {
+        return !functions.has(question.skolem) && !typed(question.skolem);
+      }
+      if (question.kind === "type") return !typed(question.skolem);
       if (question.kind === "is" && question.is === "int") {
         return !(
           isArgumentPart(world, question.skolem) &&
@@ -631,6 +727,9 @@ export function witnesses(world: World, wanted = WITNESSES): Witnesses {
   }
   if (world.ascribed.size > 0) {
     return { kind: "none", reason: "its path forgets the value of an ascription" };
+  }
+  if (world.typeResults.size > 0) {
+    return { kind: "none", reason: "its path takes a call to an unknown type as <decides>" };
   }
   const found: string[] = [];
   let reason = "no integers satisfying its facts were found";
@@ -772,7 +871,10 @@ function skolemSource(
   );
   const [shortest, ...longer] = skolem.kinds.has("tuple") ? tuples : [];
   if (shortest !== undefined) options.push(shortest);
-  if (skolem.kinds.has("function")) options.push("((q: any) => q)");
+  // A function that is not a type declares <iterates>.
+  if (skolem.kinds.has("function")) {
+    options.push(skolem.type === false ? "((q: any)<iterates> => q)" : "((q: any) => q)");
+  }
   options.push(...longer);
   return options[strategy % Math.max(options.length, 1)] ?? null;
 }

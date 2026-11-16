@@ -109,7 +109,8 @@ describe("inferred shapes", () => {
     // type is a partial identity on functions, as int is on integers.
     ["type[int]", "function · succeeds"],
     ["type[3]", "none · fails"],
-    ["t: type; t", "function · succeeds · t: function"],
+    // A function bound to t later may be declared <iterates>, which type rejects.
+    ["t: type; t", "function · decides · t: function"],
     ["f(t: type)<fails> := int[t]; f[int]", "none · fails · f: function"],
   ])("%s gives %s", (source, expected) => {
     expect(program(source)).toBe(expected);
@@ -213,8 +214,22 @@ describe("inferred counts", () => {
     // A type check on an unknown waits; the binding later is where it may fail.
     ["xs := (3, 7, 4); i: int; i > 0; xs[i]", "0..3"],
     ["(1, 2) = 3", "fails"],
+    // A type gives at most one result: `type` rejects a function declared <iterates>.
+    ["type[(q: any) => q]", "succeeds"],
+    ["type[(q: any)<iterates> => q]", "fails"],
+    // A type check on an unknown waits: binding it to such a function fails it.
+    ["two(x: any)<iterates> := x | x; t: type; t = two; 5", "decides"],
+    ["two(x: any)<iterates> := x | x; exists t { u := type[t]; t = two; u[1] }", "0..2"],
   ])("%s gives %s", (source, expected) => {
     expect(program(source).split(" · ")[1]).toBe(expected);
+  });
+
+  it("does not vouch for a type check whose unknown is bound to an <iterates> function", () => {
+    const source = "two(x: any)<iterates> := x | x; f()<succeeds> := { t: type; t = two; 5 }; f[]";
+    expect(infer(parse(source)).diagnostics.map((diagnostic) => diagnostic.message)).toEqual([
+      "declared <succeeds>, but this function may fail",
+    ]);
+    expect(new Machine(parse(source)).run().answers).toEqual([]);
   });
 
   it("iterates a recursive function to a fixpoint", () => {

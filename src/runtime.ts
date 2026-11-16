@@ -10,7 +10,7 @@ import type {
 import type { Question } from "./world.ts";
 
 /**
- * verify and assume exist only in verify mode (docs/verify-machine.md): each
+ * verify and assume exist only in verify mode (docs/verify.md): each
  * branch of a verify is a world, and an assume runs a callee's declared range
  * on the unknown result of a call.
  */
@@ -302,6 +302,22 @@ export type Operation =
       readonly unlessOpen?: { readonly body: Expression; readonly reads: readonly string[] };
     }
   | {
+      /**
+       * Verify mode only: a call to an unknown type in the argument
+       * (callToType in src/declaration.ts), taken as one result or none. Like
+       * the rest of a call taken by declaration, it waits as a choice does,
+       * then splits on whether the call returns; its result is an unknown
+       * of which nothing is known.
+       */
+      readonly kind: "type-call";
+      /** How the source names the type, for naming the call and its result: `t`. */
+      readonly name: string;
+      readonly argument: Value;
+      readonly destination: Value;
+      /** The result's skolem, once the step that makes it has run. */
+      readonly result: SkolemId | null;
+    }
+  | {
       /** Verify mode only: run a declared range on a call's unknown result. */
       readonly kind: "assume";
       readonly check: Expression;
@@ -378,7 +394,7 @@ export type Transition =
   /**
    * Inside a verification: the operation is outside what verify models (a
    * reference, an unknown function). The world is abandoned and the verdict
-   * is unknown, never a guess.
+   * is inconclusive, never a guess.
    */
   | { readonly kind: "unmodelled"; readonly message: string }
   /**
@@ -399,8 +415,9 @@ export type Transition =
       readonly declaration?: string;
     }
   /**
-   * A broken check, such as `f(x)` giving no result or two. Unlike failure it
-   * is not an answer of the logic program: the branch stops with the error,
-   * and so does every search waiting on it.
+   * An error that stops the branch, and every search waiting on it, such as
+   * a verification's own check with the wrong count, searches nested too
+   * deep, or an inner branch's error passed on. Unlike failure it is not an
+   * answer of the logic program. (A broken check in the program is stuck.)
    */
   | { readonly kind: "error"; readonly message: string };

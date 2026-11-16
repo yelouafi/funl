@@ -763,7 +763,7 @@ export const verifier: Part = {
           <p>
             A function with no range has no contract to use, so a call to it is inlined, as in the
             first example (<code>g</code> there declares no range). The authors' slides{" "}
-            <a href="https://github.com/yelouafi/funl/blob/main/docs/verse/SPJ_Verse_verification.pdf">
+            <a href="https://simon.peytonjones.org/oplss-26/">
               <em>Verifying Verse</em>
             </a>{" "}
             make the same point with a pair of functions (slides 4 and 5):
@@ -860,7 +860,7 @@ export const verifier: Part = {
             the property we're claiming, which is <T k="partialCorrectness" />. A run that ends made
             finitely many steps, each recursive call in it is a strictly shorter run, and the claim
             is only ever used on those. (It's an argument written in prose, in funl's{" "}
-            <a href="https://github.com/yelouafi/funl/blob/main/docs/verify-machine.md">
+            <a href="https://github.com/yelouafi/funl/blob/main/docs/verify.md#why-taking-a-recursive-call-by-its-own-declaration-is-not-circular">
               notes on the verifier
             </a>
             , not a mechanized proof checked by a proof assistant.)
@@ -964,7 +964,7 @@ export const verifier: Part = {
               [
                 "a function skolem",
                 "see the next section",
-                "what its function type says, if it has one",
+                "what its function type says, if it has one, or a result or none for a type",
               ],
             ]}
           />
@@ -1016,6 +1016,16 @@ export const verifier: Part = {
             <code>(f: any, x: int)</code>? Then the skolem <code>f</code> in a call{" "}
             <code>f[x]</code> could be a function of any effect, a tuple, or neither. Verify doesn't
             guess, and the world gives up there.
+          </p>
+          <p>
+            With <code>(f: type, x: int)</code> we know a bit more. <code>type</code> rejects a
+            function declared <code>&lt;iterates&gt;</code>, so verify assumes that a call to{" "}
+            <code>f</code> gives at most one result. It takes <code>f[x]</code> like a{" "}
+            <code>&lt;decides&gt;</code> call: one world where it fails, and one where it returns a
+            fresh skolem. Nothing is known of that skolem, so it isn't taken for a known value
+            (that's the aside below), and a function that reaches the call can't be proved. But one
+            that declares <code>&lt;succeeds&gt;</code> gets a finding, as <code>f</code> may reject{" "}
+            <code>x</code>.
           </p>
           <Aside label="what the trust covers">
             The type is assumed only for the verified function's own typed parameter. The result of
@@ -1120,7 +1130,7 @@ export const verifier: Part = {
             function reported proved is run on a grid of arguments, where every run that ends must
             keep the effect and none may be stuck. And a table of small functions, many translated
             from the authors' tests, records the verdict of verify and the one of the reference
-            rewriter. The other tests, and the numbers, are in <code>docs/verify-machine.md</code>.
+            rewriter. The other tests, and the numbers, are in <code>docs/verify.md</code>.
           </p>
         </>
       ),
@@ -1184,10 +1194,10 @@ export const verifier: Part = {
             Now the other side of the story, because this makes the agreement look a bit better than
             it is. Our table has recursive functions that declare no range. As written, funl says
             inconclusive on them and the reference rewriter never ends, so neither says anything.
-            Its verdict in the table was measured with an <code>:int</code> range <em>added</em> on
-            the Verse side. Also, Verse says "rejected" where funl says "stuck". Both refuse the
-            function, we just name the reason. The comparison, row by row, is in{" "}
-            <code>docs/verify-machine.md</code>.
+            Its verdict in the table is for the function with an <code>:int</code> range: the
+            authors' own tests declare one, and for ours we <em>added</em> it on the Verse side.
+            Also, Verse says "rejected" where funl says "stuck". Both refuse the function, we just
+            name the reason. The comparison, row by row, is in <code>docs/verify.md</code>.
           </p>
         </>
       ),

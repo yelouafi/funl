@@ -6,3 +6,5 @@ coverage/
 *.tsbuildinfo
 .playwright-cli/
 output/playwright/
+.claude/launch.json
+docs/verse/

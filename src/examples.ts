@@ -1050,7 +1050,8 @@ export const varClosure: Expression = ast.declareVar(
 );
 
 // Declared effects do not change a run: (n: int)<succeeds> => e runs as
-// (n: int) => e, and only verify checks e against the effect.
+// (n: int) => e, and only verify checks e against the effect. (funl's one
+// exception: `type` rejects a function declared <iterates>.)
 const positiveBody = (out: string): Atom =>
   intArgument("n", ast.sequence(ast.compare(">", n, int(0n)), n), out);
 export const effectDeclared: Expression = ast.letIn(

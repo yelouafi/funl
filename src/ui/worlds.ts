@@ -2,7 +2,7 @@ import type { BranchSnapshot, ChoiceStep } from "../machine.ts";
 import { conditionText, whenText } from "../verdicts.ts";
 
 /*
- * How the debugger words a verification (docs/verify-machine.md). A verify
+ * How the debugger words a verification (docs/verify.md). A verify
  * search's branches are worlds: copies of the run of a function on an
  * unknown argument, each under its own assumptions. A world is not an
  * alternative the program chose, and how it ends is read against the

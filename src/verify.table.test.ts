@@ -7,9 +7,9 @@ import { replay } from "./testing/replay.oracle.ts";
 import { verify } from "./verify.ts";
 
 /*
- * The verdict table for step 6 (docs/domains.md): small functions with the
- * verdict verify should reach, the verdict it reaches today, and what it
- * needs to close the gap. Rows named like T16 are translations of the
+ * The verdict table (docs/verify.md, "Three-way comparison"): small
+ * functions with the verdict verify should reach, the verdict the analysis
+ * reaches, and what it needs to close the gap. Rows named like T16 are translations of the
  * authors' tests (tests/verify.versetest in augustss/verse-semantics); the
  * others are ours, for the facts their table does not test.
  *
@@ -17,10 +17,10 @@ import { verify } from "./verify.ts";
  * - against the Machine, so the expected verdict is a fact about runs and not
  *   an opinion: a "pass" row keeps its effect on every listed argument, a
  *   "fail" row breaks it on at least one, and a "stuck" row gets stuck on one;
- * - against the analysis (src/infer.ts, the `today` column), so a change in
+ * - against the analysis (src/infer.ts, the `analysis` column), so a change in
  *   its verdict shows up here. A row that should fail must fail there: a
- *   miss is a soundness bug. The analysis feeds no verdict any more; it is
- *   kept as a standalone tool, and compared here.
+ *   miss is a soundness bug. The analysis feeds no verdict; it is a
+ *   standalone tool, compared here.
  *
  * And a third time against verify's machine mode, the only source of
  * verdicts: its verdict is recorded beside the analysis's, and the rows
@@ -37,22 +37,22 @@ type Effect = "succeeds" | "decides" | "fails";
 
 /**
  * pass: every call keeps the effect. fail: some call breaks it.
- * stuck: some call gets stuck. The authors reject such a function; funl's
- * soundness statement covers runs that finish, so verify may stay silent.
+ * stuck: some call gets stuck. The authors reject such a function, and
+ * so does funl's verify, with its own verdict, stuck.
  */
 type Verdict = "pass" | "fail" | "stuck";
 
 /**
  * What verify needs to reach the expected verdict:
  * none: it does already.
- * facts: facts from comparisons and equations on a path (6a).
- * join: as facts, kept where two paths meet (6a).
- * domain: facts a parameter's type establishes, in the body and at calls (6b).
- * range: a declared range on a callee, so facts cross the call (6c).
- * beyond: more than the plan covers (other arithmetic, a case split across
+ * facts: facts from comparisons and equations on a path.
+ * join: as facts, kept where two paths meet.
+ * domain: facts a parameter's type establishes, in the body and at calls.
+ * range: a declared range on a callee, so facts cross the call.
+ * beyond: more than the analysis models (other arithmetic, a case split across
  *   alternatives, facts about unbound or mutable values); staying
  *   conservative is allowed.
- * stuck: a decision on stuck runs (verify-explained.md, end).
+ * stuck: a decision on how stuck runs are reported.
  */
 type Needs = "none" | "facts" | "join" | "domain" | "range" | "beyond" | "stuck";
 
@@ -62,12 +62,13 @@ interface Row {
   readonly source: string;
   readonly effect: Effect;
   readonly expected: Verdict;
-  readonly today: "pass" | "fail";
+  /** The analysis's verdict (src/infer.ts), which no product view shows. */
+  readonly analysis: "pass" | "fail";
   /**
-   * Verify's machine mode on the row (docs/verify-machine.md, src/verify.ts):
+   * Verify's machine mode on the row (docs/verify.md, src/verify.ts):
    * the worst verdict over the program's functions. stuck is its own
-   * verdict there. unknown is the mode giving up, as it does on a reference
-   * or a recursive call with no declared range: the function has no verdict.
+   * verdict there. inconclusive is the mode giving up, as it does on a
+   * reference or a recursive call with no declared range.
    */
   readonly machine: "pass" | "fail" | "stuck" | "inconclusive";
   readonly needs: Needs;
@@ -76,16 +77,17 @@ interface Row {
    * Verse, as run at d0eabab. It accepts HO13 and HO15, which its own test
    * file expects to fail, and rejects offsets like `x + 1 > x`. "n/a" for
    * rows with references, which the rewriter does not have. "timeout": it
-   * does not end on the row as written. The measured column, with what each
-   * row needed on the Verse side (a recursive row passes or fails there only
-   * with a range added), is in docs/verify-machine.md, "Three-way comparison".
+   * does not end on the row as written. The rows where it differs from
+   * verify, and what each needed on the Verse side (a recursive row passes or
+   * fails there only with a range added), are in docs/verify.md,
+   * "Three-way comparison".
    */
   readonly authors: "pass" | "fail" | "timeout" | "n/a";
   /** Arguments to run `f` on; integers from -3 to 7 by default. */
   readonly args?: readonly string[];
   /** A use of `f` analyzed with the definitions, for contracts met at a call. */
   readonly use?: string;
-  /** For a row verify rejects today: part of the diagnostic that rejects it. */
+  /** For a row the analysis rejects: part of the diagnostic that rejects it. */
   readonly because?: string;
 }
 
@@ -106,7 +108,7 @@ const rows: readonly Row[] = [
     source: "f(x: int)<succeeds> := x + 1",
     effect: "succeeds",
     expected: "pass",
-    today: "pass",
+    analysis: "pass",
     machine: "pass",
     needs: "none",
     authors: "pass",
@@ -117,7 +119,7 @@ const rows: readonly Row[] = [
     source: "f(x: int)<succeeds> := x + ()",
     effect: "succeeds",
     expected: "stuck",
-    today: "fail",
+    analysis: "fail",
     machine: "stuck",
     because: "this function fails",
     needs: "none",
@@ -128,7 +130,7 @@ const rows: readonly Row[] = [
     source: "f(x: int, y: int)<decides> := x > 0",
     effect: "decides",
     expected: "pass",
-    today: "pass",
+    analysis: "pass",
     machine: "pass",
     needs: "none",
     authors: "pass",
@@ -139,7 +141,7 @@ const rows: readonly Row[] = [
     source: "f(x: int, y: int)<succeeds> := if (x > 0) then { 1 } else { 2 }",
     effect: "succeeds",
     expected: "pass",
-    today: "pass",
+    analysis: "pass",
     machine: "pass",
     needs: "none",
     authors: "pass",
@@ -150,7 +152,7 @@ const rows: readonly Row[] = [
     source: "f(x: int)<succeeds> := if (0 <= x) then { 1 } else { 2 }",
     effect: "succeeds",
     expected: "pass",
-    today: "pass",
+    analysis: "pass",
     machine: "pass",
     needs: "none",
     authors: "pass",
@@ -160,7 +162,7 @@ const rows: readonly Row[] = [
     source: "f(x: int)<succeeds> := { exists y { if (x > 1) then { y = 1 } else { y = 2 }; y } }",
     effect: "succeeds",
     expected: "pass",
-    today: "pass",
+    analysis: "pass",
     machine: "pass",
     needs: "none",
     authors: "pass",
@@ -170,7 +172,7 @@ const rows: readonly Row[] = [
     source: "f(x: int)<succeeds> := { exists y { if (y > 1) then { y = 1 } else { y = 2 }; y } }",
     effect: "succeeds",
     expected: "stuck",
-    today: "pass",
+    analysis: "pass",
     machine: "stuck",
     needs: "stuck",
     authors: "fail",
@@ -180,7 +182,7 @@ const rows: readonly Row[] = [
     source: "f(x: int)<succeeds> := { x = 3 }",
     effect: "succeeds",
     expected: "fail",
-    today: "fail",
+    analysis: "fail",
     machine: "fail",
     because: "this function may fail",
     needs: "none",
@@ -192,7 +194,7 @@ const rows: readonly Row[] = [
     source: "f(x: three)<succeeds> := { x = 3 }",
     effect: "succeeds",
     expected: "pass",
-    today: "pass",
+    analysis: "pass",
     machine: "pass",
     needs: "none",
     authors: "pass",
@@ -203,7 +205,7 @@ const rows: readonly Row[] = [
     source: "f(n: int)<succeeds> := if (n < 1) then { 0 } else { n + f(n - 1) }",
     effect: "succeeds",
     expected: "pass",
-    today: "pass",
+    analysis: "pass",
     machine: "inconclusive",
     needs: "none",
     authors: "pass",
@@ -213,7 +215,7 @@ const rows: readonly Row[] = [
     source: "f(n: any)<succeeds> := if (0 < n) then { n + f(n - 1) } else { 0 }",
     effect: "succeeds",
     expected: "stuck",
-    today: "pass",
+    analysis: "pass",
     machine: "stuck",
     needs: "stuck",
     authors: "fail",
@@ -224,7 +226,7 @@ const rows: readonly Row[] = [
     source: "f(n: int)<succeeds> := if (0 < n) then { n + f(n - 1) } else { n }",
     effect: "succeeds",
     expected: "pass",
-    today: "pass",
+    analysis: "pass",
     machine: "inconclusive",
     needs: "none",
     authors: "pass",
@@ -234,7 +236,7 @@ const rows: readonly Row[] = [
     source: "g(x: int)<decides> := 2; f(y: int)<succeeds> := g[y]",
     effect: "succeeds",
     expected: "pass",
-    today: "pass",
+    analysis: "pass",
     machine: "pass",
     needs: "none",
     authors: "pass",
@@ -245,7 +247,7 @@ const rows: readonly Row[] = [
     source: "g(x: int)<succeeds> := x; f(u: any)<succeeds> := g[(1, 2)]",
     effect: "succeeds",
     expected: "fail",
-    today: "fail",
+    analysis: "fail",
     machine: "fail",
     because: "this function fails",
     needs: "none",
@@ -257,7 +259,7 @@ const rows: readonly Row[] = [
     source: "g(x: int)<succeeds> := x; f(u: any)<decides> := g[(1, 2)]",
     effect: "decides",
     expected: "pass",
-    today: "pass",
+    analysis: "pass",
     machine: "pass",
     needs: "none",
     authors: "pass",
@@ -271,7 +273,7 @@ const rows: readonly Row[] = [
     source: "g(x: int)<decides> := { x = 666; x }; f(z: g)<succeeds> := { 708 - z = 42 }",
     effect: "succeeds",
     expected: "pass",
-    today: "pass",
+    analysis: "pass",
     machine: "pass",
     needs: "none",
     authors: "pass",
@@ -282,7 +284,7 @@ const rows: readonly Row[] = [
     source: "f(y: three)<succeeds> := if (y = 3) then { 1 } else { fail }",
     effect: "succeeds",
     expected: "pass",
-    today: "pass",
+    analysis: "pass",
     machine: "pass",
     needs: "none",
     authors: "pass",
@@ -293,7 +295,7 @@ const rows: readonly Row[] = [
     source: "f(g: type{(:int)<succeeds> => :int})<succeeds> := g(3)",
     effect: "succeeds",
     expected: "pass",
-    today: "pass",
+    analysis: "pass",
     machine: "pass",
     needs: "none",
     authors: "pass",
@@ -304,7 +306,7 @@ const rows: readonly Row[] = [
     source: "f(g: type{(:int)<succeeds> => :int})<succeeds> := g(())",
     effect: "succeeds",
     expected: "stuck",
-    today: "fail",
+    analysis: "fail",
     machine: "stuck",
     because: "this function fails",
     needs: "none",
@@ -321,7 +323,7 @@ const rows: readonly Row[] = [
       "gg(x: nat)<succeeds> := 1; f(h: type{(:int)<succeeds> => :int}, x: int)<succeeds> := h(x)",
     effect: "succeeds",
     expected: "stuck",
-    today: "fail",
+    analysis: "fail",
     machine: "fail",
     because: "a function of this type may fail",
     needs: "none",
@@ -335,7 +337,7 @@ const rows: readonly Row[] = [
       "gg(x: any)<succeeds> := 1; f(h: type{(:int)<succeeds> => :int}, x: int)<succeeds> := h(x)",
     effect: "succeeds",
     expected: "pass",
-    today: "pass",
+    analysis: "pass",
     machine: "pass",
     needs: "none",
     authors: "pass",
@@ -349,7 +351,7 @@ const rows: readonly Row[] = [
       "gg(x: int)<succeeds> := (); f(h: type{(:int)<succeeds> => :int}, x: int)<succeeds> := h(x)",
     effect: "succeeds",
     expected: "stuck",
-    today: "fail",
+    analysis: "fail",
     machine: "fail",
     because: "a function of this type",
     needs: "none",
@@ -357,13 +359,13 @@ const rows: readonly Row[] = [
     args: ["(gg, 3)"],
     use: "f[gg, 3]",
   },
-  // ---- ours: facts on a path (6a)
+  // ---- ours: facts on a path
   {
     id: "implied",
     source: "f(x: int)<succeeds> := if (x > 5) then { x > 3; x } else { 0 }",
     effect: "succeeds",
     expected: "pass",
-    today: "pass",
+    analysis: "pass",
     machine: "pass",
     needs: "none",
     authors: "pass",
@@ -373,7 +375,7 @@ const rows: readonly Row[] = [
     source: "f(x: int)<succeeds> := if (x > 5) then { x > 6; x } else { 0 }",
     effect: "succeeds",
     expected: "fail",
-    today: "fail",
+    analysis: "fail",
     machine: "fail",
     because: "this function may fail",
     needs: "none",
@@ -384,7 +386,7 @@ const rows: readonly Row[] = [
     source: "f(x: int)<succeeds> := if (x > 5) then { 0 } else { 5 >= x; x }",
     effect: "succeeds",
     expected: "pass",
-    today: "pass",
+    analysis: "pass",
     machine: "pass",
     needs: "none",
     authors: "pass",
@@ -397,7 +399,7 @@ const rows: readonly Row[] = [
     source: "f(x: int)<succeeds> := { x + 1 > x; x }",
     effect: "succeeds",
     expected: "pass",
-    today: "pass",
+    analysis: "pass",
     machine: "pass",
     needs: "none",
     authors: "fail",
@@ -407,7 +409,7 @@ const rows: readonly Row[] = [
     source: "f(x: int)<succeeds> := if (x = 3) then { x > 2; x } else { 0 }",
     effect: "succeeds",
     expected: "pass",
-    today: "pass",
+    analysis: "pass",
     machine: "pass",
     needs: "none",
     authors: "pass",
@@ -417,18 +419,18 @@ const rows: readonly Row[] = [
     source: "f(x: int)<succeeds> := { y := if (x > 0) then { x } else { 1 }; y > 0; y }",
     effect: "succeeds",
     expected: "pass",
-    today: "pass",
+    analysis: "pass",
     machine: "pass",
     needs: "none",
     authors: "pass",
   },
-  // ---- ours: facts from domains, in the body and at calls (6b)
+  // ---- ours: facts from domains, in the body and at calls
   {
     id: "nat",
     source: "f(x: nat)<succeeds> := { x + 1 > 0; x }",
     effect: "succeeds",
     expected: "pass",
-    today: "pass",
+    analysis: "pass",
     machine: "pass",
     needs: "none",
     authors: "fail",
@@ -439,7 +441,7 @@ const rows: readonly Row[] = [
     source: "f(x: nat)<succeeds> := { x > 0; x }",
     effect: "succeeds",
     expected: "fail",
-    today: "fail",
+    analysis: "fail",
     machine: "fail",
     because: "this function may fail",
     needs: "none",
@@ -452,7 +454,7 @@ const rows: readonly Row[] = [
       "half(n: nat)<succeeds> := n; f(x: int)<succeeds> := if (x >= 0) then { half(x) } else { 0 }",
     effect: "succeeds",
     expected: "pass",
-    today: "pass",
+    analysis: "pass",
     machine: "pass",
     needs: "none",
     authors: "pass",
@@ -462,7 +464,7 @@ const rows: readonly Row[] = [
     source: "half(n: nat)<succeeds> := n; f(x: int)<succeeds> := half(x)",
     effect: "succeeds",
     expected: "stuck",
-    today: "fail",
+    analysis: "fail",
     machine: "stuck",
     because: "may get stuck",
     needs: "none",
@@ -473,7 +475,7 @@ const rows: readonly Row[] = [
     source: "f(n: nat)<succeeds> := if (n < 1) then { 0 } else { f(n - 1) }",
     effect: "succeeds",
     expected: "pass",
-    today: "pass",
+    analysis: "pass",
     machine: "inconclusive",
     needs: "none",
     authors: "pass",
@@ -487,7 +489,7 @@ const rows: readonly Row[] = [
     source: "f(n: nat)<succeeds> := if (n = 0) then { 0 } else { f(n - 1) }",
     effect: "succeeds",
     expected: "pass",
-    today: "pass",
+    analysis: "pass",
     machine: "inconclusive",
     needs: "none",
     authors: "fail",
@@ -498,7 +500,7 @@ const rows: readonly Row[] = [
     source: "f(n: nat)<succeeds> := if (n < 0) then { 0 } else { f(n - 1) }",
     effect: "succeeds",
     expected: "stuck",
-    today: "fail",
+    analysis: "fail",
     machine: "inconclusive",
     because: "this function fails",
     needs: "none",
@@ -515,7 +517,7 @@ const rows: readonly Row[] = [
     source: "loose(n: any)<decides> := { n >= 0; n }; f(x: loose)<succeeds> := { x >= 0; x }",
     effect: "succeeds",
     expected: "stuck",
-    today: "pass",
+    analysis: "pass",
     machine: "stuck",
     needs: "stuck",
     authors: "fail",
@@ -533,19 +535,19 @@ const rows: readonly Row[] = [
       "strict(n: any)<decides>: nat := { int[n]; n >= 0; n }; f(x: strict)<succeeds> := { x >= 0; x }",
     effect: "succeeds",
     expected: "pass",
-    today: "pass",
+    analysis: "pass",
     machine: "pass",
     needs: "none",
     authors: "pass",
     args: ["0", "1", "5"],
   },
-  // ---- ours, from review: more facts (6a, 6b)
+  // ---- ours: more facts
   {
     id: "nat-ge",
     source: "f(x: nat)<succeeds> := { x >= 0; x }",
     effect: "succeeds",
     expected: "pass",
-    today: "pass",
+    analysis: "pass",
     machine: "pass",
     needs: "none",
     authors: "pass",
@@ -556,7 +558,7 @@ const rows: readonly Row[] = [
     source: "f(x: int)<succeeds> := { x - 1 < x; x }",
     effect: "succeeds",
     expected: "pass",
-    today: "pass",
+    analysis: "pass",
     machine: "pass",
     needs: "none",
     authors: "pass",
@@ -566,7 +568,7 @@ const rows: readonly Row[] = [
     source: "f(x: int)<decides> := { x > 5; check<succeeds>{ x > 3 }; x }",
     effect: "decides",
     expected: "pass",
-    today: "pass",
+    analysis: "pass",
     machine: "pass",
     needs: "none",
     authors: "pass",
@@ -576,7 +578,7 @@ const rows: readonly Row[] = [
     source: "f(x: int, y: int)<succeeds> := if (x < y) then { y > x; 0 } else { 0 }",
     effect: "succeeds",
     expected: "pass",
-    today: "pass",
+    analysis: "pass",
     machine: "pass",
     needs: "none",
     authors: "pass",
@@ -587,7 +589,7 @@ const rows: readonly Row[] = [
     source: "f(x: int)<succeeds> := exists y { y = x; if (y > 5) then { x > 3; x } else { 0 } }",
     effect: "succeeds",
     expected: "pass",
-    today: "pass",
+    analysis: "pass",
     machine: "pass",
     needs: "none",
     authors: "pass",
@@ -598,7 +600,7 @@ const rows: readonly Row[] = [
       "f(x: int)<succeeds> := if (x = 3) then { 0 } else { if (x = 3) then { fail } else { 0 } }",
     effect: "succeeds",
     expected: "pass",
-    today: "pass",
+    analysis: "pass",
     machine: "pass",
     needs: "none",
     authors: "pass",
@@ -608,7 +610,7 @@ const rows: readonly Row[] = [
     source: "f(x: int)<succeeds> := { t := (x, 7); if (x > 0) then { t[0] > 0; 0 } else { 0 } }",
     effect: "succeeds",
     expected: "pass",
-    today: "pass",
+    analysis: "pass",
     machine: "pass",
     needs: "none",
     authors: "pass",
@@ -618,7 +620,7 @@ const rows: readonly Row[] = [
     source: "f(n: nat)<succeeds> := if (n > 0) then { f(n - 1) } else { 0 }",
     effect: "succeeds",
     expected: "pass",
-    today: "pass",
+    analysis: "pass",
     machine: "inconclusive",
     needs: "none",
     authors: "pass",
@@ -629,12 +631,12 @@ const rows: readonly Row[] = [
     source: "f(x: int)<succeeds> := if (x > 5) then { one{ (x > 9; 1) | (x > 3; 2) } } else { 0 }",
     effect: "succeeds",
     expected: "pass",
-    today: "pass",
+    analysis: "pass",
     machine: "pass",
     needs: "none",
     authors: "pass",
   },
-  // ---- ours, from review: traps, where a careless 6a would accept a
+  // ---- ours: traps, where a careless analysis would accept a
   // function that breaks its effect
   {
     // The else of a compound condition is not the negation of each part.
@@ -642,7 +644,7 @@ const rows: readonly Row[] = [
     source: "f(x: int)<succeeds> := if (x > 5; x < 10) then { 0 } else { x <= 5; x }",
     effect: "succeeds",
     expected: "fail",
-    today: "fail",
+    analysis: "fail",
     machine: "fail",
     because: "this function may fail",
     needs: "none",
@@ -655,7 +657,7 @@ const rows: readonly Row[] = [
     source: "f(x: int)<succeeds> := { all{ x > 5 }; x > 3; x }",
     effect: "succeeds",
     expected: "fail",
-    today: "fail",
+    analysis: "fail",
     machine: "fail",
     because: "this function may fail",
     needs: "none",
@@ -668,7 +670,7 @@ const rows: readonly Row[] = [
       "f(x: int)<succeeds> := { var c := x; if (c > 5) then { set c = 0; c > 3; 0 } else { 0 } }",
     effect: "succeeds",
     expected: "fail",
-    today: "fail",
+    analysis: "fail",
     machine: "inconclusive",
     because: "this function may fail",
     needs: "none",
@@ -680,7 +682,7 @@ const rows: readonly Row[] = [
     source: "f(x: int)<succeeds> := exists y { if (x > 5) then { y > 9; y = x; 0 } else { 0 } }",
     effect: "succeeds",
     expected: "fail",
-    today: "fail",
+    analysis: "fail",
     machine: "fail",
     because: "this function may fail",
     needs: "none",
@@ -692,7 +694,7 @@ const rows: readonly Row[] = [
     source: "f(x: int)<succeeds> := if (x = 3) then { 0 } else { x = 3; 0 }",
     effect: "succeeds",
     expected: "fail",
-    today: "fail",
+    analysis: "fail",
     machine: "fail",
     because: "this function may fail",
     needs: "none",
@@ -704,7 +706,7 @@ const rows: readonly Row[] = [
     source: "f(x: int)<succeeds> := { y := if (x > 0) then { x } else { x + 5 }; y = x; 0 }",
     effect: "succeeds",
     expected: "fail",
-    today: "fail",
+    analysis: "fail",
     machine: "fail",
     because: "this function may fail",
     needs: "none",
@@ -716,7 +718,7 @@ const rows: readonly Row[] = [
     source: "bad(a: int)<succeeds> := { a > 2; a }; f(x: int)<succeeds> := { bad[x]; 0 }",
     effect: "succeeds",
     expected: "fail",
-    today: "fail",
+    analysis: "fail",
     machine: "fail",
     because: "this function may fail",
     needs: "none",
@@ -728,13 +730,13 @@ const rows: readonly Row[] = [
     source: "f(x: int)<decides> := { (x > 5; 1) | (x > 3; 2) }",
     effect: "decides",
     expected: "fail",
-    today: "fail",
+    analysis: "fail",
     machine: "fail",
     because: "may give several results",
     needs: "none",
     authors: "fail",
   },
-  // ---- ours, from review: beyond the plan
+  // ---- ours: beyond what the analysis models
   {
     // Counting across alternatives needs a case split, which the authors'
     // forking does and joining facts does not: a known cost of design A.
@@ -742,7 +744,7 @@ const rows: readonly Row[] = [
     source: "f(x: int)<succeeds> := one{ (x > 5; 1) | (x <= 5; 2) }",
     effect: "succeeds",
     expected: "pass",
-    today: "fail",
+    analysis: "fail",
     machine: "pass",
     because: "this function may fail",
     needs: "beyond",
@@ -753,7 +755,7 @@ const rows: readonly Row[] = [
     source: "f(x: int)<decides> := { (x > 5; 1) | (x < 3; 2) }",
     effect: "decides",
     expected: "pass",
-    today: "fail",
+    analysis: "fail",
     machine: "pass",
     because: "may give several results",
     needs: "beyond",
@@ -765,7 +767,7 @@ const rows: readonly Row[] = [
     source: "f(x: int)<succeeds> := exists y { if (x > 5) then { y > 3; y = x; 0 } else { 0 } }",
     effect: "succeeds",
     expected: "pass",
-    today: "fail",
+    analysis: "fail",
     machine: "pass",
     because: "this function may fail",
     needs: "beyond",
@@ -777,7 +779,7 @@ const rows: readonly Row[] = [
     source: "f(x: int)<succeeds> := { var c := x; if (c > 5) then { c > 3; 0 } else { 0 } }",
     effect: "succeeds",
     expected: "pass",
-    today: "fail",
+    analysis: "fail",
     machine: "inconclusive",
     because: "this function may fail",
     needs: "beyond",
@@ -788,13 +790,13 @@ const rows: readonly Row[] = [
     source: "g(n: int)<succeeds> := n + 1; f(x: int)<succeeds> := { g(x) > x; 0 }",
     effect: "succeeds",
     expected: "pass",
-    today: "fail",
+    analysis: "fail",
     machine: "pass",
     because: "this function may fail",
     needs: "range",
     authors: "fail",
   },
-  // Declared ranges (6c): a call that returns satisfies its callee's range.
+  // Declared ranges: a call that returns satisfies its callee's range.
   // The authors reject range-down for the sharpening down-equal needs, and
   // call-range written as `g(n:int)<closed>:type{ r := :int; r > n; r }`.
   {
@@ -806,7 +808,7 @@ const rows: readonly Row[] = [
     // The analysis does not carry what nat's declaration says across the
     // call: nat is <decides>, as a type must be now that a function with no
     // effect is <succeeds>, and a declared range type is one it reads less.
-    today: "fail",
+    analysis: "fail",
     machine: "pass",
     because: "this function may fail",
     needs: "range",
@@ -823,7 +825,7 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     // As range-down: the analysis does not read a range declared <decides>.
-    today: "fail",
+    analysis: "fail",
     machine: "pass",
     because: "this function may fail",
     needs: "range",
@@ -834,7 +836,7 @@ const rows: readonly Row[] = [
     source: "f(n: int)<succeeds>: nat := n - 5",
     effect: "succeeds",
     expected: "stuck",
-    today: "fail",
+    analysis: "fail",
     machine: "stuck",
     // The range's check, check<succeeds>{nat[q]}, breaks for n < 5.
     because: "may get stuck",
@@ -848,7 +850,7 @@ const rows: readonly Row[] = [
       "t(k: any) := { k > 0; k - 10 }; g(n: int)<succeeds>: t := 5; f(x: int)<succeeds> := { y := g(x); y > 0; y }",
     effect: "succeeds",
     expected: "fail",
-    today: "fail",
+    analysis: "fail",
     machine: "fail",
     because: "this function may fail",
     needs: "none",
@@ -861,7 +863,7 @@ const rows: readonly Row[] = [
       "f(x: int, y: int)<fails> := { g(a: int): ((r: any) => { r > 0; y }) := a; g[x]; y <= 0; 1 }",
     effect: "fails",
     expected: "fail",
-    today: "fail",
+    analysis: "fail",
     machine: "fail",
     because: "this function may succeed",
     needs: "none",
@@ -875,7 +877,7 @@ const rows: readonly Row[] = [
       "f(x: int, y: int)<fails> := { g(a: int): ((r: any) => if (int[r]) then { r > 0; r } else { y }) := (a, a); g[x]; y <= 0; 1 }",
     effect: "fails",
     expected: "fail",
-    today: "fail",
+    analysis: "fail",
     machine: "fail",
     because: "this function may succeed",
     needs: "none",
@@ -888,7 +890,7 @@ const rows: readonly Row[] = [
     source: "f(n: nat)<succeeds>: nat := if (n = 0) then { 0 } else { n + f(n - 1) }",
     effect: "succeeds",
     expected: "pass",
-    today: "fail",
+    analysis: "fail",
     machine: "pass",
     because: "may get stuck",
     needs: "beyond",
@@ -900,7 +902,7 @@ const rows: readonly Row[] = [
     source: "f(x: nat)<succeeds> := { x * 2 >= x; x }",
     effect: "succeeds",
     expected: "pass",
-    today: "fail",
+    analysis: "fail",
     machine: "pass",
     because: "this function may fail",
     needs: "beyond",
@@ -916,7 +918,7 @@ const rows: readonly Row[] = [
       "even(n: nat)<succeeds> := if (n = 0) then { 1 } else { odd(n - 1) }; odd(n: nat)<succeeds> := if (n = 0) then { 0 } else { even(n - 1) }; f(x: nat)<succeeds> := even(x)",
     effect: "succeeds",
     expected: "pass",
-    today: "fail",
+    analysis: "fail",
     machine: "inconclusive",
     because: "may get stuck",
     needs: "beyond",
@@ -964,7 +966,7 @@ function call(row: Row, argument: string): "kept" | "broke" | "stuck" | "limited
   return min <= n && n <= max ? "kept" : "broke";
 }
 
-/** Verify's verdict today, and its diagnostics: pass when complete and silent. */
+/** The analysis's verdict, and its diagnostics: pass when complete and silent. */
 function verdict(row: Row): { verdict: "pass" | "fail" | "partial"; messages: string[] } {
   const inference = infer(parse(`${prelude}${row.source}; ${row.use ?? "0"}`));
   const messages = inference.diagnostics.map((diagnostic) => diagnostic.message);
@@ -998,15 +1000,15 @@ describe("verdict table", () => {
   );
 
   it.each(rows.map((row) => [row.id, row] as const))(
-    "%s: verify's verdict today is the recorded one",
+    "%s: the analysis's verdict is the recorded one",
     (_, row) => {
-      const today = verdict(row);
-      expect(today.verdict).toBe(row.today);
-      // A row rejected today is rejected for the recorded reason, so a later
-      // step that removes the right diagnostic shows even if another stays.
-      expect(row.today === "fail").toBe(row.because !== undefined);
+      const result = verdict(row);
+      expect(result.verdict).toBe(row.analysis);
+      // A row the analysis rejects is rejected for the recorded reason, so a
+      // change that removes the right diagnostic shows even if another stays.
+      expect(row.analysis === "fail").toBe(row.because !== undefined);
       if (row.because !== undefined) {
-        expect(today.messages.some((message) => message.includes(row.because ?? ""))).toBe(true);
+        expect(result.messages.some((message) => message.includes(row.because ?? ""))).toBe(true);
       }
     },
   );
@@ -1015,7 +1017,7 @@ describe("verdict table", () => {
     "%s: the machine mode's verdict is the recorded one, and its worlds replay",
     (_, row) => {
       expect(machineVerdict(row)).toBe(row.machine);
-      // A function that breaks its effect is never accepted; unknown accepts nothing.
+      // A function that breaks its effect is never accepted; inconclusive accepts nothing.
       if (row.expected === "fail") expect(["fail", "inconclusive"]).toContain(row.machine);
       // A function that keeps its effect is never called stuck or rejected.
       if (row.expected === "pass") expect(["pass", "inconclusive"]).toContain(row.machine);
@@ -1072,41 +1074,41 @@ describe("verdict table", () => {
 
   it("the machine mode differs from the analysis only on the rows listed", () => {
     const differing = rows
-      .filter((row) => row.machine !== "inconclusive" && row.machine !== row.today)
-      .map((row) => `${row.id}: ${row.today} today, ${row.machine} in machine mode`);
+      .filter((row) => row.machine !== "inconclusive" && row.machine !== row.analysis)
+      .map((row) => `${row.id}: ${row.analysis} in the analysis, ${row.machine} in verify`);
     expect(differing).toEqual([
-      // A stuck run is a verdict of its own in machine mode. Today T4 is
-      // reported as a failure, and the other three are not reported
+      // A stuck run is a verdict of its own in machine mode. The analysis
+      // reports T4 as a failure and not the other three
       // (nat-loose is stuck in its parameter's type).
-      "T4: fail today, stuck in machine mode",
-      "T44: pass today, stuck in machine mode",
-      "Rec2: pass today, stuck in machine mode",
+      "T4: fail in the analysis, stuck in verify",
+      "T44: pass in the analysis, stuck in verify",
+      "Rec2: pass in the analysis, stuck in verify",
       // A check with the wrong count is stuck, as in Essential Verse; the
       // analysis still reports it as an error (HO2, call-not, range-bad).
-      "HO2: fail today, stuck in machine mode",
-      "call-not: fail today, stuck in machine mode",
-      "nat-loose: pass today, stuck in machine mode",
+      "HO2: fail in the analysis, stuck in verify",
+      "call-not: fail in the analysis, stuck in verify",
+      "nat-loose: pass in the analysis, stuck in verify",
       // A case split where the analysis joins, a comparison woken by a
-      // binding, and a call followed into its body: false diagnostics today.
-      "one-cover: fail today, pass in machine mode",
-      "exclusive: fail today, pass in machine mode",
-      "unbound: fail today, pass in machine mode",
-      "call-result: fail today, pass in machine mode",
+      // binding, and a call followed into its body: false diagnostics of the analysis.
+      "one-cover: fail in the analysis, pass in verify",
+      "exclusive: fail in the analysis, pass in verify",
+      "unbound: fail in the analysis, pass in verify",
+      "call-result: fail in the analysis, pass in verify",
       // Ranges declared <decides> (nat, and the range of call-range), which
       // the analysis does not carry across the call.
-      "range-down: fail today, pass in machine mode",
-      "call-range: fail today, pass in machine mode",
-      "range-bad: fail today, stuck in machine mode",
+      "range-down: fail in the analysis, pass in verify",
+      "call-range: fail in the analysis, pass in verify",
+      "range-bad: fail in the analysis, stuck in verify",
       // Bounds on a sum and a product from their operands' bounds, which the
       // analysis's numbers do not carry.
-      "range-sum: fail today, pass in machine mode",
-      "mult: fail today, pass in machine mode",
+      "range-sum: fail in the analysis, pass in verify",
+      "mult: fail in the analysis, pass in verify",
     ]);
-    // Where running has no verdict: references (stage 4, if wanted), and
-    // recursion without a declared range, which nothing else stands for (as
-    // the authors', whose recursive rows need a range added).
-    const unknown = rows.filter((row) => row.machine === "inconclusive").map((row) => row.id);
-    expect(unknown).toEqual([
+    // Where running has no verdict: references (not modelled), and
+    // recursion without a declared range, which nothing else stands for (the
+    // authors' recursive tests declare one).
+    const inconclusive = rows.filter((row) => row.machine === "inconclusive").map((row) => row.id);
+    expect(inconclusive).toEqual([
       "Rec1",
       "Rec3",
       "down",
@@ -1123,10 +1125,10 @@ describe("verdict table", () => {
     "%s: names what closes its gap, if any",
     (_, row) => {
       // A function that breaks its effect is never accepted.
-      if (row.expected === "fail") expect(row.today).toBe("fail");
-      if (row.expected === "pass" && row.today === "fail") {
+      if (row.expected === "fail") expect(row.analysis).toBe("fail");
+      if (row.expected === "pass" && row.analysis === "fail") {
         expect(["none", "stuck"]).not.toContain(row.needs);
-      } else if (row.expected === "stuck" && row.today === "pass") {
+      } else if (row.expected === "stuck" && row.analysis === "pass") {
         expect(row.needs).toBe("stuck");
       } else {
         expect(row.needs).toBe("none");

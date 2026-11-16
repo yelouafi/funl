@@ -8,7 +8,7 @@ funl is an exploratory programming language project inspired by Verse. The goal 
 - Explain unfamiliar concepts through small programs and concrete execution examples. Introduce terminology as needed; do not assume familiarity with functional logic programming.
 - Favor minimal, incremental experiments. Make semantic choices and departures from Verse explicit, and discuss significant design choices before committing to them.
 - Every departure from Verse (Essential Verse, the authors' calculus and rewriter) needs the user's approval before it lands, however small or internal, including lowering shortcuts, missing rules and "same results" simplifications. Present the departure, what Verse does, and why, and wait for a yes. Agents and reviewers report departures; they never adopt one on their own.
-- Use the references in `README.md` and `docs/verse/` when investigating Verse semantics. Distinguish documented behavior from our own design experiments.
+- Use the references in `README.md` when investigating Verse semantics (local copies of the papers, slides and notes may sit in `docs/verse/`, which is not tracked). Distinguish documented behavior from our own design experiments.
 - Keep implementation choices focused on the browser demo; avoid premature infrastructure or abstractions.
 
 # Code style

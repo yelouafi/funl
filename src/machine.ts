@@ -171,7 +171,7 @@ export class Machine {
 
   /**
    * With `verify`, the run also verifies each function with a declared count
-   * effect where it makes one (docs/verify-machine.md); the program's own
+   * effect where it makes one (docs/verify.md); the program's own
    * steps and answers are those of an ordinary run.
    */
   constructor(expression: Expression, options: { readonly verify?: VerifyLimits } = {}) {
@@ -378,7 +378,7 @@ function createSearch(
 }
 
 /**
- * Proviso 2 of what "proved" claims (docs/verify-machine.md). A verification
+ * Proviso 2 of what "proved" claims (docs/verify.md). A verification
  * reads its function's captures as rigid proxies, refreshed as the program
  * binds them: what depends on a capture waits for its value, so a world
  * speaks of the function as the program finally binds its captures. A call
@@ -1470,6 +1470,9 @@ function aliasable(store: Store, alternatives: readonly (readonly Operation[])[]
         break;
       case "opaque":
         environment(operation.environment);
+        pending.push(operation.argument, operation.destination);
+        break;
+      case "type-call":
         pending.push(operation.argument, operation.destination);
         break;
       default:

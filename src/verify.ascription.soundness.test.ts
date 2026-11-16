@@ -43,7 +43,7 @@ function parses(source: string): boolean {
 
 /**
  * Ascriptions in callees and in the verified function itself, the shapes
- * Skolemise reaches (docs/verify-machine.md, "Skolemise"): `:t = e` at the
+ * Skolemise reaches (docs/verify.md, "Skolemise"): `:t = e` at the
  * end of a block, in an if's branches, in a choice's alternatives, under a
  * where, bound to a name as the whole body, `:t` alone, statements `z: t
  * := e`, declared ranges, curried definitions and factories. The values
@@ -92,7 +92,7 @@ function ascribedBody(random: Random, names: readonly string[]): string {
     () => `((:${type()} = ${value()}) where ${test()})`,
     () => `(:${type()} = (${z} := ${value()}; ${z}))`,
     () => `(${test()}; :${type()} = ${value()})`,
-    // Ascriptions that are one alternative of several (review F1), and a
+    // Ascriptions that are one alternative of several (row F1 of docs/verify.md, "Skolemise"), and a
     // dropped part that binds an unknown of the callee's (F2).
     () => `((:${type()} = (${test()}; ${pick(names)})) | (:${type()} = (${test()}; ${value()})))`,
     () => `(a := (1 | 2); 1 = 1; :${type()} = (a = 1; ${pick(names)}))`,
@@ -215,7 +215,7 @@ describe("verify soundness on ascriptions against the Machine", () => {
 
 describe("verify soundness on ascriptions: every callee shape against every caller", () => {
   // Hand-built, so that each way an ascription's count or its dropped part
-  // can mislead a caller is met on every run (review F1, F2): a random
+  // can mislead a caller is met on every run (rows F1, F2 of docs/verify.md, "Skolemise"): a random
   // draw reaches some of these pairs only by luck.
   const callees = [
     "(n: int)<FX> := if (n > 0) then { :int = (n > 3; n) } else { :int = 1 }",

@@ -502,8 +502,9 @@ describe("verify soundness on heap effects against the Machine", () => {
 /**
  * Bodies with a parameter t that is a type, `t: type`, as shipped Verse
  * writes one: calls to it, tests of it, and type checks of other values.
- * Verify knows only that t is a function, so a call to it must never be
- * taken as proved.
+ * Verify takes a call to t as one result or none, assuming a call to it
+ * gives at most one result and is not stuck, so the types the pairs hold
+ * do (and pass `type`, so each pair is a call).
  */
 function typeBody(random: Random, depth: number, names: readonly string[]): string {
   const { pick } = random;
@@ -545,11 +546,19 @@ describe("verify soundness with a type parameter against the Machine", () => {
     "any",
     "type",
     "((q: any) => q)",
-    "((q: any) => (q | q))",
+    "((q: any)<decides> => int[q])",
     "((q: any) => fail)",
     "type{:int}",
     "((q: any) => (q, q))",
+    // Results that hold unknowns, a reference, and a type with state.
+    "((q: any) => exists y { y })",
+    "((q: any) => exists y { (1, y) })",
+    "alloc",
+    // Defined beside f (stateful): a count of its calls, in a reference.
+    "counted",
   ];
+  const stateful =
+    "cell := alloc[0]; counted(q: any) := { n := read[cell]; write[cell, n + 1]; (n, q) }";
   const values = ["0", "1", "(1, 2)", "()", "int"];
   const pairs = types.flatMap((type) => values.map((value) => `(${type}, ${value})`));
   it.each([1, 2, 3])(
@@ -561,7 +570,7 @@ describe("verify soundness with a type parameter against the Machine", () => {
       let vouched = 0;
       for (let i = 0; i < 120; i++) {
         const effect = random.pick(effects);
-        const definition = `f(t: type, p: any)<${effect}> := ${typeBody(random, 3, ["t", "p"])}`;
+        const definition = `${stateful}; f(t: type, p: any)<${effect}> := ${typeBody(random, 3, ["t", "p"])}`;
         const alone = parsed(`${definition}; 0`);
         if (alone === null) continue;
         // The machine's verify: its worlds replay on their witnesses, and a
@@ -605,7 +614,10 @@ describe("verify soundness with a type parameter against the Machine", () => {
   );
 
   it("never proves a function that calls its type parameter", () => {
-    const program = parse("f(t: type)<succeeds> := t[0]; 0");
-    expect(verify(program).functions.map((report) => report.verdict)).toEqual(["inconclusive"]);
+    // The call is taken as <decides>: t may reject 0, and may return anything.
+    const succeeds = parse("f(t: type)<succeeds> := t[0]; 0");
+    expect(verify(succeeds).functions.map((report) => report.verdict)).toEqual(["violated"]);
+    const decides = parse("f(t: type)<decides> := t[0]; 0");
+    expect(verify(decides).functions.map((report) => report.verdict)).toEqual(["inconclusive"]);
   });
 });

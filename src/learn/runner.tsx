@@ -165,7 +165,7 @@ expression ::= atom
           />
           <p>
             Let's look at the Core of a whole program. The authors' slides{" "}
-            <a href="https://github.com/yelouafi/funl/blob/main/docs/verse/SPJ_Verse_rewrite_semantics.pdf">
+            <a href="https://simon.peytonjones.org/oplss-26/">
               <em>Verse rewriting semantics</em>
             </a>{" "}
             reduce this one step by step, with a heap on the side (slides 10 to 17):
