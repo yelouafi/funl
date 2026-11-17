@@ -212,6 +212,148 @@ describe("verify of a for over a tuple of unknown length", () => {
   });
 });
 
+describe("verify of a for over a tuple of unknown length: one value per item", () => {
+  it("keeps a constant result exactly, for a finding with an example", () => {
+    const report = checked(
+      "f(x: tuple, y: int)<succeeds> := { r := for (c: x) { 1 }; if (r[0] > y) then { fail } else { 1 } }",
+    );
+    expect(shown(report)).toEqual([
+      [
+        "declared <succeeds>, but this function may fail",
+        ["x is a tuple", "0 < length(x)", "y < 1"],
+        '("a", 0)',
+      ],
+    ]);
+    // Never 2: no world asks it, every item is 1.
+    expect(
+      checked(
+        "f(x: tuple)<succeeds> := { r := for (c: x) { 1 }; if (r[0] = 2) then { fail } else { 1 } }",
+      ).verdict,
+    ).toBe("proved");
+  });
+
+  it("matches a tuple of one character against strings", () => {
+    expect(
+      checked(
+        "f(s: string)<succeeds> := { r := for (c: s) { 'x' }; if (r = \"xy\") then { fail } else { 1 } }",
+      ).verdict,
+    ).toBe("proved");
+    // "xx" means s has two items.
+    const two = checked(
+      "f(s: string)<decides> := { r := for (c: s) { 'x' }; r = \"xx\"; s = (); 1 }",
+    );
+    expect(two.verdict).toBe("proved");
+    expect(two.worlds.every((world) => world.status !== "succeeded")).toBe(true);
+  });
+
+  it("asks string of a tuple of one value: its kind, unless it is empty", () => {
+    expect(checked("f(x: tuple)<succeeds> := { r := for (c: x) { 'x' }; string[r] }").verdict).toBe(
+      "proved",
+    );
+    const ints = checked("f(x: tuple)<succeeds> := { r := for (c: x) { 1 }; string[r] }");
+    expect(shown(ints)).toEqual([
+      [
+        "declared <succeeds>, but this function may fail",
+        ["x is a tuple", "for(x) is not a tuple of 0"],
+        '"a"',
+      ],
+    ]);
+  });
+
+  it("reads an append of a tuple of one value on both sides of its boundary", () => {
+    expect(
+      checked("f(x: tuple)<decides> := { r := for (c: x) { 1 }; q := r + x; q[0] }").verdict,
+    ).toBe("proved");
+    expect(
+      checked(
+        "f(x: tuple)<decides>: int := { r := for (c: x) { 1 }; q := r + x; a := q[1]; int[a] }",
+      ).verdict,
+    ).toBe("proved");
+  });
+
+  it("keeps a value from outside the for, or one computed from it", () => {
+    for (const source of [
+      "f(x: tuple, y: int)<decides> := { r := for (c: x) { y }; a := r[0]; a = y; a }",
+      "f(x: tuple, y: int)<decides> := { r := for (c: x) { y + 1 }; a := r[0]; a > y; a }",
+      "f(x: tuple, y: int)<decides> := { r := for (c: x) { (y, 1) }; a := r[0]; a = (y, 1); 1 }",
+    ]) {
+      expect(checked(source).verdict).toBe("proved");
+    }
+    const after = checked(
+      "f(x: tuple, y: int)<succeeds> := { r := for (c: x) { y + 1 }; if (r[0] > y) then { 1 } else { fail } }",
+    );
+    expect(shown(after)).toEqual([
+      [
+        "declared <succeeds>, but this function may fail",
+        ["x is a tuple", "length(x) <= 0"],
+        "((), 0)",
+      ],
+    ]);
+  });
+
+  it("summarises different values per kind as before", () => {
+    // An integer round gives (1,), any other (): a summary.
+    const report = checked(
+      "f(x: tuple)<succeeds> := { r := for (c: x) { all{ int[c]; 1 } }; if (r[0] = (1,)) then { fail } else { 1 } }",
+      Array.from(
+        { length: 4 },
+        () => "its path asks about an item of a for's tuple, of which only the kinds are kept",
+      ),
+    );
+    expect(shown(report).map(([, , example]) => example)).toEqual(["(0,)"]);
+  });
+
+  it("gives a tail for's one value to a caller reading it", () => {
+    expect(
+      checked(
+        "g(x: tuple)<decides> := { for (c: x) { int[c]; 1 } }; f(x: tuple)<decides> := { r := g[x]; r[0] }",
+      ).verdict,
+    ).toBe("proved");
+  });
+});
+
+describe("verify of an all over a tuple of unknown length (a tail for of a name)", () => {
+  it("gives the tuple itself for its items in order", () => {
+    expect(checked("f(x: tuple)<succeeds> := { for (c: x) { c } }").verdict).toBe("proved");
+    expect(checked("f(s: string)<succeeds>: string := { for (c: s) { c } }").verdict).toBe(
+      "proved",
+    );
+    expect(checked("f(x: tuple)<decides> := { r := all{ c: x; c }; r = x; 1 }").verdict).toBe(
+      "proved",
+    );
+    expect(
+      checked("f(p: tuple, q: tuple)<succeeds> := { x := p + q; r := all{ c: x; c }; r = x; 1 }")
+        .verdict,
+    ).toBe("proved");
+  });
+
+  it("gives one value per item for a name known before", () => {
+    expect(checked("f(x: tuple, y: int)<decides> := { for (c: x) { y } }").verdict).toBe("proved");
+    expect(
+      checked(
+        "f(x: tuple, y: int)<succeeds> := { r := all{ c: x; y }; if (r[0] > y) then { fail } else { 1 } }",
+      ).verdict,
+    ).toBe("proved");
+  });
+
+  it("is stuck over a value that is neither a tuple nor a function", () => {
+    const report = checked("f(x: any)<decides> := { for (c: x) { c } }");
+    expect(report.verdict).toBe("stuck");
+    expect(shown(report).map(([, condition, example]) => [condition, example])).toEqual([
+      [["x is not a tuple", "x is not a function"], "0"],
+    ]);
+  });
+
+  it("runs as before for a name unknown when the all starts", () => {
+    expect(
+      checked("f(x: tuple)<decides> := { exists y { r := all{ c: x; y }; y = 1; r } }").verdict,
+    ).toBe("inconclusive");
+    expect(checked("f(x: tuple)<decides> := { exists y { for (c: x) { y } } }").verdict).toBe(
+      "inconclusive",
+    );
+  });
+});
+
 describe("verify of a for over a tuple of unknown length: a body stuck on some kinds", () => {
   // The finding says where the rounds are stuck, in their own words, as a
   // run on such an item is stuck in the for's body.
@@ -352,12 +494,12 @@ describe("verify of a for over a tuple of unknown length: summarised tuples", ()
   it("gives no witness to a path that asks about an item of the for's tuple", () => {
     for (const [source, skipped] of [
       [
-        "f(x: tuple)<succeeds> := { r := for (c: x) { 1 }; if (r[0] = 2) then { fail } else { 1 } }",
+        "f(x: tuple)<succeeds> := { for (c: x) { int[c] }; r := for (c: x) { c + 1 }; if (r[0] = 2) then { fail } else { 1 } }",
         2,
       ],
       [
-        "f(s: string)<succeeds> := { r := for (c: s) { 'x' }; if (r = \"xy\") then { fail } else { 1 } }",
-        3,
+        'f(s: string)<succeeds> := { r := for (c: s) { (c,) }; if (r = ("x", "y")) then { fail } else { 1 } }',
+        7,
       ],
       [
         "f(x: tuple)<succeeds> := { r := for (c: x) { (c, c) }; if (p := r[0]) then { p = (a: any, b: any); 1 } else { 1 } }",
@@ -372,23 +514,29 @@ describe("verify of a for over a tuple of unknown length: summarised tuples", ()
         source,
         Array.from({ length: skipped }, () => noWitness),
       );
-      expect(report.verdict).toBe("inconclusive");
-      expect(report.inconclusive.map((reason) => reason.kind)).toEqual(["summarised"]);
+      // The first fails on an item that is no integer, with an example.
+      expect(report.verdict).toBe(source.includes("int[c]") ? "violated" : "inconclusive");
+      expect(report.findings.every((finding) => !finding.condition.join().includes("for("))).toBe(
+        true,
+      );
     }
   });
 
   it("gives no witness to a path that asks about what was derived from an item", () => {
     for (const source of [
       // A sum and a product of items: computed integers.
-      "f(x: tuple)<succeeds> := { r := for (c: x) { 1 }; if (a := r[0]; b := r[1]; a + b > 5) then { fail } else { 1 } }",
-      "f(x: tuple)<succeeds> := { r := for (c: x) { 2 }; if (a := r[0]; a * a > 5) then { fail } else { 1 } }",
+      `f(x: tuple)<succeeds> := { ${"for (c: x) { int[c] }; r := for (c: x) { c + 1 };"} if (a := r[0]; b := r[1]; a + b > 5) then { fail } else { 1 } }`,
+      `f(x: tuple)<succeeds> := { ${"for (c: x) { int[c] }; r := for (c: x) { c + 1 };"} if (a := r[0]; a * a > 5) then { fail } else { 1 } }`,
       // The length of an item that is a tuple.
       "f(x: tuple)<succeeds> := { r := for (c: x) { (c,) }; if (p := r[0]; p[0]) then { 1 } else { x = (); 1 } }",
       "f(x: tuple)<succeeds> := { r := for (c: x) { (c,) }; if (p := r[0]; p[1]) then { fail } else { 1 } }",
     ]) {
       const report = checked(source, [noWitness, noWitness]);
-      expect(report.verdict).toBe("inconclusive");
-      expect(report.inconclusive.map((reason) => reason.kind)).toEqual(["summarised"]);
+      // Only the run on an item that is no integer fails, with an example.
+      expect(report.findings.every((finding) => !finding.condition.join().includes("for("))).toBe(
+        true,
+      );
+      expect(report.verdict).not.toBe("proved");
     }
     // A for over an item: its tuple's length is the item's, derived too.
     for (const asked of ["p[1]", "q[1]", "q = ()"]) {
@@ -401,12 +549,17 @@ describe("verify of a for over a tuple of unknown length: summarised tuples", ()
     }
     // An item plus a constant, appended: a skolem the facts tie to the item.
     const tied = checked(
-      "f(x: tuple)<succeeds> := { r := for (c: x) { 1 }; y := (r[0] + 1,) + x; if (y[0] = 3) then { fail } else { 1 } }",
+      "f(x: tuple)<succeeds> := { for (c: x) { int[c] }; r := for (c: x) { c + 1 }; y := (r[0] + 1,) + x; if (y[0] = 3) then { fail } else { 1 } }",
       [noWitness, noWitness],
     );
-    // Only the run on () fails, as it does: r[0] has no item there.
+    // The runs on () and on an item that is no integer fail, as they do:
+    // one finding, shown by the first world with an example.
     expect(shown(tied)).toEqual([
-      ["declared <succeeds>, but this function may fail", ["x is a tuple", "length(x) <= 0"], "()"],
+      [
+        "declared <succeeds>, but this function may fail",
+        ["x is a tuple", "every item of x is an integer", "length(x) <= 0"],
+        "()",
+      ],
     ]);
   });
 });

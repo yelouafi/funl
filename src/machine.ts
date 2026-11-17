@@ -58,7 +58,7 @@ import {
   questionSkolems,
   questionText,
 } from "./world.ts";
-import { eachInto, eachOver } from "./each.ts";
+import { allOver, eachInto, eachOver } from "./each.ts";
 import type { WorldHolder } from "./world.ts";
 import { reachesUnknown } from "./declaration.ts";
 import { assumedInto, verificationsIn, verifiedInto } from "./verify.worlds.ts";
@@ -806,7 +806,10 @@ function stepBranch(state: SearchState, branch: Branch): StepEvent {
     if (transition.kind === "collect" && entry === undefined) {
       // Inside a verification, a for over a tuple of unknown length is
       // checked once per item kind (src/each.ts).
-      transition = eachOver(branch.store, current.operation, transition) ?? transition;
+      transition =
+        eachOver(branch.store, current.operation, transition) ??
+        allOver(branch.store, current.operation) ??
+        transition;
     } else if (transition.kind === "collect" && entry?.request.kind === "each") {
       transition = { ...transition, search: entry.request };
     }

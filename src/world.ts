@@ -134,6 +134,13 @@ interface Skolem {
    * (resolveSkolem), so it costs the solver no variable.
    */
   readonly constant: Extract<Value, { kind: "integer" | "char" }> | null;
+  /**
+   * For a tuple of unknown length whose every item is one value (the tuple
+   * a for gives where each round gives the same known value, `for (c: x)
+   * { 1 }`): the skolem that is each item. An item read is it, and the tuple
+   * made one of known items has it at every position.
+   */
+  readonly same: SkolemId | null;
 }
 
 /** The arithmetic a computed skolem stands for, over terms of the facts. */
@@ -261,6 +268,7 @@ function unknownSkolem(name: string, kinds: ReadonlySet<Kind> = everyKind): Skol
     every: everyKind,
     segments: null,
     constant: null,
+    same: null,
   };
 }
 
@@ -701,13 +709,21 @@ export type TupleModel =
       readonly length: SkolemId | null;
       readonly known: readonly KnownItem[];
       readonly every: ReadonlySet<Kind>;
+      /** Every item is this skolem (Skolem.same), or null. */
+      readonly same: SkolemId | null;
     };
 
 export function tupleModel(world: World, id: SkolemId): TupleModel {
   const skolem = skolemAt(world, id);
   if (skolem.items !== null) return { kind: "items", items: skolem.items };
   if (skolem.segments !== null) return { kind: "segments", segments: skolem.segments };
-  return { kind: "unknown", length: skolem.length, known: skolem.known, every: skolem.every };
+  return {
+    kind: "unknown",
+    length: skolem.length,
+    known: skolem.known,
+    every: skolem.every,
+    same: skolem.same,
+  };
 }
 
 /** `n = k`, for a length skolem n. */
@@ -832,6 +848,11 @@ function materialise(world: World, id: SkolemId, names: readonly (string | null)
     const known = positions.get(position);
     if (known !== undefined) {
       items.push(known);
+      continue;
+    }
+    // Every item one value: it is at each position.
+    if (skolem.same !== null) {
+      items.push(skolem.same);
       continue;
     }
     const name = names[position] ?? `${skolem.name}.${position}`;
@@ -1080,6 +1101,47 @@ export function sameLengthTuple(
         { ...materialise(shared, id), forResults: new Map(shared.forResults).set(id, tuple) },
         id,
       ];
+    }
+  }
+}
+
+/**
+ * A new tuple skolem as long as the tuple, every item of which is the one
+ * value given (Skolem.same): the result of a for checked per item kind
+ * whose rounds all give that value, which holds no unknown and nothing the
+ * rounds made (`for (c: x) { 1 }`, `{ y + 1 }` on an outer y). Exact: the
+ * value is the same on every item. It shares the tuple's length skolem, as
+ * sameLengthTuple's result does; for a tuple of known items, it has the
+ * value at as many positions. Null where the value has no skolem
+ * (skolemFor), "unsat" where the tuple can have no length.
+ */
+export function sameValueTuple(
+  world: World,
+  tuple: SkolemId,
+  name: string,
+  value: Value,
+  resolve: (value: Value) => Value,
+): [World, SkolemId] | "unsat" | null {
+  const itemOf = skolemFor(world, value, resolve);
+  if (itemOf === null || itemOf === "unsat") return itemOf;
+  const [withItem, item] = itemOf;
+  const model = tupleModel(withItem, tuple);
+  const every = skolemAt(withItem, item).kinds;
+  switch (model.kind) {
+    case "segments":
+      throw new Error("A for is checked per item kind only over a tuple of unknown length.");
+    case "items": {
+      const [made, id] = freshSkolem(withItem, name, new Set<Kind>(["tuple"]));
+      const items = model.items.map(() => item);
+      return [withSkolem(made, id, { ...skolemAt(made, id), items, every, same: item }), id];
+    }
+    case "unknown": {
+      const lengthOf = withLength(withItem, tuple);
+      if (lengthOf === "unsat") return lengthOf;
+      const [withN, length] = lengthOf;
+      const [made, id] = freshSkolem(withN, name, new Set<Kind>(["tuple"]));
+      const shared = withSkolem(made, id, { ...skolemAt(made, id), length, every, same: item });
+      return [materialise(shared, id), id];
     }
   }
 }
@@ -1475,9 +1537,10 @@ function asksOfForItems(world: World): boolean {
  * its length skolem (an item may be a tuple of unknown length); an append
  * with a part in the set; a computed integer with an operand in the set;
  * a skolem the facts tie to one at a fixed distance (`r.0 + 1` made a
- * skolem of its own to be appended); and a summarised tuple whose own
+ * skolem of its own to be appended); a summarised tuple whose own
  * source is in the set (a for over an item of another for's tuple), with
- * its length. A summarised tuple whose source is outside the set is not in
+ * its length; and any tuple whose length skolem is in the set (one every
+ * item of which is one value, as long as a derived tuple). A summarised tuple whose source is outside the set is not in
  * it, nor is its length, shared with that source and exact.
  */
 function forItemsAndDerived(world: World): Set<SkolemId> {
@@ -1522,6 +1585,14 @@ function forItemsAndDerived(world: World): Set<SkolemId> {
     }
     for (const [id, skolem] of world.skolems) {
       if (skolem.segments?.some((part) => derived.has(part)) === true) grew = add(id) || grew;
+      // A tuple as long as a derived one (a for's tuple over it, every item
+      // one value): its length, and a question about it, is derived too.
+      if (skolem.length !== null && derived.has(skolem.length) && !derived.has(id)) {
+        if (world.forResults.has(id)) {
+          derived.add(id);
+          grew = true;
+        } else grew = add(id) || grew;
+      }
     }
     for (const [id, { left, right }] of [...world.computed].sort(([a], [b]) => a - b)) {
       const operands = [left.variable, right.variable];

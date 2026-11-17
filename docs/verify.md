@@ -394,9 +394,18 @@ for good stays not modelled: a matched for matches its argument once its
 condition is done, even while a body is stuck.
 
 **The for's tuple.** Where every succeeding round gives its own item, the
-tuple is `x` itself, exact. Where a round gives an integer or character (a
-constant, `c + 1`, a computed integer, an outer integer skolem), a
-tuple (`(c, 1)`) or any other skolem, the for gives a fresh tuple skolem as
+tuple is `x` itself, exact. Where every succeeding round gives the same
+known value, made before the for (a constant, an outer skolem with or
+without an offset, `y + 1`, or a tuple of those, `(y, 1)`), the tuple is as
+long as `x`, sharing its length skolem, and every item is that value
+(`Skolem.same`, `sameValueTuple`), also exact: an item read in bounds is it,
+the tuple made one of known items has it at each position, and whether
+every item is of a kind asks "tuple of 0", then that value's kind. So `r :=
+for (c: x) { 1 }; r[0] > y` gives a finding with an example, and `r[0] = 2`
+never holds. Otherwise, where a round gives an integer or character
+computed from its item (`c + 1`, `c * 2`), different values on different
+kinds, a tuple holding the item (`(c, 1)`) or any other skolem, the for
+gives a fresh tuple skolem as
 long as `x` (`for(x)`: the two share one length skolem, so a fact about
 either length is about both, and both are made tuples of known items once
 the facts fix it), its items of the kinds the rounds' results may be. That
@@ -404,14 +413,14 @@ is a summary (`World.summarised`): a finding only such worlds show needs a
 concrete example. Its length is `x`'s, so a path that asks only about its
 length keeps its witnesses; a path that asks about one of its items, or
 whether every item is of a kind, speaks of values the argument does not
-determine (`r := for (c: x) { 1 }; r[0] = 2` splits on `for(x).0 = 2`,
-which no run takes), so it has no witness (`World.forResults`), and replay
+determine (`r := for (c: x) { c + 1 }; r[0] = 2` splits on `for(x).0 =
+2`, which no run takes), so it has no witness (`World.forResults`), and replay
 skips it. So has a path that asks about what was derived from an item: a
 sum or product of items, an item's own length, a skolem the facts tie to an
 item at a fixed distance, an append holding one, or the tuple of a for
-over an item, whose length is that item's (`World.forResults` keeps each
-summarised tuple's source: its length is exact only where the source is
-not derived). A round that gives an unknown, a tuple holding one, a function
+over an item, whose length is that item's, summarised or one value per
+item (`World.forResults` keeps each summarised tuple's source: its length
+is exact only where the source is not derived). A round that gives an unknown, a tuple holding one, a function
 value or a reference is not modelled.
 
 **Matched against a value.** A for in a function's tail is matched against
@@ -423,8 +432,17 @@ does for `int[c]`, whose match binds it to `c`); anything else, an input
 left unbound included, is not modelled. The for's tuple is then also the
 argument's, matched in the for's own branch as a run matches it once the
 condition is done. A body whose match waits (`:int` on an unknown) makes
-the for wait (`for-waits`). A tail `for (c: x) { c }` is `all{…}`, which
-runs as before.
+the for wait (`for-waits`).
+
+**A tail `for (c: x) { n }` of a name** is MAll, `all{ c = x[c']; n }`, as
+is `all{ c: x; n }` written by hand. On a skolem `x`, after a split on "is
+a tuple", it gives its result at once, with no search (`allOver` in
+`src/each.ts`): with `n` the item, `x` itself (the items in order), an
+append included; with `n` a name whose value is known before the all and
+holds no unknown, a tuple as long as `x` every item of which is that
+value. A name still unknown runs as before (an unknown index, not
+modelled), and so does `x` that is no tuple (a call to it, stuck where it
+is neither a tuple nor a function).
 
 **Not covered.** A for whose body may choose (a choice, an `if`, a `one`, a
 call written `f[x]`) and one with a filter run as before: their unknown

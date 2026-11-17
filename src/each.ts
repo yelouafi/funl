@@ -22,7 +22,7 @@
 import { expressionMayChoose } from "./evaluator.ts";
 import type { Expression } from "./ast.ts";
 import type { Branch, SearchState } from "./machine.state.ts";
-import type { Operation, SearchRequest, Transition, Value } from "./runtime.ts";
+import type { Operation, SearchRequest, SkolemId, Transition, Value } from "./runtime.ts";
 import { dereference, formatValue, resolveValue } from "./store.ts";
 import type { Store } from "./store.ts";
 import { everyItem } from "./tuples.ts";
@@ -35,6 +35,7 @@ import {
   kindsOf,
   partName,
   sameLengthTuple,
+  sameValueTuple,
   tupleModel,
 } from "./world.ts";
 import type { Kind, World } from "./world.ts";
@@ -125,6 +126,80 @@ export function eachOver(
   };
 }
 
+/**
+ * The names in `all{ c = x[c']; n }`, under `exists c { exists c' { … } }`:
+ * how the parser writes a for in a function's tail whose body is a name
+ * (MAll, `forMatch` in src/parser.ts), and how `all{ c: x; n }` is written.
+ */
+function allItemsOf(
+  body: Expression,
+): { readonly item: string; readonly tuple: string; readonly tail: string } | null {
+  if (body.kind !== "exists" || body.body.kind !== "exists") return null;
+  const sequence = body.body.body;
+  if (sequence.kind !== "sequence" || sequence.second.kind !== "variable") return null;
+  const names = itemOf({
+    kind: "exists",
+    name: body.name,
+    body: { kind: "exists", name: body.body.name, body: sequence.first },
+  });
+  if (names === null || sequence.second.name === body.body.name) return null;
+  return { ...names, tail: sequence.second.name };
+}
+
+/**
+ * Where `all{ c = x[c']; n }` starts inside a verification, on x a skolem
+ * tuple (MAll: a tail `for (c: x) { n }`, or `all{ c: x; n }`): its result
+ * at once, with no search. With n the item, it is x itself, its items in
+ * order. With n a value known before the all that holds no unknown, it is a
+ * tuple as long as x every item of which is that value (sameValueTuple).
+ * The world first splits on whether x is a tuple; not one, or anything
+ * else, the all runs as it does elsewhere (null).
+ */
+export function allOver(store: Store, operation: Operation): Transition | null {
+  const holder = store.world;
+  if (holder === null || operation.kind !== "evaluate") return null;
+  const { expression, environment, destination } = operation;
+  if (expression.kind !== "all") return null;
+  const names = allItemsOf(expression.body);
+  if (names === null) return null;
+  const variable = environment.get(names.tuple);
+  if (variable === undefined) return null;
+  const tuple = dereference(store, { kind: "variable", id: variable });
+  if (tuple.kind !== "skolem" || tuple.offset !== 0n) return null;
+  const isTuple = ask(holder.current, { kind: "is", skolem: tuple.id, is: "tuple" });
+  if (isTuple === "unknown") {
+    return { kind: "assume", question: { kind: "is", skolem: tuple.id, is: "tuple" } };
+  }
+  if (isTuple === "false") return null;
+  const shown = formatValue(store, tuple);
+  if (names.tail === names.item) {
+    return {
+      kind: "progress",
+      message: `all over ${shown}, a tuple: its items in order are ${shown} itself.`,
+      operations: [{ kind: "unify", left: destination, right: tuple }],
+    };
+  }
+  const tailVariable = environment.get(names.tail);
+  if (tailVariable === undefined || tupleModel(holder.current, tuple.id).kind !== "unknown") {
+    return null;
+  }
+  const value = resolveValue(store, { kind: "variable", id: tailVariable });
+  const made = sameValueTuple(holder.current, tuple.id, `all(${shown})`, value, (part) =>
+    dereference(store, part),
+  );
+  if (made === null) return null;
+  if (made === "unsat") return unmodelled(`Verify cannot give ${shown} a length the facts allow.`);
+  const [world, result] = made;
+  holder.current = world;
+  return {
+    kind: "progress",
+    message: `all over ${shown}, a tuple: one ${formatValue(store, value)} per item, a tuple as long as ${shown}.`,
+    operations: [
+      { kind: "unify", left: destination, right: { kind: "skolem", id: result, offset: 0n } },
+    ],
+  };
+}
+
 function unmodelled(message: string): Extract<Transition, { readonly kind: "unmodelled" }> {
   return { kind: "unmodelled", message };
 }
@@ -195,6 +270,18 @@ function unmatchedInput(
   if (id === undefined) throw new Error("A matched each search declares its round's input.");
   const input = resolveValue(branch.store, { kind: "variable", id });
   return sameValue(input, value) ? null : formatValue(branch.store, input);
+}
+
+/** Whether a value holds a skolem the search made: its items, or what its bodies made. */
+function madeInside(value: Value, base: SkolemId): boolean {
+  switch (value.kind) {
+    case "skolem":
+      return value.id >= base;
+    case "tuple":
+      return value.items.some((item) => madeInside(item, base));
+    default:
+      return false;
+  }
 }
 
 /** Whether two resolved values are the same ground value. */
@@ -389,8 +476,10 @@ export function eachInto(
   // Every item is of a kind whose round succeeded: the for's tuple.
   let itself = true;
   const resultKindsAll = new Set<Kind>();
+  const results: Value[] = [];
   for (const branch of succeeded) {
     const value = resolveValue(branch.store, branch.output);
+    results.push(value);
     const unmatched = unmatchedInput(state, request, branch, value);
     if (unmatched !== null) {
       return unmodelled(
@@ -420,6 +509,33 @@ export function eachInto(
         { kind: "unify", left: destination, right: tuple },
       ],
     };
+  }
+  // Every round gives one known value, the same, made before the for: each
+  // item of the for's tuple is that value, exactly.
+  const [first] = results;
+  if (
+    first !== undefined &&
+    results.every((value) => sameValue(value, first)) &&
+    !madeInside(first, request.base)
+  ) {
+    const same = sameValueTuple(holder.current, request.tuple, `for(${shown})`, first, (value) =>
+      dereference(store, value),
+    );
+    if (same === "unsat")
+      return unmodelled(`Verify cannot give ${shown} a length the facts allow.`);
+    if (same !== null) {
+      const [world, result] = same;
+      holder.current = world;
+      const value: Value = { kind: "skolem", id: result, offset: 0n };
+      return {
+        kind: "progress",
+        message: `for over ${shown}: every item is ${kindsText(holding)}, on which the body holds and gives ${formatValue(store, first)}, so the for gives a tuple as long as ${shown}, each item ${formatValue(store, first)}${matchedText(store, request)}.`,
+        operations: [
+          ...matchedArgument(request, value),
+          { kind: "unify", left: destination, right: value },
+        ],
+      };
+    }
   }
   const made = sameLengthTuple(holder.current, request.tuple, `for(${shown})`, resultKindsAll);
   if (made === "unsat") {

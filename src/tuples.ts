@@ -142,6 +142,8 @@ function readItem(holder: WorldHolder, id: SkolemId, index: Term): Read {
       const below = decide(holder.current, compare(index, "<", made[1]));
       if (below.kind === "ask") return below;
       if (!below.value) return answer("outside");
+      // Every item one value: the item at any index in bounds is it.
+      if (model.same !== null) return answer(model.same);
       for (const known of model.known) {
         const same = decide(holder.current, compare(index, "=", known.index));
         if (same.kind === "ask") return same;
@@ -267,6 +269,13 @@ export function everyItem(store: Store, id: SkolemId, kinds: readonly Kind[]): E
       return answer({ holds: true });
     }
     case "unknown": {
+      if (model.same !== null) {
+        // Every item one value: none if the tuple is empty, else that one's kind.
+        const empty = decide(holder.current, { kind: "tuple", skolem: id, length: 0, names: [] });
+        if (empty.kind === "ask") return empty;
+        if (empty.value) return answer({ holds: true });
+        return eachIs([model.same]) ?? answer({ holds: true });
+      }
       const settled = settle(holder.current, id);
       if (settled !== null) return asking(settled);
       const known = eachIs(model.known.map(({ item }) => item));

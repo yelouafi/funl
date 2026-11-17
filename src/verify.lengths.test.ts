@@ -295,8 +295,10 @@ describe("verify on tuples of unknown length: appends", () => {
 });
 
 describe("verify on tuples of unknown length: what stays out", () => {
-  it("leaves for over a tuple of unknown length unmodelled", () => {
-    const report = checked("f(x: string)<succeeds> := for (c: x) { c }");
+  it("leaves a for over a tuple of unknown length whose body chooses unmodelled", () => {
+    // A tail `for (c: x) { c }` is all{…}, which gives x itself (src/each.ts).
+    expect(checked("f(x: string)<succeeds> := for (c: x) { c }").verdict).toBe("proved");
+    const report = checked("f(x: string)<succeeds> := for (c: x) { (c | c) }");
     expect(report.verdict).toBe("inconclusive");
     expect(report.inconclusive.map(inconclusiveText)).toEqual([
       "Verify does not model an unknown index into a tuple of unknown length (x): a run would choose among its positions.",

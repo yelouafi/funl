@@ -476,9 +476,12 @@ about a value made inside the for (its item beyond its kind, say), binds a varia
 call by declaration makes the world inconclusive; one stuck for good on its
 item's kind makes the for stuck on such an item, unless an item of a kind
 whose round fails fails it (in a function's tail it is inconclusive); and a
-world stuck with the for waiting is inconclusive (`for-waits`). Where the
-rounds compute a value, the for's tuple is a summary as long as `x`
-(`summarised`). Pre-approved as going beyond Verse's limitations.
+world stuck with the for waiting is inconclusive (`for-waits`). Where every
+round gives the same value known before the for, the for's tuple is that
+value at each of `x`'s positions, exactly; where the rounds compute values
+from their items, it is a summary as long as `x` (`summarised`). A tail `for
+(c: x) { c }` (MAll), or `all{ c: x; c }`, gives `x` itself, and one of a
+known name that value at each position. Pre-approved as going beyond Verse's limitations.
 
 ## Extensions beyond the authors' implementation
 
