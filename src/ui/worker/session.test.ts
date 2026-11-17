@@ -278,4 +278,13 @@ describe("debugger session", () => {
       expect(() => session.execute({ kind: "run", budget })).toThrow("Run budget");
     }
   });
+
+  it("runs the source it is given over the example's", () => {
+    const session = new DebuggerSession();
+    session.execute({ kind: "reset", exampleId: "value", source: "1 | 2" });
+    const done = session.execute({ kind: "run", budget: 1000 });
+    expect(done.source).toBe("1 | 2");
+    expect(done.answers.map((answer) => answer.text)).toEqual(["1", "2"]);
+    expect(() => session.execute({ kind: "reset", exampleId: "value", source: "1 +" })).toThrow();
+  });
 });

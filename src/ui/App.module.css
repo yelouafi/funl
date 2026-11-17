@@ -295,6 +295,111 @@
   line-height: 1.8;
   overflow: auto;
 }
+/*
+ * The editor: a transparent textarea over coloured text, set exactly alike
+ * so the caret and selection fall on the characters shown. Only the pane
+ * scrolls; the text and the textarea grow with the program.
+ */
+.editorScroll {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 42px 1fr;
+  align-items: start;
+  padding: 14px 0;
+  overflow: auto;
+}
+.editorGutter {
+  /* Line numbers stay in view when long lines scroll sideways. */
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--surface);
+}
+.editorGutter > div {
+  font: var(--type-large)/1.8 var(--mono);
+  text-align: right;
+}
+.editorSize {
+  position: relative;
+  width: max-content;
+  min-width: 100%;
+}
+.editorText,
+.editorInput {
+  margin: 0;
+  padding: 0 12px 0 0;
+  font: var(--type-large)/1.8 var(--mono);
+  letter-spacing: 0;
+  white-space: pre;
+  tab-size: 2;
+}
+/* The coloured text lies over the input, so a selection shows behind it. */
+.editorText {
+  position: relative;
+  z-index: 1;
+  pointer-events: none;
+}
+.editorText code {
+  font: inherit;
+}
+.editorInput {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  resize: none;
+  overflow: hidden;
+  background: transparent;
+  color: transparent;
+  caret-color: var(--ink);
+}
+.editorInput::selection {
+  color: transparent;
+  background: var(--editor-selection);
+}
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.editorScroll:focus-within {
+  box-shadow: inset 2px 0 var(--accent);
+}
+.editorProblem {
+  color: inherit;
+  background: var(--danger-soft);
+  text-decoration: underline wavy var(--danger);
+  text-decoration-skip-ink: none;
+  text-underline-offset: 3px;
+}
+.sourceProblem {
+  flex: none;
+  padding: 6px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font: var(--type-small) var(--mono);
+  overflow-wrap: anywhere;
+}
+.programActions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.programActions button {
+  min-height: 23px;
+  padding: 2px 7px;
+}
+.editedTag {
+  font-size: var(--type-micro);
+  color: var(--amber);
+}
 .codeLine {
   display: grid;
   grid-template-columns: 42px 1fr;
@@ -1140,7 +1245,8 @@ button.treeRow:hover,
   .program {
     flex: none;
   }
-  .code {
+  .code,
+  .editorScroll {
     flex: none;
     max-height: 280px;
   }

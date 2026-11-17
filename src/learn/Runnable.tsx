@@ -1,5 +1,6 @@
 import { createContext, use, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
+import { useCodeKeys } from "../ui/codeKeys.ts";
 import { AmbiguousNamesContext, ambiguousNamesIn } from "../ui/variableNames.ts";
 import { Code } from "./Code.tsx";
 import { fitToWidth } from "./fit.ts";
@@ -98,6 +99,7 @@ export function Editor({
   readonly label: string;
   readonly frame?: RefObject<HTMLDivElement | null>;
 }) {
+  const onKeyDown = useCodeKeys();
   return (
     <div className={styles.editor} ref={frame}>
       <div className={styles.editorSize}>
@@ -115,6 +117,7 @@ export function Editor({
           autoCapitalize="off"
           autoCorrect="off"
           onChange={(event) => onChange(event.target.value)}
+          onKeyDown={onKeyDown}
         />
       </div>
     </div>

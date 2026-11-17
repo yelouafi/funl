@@ -19,15 +19,20 @@ export function matchingExamples(query: string): readonly ExampleInfo[] {
   });
 }
 
+const noneEdited: ReadonlySet<ExampleId> = new Set();
+
 /**
  * Pick an example by group, or filter all of them by typing; ‹ and › step
  * through the catalog in order, as the examples build on each other.
  */
 export function ExamplePicker({
   example,
+  edited = noneEdited,
   onChange,
 }: {
   readonly example: ExampleInfo;
+  /** Examples the user edited, marked in the list. */
+  readonly edited?: ReadonlySet<ExampleId>;
   readonly onChange: (id: ExampleId) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -148,7 +153,15 @@ export function ExamplePicker({
                     >
                       <span className={styles.exampleNumber}>{exampleNumber(item)}</span>
                       <span className={styles.exampleText}>
-                        <span className={styles.exampleTitle}>{item.title}</span>
+                        <span className={styles.exampleTitle}>
+                          {item.title}
+                          {edited.has(item.id) && (
+                            <span className={styles.edited} title="Edited in this browser">
+                              {" "}
+                              · edited
+                            </span>
+                          )}
+                        </span>
                         <span className={styles.exampleConcept}>
                           {filtering ? `${item.group} · ${item.concept}` : item.concept}
                         </span>

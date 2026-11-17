@@ -496,7 +496,7 @@
 }
 .editorInput::selection {
   color: transparent;
-  background: #cfe0fb;
+  background: var(--editor-selection);
 }
 .runTools {
   position: absolute;

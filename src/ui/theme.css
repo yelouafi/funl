@@ -49,6 +49,8 @@
   /* The code under the cursor of a step, in the debugger and in the guide. */
   --mark: #d7e5ff;
   --mark-line: #8eaee0;
+  /* A selection in an editor, drawn behind the coloured text over it. */
+  --editor-selection: #cfe0fb;
 
   /* A variable whose value is not known yet, drawn as a dashed chip. */
   --unknown: #624a1c;

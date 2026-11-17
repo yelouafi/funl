@@ -6,6 +6,8 @@ export type Command =
   | {
       readonly kind: "reset";
       readonly exampleId: ExampleId;
+      /** The program to run, edited or shared; absent runs the example as written. */
+      readonly source?: string;
       /**
        * Step the verification of this declared function (`FunctionVerdict.id`)
        * along with the program; absent or null runs the program alone.
@@ -30,6 +32,8 @@ export type WorkerRequest = (Command | InspectRequest) & { readonly requestId: n
 
 export interface DebuggerState {
   readonly exampleId: ExampleId;
+  /** The program this machine runs. */
+  readonly source: string;
   /** The declared function whose verification this machine also runs; null for a plain run. */
   readonly verifying: number | null;
   /** What verify finds of the program, computed once when it is loaded. */

@@ -1,30 +1,9 @@
-import { keywords } from "../lexer.ts";
+import { SyntaxPieces, piecesBetween, syntaxPieces } from "../ui/syntax.tsx";
 import type { SourceRange } from "../source.ts";
 
 /** A stretch of the text to set apart, such as a diagnostic's culprit. */
 export interface Mark extends SourceRange {
   readonly kind: string;
-}
-
-function Tokens({ text }: { readonly text: string }) {
-  return text.split(/(\/\/[^\n]*|[A-Za-z_]\w*|\b\d+\b|\|)/g).map((token, index) => {
-    const kind = token.startsWith("//")
-      ? "comment"
-      : keywords.has(token)
-        ? "keyword"
-        : token === "|"
-          ? "choice"
-          : /^\d+$/.test(token)
-            ? "number"
-            : null;
-    return kind === null ? (
-      token
-    ) : (
-      <span key={index} data-token={kind}>
-        {token}
-      </span>
-    );
-  });
 }
 
 /**
@@ -54,7 +33,7 @@ export function pieces(
   return found;
 }
 
-/** funl source with its keywords, numbers and choices coloured, and marks as data-mark. */
+/** funl source with its keywords, literals, choices and comments coloured, and marks as data-mark. */
 export function Code({
   text,
   marks = [],
@@ -65,6 +44,10 @@ export function Code({
   /** Wrap every piece in a span carrying its offset, to find what the pointer is over. */
   readonly offsets?: boolean;
 }) {
+  // Colour the whole text, then cut it at the marks.
+  const coloured = syntaxPieces(text);
+  const within = (piece: { readonly start: number; readonly text: string }) =>
+    piecesBetween(coloured, piece.start, piece.start + piece.text.length);
   return pieces(text, marks).map((piece) =>
     offsets ? (
       <span
@@ -72,13 +55,13 @@ export function Code({
         data-offset={piece.start}
         data-mark={piece.kinds.filter(Boolean).join(" ") || undefined}
       >
-        <Tokens text={piece.text} />
+        <SyntaxPieces pieces={within(piece)} />
       </span>
     ) : piece.kinds.length === 0 ? (
-      <Tokens key={piece.start} text={piece.text} />
+      <SyntaxPieces key={piece.start} pieces={within(piece)} />
     ) : (
       <span key={piece.start} data-mark={piece.kinds.join(" ")}>
-        <Tokens text={piece.text} />
+        <SyntaxPieces pieces={within(piece)} />
       </span>
     ),
   );

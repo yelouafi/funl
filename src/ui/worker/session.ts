@@ -15,6 +15,7 @@ import type { Command, DebuggerState, HistoryState } from "./protocol.ts";
 /** What a session keeps of the program it loaded. */
 interface Loaded {
   readonly exampleId: ExampleId;
+  readonly source: string;
   readonly program: Expression;
   readonly inference: Inference;
   readonly verdicts: Verdicts;
@@ -29,7 +30,7 @@ export class DebuggerSession {
 
   execute(command: Command): DebuggerState {
     if (command.kind === "reset") {
-      const { source } = findExample(command.exampleId);
+      const source = command.source ?? findExample(command.exampleId).source;
       const program = parse(source);
       const inference = infer(program);
       const verifying = command.verifying ?? null;
@@ -38,6 +39,7 @@ export class DebuggerSession {
       }
       this.loaded = {
         exampleId: command.exampleId,
+        source,
         program,
         inference,
         verdicts: verdicts(program, { source }),
@@ -126,8 +128,8 @@ export class DebuggerSession {
   }
 }
 
-function shared({ exampleId, verifying, verdicts: found }: Loaded) {
-  return { exampleId, verifying, verdicts: found };
+function shared({ exampleId, source, verifying, verdicts: found }: Loaded) {
+  return { exampleId, source, verifying, verdicts: found };
 }
 
 /**
