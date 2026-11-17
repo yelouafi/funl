@@ -170,6 +170,22 @@ x`,
     expectedAnswers: ["2", "3"],
   },
   {
+    id: "stringMatching",
+    group: "Choices",
+    title: "Match a string",
+    concept: "Strings are tuples of characters",
+    description: "Keep the words that start with 'c', then append to them.",
+    source: `word := ("cat" | "dog" | "cow");
+exists a, b {
+  word = ('c', a, b);
+  "a " + word
+}`,
+    insight:
+      "\"cat\" is the tuple ('c', 'a', 't'), so a tuple pattern matches it character by character. 'd' is not 'c', so the dog branch fails; in the others a and b get the last two letters. + appends two tuples, which is how strings join.",
+    expectedStatus: "complete",
+    expectedAnswers: ['"a cat"', '"a cow"'],
+  },
+  {
     id: "aliases",
     group: "Information and functions",
     title: "Linked unknowns",

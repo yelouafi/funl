@@ -210,6 +210,20 @@ export const filteredChoice: Expression = ast.letIn(
   ast.sequence(ast.compare(">", x, ast.integer(1)), x),
 );
 
+// A string literal is a tuple of characters, so a tuple pattern matches it
+// (MTup over the chars) and + appends two of them.
+export const stringMatching: Expression = ast.letIn(
+  "word",
+  ast.choice(ast.string("cat"), ast.choice(ast.string("dog"), ast.string("cow"))),
+  ast.exists(
+    ["a", "b"],
+    ast.sequence(
+      unifyMatched("word", ast.tuple(ast.char("c"), a, b), "'u1"),
+      ast.arithmetic("+", ast.string("a "), ast.variable("word")),
+    ),
+  ),
+);
+
 export const aliases: Expression = ast.exists(
   ["x", "y"],
   ast.sequence(ast.equal(x, y), ast.equal(y, ast.integer(7)), x),
@@ -1234,6 +1248,7 @@ export const examples = {
   sharedChoice,
   independentChoices,
   filteredChoice,
+  stringMatching,
   aliases,
   delayedAddition,
   missingInput,
