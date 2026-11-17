@@ -1402,16 +1402,21 @@ describe("verify, machine mode: a parameter with a function type", () => {
     expect(runsOver(source, "f", ["((q: any) => exists y { (1, y) })"]).violations).toHaveLength(1);
   });
 
-  it("is unknown for an unknown value called with no type, unless it is a tuple", () => {
+  it("is unknown for an unknown function called with no type; a tuple or neither is read", () => {
     const report = checked("f(g: any)<succeeds> := g[3]");
-    // A tuple of at most 3 items has no item 3: the call fails (departures.md).
+    // A tuple of at most 3 items has no item 3: the call fails; neither a
+    // tuple nor a function, g is stuck when applied, as in a run (departures.md).
     expect(report.verdict).toBe("violated");
     expect(report.findings.map((finding) => [finding.condition, finding.witness])).toEqual([
       [["g is a tuple", "length(g) <= 3"], "()"],
+      [["g is not a tuple", "g is not a function"], "0"],
     ]);
-    // Where g is no tuple, it may be a function of any effect.
+    expect(report.findings[1]?.message).toBe(
+      "declared <succeeds>, but this function may get stuck: g is neither a function nor a tuple, and cannot be applied.",
+    );
+    // Where g is a function, it may be one of any effect.
     expect(report.inconclusive.map(inconclusiveText)).toEqual([
-      "Verify does not model a call to an unknown value with no function type: it may be a function of any effect, a tuple, or neither.",
+      "Verify does not model a call to an unknown function with no function type: it may have any effect.",
     ]);
   });
 
@@ -1549,10 +1554,13 @@ describe("verify, machine mode: a parameter that is a type", () => {
   it("does not take a call to a function `type` does not hold of", () => {
     // Known to be a function, and declared <iterates>, or not known to be one.
     const report = checked("f(t: any, x: any)<decides> := if (type[t]) then { 0 } else { t[x] }");
-    expect(report.verdict).toBe("inconclusive");
+    // Neither a function nor a tuple, t is stuck when applied, as in a run.
+    expect(report.verdict).toBe("stuck");
+    expect(report.findings.map((finding) => [finding.condition, finding.witness])).toEqual([
+      [["t is not a function", "t is not a tuple"], "(0, 0)"],
+    ]);
     expect(report.inconclusive.map((reason) => inconclusiveText(reason))).toEqual([
       "Verify does not model a call to an unknown function with no function type: it may have any effect.",
-      "Verify does not model a call to an unknown value with no function type: it may be a function of any effect, a tuple, or neither.",
     ]);
   });
 
@@ -1628,14 +1636,17 @@ describe("verify, machine mode: a declaration is used only with its hypotheses e
     // h is any value here: g's match wraps it, which assumes nothing of it.
     const untyped = checked(`${g}f(h: any, x: int)<succeeds> := g(h, x)`);
     // Where h is a tuple, h[x] fails on x < 0, and g's check is stuck on it;
-    // where it is not, it may be a function of any effect.
+    // where it is neither a tuple nor a function, applying it is stuck, as
+    // in a run; where it is a function, it may be one of any effect.
     expect(untyped.verdict).toBe("stuck");
     expect(untyped.findings.map((finding) => finding.condition)).toEqual([
       ["h is a tuple", "0 <= x", "x < length(h)", "h[x] is not an integer"],
+      ["h is not a tuple", "h is not a function"],
     ]);
     expect(ending(`${g}f(h: any, x: int)<succeeds> := g(h, x); f[(), -1]`)).toBe("stuck");
+    expect(ending(`${g}f(h: any, x: int)<succeeds> := g(h, x); f[0, 0]`)).toBe("stuck");
     expect(untyped.inconclusive.map(inconclusiveText)[0]).toContain(
-      "an unknown value with no function type",
+      "an unknown function with no function type",
     );
     expect(ending(`${g}f(h: any, x: int)<succeeds> := g(h, x); f[((y: any) => (y | y)), 1]`)).toBe(
       "stuck",
@@ -1658,10 +1669,15 @@ describe("verify, machine mode: a declaration is used only with its hypotheses e
     const two = "((y: any) => (y | y))";
     // Made in the body, around a parameter nothing is assumed of.
     const body = `T := ${type}; f(h: any, x: int)<succeeds> := { k := T[h]; k[x] }`;
-    // Where h is a tuple, k[x] is h[x], which fails out of its bounds.
+    // Where h is a tuple, k[x] is h[x], which fails out of its bounds;
+    // where it is neither a tuple nor a function, applying it is stuck.
     expect(checked(body).verdict).toBe("violated");
+    expect(checked(body).findings.map((finding) => finding.condition)).toEqual([
+      ["h is a tuple", "0 <= x", "x < length(h)", "h[x] is not an integer"],
+      ["h is not a tuple", "h is not a function"],
+    ]);
     expect(checked(body).inconclusive.map(inconclusiveText)[0]).toContain(
-      "an unknown value with no function type",
+      "an unknown function with no function type",
     );
     expect(runsOver(body, "f", [`(${two}, 1)`]).violations).toHaveLength(1);
     // Made by a declared function that a type calls: g's wrapper, for g.
@@ -1670,12 +1686,14 @@ describe("verify, machine mode: a declaration is used only with its hypotheses e
     const called = `g(h: ${type})<succeeds> := h; f(h: ((q: any) => g[q]), x: int)<succeeds> := h[x]`;
     expect(checked(called).verdict).toBe("violated");
     expect(runsOver(called, "f", [`(${two}, 1)`]).violations).toHaveLength(1);
-    // Made by a type, but around the result of a call, which is no part of the argument.
+    // Made by a type, but around the result of a call, which is no part of
+    // the argument. (The fifth world not replayed: g's result neither a
+    // tuple nor a function, applied and stuck.)
     const result = `T := ${type}; g(n: int)<succeeds>: ((r: any) => r) := ${two}; f(x: int, h: ((q: any) => T[g(x)]))<succeeds> := h[x]`;
     expect(
       checked(
         result,
-        Array.from({ length: 4 }, () => BY_DECLARATION),
+        Array.from({ length: 5 }, () => BY_DECLARATION),
       ).verdict,
     ).toBe("violated");
     expect(runsOver(result, "f", ["(1, 0)"]).violations).toHaveLength(1);
@@ -2301,13 +2319,18 @@ h(x: int)<succeeds> := { y := x * x; if (y < 0) then { () + 1 } else { 1 } };
   });
 
   it("claims that every call fails only where every world was read (M3)", () => {
-    // On an integer f fails; on anything else it calls an unknown value,
-    // which verify does not model: f[(1,)] returns 1.
+    // On an integer f fails; on a character or a reference it is stuck;
+    // on anything else it calls an unknown function, which verify does not
+    // model, or reads a tuple: f[(1,)] returns 1.
     const source = "f(x: any)<succeeds> := if (int[x]) then { fail } else { x[0] }";
     expect(new Machine(parse(`${source}; f[(1,)]`)).run().answers[0]?.text).toBe("1");
     const [f] = reports(`${source}; 0`);
     expect(f?.findings).toMatchObject([
       { message: "declared <succeeds>, but this function may fail", problem: { always: false } },
+      {
+        message:
+          "declared <succeeds>, but this function may get stuck: x is neither a function nor a tuple, and cannot be applied.",
+      },
     ]);
     expect(f?.inconclusive).toHaveLength(1);
     // Where every world is read and fails, the claim is of every call.

@@ -23,6 +23,7 @@ import {
   indexPast,
   integerTerm,
   kindText,
+  kindsOf,
   lengthTerm,
   positionQuestion,
   readAtComputed,
@@ -238,6 +239,9 @@ export function everyItem(store: Store, id: SkolemId, kinds: readonly Kind[]): E
   const model = tupleModel(holder.current, id);
   /** Whether the item is of one of the kinds, asking it of each it may be. */
   const isOne = (item: SkolemId): Answer<boolean> => {
+    // Of one of them whatever it is: nothing to ask.
+    const own = kindsOf(holder.current, item);
+    if ([...own].every((kind) => kinds.includes(kind))) return answer(true);
     for (const kind of kinds) {
       const is = decide(holder.current, { kind: "is", skolem: item, is: kind });
       if (is.kind === "ask" || is.value) return is;

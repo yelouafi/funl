@@ -212,6 +212,100 @@ describe("verify of a for over a tuple of unknown length", () => {
   });
 });
 
+describe("verify of a for over a tuple of unknown length: a body stuck on some kinds", () => {
+  // The finding says where the rounds are stuck, in their own words, as a
+  // run on such an item is stuck in the for's body.
+  const stuck =
+    "declared <decides>, but this function may get stuck: + only accepts integers, not characters. + only accepts integers.";
+
+  it("is stuck where some item is of a kind its body is stuck on, as a run is", () => {
+    const report = checked("f(x: tuple)<decides> := { r := for (c: x) { c + 1 }; r }");
+    expect(report.verdict).toBe("stuck");
+    expect(report.worlds.map((world) => [world.assumptions, world.status])).toEqual([
+      [["x is a tuple", "every item of x is an integer"], "succeeded"],
+      [["x is a tuple", "some item of x is not an integer"], "stuck"],
+      [["x is not a tuple"], "failed"],
+    ]);
+    expect(shown(report)).toEqual([
+      [stuck, ["x is a tuple", "some item of x is not an integer"], "((),)"],
+    ]);
+    // Every item an integer first: the same for is proved.
+    expect(
+      checked("f(x: tuple)<decides> := { for (c: x) { int[c] }; r := for (c: x) { c + 1 }; r }")
+        .verdict,
+    ).toBe("proved");
+  });
+
+  it("fails where some item's round fails, stuck where none does and some is stuck", () => {
+    // A tuple item fails, an integer holds, any other is stuck.
+    const report = checked(
+      "f(x: tuple)<decides> := { r := for (c: x) { all{ tuple[c] } = (); c + 1 }; r }",
+    );
+    expect(report.worlds.map((world) => [world.assumptions.slice(1), world.status])).toEqual([
+      [
+        [
+          "every item of x is an integer, a character, a function or a reference",
+          "every item of x is an integer",
+        ],
+        "succeeded",
+      ],
+      [
+        [
+          "every item of x is an integer, a character, a function or a reference",
+          "some item of x is not an integer",
+        ],
+        "stuck",
+      ],
+      [["some item of x is neither an integer, a character, a function nor a reference"], "failed"],
+      [[], "failed"],
+    ]);
+    expect(shown(report).map(([message]) => message)).toEqual([stuck]);
+  });
+
+  it("reads the items read before the for, of a kind that fails or is stuck", () => {
+    const body = "r := for (c: x) { all{ tuple[c] } = (); c + 1 }; r";
+    // A tuple item fails the for, whatever other item is stuck.
+    expect(
+      checked(`f(x: tuple)<decides> := { a := x[0]; b := x[1]; tuple[a]; char[b]; ${body} }`)
+        .verdict,
+    ).toBe("proved");
+    // A character item is stuck, unless another item fails.
+    const char = checked(`f(x: tuple)<decides> := { a := x[0]; char[a]; ${body} }`);
+    expect(
+      char.worlds.slice(0, 2).map((world) => [world.assumptions.at(-1), world.status]),
+    ).toEqual([
+      ["every item of x is an integer, a character, a function or a reference", "stuck"],
+      ["some item of x is neither an integer, a character, a function nor a reference", "failed"],
+    ]);
+  });
+
+  it("fails where the function fails after the for, as the run does", () => {
+    expect(checked("f(x: tuple)<decides> := { r := for (c: x) { c + 1 }; fail }").verdict).toBe(
+      "proved",
+    );
+  });
+
+  it("shows a check broken in the rounds with an example, as outside a for", () => {
+    const report = checked(
+      "g(n: any)<succeeds> := int[n]; f(x: tuple)<decides> := { r := for (c: x) { all{ g(c) } }; r }",
+    );
+    expect(shown(report)).toEqual([
+      [
+        "declared <decides>, but this function may get stuck: g(c) gave no result, but its results must be exactly one: the check is stuck.",
+        ["x is a tuple", "some item of x is not an integer"],
+        "((),)",
+      ],
+    ]);
+  });
+
+  it("reads a stuck for under each effect", () => {
+    const fails = checked("f(x: tuple)<fails> := { r := for (c: x) { c + 1 }; r }");
+    expect(fails.findings.map((finding) => finding.kind)).toEqual(["violation", "stuck"]);
+    const succeeds = checked("f(x: tuple)<succeeds> := { r := for (c: x) { c + 1 }; r }");
+    expect(succeeds.verdict).toBe("stuck");
+  });
+});
+
 describe("verify of a for over a tuple of unknown length, in a function's tail (MFor)", () => {
   it("checks a tail for per item kind, matching the function's result", () => {
     const violated = checked("f(x: tuple)<succeeds> := { for (c: x) { int[c] } }");
@@ -360,10 +454,11 @@ describe("verify of a for over a tuple of unknown length: what it does not model
     ).toBe("inconclusive");
   });
 
-  it("gives up where the body is stuck for good on an item of some kind", () => {
-    // `c + 1` on a character is stuck in a run too; the for is not read.
-    expect(unmodelled("f(x: tuple)<decides> := { r := for (c: x) { c + 1 }; r }")).toEqual([
-      "Verify does not model this for over x, a tuple of unknown length: its body is stuck on an item of x that is a character (+ only accepts integers, not characters.).",
+  it("gives up where a tail for's body is stuck for good on an item of some kind", () => {
+    // A matched for matches its argument once its condition is done, even
+    // while a body is stuck: what a run does then is not read.
+    expect(unmodelled("f(x: tuple)<decides> := { for (c: x) { c + 1 } }")).toEqual([
+      "Verify does not model this for over x, a tuple of unknown length: its body is stuck on an item of x that is a character (+ only accepts integers, not characters.), and the for is matched against a value.",
     ]);
   });
 
@@ -392,14 +487,22 @@ describe("verify of a for over a tuple of unknown length: what it does not model
     ]);
   });
 
-  it("leaves a for over a value that is not a tuple as it was", () => {
-    // `for (c: 5)` is stuck in a run, and verify does not model a call to an unknown value.
+  it("runs a for over a value that is not a tuple as before: stuck, as in a run", () => {
+    // `for (c: 5)` is stuck in a run; one over an unknown function is not modelled.
     const report = checked("f(x: any)<decides> := { for (c: x) { int[c] }; x }");
-    expect(report.verdict).toBe("inconclusive");
+    expect(report.verdict).toBe("stuck");
     expect(report.worlds.map((world) => world.assumptions)).toEqual([
       ["x is a tuple", "every item of x is an integer"],
       ["x is a tuple", "some item of x is not an integer"],
-      ["x is not a tuple"],
+      ["x is not a tuple", "x is a function"],
+      ["x is not a tuple", "x is not a function"],
+    ]);
+    expect(shown(report)).toEqual([
+      [
+        "declared <decides>, but this function may get stuck: x is neither a function nor a tuple, and cannot be applied.",
+        ["x is not a tuple", "x is not a function"],
+        "0",
+      ],
     ]);
   });
 

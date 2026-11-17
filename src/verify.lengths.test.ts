@@ -307,10 +307,11 @@ describe("verify on tuples of unknown length: what stays out", () => {
     // g's wrapper is stuck where h[j] is no integer. Those worlds read h at
     // two different unknown indices, which the solver keeps apart without
     // counting them, and no example confirms them (g's function type makes
-    // f's arguments ones no grid argument keeps).
+    // f's arguments ones no grid argument keeps). tuple[h] leaves out the
+    // h that is neither a tuple nor a function, on which f is stuck.
     const g = "g(h: type{(:int)<succeeds> => :int}, n: int)<succeeds>: int := h[n]; ";
     const report = checked(
-      `${g}f(h: any, i: int, j: int)<decides> := { a := h[i]; b := h[j]; if (i = j) then { 1 } else { g(h, j) } }`,
+      `${g}f(h: any, i: int, j: int)<decides> := { tuple[h]; a := h[i]; b := h[j]; if (i = j) then { 1 } else { g(h, j) } }`,
       ["its path forgets the value of an ascription"],
     );
     expect(report.verdict).toBe("inconclusive");

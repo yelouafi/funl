@@ -271,8 +271,8 @@ reason, where the rewriter unfolds a recursion without end, times out, or
 assumes a result. This covers: recursion with no declared range, and one
 through an ascription in a branch; a budget that ends a verification, and a
 program run cut by its step budget; a call to an unknown function that is
-neither typed nor a type (`f(t: any, x: any)<decides> := t[x]`, where the
-authors' `VSkolApply` gives one fresh result); references; a function called
+neither typed nor a type (`f(t: any, x: any)<decides> := t[x]` where t is a
+function, where the authors' `VSkolApply` gives one fresh result); references; a function called
 before its captures are bound (`early-call`); a body that binds an unknown
 the parameter's type made (`binds-across-check`); a call taken by
 declaration that waits behind earlier choices (`declaration-waits`), or
@@ -425,7 +425,18 @@ x[0] }` is violated, with the example `f[()]`, where `VSkolApply` gives the
 call one result and the authors accept it. Their reading is wrong on `()`:
 the run fails. Approved by the user. A skolem that is not a tuple is called
 as a function, which stays inconclusive ("Inconclusive where verify cannot
-be sure").
+be sure"), or, neither a tuple nor a function, is stuck (below).
+
+#### A call to a skolem that is neither a function nor a tuple is stuck
+
+`t[x]` on a skolem that is not a type splits on "is a tuple" (above), then
+on "is a function". Neither, it is an integer, a character or a reference,
+and the call is blocked for good, as applying one is in a run: so
+`f(t: any, x: any)<decides> := t[x]` and `f(g: any)<succeeds> := g[3]` may
+get stuck, with the example `0`. The authors' `VSkolApply` gives such a
+call one fresh result and accepts. A function stays inconclusive. The
+world is not split further among the three kinds: the step is the same for
+each. Pre-approved as going beyond Verse's limitations.
 
 #### `+` on skolem tuples appends
 
@@ -461,8 +472,10 @@ of whatever the body needs. That accepts `for (c: x) { int[c] }` declared
 violated with that example, and proves `<decides>`. A for in a function's
 tail (MFor) is checked the same way, each round's input an unknown of its
 own that must end as the body's value. A round that asks
-about a value made inside the for (its item beyond its kind, say), binds a variable outside the for, is stuck
-for good or takes a call by declaration makes the world inconclusive, and a
+about a value made inside the for (its item beyond its kind, say), binds a variable outside the for or takes a
+call by declaration makes the world inconclusive; one stuck for good on its
+item's kind makes the for stuck on such an item, unless an item of a kind
+whose round fails fails it (in a function's tail it is inconclusive); and a
 world stuck with the for waiting is inconclusive (`for-waits`). Where the
 rounds compute a value, the for's tuple is a summary as long as `x`
 (`summarised`). Pre-approved as going beyond Verse's limitations.

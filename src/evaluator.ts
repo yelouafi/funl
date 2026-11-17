@@ -37,7 +37,7 @@ import {
   outsideVerify,
 } from "./declaration.ts";
 import type { VerifyContext } from "./declaration.ts";
-import { ask, computedInteger, integerTerm, kindText, readAtComputed } from "./world.ts";
+import { ask, computedInteger, integerTerm, kindText, kindsOf, readAtComputed } from "./world.ts";
 import type { Kind, Question } from "./world.ts";
 import type { Comparison } from "./solver.ts";
 import { callLabel, codeSnippet, showDestination } from "./describe.ts";
@@ -845,12 +845,21 @@ function apply(
       if (isTuple === "unknown") return { kind: "assume", question: tuple };
       if (isTuple === "true") return indexUnknownLength(store, operation, callee);
       const question: Question = { kind: "is", skolem: callee.id, is: "function" };
-      const known = ask(world, question) === "true";
+      const isFunction = ask(world, question);
+      if (isFunction === "unknown") return { kind: "assume", question };
+      if (isFunction === "true") {
+        return {
+          kind: "unmodelled",
+          message:
+            "Verify does not model a call to an unknown function with no function type: it may have any effect.",
+        };
+      }
+      // Neither a function nor a tuple: an integer, a character or a
+      // reference, each stuck when applied, as in a run (the cases above).
+      // The world need not say which: the transition is the same.
       return {
-        kind: "unmodelled",
-        message: known
-          ? "Verify does not model a call to an unknown function with no function type: it may have any effect."
-          : "Verify does not model a call to an unknown value with no function type: it may be a function of any effect, a tuple, or neither.",
+        kind: "blocked",
+        blocker: { reason: "unsupported", message: notApplicable(store, callee), variables: [] },
       };
     }
     case "tuple": {
@@ -1093,6 +1102,20 @@ function checkType(
     left: operation.destination,
     right: argument,
   });
+}
+
+/**
+ * Why a skolem known to be neither a function nor a tuple cannot be
+ * applied: as the concrete case words it where the world knows its kind.
+ */
+function notApplicable(store: Store, callee: Extract<Value, { kind: "skolem" }>): string {
+  if (store.world === null) throw new Error("A skolem exists only inside a verification.");
+  const kinds = kindsOf(store.world.current, callee.id);
+  const only = (kind: Kind): boolean => kinds.size === 1 && kinds.has(kind);
+  if (only("int")) return "An integer cannot be applied as a function.";
+  if (only("char")) return "A character cannot be applied as a function.";
+  if (only("reference")) return "A reference cannot be applied as a function; read it first.";
+  return `${formatValue(store, callee)} is neither a function nor a tuple, and cannot be applied.`;
 }
 
 /**

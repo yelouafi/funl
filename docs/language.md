@@ -1018,7 +1018,7 @@ when `n ≤ 0`, e.g. `safe[0]`. Without `<succeeds>` written the finding reads
   Inconclusive: a budget ran out (a verification's, or the
   run's own: a run cut by its step budget proves nothing, of any function),
   the body does something the mode does not model (references, a call to an
-  unknown value with no function type and not a type), it takes for a known
+  unknown function with no function type and not a type), it takes for a known
   value the result of a function argument that may hold unknowns, or the run
   calls the function while
   something it captures is still unknown. The row says why. Running is the

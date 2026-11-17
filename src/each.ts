@@ -238,18 +238,24 @@ function matchedText(store: Store, request: EachRequest): string {
  * The end of a for checked per item kind, once every round has ended:
  *
  * - a round that waits on what the program may still bind: the for waits;
- * - a round stuck for good, or that broke a check, or bound (waited to
- *   bind) a variable from outside the for, or took a call by declaration:
- *   not modelled;
- * - otherwise, with S the kinds whose round succeeded: the world is asked
- *   whether every item of x is of a kind in S (each known item first, then
- *   the every-item question). Yes: the for gives the tuple of the rounds'
- *   results, x itself where each is its item, else a tuple as long as x of
- *   the kinds they may be (a summary: World.summarised). No: some item is
- *   of a kind whose round failed, and so does the for.
+ * - a round that bound (waited to bind) a variable from outside the for,
+ *   or took a call by declaration: not modelled;
+ * - otherwise, with S, F and K the kinds whose round succeeded, failed and
+ *   is stuck for good (a check broken, `c + 1` on a character): where F
+ *   and K are both there, the world is first asked whether every item is
+ *   of a kind in S or K (no: an item's round fails, and so does the for,
+ *   as a failure fails a branch whatever else is stuck); then whether every
+ *   item is of a kind in S (each known item first, then the every-item
+ *   question). Yes: the for gives the tuple of the rounds' results, x
+ *   itself where each is its item, else a tuple as long as x of the kinds
+ *   they may be (a summary: World.summarised). No: some item is of a kind
+ *   whose round failed, and so does the for; or, F having none, of one
+ *   whose round is stuck, and the for is blocked for good, as a run is.
  *
  * A matched for (MFor) also needs each round's input to end as its body's
- * value (unmatchedInput), and matches its argument against the tuple.
+ * value (unmatchedInput), and matches its argument against the tuple. A
+ * body stuck for good is not modelled there: a matched for matches its
+ * argument once its condition is done, even while a body is stuck.
  */
 export function eachInto(
   state: SearchState,
@@ -260,6 +266,12 @@ export function eachInto(
   const holder = store.world;
   if (holder === null) throw new Error("An each search runs inside a verification.");
   const shown = request.shown;
+  // The kinds whose round is stuck for good, each with why: the for is stuck
+  // on an item of one, as a run is (below).
+  const stuckOn = new Map<
+    Kind,
+    { readonly reason: "unsupported" | "broken"; readonly message: string }
+  >();
   for (const branch of state.branches) {
     const { kind } = roundOf(request, branch);
     const on = `on an item of ${shown} that is ${kindText[kind]}`;
@@ -276,13 +288,23 @@ export function eachInto(
     if (branch.status !== "stuck") continue;
     const waits = waitingWork(branch);
     const forGood = waits.find((work) => work.reason === "unsupported" || work.reason === "broken");
-    if (forGood !== undefined) {
+    if (forGood === undefined) continue;
+    // A matched for (MFor) matches its argument once the condition is done,
+    // even while a body is stuck: what a run then does is not read here.
+    if (request.input !== undefined) {
       return unmodelled(
-        `Verify does not model this for over ${shown}, a tuple of unknown length: its body is stuck ${on} (${forGood.message}).`,
+        `Verify does not model this for over ${shown}, a tuple of unknown length: its body is stuck ${on} (${forGood.message}), and the for is matched against a value.`,
       );
     }
+    stuckOn.set(kind, {
+      reason: forGood.reason === "broken" ? "broken" : "unsupported",
+      message: forGood.message,
+    });
   }
-  if (state.branches.some((branch) => branch.status === "stuck")) {
+  const waiting = state.branches.some(
+    (branch) => branch.status === "stuck" && !stuckOn.has(roundOf(request, branch).kind),
+  );
+  if (waiting) {
     return {
       kind: "blocked",
       blocker: {
@@ -301,13 +323,24 @@ export function eachInto(
   const holding = [...everyKind].filter((kind) =>
     succeeded.some((branch) => roundOf(request, branch).kind === kind),
   );
-  const every = everyItem(store, request.tuple, holding);
+  const failing = state.branches.some((branch) => branch.status === "failed");
+  // A run fails on an item whose round fails, wherever another is stuck; so
+  // where some rounds fail and some are stuck, the first question is
+  // whether every item is of a kind whose round holds or is stuck.
+  const stuckKinds = [...everyKind].filter((kind) => stuckOn.has(kind));
+  const every = everyItem(
+    store,
+    request.tuple,
+    failing && stuckKinds.length > 0
+      ? [...everyKind].filter((kind) => holding.includes(kind) || stuckOn.has(kind))
+      : holding,
+  );
   if (every.kind === "ask") {
     const asking = every.transition;
     if (asking.kind === "collect") throw new Error("An every-item question starts no search.");
     return asking;
   }
-  if (!every.value.holds) {
+  if (!every.value.holds && failing) {
     const which =
       every.value.item === null
         ? `some item of ${shown} is not ${kindsText(holding)}`
@@ -319,6 +352,39 @@ export function eachInto(
           ? `for fails: ${shown} has an item, and the body fails on every item.`
           : `for fails: ${which}, and the body fails on an item of its kind.`,
     };
+  }
+  if (!every.value.holds || (failing && stuckKinds.length > 0)) {
+    // No item is of a kind whose round fails. Then whether every item is of
+    // one whose round holds: no, some item's round is stuck, and so is the for.
+    const held = every.value.holds ? everyItem(store, request.tuple, holding) : every;
+    if (held.kind === "ask") {
+      const asking = held.transition;
+      if (asking.kind === "collect") throw new Error("An every-item question starts no search.");
+      return asking;
+    }
+    if (!held.value.holds) {
+      // As the stuck rounds are: a check broken in each, with the same
+      // words, is that broken check, as a run on such an item shows it
+      // (src/verify.examples.ts reads a broken check by its message);
+      // otherwise stuck for good, in the round's own words where one kind is.
+      const rounds = [...stuckOn.values()];
+      const [first] = rounds;
+      const broken =
+        first !== undefined &&
+        rounds.every((round) => round.reason === "broken" && round.message === first.message);
+      const message = stuckOn.size === 1 ? first?.message : undefined;
+      return {
+        kind: "blocked",
+        blocker:
+          broken && first !== undefined
+            ? { reason: "broken", variables: [], message: first.message }
+            : {
+                reason: "unsupported",
+                variables: [],
+                message: `for is stuck: some item of ${shown} is ${kindsText(stuckKinds)}, on which its body is stuck${message === undefined ? "" : ` (${message})`}.`,
+              },
+      };
+    }
   }
   // Every item is of a kind whose round succeeded: the for's tuple.
   let itself = true;

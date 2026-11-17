@@ -330,9 +330,14 @@ export function waitingWork(branch: Branch, tasks: readonly Task[] = branch.work
       operation.kind === "assume" ||
       (operation.kind === "apply" && operation.late === true);
     const entry = branch.searches.get(task.id);
-    const each = entry?.request.kind === "each";
+    // Only a for that waits on its rounds is verify's own waiting; one
+    // stuck for good on an item's kind is stuck as a run is (eachInto).
+    const each = entry?.request.kind === "each" && task.waiting.blocker.reason === "search";
+    // A for stuck for good on an item's kind waits where its stuck rounds
+    // do, as a run's for does in those rounds' bodies.
     const inner =
-      task.waiting.blocker.reason === "search" && entry !== undefined
+      (task.waiting.blocker.reason === "search" || entry?.request.kind === "each") &&
+      entry !== undefined
         ? entry.state.branches
             .filter((child) => child.status === "stuck")
             .flatMap((child) => waitingWork(child))
