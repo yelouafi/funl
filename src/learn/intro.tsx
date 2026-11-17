@@ -26,16 +26,16 @@ export const intro: Part = {
   sections: [
     {
       id: "what",
-      title: "Not a new language",
+      title: "An exploration of Verse",
       body: (
         <>
           <p>
-            funl is <strong>not a new language</strong>, and not an implementation of Verse. It's a
-            small, runnable version of the ideas of Verse, made so that we can try them in a
-            browser, with a machine you can step through, a verifier whose worlds you can watch, and
-            programs you can edit. The original material is the reference:{" "}
-            <a href={vcPaper}>the VC paper</a>, the <a href={lectures}>lecture notes and slides</a>{" "}
-            of Simon Peyton Jones, and the <a href={rewriter}>reference rewriter</a>.
+            funl is a small, runnable exploration of the (in progress) Verse programming language by
+            Epic Games. It lets us try the ideas of Verse in a browser, with a machine you can step
+            through, a verifier whose worlds you can watch, and programs you can edit. The original
+            material is the reference: <a href={vcPaper}>the VC paper</a>, the{" "}
+            <a href={lectures}>lecture notes and slides</a> of Simon Peyton Jones, and the{" "}
+            <a href={rewriter}>reference rewriter</a>.
           </p>
           <p>Here are the ideas, each linked to the section that teaches it:</p>
           <ul>
@@ -81,15 +81,12 @@ export const intro: Part = {
               with logic variables, equations and choice.
             </li>
             <li>
-              <strong>
-                <T k="essentialVerse" />
-              </strong>{" "}
-              is the authors' later language, grown out of VC with 2 ways to call a function,
-              effects that a verifier checks, and parameters that are patterns. Its implementation
-              is the <a href={rewriter}>reference rewriter</a>. Simon Peyton Jones's{" "}
-              <a href={lectures}>OPLSS 2026 lectures</a> teach it as MaxVerse, in 3 layers (Source,
-              Essential and Core Verse), and it's still a work in progress. funl follows it, and{" "}
-              <strong>in this guide, Verse means Essential Verse</strong>.
+              <strong>Essential Verse</strong> is the authors' later language, grown out of VC with
+              2 ways to call a function, effects that a verifier checks, and parameters that are
+              patterns. Its implementation is the <a href={rewriter}>reference rewriter</a>. Simon
+              Peyton Jones's <a href={lectures}>OPLSS 2026 lectures</a> teach it as MaxVerse, in 3
+              layers (Source, Essential and Core Verse), and it's still a work in progress. funl
+              follows it, and <strong>in this guide, Verse means Essential Verse</strong>.
             </li>
             <li>
               <strong>Shipped Verse</strong> is the language Epic Games released in Unreal Editor

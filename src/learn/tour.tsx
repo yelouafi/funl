@@ -14,12 +14,12 @@ export const tour: Part = {
   title: "The language",
   lede: (
     <>
-      In this part we're going to learn the ideas of <T k="essentialVerse">Verse</T> through funl.
-      There are 3 things that set them apart from the functional languages you may know. An
-      expression can give zero, one or many values. Variables are bound by equations, in any order.
-      And there are no booleans: an expression either succeeds or fails, and that is the control
-      flow. We'll go through small programs, one feature at a time. All the programs below are live:
-      you can edit them and they run again on the real machine.
+      In this part we're going to learn the ideas of Verse through funl. There are 3 things that set
+      them apart from the functional languages you may know. An expression can give zero, one or
+      many values. Variables are bound by equations, in any order. And there are no booleans: an
+      expression either succeeds or fails, and that is the control flow. We'll go through small
+      programs, one feature at a time. All the programs below are live: you can edit them and they
+      run again on the real machine.
     </>
   ),
   sections: [
