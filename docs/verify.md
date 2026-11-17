@@ -174,7 +174,9 @@ about integer skolems ("The solver"); per skolem, the kinds it may still be
 (int, tuple, function, reference), its items once assumed a tuple of known
 length, and the lengths it is assumed not to have; for a function, whether
 it is a type (`type` holds of it) or declared `<iterates>`; and, for the
-result of a call taken by declaration, whether the call returned. Assumptions are about
+result of a call taken by declaration, whether the call returned; and, for a
+tuple of unknown length, its length skolem, the items read at an index and
+the kinds every other item may be ("Tuples of unknown length"). Assumptions are about
 constants, so they hold in every branch and nested search of the world. The
 world's stores share one holder (`Store.world`), through which `dereference`
 resolves a skolem to its items, or to the integer the facts fix it to.
@@ -194,23 +196,25 @@ Each step on a skolem, beside the same step on a concrete value. "Split"
 means asking the world, as above; "not modelled" abandons the world, and the
 verdict is inconclusive.
 
-| Step                                       | Concrete                                                                           | On a skolem                                                                                                                                                                                                                             |
-| ------------------------------------------ | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| comparison, `-`, `*`                       | blocked on an operand that is not an integer; else progress or failure             | a split on "is an int"; not one: blocked. Then a comparison splits on itself; `sk ± k` is the skolem with a new offset; other arithmetic a fresh int skolem bounded by its operands                                                     |
-| `+`                                        | adds two integers, appends two tuples; anything else is blocked                    | a skolem operand is split on "is an int": two integers add, as for `-`; otherwise blocked ("+ only accepts integers"), whatever the skolem is, a tuple included, unless the facts equate it with a tuple, which it then is, and appends |
-| `int[v]`, `tuple[v]`                       | progress or failure                                                                | the same, after a split on the kind                                                                                                                                                                                                     |
-| `type[v]`                                  | progress, or failure on a value that is not a function or is declared `<iterates>` | a split on "is a function", then on "is a type"; only this step makes a skolem a type                                                                                                                                                   |
-| `t[i]`, t a tuple                          | i an integer: progress, or failure out of bounds; else a choice over positions     | a split on "is an int" (else the same choice), then on `i = 0`, `i = 1`, …; none holds: failure                                                                                                                                         |
-| `v = k`, `v = w`                           | integers compared; an integer against another kind fails                           | a split on the kinds, then on `=`; two different skolems that are not integers: not modelled                                                                                                                                            |
-| `v = v`                                    | holds, whatever v is (EqVal)                                                       | the same: a skolem matches itself, whatever it is                                                                                                                                                                                       |
-| `v = (a, b)`                               | by items, or failure                                                               | a split on "is a tuple of 2": fresh skolems as items, or failure                                                                                                                                                                        |
-| `v = f`, f a known function                | failure unless v is a function; two functions: stuck                               | a split on "is a function"; then stuck, as concrete                                                                                                                                                                                     |
-| `v = r`, r a reference                     | failure unless v is a reference                                                    | not modelled                                                                                                                                                                                                                            |
-| `v[x]`                                     | a call, an index, or blocked                                                       | through a contract around the verified function's own parameter, taken by the function type's declaration; v a type in the argument, taken as `<decides>` with no range ("Calls"); otherwise not modelled                               |
-| a `<decides>` call taken by declaration    | (the body runs)                                                                    | a split on "it returns": yes gives a result skolem, no fails                                                                                                                                                                            |
-| barriers (`mayChoose`, `mayUseReferences`) | a waiting call is choice-free, and may use references                              | the same for a skolem callee                                                                                                                                                                                                            |
-| the check ahead of a fork (`failureAhead`) | a failure found ahead fails the branch                                             | a question for the world is no conclusion; it runs on a scratch world                                                                                                                                                                   |
-| any reference operation                    | runs                                                                               | not modelled                                                                                                                                                                                                                            |
+| Step                                       | Concrete                                                                           | On a skolem                                                                                                                                                                                                                                                                              |
+| ------------------------------------------ | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| comparison, `-`, `*`                       | blocked on an operand that is not an integer; else progress or failure             | a split on "is an int"; not one: blocked. Then a comparison splits on itself; `sk ± k` is the skolem with a new offset; other arithmetic a fresh int skolem bounded by its operands                                                                                                      |
+| `+`                                        | adds two integers, appends two tuples; anything else is blocked                    | a skolem operand is split on "is an int": two integers add, as for `-`; where an operand may be a tuple, on "is a tuple": two tuples append (a skolem the facts equate with a tuple is that tuple; one of unknown length gives an append, "Tuples of unknown length"); otherwise blocked |
+| `int[v]`, `tuple[v]`                       | progress or failure                                                                | the same, after a split on the kind                                                                                                                                                                                                                                                      |
+| `string[v]`                                | `tuple[v]`, then `char` of each item                                               | a split on "is a tuple"; of known items, each item's kind; of unknown length, each known item's, then the every-item question                                                                                                                                                            |
+| `type[v]`                                  | progress, or failure on a value that is not a function or is declared `<iterates>` | a split on "is a function", then on "is a type"; only this step makes a skolem a type                                                                                                                                                                                                    |
+| `t[i]`, t a tuple                          | i an integer: progress, or failure out of bounds; else a choice over positions     | a split on "is an int" (else the same choice), then on `i = 0`, `i = 1`, …; none holds: failure                                                                                                                                                                                          |
+| `t[i]`, t a skolem tuple of unknown length | (as above)                                                                         | a split on "is an int" (else a choice with no alternatives), then on `0 <= i < length(t)` (outside: failure), then on `i = j` for each index j read before: that item, or a fresh one; an unknown i: not modelled                                                                        |
+| `v = k`, `v = w`                           | integers compared; an integer against another kind fails                           | a split on the kinds, then on `=`; two different skolems that are not integers: not modelled                                                                                                                                                                                             |
+| `v = v`                                    | holds, whatever v is (EqVal)                                                       | the same: a skolem matches itself, whatever it is                                                                                                                                                                                                                                        |
+| `v = (a, b)`                               | by items, or failure                                                               | a split on "is a tuple of 2": fresh skolems as items, or failure; an append splits on its first part's length, 0 to 2                                                                                                                                                                    |
+| `v = f`, f a known function                | failure unless v is a function; two functions: stuck                               | a split on "is a function"; then stuck, as concrete                                                                                                                                                                                                                                      |
+| `v = r`, r a reference                     | failure unless v is a reference                                                    | not modelled                                                                                                                                                                                                                                                                             |
+| `v[x]`                                     | a call, an index, or blocked                                                       | through a contract around the verified function's own parameter, taken by the function type's declaration; v a type in the argument, taken as `<decides>` with no range ("Calls"); else a split on "is a tuple": an index; otherwise not modelled                                        |
+| a `<decides>` call taken by declaration    | (the body runs)                                                                    | a split on "it returns": yes gives a result skolem, no fails                                                                                                                                                                                                                             |
+| barriers (`mayChoose`, `mayUseReferences`) | a waiting call is choice-free, and may use references                              | the same for a skolem callee                                                                                                                                                                                                                                                             |
+| the check ahead of a fork (`failureAhead`) | a failure found ahead fails the branch                                             | a question for the world is no conclusion; it runs on a scratch world                                                                                                                                                                                                                    |
+| any reference operation                    | runs                                                                               | not modelled                                                                                                                                                                                                                                                                             |
 
 A comparison on an unbound variable waits, as in a run; binding it to a
 skolem wakes it.
@@ -226,6 +230,82 @@ g's declared range").
 work is verifications succeeds as it would without them, and a verification
 the nesting limit would not let start is skipped. A test runs the example
 catalog with and without the mode and compares status, answers and branches.
+
+## Tuples of unknown length
+
+A skolem known to be a tuple may have no length the world knows: `x:
+string`, `tuple[x]`, a callee's `: string` result. The authors' verify keeps
+it opaque (indexing is `VSkolApply`, `+` is stuck); funl models it, and each
+step is listed in departures.md ("Tuples of unknown length"). Code:
+`src/tuples.ts` (the steps), `TupleModel` in `src/world.ts` (the state).
+
+**Lazy length.** Such a skolem has, besides its kinds and `notLengths`, a
+length skolem n, made only when an operation needs it: an index, the "no"
+of an every-item question, a read of an append's first part. Until then the question
+"tuple of k" and `notLengths` say all there is, so a skolem that only meets
+`x = (a, b)` splits as before. Made, n gets `n >= 0` and `n ≠ k` for each
+excluded k, and "tuple of k" is then the fact `n = k`. A fact the world adds
+for itself (`n >= 0`, `k < n`) that the solver cannot hold (its variable
+cap) abandons the world (`World.lost`), as an assumption does.
+
+**Known items.** `x[i]` (after "is a tuple", and `i` an integer, a constant
+or a skolem plus a constant) splits on `0 <= i`, then `i < n`: outside, it
+fails. Inside, on `i = j` for the index j of each item already read: equal,
+it is that item; different from all, a fresh item at index i, of the kinds
+every item may be. So two reads at one index give one item, and items at
+indices that differ are kept apart by the facts. An unknown index chooses
+among positions, which such a tuple does not list: not modelled.
+
+**The every-item question.** `string[x]` asks each known item whether it is
+a character, as `char` does, then whether every item is (`every item of x
+is a character`). Yes narrows the kinds of every item read later; no is an
+item at an index of its own, a fresh `index(x)` with `0 <= index(x) < n`
+and different from each known index, of the other kinds. So `f(x: any)
+<succeeds> := string[x]` is violated with `(0,)`. If no kind is left, every
+item is a known one: `n` is their number.
+
+**Fixed lengths.** The zone keeps no count of distinct indices: three
+different indices below 2 are not found unsat. Where the facts fix n, the
+tuple's next use splits each known index that is not fixed on its position
+(`positionQuestion`), discharging the world where one fits nowhere; once
+each is fixed, the tuple is made one of known items (`materialiseFixed`),
+which then reads as a tuple. A "tuple of k" with fewer than its known items
+is false at once.
+
+**Appends.** `p + q` on tuples where one has an unknown length is a skolem
+with parts `[p, q]` (an append's parts are flattened). Its length, a sum,
+is never a fact. `(p + q)[i]` splits on `i < length(p)` and reads p at i, or
+q at `i - length(p)`, a computed integer with the zone's bounds on the
+difference (`indexPast`). A match against `(a, b)` splits on p being a tuple
+of 0, 1, 2: then p and q are matched against the items they hold, and a
+longer p fails. `string[p + q]` is `string` of each part. A known tuple
+operand of `+` becomes a skolem with items, each an integer or character
+that reads as itself, with no solver variable; one that holds an unknown or a
+function is not modelled.
+
+**Summarised worlds.** Most of this is exact: a length, constant indices,
+one unknown index (a disequality with a constant sharpens a bound), the
+every-item question. Two steps are not, and mark the world
+(`World.summarised`): reading items at two indices that are not constants,
+which the facts keep apart by a disequality of two unknowns, and the solver
+counts no such indices (three different ones below an unfixed length of at
+most 2 are not found unsat); and reading an append's second part at a
+computed index, related to the first part's length only by bounds, as is
+any index computed by the program (`x[i * 2]`: `(i * 2) = 1` is a split no
+integer takes). Such a
+world may describe no argument. Its witnesses are still real: replay runs
+them, and none satisfying the facts is found for a world no argument takes.
+A finding that only such worlds show, and no concrete run confirms, is
+inconclusive (`summarised`), not violated or stuck. A world whose witness
+would be longer than 1,000 items (`x[1000000000000]`) has none, and replay
+skips it; its finding is a "may … (no example found)", or inconclusive if
+the world is summarised.
+
+**Witnesses.** A length is drawn from the facts, the shortest first, then up
+to three longer (so a world that allows `()` is also replayed on longer
+tuples); known items sit at the positions their indices take, and each other
+position holds a value of a kind every item may be. A tuple of characters,
+or an empty one whose items must be characters, is written as a string.
 
 ## The solver
 
@@ -618,8 +698,9 @@ runs fail.
 Also conservative (approved with the other inconclusive cases, "Departures
 from the authors"): a recursion through an ascription in a branch has no range (its
 body is not one ascription), so it is inconclusive (E1); a statement `z: any
-:= (x, 1)` forgets a tuple, and indexing an unknown tuple is not modelled
-(E15). And a `<fails>` ascription fails, where `<fails>`
+:= (x, 1)` forgets a tuple, which may then be no tuple, and a call to it is
+not modelled; where it is a tuple, a finding of the worlds that read it is
+`summarised` with no example (E15). And a `<fails>` ascription fails, where `<fails>`
 intersected with `<succeeds>` is an error in the rewriter.
 
 Measured with the rewriter's verify at `d0eabab` ("rejects" is its verdict on
@@ -731,9 +812,10 @@ part, `…` for a name the machine made up.
 
 - **Replay** (`src/testing/replay.oracle.ts`). Every finished world yields
   witnesses: integers solving the facts (nearest zero, at the ends of the
-  bounds and inside), computed skolems computed from their operands, and, for
-  a value the assumptions leave open, each kind (an integer, `()`, a
-  function, a tuple holding a function). The Machine run on each must end as
+  bounds and inside), computed skolems computed from their operands, tuples
+  of unknown length as long as their length skolem says ("Tuples of unknown
+  length"), and, for a value the assumptions leave open, each kind (an
+  integer, `()`, a function, a tuple holding a function). The Machine run on each must end as
   the world says. A function the world knows is declared `<iterates>` is
   `(q: any)<iterates> => q`. A world is not replayed, and listed with the
   reason, where its path takes a call by its declaration; where it takes a
@@ -746,8 +828,9 @@ part, `…` for a name the machine made up.
   stuck world is still held to a stuck run).
 - **The grid** (`src/testing/grid.oracle.ts`). A proved function whose
   relied-on declarations are proved too, transitively, is run over a grid:
-  integers from -4 to 9, eight far from zero (to ±10^12), small tuples, and
-  the program's own boundaries (each integer it writes, with the one below
+  integers from -4 to 9, eight far from zero (to ±10^12), small tuples, a
+  character, strings and tuples mixing them with integers, and the program's
+  own boundaries (each integer it writes, with the one below
   and above). A stuck call is a violation; where the call ends with results,
   the checked form's count per alternative must be one the effect allows. A
   run the step budget cuts is passed over. A function whose own parameter
@@ -759,7 +842,7 @@ part, `…` for a name the machine made up.
 Over the 68 rows of `src/verify.table.test.ts`, replay runs 190 worlds on 710
 witnesses with no mismatch, and leaves 11 worlds, each because its path takes
 a call by declaration. The grid holds 186 functions (the shared `nat` and
-`three` once per row among them) to 8,184 runs, of which 8,175 finish, with
+`three` once per row among them) to 9,472 runs, of which 9,463 finish, with
 no violation and no stuck run; the rest are recursion from far arguments, cut
 by a smaller step budget.
 
@@ -984,13 +1067,11 @@ verify claims proved only for every argument. Approved as one principle:
   parameter's type made is inconclusive. The rewriter's answer on such
   programs is not measured.
 - **References** make a verification inconclusive. They have none.
-- **`string` of a skolem tuple of unknown length** makes a verification
-  inconclusive ("Verify does not model string of a tuple of unknown
-  length"), so a parameter `x: string`, a callee declared `: string`, or a
-  `: string` ascription in the body (`s: string = "ab"`, whose value is
-  skolemised) does.
-  The rewriter has no `string` type (an approved departure,
-  [departures.md](departures.md#a-string-type)).
+- **A finding only summarised worlds show** ("Tuples of unknown length"),
+  with no example, is inconclusive (`summarised`), as `{ s: string = "ab";
+  … }` read at two unknown indices can be.
+- **`for` over a tuple of unknown length**, and an unknown index into one,
+  are not modelled: inconclusive.
 - **An `<iterates>` callee is inlined**, not taken by its declaration, and a
   recursive one is inconclusive.
 - **A call holding an unknown** in its argument or captures is inlined, or,
@@ -1000,9 +1081,16 @@ verify claims proved only for every argument. Approved as one principle:
 - **A recursion through an ascription in a branch** (E1) has no declared
   range, so it is inconclusive, where the rewriter unfolds it and accepts it.
 - **A skolem applied as a function that is not a type** (`VSkolApply`): the
-  authors give its result a fresh skolem; funl is inconclusive, as for
-  `f(t: any, x: any)<decides> := t[x]` ("Verify does not model a call to an
-  unknown value with no function type").
+  authors give its result a fresh skolem; funl splits on "is a tuple", and
+  where it is not, is inconclusive, as for `f(t: any, x: any)<decides> :=
+  t[x]` ("Verify does not model a call to an unknown value with no function
+  type").
+- **Tuples of unknown length** ("Tuples of unknown length"): `x[i]` on a
+  skolem tuple splits on its bounds, so `f(x: any)<succeeds> := { tuple[x];
+  x[0] }` is violated with `f[()]`, where `VSkolApply` accepts it; `+` on
+  skolem tuples appends, where the rewriter is stuck; `string` asks whether
+  every item is a character (the rewriter has no `string`,
+  [departures.md](departures.md#a-string-type)).
 - **The solver** sharpens a bound with a disequality (row range-down), and a
   computed integer keeps the bounds its operands give, for sums, differences
   and products (rows range-sum, mult), where theirs is a fresh unknown. On
@@ -1056,18 +1144,16 @@ count is stuck, all as theirs.
 - **Discharged copies in the debugger.** Should a comparison the world
   already decides show as a pruned branch in the tree, for teaching, although
   no state is copied for it?
-- **Not modelled**, inconclusive: tuples of unknown length, skolem
-  references, two different skolems that are not integers.
+- **Not modelled**, inconclusive: `for` over a tuple of unknown length (step
+  2), an unknown index into one, appending a tuple that holds an unknown or
+  a function to one, skolem references, two different skolems that are not
+  integers.
 - **`x = (x,)` on a skolem** splits "tuple of 1" again and again: each world
   where the skolem is not such a tuple fails, and the deepest is abandoned
   by the assumption budget. `f(x: any)<succeeds> := { x = (x,); 1 }` is
   violated ("may fail", with a deeply nested tuple as the example), and its
   report also lists the budget reason. The verdict is right: no ground value
   equals a tuple of itself.
-- **`+` on two skolems known to be tuples** of unknown length is stuck
-  ("+ only accepts integers"), where every run appends:
-  `f(p: any, q: any)<decides> := (tuple[p]; tuple[q]; p + q)` reads "may get
-  stuck (no example found)". A false finding, never a false "proved".
 - **Not attempted**: SMT, invariant inference. A declared range is the only
   invariant a recursive call is taken by.
 

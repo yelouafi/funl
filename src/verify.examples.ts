@@ -43,8 +43,9 @@ const few = ["-2", "0", "1", "3"];
 const far = ["-1000000000000", "-1000", "-100", "-17", "17", "100", "1000", "1000000000000"];
 /**
  * Integers from -4 to 9, some far from zero, and small tuples of them, one
- * nested, then a character and a string (a tuple of characters). The
- * program's own boundaries are added to these (boundaryValues).
+ * nested, then a character, strings (tuples of characters), and tuples
+ * that mix strings with other kinds. The program's own boundaries are added
+ * to these (boundaryValues).
  */
 export const GRID_ARGUMENTS: readonly string[] = [
   ...integers,
@@ -58,6 +59,12 @@ export const GRID_ARGUMENTS: readonly string[] = [
   "(100, -100)",
   "'a'",
   '"ab"',
+  // Strings and tuples mixing kinds, for parameters of unknown length.
+  '"abc"',
+  "('a', 1)",
+  '("a", "")',
+  '("ab", "c")',
+  '("ab", 1)',
 ];
 
 /**

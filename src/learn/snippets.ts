@@ -214,7 +214,7 @@ snoc(xs: tuple, x: any) := all { (:xs) | x };
 xs := (1, 2, 3);
 (head[xs], tail[xs], cons[0, xs], snoc[xs, 4], xs + xs)`,
     ["(1, (2, 3), (0, 1, 2, 3), (1, 2, 3, 4), (1, 2, 3, 1, 2, 3))"],
-    { inconclusive: ["head", "tail", "cons", "snoc"] },
+    { inconclusive: ["tail", "cons", "snoc"] },
   ),
 
   // 8. Types

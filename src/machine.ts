@@ -1255,6 +1255,10 @@ function actOnRequest(
       // open) than when the comparison is added and its bounds sharpen them.
       pruneBranch(child, `Discharged: ${label} contradicts the assumptions.`);
       child.dropped = "discharged";
+    } else if (assumed.lost !== null && world.lost === null) {
+      // A fact the world needed for itself was past what the solver holds
+      // (World.lost): the copy would run on knowing less than it assumes.
+      abandon(child, assumed.lost, "unmodelled");
     } else if (ask(assumed, question) === "unknown") {
       // The solver kept nothing of the assumption (it holds a bounded number
       // of skolems), so the copy would ask again without end.

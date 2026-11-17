@@ -144,7 +144,13 @@ export type InconclusiveReason =
   /** The body waits to bind an unknown the parameter's type made, which only verify's check forbids (WorldOutcome.bindsAcrossCheck). */
   | { readonly kind: "binds-across-check" }
   /** The check ended with no result while a parameter's match never finishes (heldEnding). */
-  | { readonly kind: "held-ending" };
+  | { readonly kind: "held-ending" }
+  /**
+   * A finding rests only on worlds that summarise a tuple of unknown length
+   * (WorldOutcome.summarised), and no concrete run shows it: such a world
+   * may describe no argument.
+   */
+  | { readonly kind: "summarised"; readonly problem: Problem };
 
 export function inconclusiveText(reason: InconclusiveReason): string {
   switch (reason.kind) {
@@ -170,6 +176,8 @@ export function inconclusiveText(reason: InconclusiveReason): string {
       return "Its parameter's match never finishes on some argument, and how such a call then ends cannot be read from the verification.";
     case "binds-across-check":
       return "Its body binds an unknown that its parameter's type made. Verify runs the body inside a check, which cannot bind it, so it cannot follow such a call.";
+    case "summarised":
+      return `A world where it ${claimText(reason.problem)} summarises a tuple of unknown length, and may describe no argument: no concrete run shows it.`;
   }
 }
 
@@ -485,10 +493,22 @@ function report(made: Made, run: Run, standing: Standing): FunctionReport {
     const verdict = standing.verdictOf(callee);
     return verdict !== "proved" && verdict !== "assumed";
   });
+  const summarised: InconclusiveReason[] = [];
   const findings = evidenceIn(effect, reading, mayClaimEvery(reading, conditional)).flatMap(
-    (evidence) => finding(evidence, subject, run.examples) ?? [],
+    (evidence) => {
+      const found = finding(evidence, subject, run.examples);
+      if (found === null || !found.unconfirmed) return found ?? [];
+      // With no example, a world that summarises a tuple of unknown length
+      // may stand for no argument: only the others show the finding.
+      const exact = evidence.shown.filter((world) => !world.summarised);
+      if (exact.length === evidence.shown.length) return found;
+      if (exact.length > 0)
+        return finding({ ...evidence, shown: exact }, subject, run.examples) ?? [];
+      summarised.push({ kind: "summarised", problem: found.problem });
+      return [];
+    },
   );
-  const inconclusive = reading.inconclusive;
+  const inconclusive = [...reading.inconclusive, ...summarised];
   return {
     lambda,
     verdict: verdictOf(findings, inconclusive),
@@ -875,6 +895,7 @@ function parameterFacts(lambda: Lambda): ParameterFacts {
   const integers = new Set<string>();
   const chars = new Set<string>();
   const types = new Set<string>();
+  const strings = new Set<string>();
   const { matches } = bodySpine(lambda.body, lambda.declared?.domain ?? 0);
   for (const match of matches) {
     const check = match.kind === "equal" ? match.right : match;
@@ -884,18 +905,26 @@ function parameterFacts(lambda: Lambda): ParameterFacts {
       check.callee.kind === "builtin" &&
       (check.callee.name === "int" ||
         check.callee.name === "char" ||
+        check.callee.name === "string" ||
         check.callee.name === "type") &&
       check.argument.kind === "variable"
     ) {
       const name = shown.get(check.argument.name);
       const annotated =
-        check.callee.name === "int" ? integers : check.callee.name === "char" ? chars : types;
+        check.callee.name === "int"
+          ? integers
+          : check.callee.name === "char"
+            ? chars
+            : check.callee.name === "string"
+              ? strings
+              : types;
       if (name !== undefined) annotated.add(name);
     }
   }
   return {
     integers,
     chars,
+    strings,
     types,
     length: parameter.kind === "tuple" ? parameter.items.length : null,
   };

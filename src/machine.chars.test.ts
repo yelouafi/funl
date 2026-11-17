@@ -3,7 +3,6 @@ import * as ast from "./ast.ts";
 import type { Expression } from "./ast.ts";
 import { printCore } from "./coreView.ts";
 import { infer } from "./infer.ts";
-import { inconclusiveText } from "./verify.ts";
 import { charText, stringText } from "./lexer.ts";
 import { Machine } from "./machine.ts";
 import { parse } from "./parser.ts";
@@ -636,24 +635,22 @@ describe("verify with the string type", () => {
     ]);
   });
 
-  it("gives up on a skolem tuple of unknown length, which may hold anything", () => {
-    for (const [definition, shown] of [
-      ["f(x: string)<decides> := x", "x"],
-      ["f(x: any)<decides> := string[x]", "x"],
+  it("asks whether every item of a skolem tuple of unknown length is a character", () => {
+    for (const definition of [
+      "f(x: string)<decides> := x",
+      "f(x: any)<decides> := string[x]",
       // A callee's declared range is skolemised: its result is such a tuple.
-      ['g(x: int): string := "hi"; f(x: int)<succeeds> := g(x)', "g[x]"],
-    ] as const) {
-      const report = checked(definition);
-      expect(report.verdict).toBe("inconclusive");
-      expect(report.inconclusive.map(inconclusiveText)).toEqual([
-        `Verify does not model string of a tuple of unknown length (${shown}).`,
-      ]);
+      'g(x: int): string := "hi"; f(x: int)<succeeds> := g(x)',
+      // The function's own ascription forgets its value for a skolem too.
+      'f(x: int)<succeeds> := { s: string = "ab"; s }',
+    ]) {
+      expect(checked(definition).verdict).toBe("proved");
     }
-    // The function's own ascription forgets its value for a skolem too.
-    expect(checked('f(x: int)<succeeds> := { s: string = "ab"; s }').verdict).toBe("inconclusive");
-    // What is not a tuple fails the check, as in a run.
+    // What is not a tuple fails the check, as in a run; so does a tuple
+    // with an item that is not a character, an item at an index of its own.
     expect(checked("f(x: string)<decides> := x").worlds.map((world) => world.assumptions)).toEqual([
-      ["x is a tuple"],
+      ["x is a tuple", "every item of x is a character"],
+      ["x is a tuple", "some item of x is not a character"],
       ["x is not a tuple"],
     ]);
   });

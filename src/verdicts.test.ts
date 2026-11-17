@@ -354,11 +354,13 @@ apply[gg, 2]`;
 
   it("never says proved where running has no verdict: it is inconclusive (F2)", () => {
     // Running decides none of them, and each has a call that does not keep
-    // the effect: the first is stuck on f[(y => (y | y)), 1], the others
-    // wait for good.
+    // the effect: the first is stuck on f[(y => (y | y)), 0, 1], the others
+    // wait for good. (Where h is a tuple, the first is stuck on f[((), ()),
+    // 0, 1] too, in a world that reads h at two unknown indices, which
+    // summarises it, and no example confirms.)
     const sources = [
       `g(h: type{(:int)<succeeds> => :int}, n: int)<succeeds>: int := h[n];
-f(h: any, x: int)<succeeds> := g(h, x);
+f(h: any, i: int, j: int)<decides> := { a := h[i]; b := h[j]; if (i = j) then { 1 } else { g(h, j) } };
 0`,
       "f(x: any)<decides> := { var c := 0; x > 0; 1 }; 0",
       "f(h: any)<decides> := { one{ h[1] } }; 0",
@@ -374,7 +376,7 @@ f(h: any, x: int)<succeeds> := g(h, x);
       expect(result.complete).toBe(true);
     }
     expect(
-      new Machine(parse(`${sources[0]?.replace(/0$/, "")}f[((y: any) => (y | y)), 1]`)).run()
+      new Machine(parse(`${sources[0]?.replace(/0$/, "")}f[((y: any) => (y | y)), 0, 1]`)).run()
         .status,
     ).toBe("stuck");
     expect(new Machine(parse("f(h: any)<decides> := { one{ h[1] } }; f[5]")).run().status).toBe(

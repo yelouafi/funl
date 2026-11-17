@@ -37,13 +37,14 @@ import {
   outsideVerify,
 } from "./declaration.ts";
 import type { VerifyContext } from "./declaration.ts";
-import { ask, computedInteger, integerTerm, kindText } from "./world.ts";
+import { ask, computedInteger, integerTerm, kindText, readAtComputed } from "./world.ts";
 import type { Kind, Question } from "./world.ts";
 import type { Comparison } from "./solver.ts";
 import { callLabel, codeSnippet, showDestination } from "./describe.ts";
 import { dereference, formatValue, freshVariable, instantiatePattern, refName } from "./store.ts";
 import type { Store } from "./store.ts";
 import { unify } from "./unification.ts";
+import { appendOnSkolems, everyItem, indexUnknownLength, notEveryText } from "./tuples.ts";
 
 function progress(message: string, ...operations: Operation[]): Transition {
   return { kind: "progress", message, operations };
@@ -639,6 +640,11 @@ function executeOnSkolems(
 ): Transition {
   if (store.world === null) throw new Error("A skolem exists only inside a verification.");
   const holder = store.world;
+  if (operation.kind === "arithmetic" && operation.operator === "+") {
+    // Two tuples append, a skolem known to be one included (src/tuples.ts).
+    const appended = appendOnSkolems(store, operation, left, right);
+    if (appended !== null) return appended;
+  }
   // Worded as the machine's own message for known values: a skolem known
   // to be a character is a character there.
   const character = (operand: Value): boolean =>
@@ -833,6 +839,11 @@ function apply(
       if (ask(world, { kind: "type", skolem: callee.id }) === "true") {
         return callToType(store, world, operation, callee);
       }
+      // A tuple, of a length the world does not know: indexed (src/tuples.ts).
+      const tuple: Question = { kind: "is", skolem: callee.id, is: "tuple" };
+      const isTuple = ask(world, tuple);
+      if (isTuple === "unknown") return { kind: "assume", question: tuple };
+      if (isTuple === "true") return indexUnknownLength(store, operation, callee);
       const question: Question = { kind: "is", skolem: callee.id, is: "function" };
       const known = ask(world, question) === "true";
       return {
@@ -895,11 +906,13 @@ function selectBySkolem(
   index: Extract<Value, { kind: "skolem" }>,
 ): Transition | null {
   if (store.world === null) throw new Error("A skolem exists only inside a verification.");
-  const world = store.world.current;
   const integer: Question = { kind: "is", skolem: index.id, is: "int" };
-  const known = ask(world, integer);
+  const known = ask(store.world.current, integer);
   if (known === "unknown") return { kind: "assume", question: integer };
   if (known === "false") return null;
+  // A computed index splits on positions its operands may rule out (World.summarised).
+  const world = readAtComputed(store.world.current, integerTerm(index));
+  store.world.current = world;
   for (const [position, item] of items.entries()) {
     const question: Question = {
       kind: "compare",
@@ -1041,12 +1054,13 @@ function checkType(
     }
     if (type === "string") {
       // A skolem assumed to be a tuple of some length resolves to its items
-      // and is checked as a known tuple. One of no assumed length could have
-      // any number of items, which the world has no question for.
-      return {
-        kind: "unmodelled",
-        message: `Verify does not model string of a tuple of unknown length (${formatValue(store, argument)}).`,
-      };
+      // and is checked as a known tuple (checkString). One of unknown length
+      // is asked whether every item is a character (src/tuples.ts).
+      const every = everyItem(store, argument.id, "char");
+      if (every.kind === "ask") return every.transition;
+      if (!every.value.holds) {
+        return { kind: "failure", message: notEveryText(store, shown, every.value.item, "char") };
+      }
     }
     if (type === "type") {
       // A function, and then a type, or a function declared <iterates>.

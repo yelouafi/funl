@@ -1402,9 +1402,17 @@ describe("verify, machine mode: a parameter with a function type", () => {
     expect(runsOver(source, "f", ["((q: any) => exists y { (1, y) })"]).violations).toHaveLength(1);
   });
 
-  it("is unknown for an unknown value called with no type", () => {
+  it("is unknown for an unknown value called with no type, unless it is a tuple", () => {
     const report = checked("f(g: any)<succeeds> := g[3]");
-    expect(report.verdict).toBe("inconclusive");
+    // A tuple of at most 3 items has no item 3: the call fails (departures.md).
+    expect(report.verdict).toBe("violated");
+    expect(report.findings.map((finding) => [finding.condition, finding.witness])).toEqual([
+      [["g is a tuple", "length(g) <= 3"], "()"],
+    ]);
+    // Where g is no tuple, it may be a function of any effect.
+    expect(report.inconclusive.map(inconclusiveText)).toEqual([
+      "Verify does not model a call to an unknown value with no function type: it may be a function of any effect, a tuple, or neither.",
+    ]);
   });
 
   it("holds the verdict to runs only on arguments that keep the type", () => {
@@ -1619,7 +1627,13 @@ describe("verify, machine mode: a declaration is used only with its hypotheses e
   it("assumes a function type only of the verified function's own parameter (R1)", () => {
     // h is any value here: g's match wraps it, which assumes nothing of it.
     const untyped = checked(`${g}f(h: any, x: int)<succeeds> := g(h, x)`);
-    expect(untyped.verdict).toBe("inconclusive");
+    // Where h is a tuple, h[x] fails on x < 0, and g's check is stuck on it;
+    // where it is not, it may be a function of any effect.
+    expect(untyped.verdict).toBe("stuck");
+    expect(untyped.findings.map((finding) => finding.condition)).toEqual([
+      ["h is a tuple", "0 <= x", "x < length(h)", "h[x] is not an integer"],
+    ]);
+    expect(ending(`${g}f(h: any, x: int)<succeeds> := g(h, x); f[(), -1]`)).toBe("stuck");
     expect(untyped.inconclusive.map(inconclusiveText)[0]).toContain(
       "an unknown value with no function type",
     );
@@ -1644,15 +1658,26 @@ describe("verify, machine mode: a declaration is used only with its hypotheses e
     const two = "((y: any) => (y | y))";
     // Made in the body, around a parameter nothing is assumed of.
     const body = `T := ${type}; f(h: any, x: int)<succeeds> := { k := T[h]; k[x] }`;
-    expect(checked(body).verdict).toBe("inconclusive");
+    // Where h is a tuple, k[x] is h[x], which fails out of its bounds.
+    expect(checked(body).verdict).toBe("violated");
+    expect(checked(body).inconclusive.map(inconclusiveText)[0]).toContain(
+      "an unknown value with no function type",
+    );
     expect(runsOver(body, "f", [`(${two}, 1)`]).violations).toHaveLength(1);
     // Made by a declared function that a type calls: g's wrapper, for g.
+    // Where h, or g's result, is a tuple, h[x] fails out of its bounds: the
+    // world reads the tuple, not the wrapper (departures.md).
     const called = `g(h: ${type})<succeeds> := h; f(h: ((q: any) => g[q]), x: int)<succeeds> := h[x]`;
-    expect(checked(called).verdict).toBe("inconclusive");
+    expect(checked(called).verdict).toBe("violated");
     expect(runsOver(called, "f", [`(${two}, 1)`]).violations).toHaveLength(1);
     // Made by a type, but around the result of a call, which is no part of the argument.
     const result = `T := ${type}; g(n: int)<succeeds>: ((r: any) => r) := ${two}; f(x: int, h: ((q: any) => T[g(x)]))<succeeds> := h[x]`;
-    expect(checked(result).verdict).toBe("inconclusive");
+    expect(
+      checked(
+        result,
+        Array.from({ length: 4 }, () => BY_DECLARATION),
+      ).verdict,
+    ).toBe("violated");
     expect(runsOver(result, "f", ["(1, 0)"]).violations).toHaveLength(1);
     // A named type is the parameter's own match all the same, for g and for its caller.
     const named = `t := ${type}; g(h: t, n: int)<succeeds>: int := h[n]; `;

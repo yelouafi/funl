@@ -1063,13 +1063,13 @@ describe("verdict table", () => {
       }
     }
     expect(worlds).toEqual({ replayed: 190, runs: 710, unreplayed: 11 });
-    // The grid: 46 fixed arguments (8 of them far from zero, one a
-    // character and one a string) and the
+    // The grid: 51 fixed arguments (8 of them far from zero, one a
+    // character, two strings and four tuples holding characters or strings) and the
     // boundaries each program writes. A run that does not finish is one cut
     // short by its step budget or the nesting limit (recursion from far out).
     // The prelude's nat and three are declared (<decides>) in every row, so
     // the grid holds them to runs once per row as well.
-    expect(held).toEqual({ functions: 186, runs: 8552, finished: 8543 });
+    expect(held).toEqual({ functions: 186, runs: 9472, finished: 9463 });
     // Every row's grid and replay: the longest test here.
   }, 20_000);
 

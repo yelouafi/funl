@@ -277,8 +277,9 @@ before its captures are bound (`early-call`); a body that binds an unknown
 the parameter's type made (`binds-across-check`); a call taken by
 declaration that waits behind earlier choices (`declaration-waits`), or
 falls outside its hypotheses; an `<iterates>` callee, a call holding an
-unknown, and a caller of an inconclusive callee. Each is described in
-[verify.md](verify.md#approved).
+unknown, a caller of an inconclusive callee, and a finding that only a
+world summarising a tuple of unknown length shows, with no example
+(`summarised`). Each is described in [verify.md](verify.md#approved).
 
 #### A sharper solver
 
@@ -387,13 +388,11 @@ which is an integer.`, and while an item is unknown it waits for it, as
 `char[y]` does. Inference gives it the shape `[]char`.
 
 Inside a verification an item that is a skolem is asked whether it is a
-character, as `char` asks. A skolem tuple of no assumed length could have
-any number of items, which the world cannot say are all characters, so
-`string` of one gives up the world (unmodelled). A function is then
-inconclusive, unless a match first fixes the tuple's length, if it has a
-parameter `x: string`, calls a function declared `: string`, or ascribes
-`: string` in its body, even `s: string = "ab"`: the ascribed value is
-skolemised (verify.md, "Skolemise"), so the check meets a skolem tuple.
+character, as `char` asks. A skolem tuple of unknown length is asked whether
+every item is a character (the every-item question, "Tuples of unknown
+length" below), so a parameter `x: string`, a callee declared `: string`,
+and an ascription `s: string = "ab"` are verified:
+`f(x: string)<succeeds> := x` is proved.
 
 `string` is a reserved built-in name, as `int` and `char` are. The
 rewriter has no `string`, so a program that binds the name, `string := 1`,
@@ -402,9 +401,52 @@ is valid there and a parse error in funl.
 #### Grid and boundary arguments include characters and strings
 
 Verify's search for examples, and the test grid, run each function on
-`'a'` and `"ab"` beside the integers and tuples, and on each character the
-program writes. This is tooling, not semantics: it changes which arguments
-are tried.
+`'a'`, `"ab"` and `"abc"`, and on tuples that mix strings with other kinds
+(`('a', 1)`, `("ab", "c")`), beside the integers and tuples, and on each
+character the program writes. This is tooling, not semantics: it changes
+which arguments are tried.
+
+### Tuples of unknown length
+
+A skolem known to be a tuple (`tuple[x]`, `x: string`) has a length the
+world may not know. The authors' verify keeps such a skolem opaque: indexing
+it is `VSkolApply` (one fresh result), and `+` on it is stuck. funl models
+its length and items ([verify.md](verify.md#tuples-of-unknown-length)). These
+go beyond what Verse's verify models; each is named here.
+
+#### An index into a skolem tuple splits on its bounds
+
+`x[i]` on a skolem first splits it on "is a tuple" (any skolem that may
+be one, so `f(g: any)<succeeds> := g[3]` is violated with `f[()]`, where it
+was inconclusive). On a tuple it asks `0 <= i < length(x)`: out of
+bounds it fails, as on any tuple; in bounds it is the item at i (the one
+already read there, or a fresh one). So `f(x: any)<succeeds> := { tuple[x];
+x[0] }` is violated, with the example `f[()]`, where `VSkolApply` gives the
+call one result and the authors accept it. Their reading is wrong on `()`:
+the run fails. Approved by the user. A skolem that is not a tuple is called
+as a function, which stays inconclusive ("Inconclusive where verify cannot
+be sure").
+
+#### `+` on skolem tuples appends
+
+`f(p: any, q: any)<decides> := (tuple[p]; tuple[q]; p + q)` is proved: two
+skolem tuples append, as two tuples do in a run. The rewriter's `+` on a
+skolem takes integers only, so it is stuck there (and funl was stuck too,
+"may get stuck (no example found)"). The result keeps its two parts, and
+reading or matching it splits on the first part's length; their sum is
+never a fact.
+
+#### Lengths, every-item questions and summarised worlds
+
+A tuple of unknown length gets a length skolem in the solver when an
+operation needs one, and the every-item question (`string` asks whether
+every item is a character; its "no" is an item at an index of its own) has
+no counterpart in the rewriter, whose `string` does not exist. Two steps
+summarise the tuple (items read at two unknown indices, which the solver does
+not count; an append's second part read at a computed index), so such a
+world may describe no argument: a finding only such worlds show, with no
+concrete run confirming it, is inconclusive rather than violated or stuck
+(`summarised`).
 
 ## Extensions beyond the authors' implementation
 

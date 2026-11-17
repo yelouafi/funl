@@ -72,7 +72,24 @@ export type Question =
    * (checkType in src/evaluator.ts); not being one means being declared
    * <iterates>.
    */
-  | { readonly kind: "type"; readonly skolem: SkolemId };
+  | { readonly kind: "type"; readonly skolem: SkolemId }
+  /**
+   * Whether every item of a skolem known to be a tuple is of this kind
+   * (string asks it with char). Asked only once each item the world knows
+   * individually is known to be of the kind: then "no" is an item at an
+   * index of its own, which is not, so the negation has a concrete witness.
+   */
+  | { readonly kind: "every"; readonly skolem: SkolemId; readonly is: Kind };
+
+/**
+ * An item of a tuple of unknown length, read at an index: a constant, or an
+ * integer skolem plus a constant. The indices of one tuple's known items are
+ * different from each other under the facts.
+ */
+interface KnownItem {
+  readonly index: Term;
+  readonly item: SkolemId;
+}
 
 interface Skolem {
   /** How traces and path conditions show it: a parameter's name, or the sum that made it. */
@@ -87,6 +104,33 @@ interface Skolem {
   readonly returned: boolean | null;
   /** For a function: whether it is a type, once assumed (the question "type"). */
   readonly type: boolean | null;
+  /**
+   * For a tuple of unknown length: the integer skolem that is its length,
+   * made only once an operation needs it (an index, an every-item question,
+   * a match of an append). Until then the question "tuple of k" and
+   * `notLengths` say all that is known of the length.
+   */
+  readonly length: SkolemId | null;
+  /** For a tuple of unknown length: the items read at an index so far. */
+  readonly known: readonly KnownItem[];
+  /**
+   * For a tuple of unknown length: the kinds each item may be, as far as the
+   * every-item questions narrowed them. A known item is never of a kind this
+   * excludes, and an item read later starts with these kinds.
+   */
+  readonly every: ReadonlySet<Kind>;
+  /**
+   * For the result of appending tuples (`p + q`): the tuples appended, in
+   * order, none an append itself. Its items are theirs; its length, their
+   * sum, is never a fact (src/solver.ts holds differences only).
+   */
+  readonly segments: readonly SkolemId[] | null;
+  /**
+   * For an item of a known tuple appended to one of unknown length (`x +
+   * "ab"`): the integer or character it is. It reads as that value
+   * (resolveSkolem), so it costs the solver no variable.
+   */
+  readonly constant: Extract<Value, { kind: "integer" | "char" }> | null;
 }
 
 /** The arithmetic a computed skolem stands for, over terms of the facts. */
@@ -141,6 +185,24 @@ export interface World {
    * them, so a world with one has no witness.
    */
   readonly typeResults: ReadonlySet<SkolemId>;
+  /** The skolems that stand for the length of a tuple (Skolem.length), for witnesses. */
+  readonly lengths: ReadonlySet<SkolemId>;
+  /**
+   * Whether the world summarises a tuple of unknown length: it read items at
+   * two indices that are not constants (the solver keeps no count of
+   * distinct indices: three different indices below 2 are not found unsat),
+   * or an append's second part at a computed index (related to the first
+   * part's length only by bounds). Such a world may describe no argument: a
+   * finding from it stands only with a concrete example (src/verify.ts).
+   */
+  readonly summarised: boolean;
+  /**
+   * Why the world cannot be trusted, when a fact it needed for itself (a
+   * length is at least 0, an index is below it) was more than the solver
+   * holds (src/solver.ts drops a fact past its variable cap). The machine
+   * abandons such a world.
+   */
+  readonly lost: string | null;
 }
 
 /**
@@ -167,6 +229,9 @@ export function newWorld(argumentName: string): World {
     relies: new Set(),
     ascribed: new Set(),
     typeResults: new Set(),
+    lengths: new Set(),
+    summarised: false,
+    lost: null,
   };
 }
 
@@ -179,6 +244,11 @@ function unknownSkolem(name: string, kinds: ReadonlySet<Kind> = everyKind): Skol
     notLengths: new Set(),
     returned: null,
     type: null,
+    length: null,
+    known: [],
+    every: everyKind,
+    segments: null,
+    constant: null,
   };
 }
 
@@ -412,8 +482,10 @@ export function trustsOpenResult(world: World): boolean {
  * returned by a call.
  */
 export function isArgumentPart(world: World, id: SkolemId): boolean {
-  const within = (part: SkolemId): boolean =>
-    part === id || (skolemAt(world, part).items ?? []).some(within);
+  const within = (part: SkolemId): boolean => {
+    const { items, known } = skolemAt(world, part);
+    return part === id || (items ?? []).some(within) || known.some(({ item }) => within(item));
+  };
   return within(ARGUMENT);
 }
 
@@ -453,6 +525,7 @@ export function integerTerm(value: Extract<Value, { kind: "skolem" | "integer" }
  */
 export function resolveSkolem(world: World, value: Extract<Value, { kind: "skolem" }>): Value {
   const skolem = skolemAt(world, value.id);
+  if (skolem.constant !== null) return skolem.constant;
   if (skolem.items !== null) {
     return {
       kind: "tuple",
@@ -481,9 +554,15 @@ export function ask(world: World, question: Question): "true" | "false" | "unkno
     case "tuple": {
       const skolem = skolemAt(world, question.skolem);
       if (skolem.items !== null) return skolem.items.length === question.length ? "true" : "false";
+      if (skolem.segments !== null) throw new Error("An append's length is asked of its parts.");
       if (!skolem.kinds.has("tuple") || skolem.notLengths.has(question.length)) return "false";
-      return "unknown";
+      // Its known items are at different indices below its length.
+      if (question.length < skolem.known.length) return "false";
+      if (skolem.length === null) return "unknown";
+      return askFacts(world.facts, lengthIs(skolem.length, question.length));
     }
+    case "every":
+      return askEvery(world, question.skolem, question.is);
     case "returns": {
       const { returned } = skolemAt(world, question.skolem);
       return returned === null ? "unknown" : returned ? "true" : "false";
@@ -498,6 +577,12 @@ export function ask(world: World, question: Question): "true" | "false" | "unkno
 
 /** The world with one more assumption: the question's answer. "unsat" when none satisfies it. */
 export function assume(world: World, question: Question, answer: boolean): World | "unsat" {
+  const assumed = assumeOnly(world, question, answer);
+  // A length the facts now fix makes its tuple one of known items.
+  return assumed === "unsat" ? assumed : materialiseFixed(assumed);
+}
+
+function assumeOnly(world: World, question: Question, answer: boolean): World | "unsat" {
   const assumed = [...world.assumed, questionText(world, question, answer)];
   const asked = [...world.asked, { question, answer }];
   switch (question.kind) {
@@ -518,18 +603,44 @@ export function assume(world: World, question: Question, answer: boolean): World
     }
     case "tuple": {
       const skolem = skolemAt(world, question.skolem);
+      if (skolem.segments !== null) throw new Error("An append's length is asked of its parts.");
+      if (skolem.length !== null) {
+        // The length is a fact: the tuple's items are made once the facts
+        // fix it and every known item's index (materialiseFixed).
+        if (answer && (!skolem.kinds.has("tuple") || question.length < skolem.known.length)) {
+          return "unsat";
+        }
+        const fact = lengthIs(skolem.length, question.length);
+        const withAnswer = withFact(world, answer ? fact : negate(fact));
+        if (withAnswer === "unsat") return "unsat";
+        const notLengths = answer
+          ? skolem.notLengths
+          : new Set(skolem.notLengths).add(question.length);
+        const kinds = answer ? new Set<Kind>(["tuple"]) : skolem.kinds;
+        const skolems = new Map(withAnswer.skolems).set(question.skolem, {
+          ...skolem,
+          kinds,
+          notLengths,
+        });
+        const next = { ...withAnswer, skolems, assumed, asked };
+        return answer ? materialise(next, question.skolem, question.names) : next;
+      }
       if (!answer) {
         const notLengths = new Set(skolem.notLengths).add(question.length);
         const skolems = new Map(world.skolems).set(question.skolem, { ...skolem, notLengths });
         return { ...world, skolems, assumed, asked };
       }
       if (!skolem.kinds.has("tuple") || skolem.notLengths.has(question.length)) return "unsat";
+      if (skolem.known.length > 0) throw new Error("A tuple with known items has a length.");
       const skolems = new Map(world.skolems);
       const items: SkolemId[] = [];
       for (let index = 0; index < question.length; index++) {
         const id = world.next + index;
         items.push(id);
-        skolems.set(id, unknownSkolem(question.names[index] ?? `${skolem.name}.${index}`));
+        skolems.set(
+          id,
+          unknownSkolem(question.names[index] ?? `${skolem.name}.${index}`, skolem.every),
+        );
       }
       skolems.set(question.skolem, { ...skolem, kinds: new Set<Kind>(["tuple"]), items });
       return { ...world, skolems, next: world.next + question.length, assumed, asked };
@@ -555,6 +666,417 @@ export function assume(world: World, question: Question, answer: boolean): World
       });
       return { ...world, skolems, assumed, asked };
     }
+    case "every": {
+      const next = answer
+        ? everyItemIs(world, question.skolem, question.is)
+        : someItemIsNot(world, question.skolem, question.is);
+      return next === "unsat" ? next : { ...next, assumed, asked };
+    }
+  }
+}
+
+// Tuples of unknown length (docs/verify.md, "Tuples of unknown length").
+
+/** How the world knows a skolem tuple's items. */
+export type TupleModel =
+  /** A tuple of known length: its items. */
+  | { readonly kind: "items"; readonly items: readonly SkolemId[] }
+  /** An append: the tuples appended, none an append itself. */
+  | { readonly kind: "segments"; readonly segments: readonly SkolemId[] }
+  /** A tuple of unknown length: its length once made, the items read at an index, and the kinds of the others. */
+  | {
+      readonly kind: "unknown";
+      readonly length: SkolemId | null;
+      readonly known: readonly KnownItem[];
+      readonly every: ReadonlySet<Kind>;
+    };
+
+export function tupleModel(world: World, id: SkolemId): TupleModel {
+  const skolem = skolemAt(world, id);
+  if (skolem.items !== null) return { kind: "items", items: skolem.items };
+  if (skolem.segments !== null) return { kind: "segments", segments: skolem.segments };
+  return { kind: "unknown", length: skolem.length, known: skolem.known, every: skolem.every };
+}
+
+/** `n = k`, for a length skolem n. */
+function lengthIs(length: SkolemId, value: number): Comparison {
+  return { left: { variable: length, offset: 0n }, relation: "=", right: constant(BigInt(value)) };
+}
+
+/**
+ * The world with a fact it needs for itself, not a question's answer: a
+ * length is at least 0, an index is below it. Where the solver cannot hold
+ * it (past its variable cap it drops the fact), the world says so
+ * (World.lost) and is abandoned: knowing less there could let a later
+ * question run on without end.
+ */
+function withFact(world: World, comparison: Comparison): World | "unsat" {
+  const assumed = assumeFacts(world.facts, comparison);
+  if (assumed === "unsat") return "unsat";
+  const facts = withBounds(assumed, world.computed);
+  if (facts === null) return "unsat";
+  if (askFacts(facts, comparison) !== "true") {
+    const lost =
+      world.lost ??
+      `The solver cannot hold ${questionText(world, { kind: "compare", comparison }, true)}.`;
+    return { ...world, facts, lost };
+  }
+  return { ...world, facts };
+}
+
+/** A new skolem in the world, of these kinds. */
+function freshSkolem(world: World, name: string, kinds: ReadonlySet<Kind>): [World, SkolemId] {
+  const id = world.next;
+  return [
+    { ...world, skolems: new Map(world.skolems).set(id, unknownSkolem(name, kinds)), next: id + 1 },
+    id,
+  ];
+}
+
+function withSkolem(world: World, id: SkolemId, skolem: Skolem): World {
+  return { ...world, skolems: new Map(world.skolems).set(id, skolem) };
+}
+
+/**
+ * The world where the tuple has a length skolem n, with what is known of it
+ * as facts: `n >= 0`, and `n ≠ k` for each length it is assumed not to have.
+ * The skolem's own name with `length(…)` around it names n.
+ */
+export function withLength(world: World, id: SkolemId): [World, SkolemId] | "unsat" {
+  const skolem = skolemAt(world, id);
+  if (skolem.length !== null) return [world, skolem.length];
+  if (skolem.items !== null || skolem.segments !== null) {
+    throw new Error("Only a tuple of unknown length gets a length skolem.");
+  }
+  const [made, length] = freshSkolem(world, `length(${skolem.name})`, new Set<Kind>(["int"]));
+  let next: World | "unsat" = {
+    ...withSkolem(made, id, { ...skolem, length }),
+    lengths: new Set(made.lengths).add(length),
+  };
+  next = withFact(next, { left: ZERO, relation: "<=", right: { variable: length, offset: 0n } });
+  for (const excluded of skolem.notLengths) {
+    if (next === "unsat") return next;
+    next = withFact(next, negate(lengthIs(length, excluded)));
+  }
+  return next === "unsat" ? next : [next, length];
+}
+
+/**
+ * The length of a skolem tuple as a term of the facts: a constant for one
+ * of known items, its length skolem otherwise (made here if need be); null
+ * for an append, whose length is a sum.
+ */
+export function lengthTerm(world: World, id: SkolemId): [World, Term] | "unsat" | null {
+  const model = tupleModel(world, id);
+  if (model.kind === "items") return [world, constant(BigInt(model.items.length))];
+  if (model.kind === "segments") return null;
+  const made = withLength(world, id);
+  return made === "unsat" ? made : [made[0], { variable: made[1], offset: 0n }];
+}
+
+/** Names an index as an item's name shows it: `x.0`, `x[i]`, `x[i + 1]`. */
+function itemName(world: World, tuple: SkolemId, index: Term): string {
+  const { name } = skolemAt(world, tuple);
+  return index.variable === null ? `${name}.${index.offset}` : `${name}[${termText(world, index)}]`;
+}
+
+/**
+ * The world where the tuple of unknown length has a known item at this
+ * index, which the caller has found to be in bounds and different from the
+ * index of each item already known. The item has the kinds of the tuple's
+ * every-item summary, and nothing else is known of it: as any item no
+ * question has looked at.
+ */
+export function withItemAt(world: World, id: SkolemId, index: Term): [World, SkolemId] {
+  const skolem = skolemAt(world, id);
+  const [made, item] = freshSkolem(world, itemName(world, id, index), skolem.every);
+  const known = [...skolem.known, { index, item }];
+  const next = withSkolem(made, id, { ...skolem, known });
+  return [{ ...next, summarised: next.summarised || distinctUnknowns(skolem.known, index) }, item];
+}
+
+/**
+ * The tuple of unknown length made one of known items, once the facts fix
+ * its length L and the index of each known item: those are its items at
+ * their positions, and each other position a fresh skolem with the kinds of
+ * the every-item summary. Unchanged otherwise, or past MATERIALISED items.
+ */
+const MATERIALISED = 64;
+
+function materialise(world: World, id: SkolemId, names: readonly (string | null)[] = []): World {
+  const skolem = skolemAt(world, id);
+  if (skolem.length === null || skolem.items !== null || skolem.segments !== null) return world;
+  const length = valueOf(world.facts, { variable: skolem.length, offset: 0n });
+  if (length === null || length < 0n || length > BigInt(MATERIALISED)) return world;
+  const positions = new Map<number, SkolemId>();
+  for (const { index, item } of skolem.known) {
+    const position = valueOf(world.facts, index);
+    if (position === null) return world;
+    positions.set(Number(position), item);
+  }
+  let next = world;
+  const items: SkolemId[] = [];
+  for (let position = 0; position < Number(length); position++) {
+    const known = positions.get(position);
+    if (known !== undefined) {
+      items.push(known);
+      continue;
+    }
+    const name = names[position] ?? `${skolem.name}.${position}`;
+    const [made, item] = freshSkolem(next, name, skolem.every);
+    next = made;
+    items.push(item);
+  }
+  return withSkolem(next, id, { ...skolem, kinds: new Set<Kind>(["tuple"]), items });
+}
+
+/** Every tuple whose length and known indices the facts fix, made one of known items. */
+function materialiseFixed(world: World): World {
+  let next = world;
+  for (const [id, skolem] of world.skolems) {
+    if (skolem.length !== null && skolem.items === null) next = materialise(next, id);
+  }
+  return next;
+}
+
+/**
+ * Whether the facts fix the tuple's length but not the index of each known
+ * item: before it is used again, each such index is split on its position,
+ * so the tuple can be made one of known items (the solver alone does not
+ * find three different indices below 2 impossible). The first index
+ * position question still open; "unsat" where an index can take no position
+ * (each is refuted, as for three different indices in 1..2 under n = 3); or
+ * null.
+ */
+export function positionQuestion(world: World, id: SkolemId): Question | "unsat" | null {
+  const skolem = skolemAt(world, id);
+  if (skolem.length === null || skolem.items !== null || skolem.segments !== null) return null;
+  const length = valueOf(world.facts, { variable: skolem.length, offset: 0n });
+  if (length === null || length > BigInt(MATERIALISED)) return null;
+  for (const { index } of skolem.known) {
+    if (valueOf(world.facts, index) !== null) continue;
+    for (let position = 0n; position < length; position++) {
+      const question: Question = {
+        kind: "compare",
+        comparison: { left: index, relation: "=", right: constant(position) },
+      };
+      if (askFacts(world.facts, question.comparison) === "unknown") return question;
+    }
+    // Not fixed, and no position open: none is possible (0 <= index < n).
+    return "unsat";
+  }
+  return null;
+}
+
+/** The world with the tuple made one of known items, where its length and indices are fixed. */
+export function materialised(world: World, id: SkolemId): World {
+  return materialise(world, id);
+}
+
+function askEvery(world: World, id: SkolemId, kind: Kind): "true" | "false" | "unknown" {
+  const skolem = skolemAt(world, id);
+  if (!skolem.kinds.has("tuple")) return "false";
+  const only = (item: SkolemId): boolean => {
+    const { kinds } = skolemAt(world, item);
+    return kinds.size === 1 && kinds.has(kind);
+  };
+  const items = skolem.items ?? skolem.known.map(({ item }) => item);
+  if (items.some((item) => !skolemAt(world, item).kinds.has(kind))) return "false";
+  if (skolem.segments !== null) throw new Error("Every item of an append is asked of its parts.");
+  if (!items.every(only)) return "unknown";
+  if (skolem.items !== null) return "true";
+  if ([...skolem.every].every((other) => other === kind)) return "true";
+  // Every item is a known one: the length is their number.
+  if (
+    skolem.length !== null &&
+    askFacts(world.facts, lengthIs(skolem.length, skolem.known.length)) === "true"
+  ) {
+    return "true";
+  }
+  return "unknown";
+}
+
+/**
+ * Every item is of the kind: so is each known item, and each item read
+ * later. Where no item may be of it, every item is a known one: the length
+ * is their number (their indices are different and below it).
+ */
+function everyItemIs(world: World, id: SkolemId, kind: Kind): World | "unsat" {
+  const skolem = skolemAt(world, id);
+  if (skolem.segments !== null) throw new Error("Every item of an append is asked of its parts.");
+  let next: World = world;
+  for (const item of skolem.items ?? skolem.known.map((known) => known.item)) {
+    const own = skolemAt(next, item);
+    if (!own.kinds.has(kind)) return "unsat";
+    next = withSkolem(next, item, { ...own, kinds: new Set<Kind>([kind]) });
+  }
+  const every = new Set([...skolem.every].filter((other) => other === kind));
+  next = withSkolem(next, id, { ...skolem, every });
+  if (skolem.items !== null || every.size > 0) return next;
+  const made = withLength(next, id);
+  if (made === "unsat") return made;
+  return withFact(made[0], lengthIs(made[1], skolem.known.length));
+}
+
+/**
+ * Some item is not of the kind. Each known item is (the caller asks them
+ * first), so it is an item at an index of its own: a fresh index skolem k
+ * with `0 <= k < n` and k different from each known index, and an item there
+ * of the summary's other kinds.
+ */
+function someItemIsNot(world: World, id: SkolemId, kind: Kind): World | "unsat" {
+  const skolem = skolemAt(world, id);
+  if (skolem.segments !== null || skolem.items !== null) {
+    throw new Error("Only a tuple of unknown length is asked for an item at an index of its own.");
+  }
+  for (const { item } of skolem.known) {
+    const { kinds } = skolemAt(world, item);
+    if (!(kinds.size === 1 && kinds.has(kind))) {
+      throw new Error("Each known item is asked about before every item is.");
+    }
+  }
+  const others = new Set([...skolem.every].filter((other) => other !== kind));
+  if (others.size === 0) return "unsat";
+  const made = withLength(world, id);
+  if (made === "unsat") return made;
+  const [withN, length] = made;
+  const count = skolem.known.length;
+  const [indexed, index] = freshSkolem(
+    withN,
+    `index(${skolem.name}${count === 0 ? "" : `, ${count + 1}`})`,
+    new Set<Kind>(["int"]),
+  );
+  const at: Term = { variable: index, offset: 0n };
+  let next: World | "unsat" = withFact(indexed, { left: ZERO, relation: "<=", right: at });
+  if (next !== "unsat") {
+    next = withFact(next, { left: at, relation: "<", right: { variable: length, offset: 0n } });
+  }
+  for (const known of skolem.known) {
+    if (next !== "unsat") next = withFact(next, { left: at, relation: "!=", right: known.index });
+  }
+  if (next === "unsat") return next;
+  const [withItem, item] = freshSkolem(next, itemName(next, id, at), others);
+  const current = skolemAt(withItem, id);
+  const read = withSkolem(withItem, id, {
+    ...current,
+    known: [...current.known, { index: at, item }],
+  });
+  return { ...read, summarised: read.summarised || distinctUnknowns(skolem.known, at) };
+}
+
+/**
+ * Whether an item read at this index makes two known items at indices that
+ * are not constants: the facts then keep them apart by a disequality of two
+ * unknowns, which the solver does not count (three different indices below
+ * 2 are not found unsat). With one such index, or constants only, the
+ * solver's answers stay exact (a disequality with a constant sharpens a
+ * bound).
+ */
+function distinctUnknowns(known: readonly KnownItem[], index: Term): boolean {
+  return index.variable !== null && known.some((item) => item.index.variable !== null);
+}
+
+/**
+ * The world marked summarised where an index is a computed integer
+ * (World.computed): a product or sum is related to its operands by bounds
+ * only, so a split on its position may open a world no argument takes
+ * (`(i * 2) = 1`).
+ */
+export function readAtComputed(world: World, index: Term): World {
+  if (world.summarised || index.variable === null || !world.computed.has(index.variable)) {
+    return world;
+  }
+  return { ...world, summarised: true };
+}
+
+/** A new skolem for the result of appending these tuples, none an append. */
+export function appended(
+  world: World,
+  name: string,
+  segments: readonly SkolemId[],
+): [World, SkolemId] {
+  const [made, id] = freshSkolem(world, name, new Set<Kind>(["tuple"]));
+  const skolem = skolemAt(made, id);
+  return [withSkolem(made, id, { ...skolem, segments }), id];
+}
+
+/**
+ * `index - length` as a term: exact where the length is a constant, else a
+ * computed integer (World.computed) with the bounds the zone gives the
+ * difference. The same difference is the same skolem, so a step that asks
+ * about it and runs again finds the skolem it asked about.
+ */
+export function indexPast(world: World, index: Term, length: Term): [World, Term] {
+  if (length.variable === null) return [world, shifted(index, -length.offset)];
+  for (const [id, { operator, left, right }] of world.computed) {
+    if (operator === "-" && sameTerm(left, index) && sameTerm(right, length)) {
+      return [world, { variable: id, offset: 0n }];
+    }
+  }
+  const [made, difference] = computedInteger(
+    world,
+    `(${termText(world, index)} - ${termText(world, length)})`,
+    { operator: "-", left: index, right: length },
+  );
+  return [{ ...made, summarised: true }, integerTerm(difference)];
+}
+
+function sameTerm(left: Term, right: Term): boolean {
+  return left.variable === right.variable && left.offset === right.offset;
+}
+
+/**
+ * A skolem standing for a known value, so that it can be a part of an
+ * append: itself for a skolem, one that reads as the value for an integer
+ * or a character (Skolem.constant), one of these items for a tuple. Null for anything else (an
+ * unknown, a function, a reference), which no world-side fact describes.
+ */
+export function skolemFor(
+  world: World,
+  value: Value,
+  resolve: (value: Value) => Value,
+): [World, SkolemId] | "unsat" | null {
+  const resolved = resolve(value);
+  switch (resolved.kind) {
+    case "skolem": {
+      if (resolved.offset === 0n) return [world, resolved.id];
+      const [made, id] = freshSkolem(
+        world,
+        skolemText(world, resolved.id, resolved.offset),
+        new Set<Kind>(["int"]),
+      );
+      const fixed = withFact(made, {
+        left: { variable: id, offset: 0n },
+        relation: "=",
+        right: integerTerm(resolved),
+      });
+      return fixed === "unsat" ? fixed : [fixed, id];
+    }
+    case "integer":
+    case "char": {
+      // A known value stays one: the skolem reads as it, with no fact.
+      const integer = resolved.kind === "integer";
+      const [made, id] = freshSkolem(
+        world,
+        integer ? String(resolved.value) : charText(resolved.value),
+        new Set<Kind>([integer ? "int" : "char"]),
+      );
+      return [withSkolem(made, id, { ...skolemAt(made, id), constant: resolved }), id];
+    }
+    case "tuple": {
+      let next = world;
+      const items: SkolemId[] = [];
+      for (const item of resolved.items) {
+        const made = skolemFor(next, item, resolve);
+        if (made === null || made === "unsat") return made;
+        [next] = made;
+        items.push(made[1]);
+      }
+      const [made, id] = freshSkolem(next, "(…)", new Set<Kind>(["tuple"]));
+      return [withSkolem(made, id, { ...skolemAt(made, id), items }), id];
+    }
+    default:
+      return null;
   }
 }
 
@@ -669,6 +1191,12 @@ export function questionText(world: World, question: Question, answer: boolean):
       return `${skolemAt(world, question.skolem).name} ${answer ? "returns" : "fails"}`;
     case "type":
       return `${skolemAt(world, question.skolem).name} ${answer ? "is a type" : "is declared <iterates>"}`;
+    case "every": {
+      const { name } = skolemAt(world, question.skolem);
+      return answer
+        ? `every item of ${name} is ${kindText[question.is]}`
+        : `some item of ${name} is not ${kindText[question.is]}`;
+    }
   }
 }
 
@@ -678,6 +1206,8 @@ export interface ParameterFacts {
   readonly integers: ReadonlySet<string>;
   /** The parts annotated `: char`, by name: `c` of `(c: char)`. */
   readonly chars: ReadonlySet<string>;
+  /** The parts annotated `: string`, by name: `s` of `(s: string)`. */
+  readonly strings: ReadonlySet<string>;
   /** The parts annotated `: type`, by name: `t` of `(t: type)`. */
   readonly types: ReadonlySet<string>;
   /** The length of the parameter's tuple pattern; null when it is not one. */
@@ -736,6 +1266,15 @@ export function minimalCondition(world: World, parameter: ParameterFacts): strin
         return !functions.has(question.skolem) && !typed(question.skolem);
       }
       if (question.kind === "type") return !typed(question.skolem);
+      // What `s: string` says: s is a tuple, every item a character.
+      const stringPart = (id: SkolemId): boolean =>
+        isArgumentPart(world, id) && parameter.strings.has(skolemAt(world, id).name);
+      if (question.kind === "is" && question.is === "tuple" && stringPart(question.skolem)) {
+        return false;
+      }
+      if (question.kind === "every" && question.is === "char" && stringPart(question.skolem)) {
+        return false;
+      }
       if (question.kind === "is" && (question.is === "int" || question.is === "char")) {
         const annotated = question.is === "int" ? parameter.integers : parameter.chars;
         return !(
@@ -800,8 +1339,12 @@ export function witnesses(world: World, wanted = WITNESSES): Witnesses {
     const values = integers(world, strategy);
     if (values === null) continue;
     const text = skolemSource(world, ARGUMENT, values, strategy);
-    if (text === null) reason = "it needs a reference from outside the call, which has no source";
-    else if (!found.includes(text)) found.push(text);
+    const tooLong = [...world.lengths].some((length) => (values.get(length) ?? 0n) > 1_000n);
+    if (text === null) {
+      reason = tooLong
+        ? "its tuple is longer than a witness writes (over 1,000 items)"
+        : "it needs a reference from outside the call, which has no source";
+    } else if (!found.includes(text)) found.push(text);
   }
   return found.length > 0 ? { kind: "found", arguments: found } : { kind: "none", reason };
 }
@@ -843,7 +1386,9 @@ function integers(world: World, strategy: number): Map<SkolemId, bigint> | null 
         ? [calculated(computation, valueOfTerm)]
         : isCharacter(world, id)
           ? candidateCharacters(facts, id, valueOfTerm, strategy)
-          : candidateIntegers(facts, id, valueOfTerm, strategy);
+          : world.lengths.has(id)
+            ? candidateLengths(facts, id, valueOfTerm, strategy)
+            : candidateIntegers(facts, id, valueOfTerm, strategy);
     for (const candidate of candidates) {
       if (candidate === null || tries++ > WITNESS_TRIES) break;
       values.set(id, candidate);
@@ -893,6 +1438,26 @@ function candidateIntegers(
   const allowed = [...new Set(ordered)].filter(
     (value) => (low === null || value >= low) && (high === null || value <= high),
   );
+  const first = strategy % Math.max(allowed.length, 1);
+  return [...allowed.slice(first), ...allowed.slice(0, first)];
+}
+
+/**
+ * Lengths to try for a tuple's length skolem: the shortest the facts allow
+ * first, then up to three more, so that a world whose tuple may be empty is
+ * also replayed on tuples that are not. The strategy picks which comes first.
+ */
+function candidateLengths(
+  facts: readonly Comparison[],
+  id: SkolemId,
+  valueOfTerm: (term: Term) => bigint | null,
+  strategy: number,
+): bigint[] {
+  const { low, high } = boundsAgainst(facts, id, valueOfTerm);
+  const shortest = low !== null && low > 0n ? low : 0n;
+  const allowed = [0n, 1n, 2n, 3n]
+    .map((more) => shortest + more)
+    .filter((value) => high === null || value <= high);
   const first = strategy % Math.max(allowed.length, 1);
   return [...allowed.slice(first), ...allowed.slice(0, first)];
 }
@@ -970,10 +1535,19 @@ function skolemSource(
     if (items.some((item) => item === null)) return null;
     // A tuple of characters is written as the string it is: ('a', 'b') as "ab".
     const characters = items.map((item) => (item === null ? null : sourceCharacter(item)));
-    if (characters.length > 0 && characters.every((character) => character !== null)) {
+    // So is `()` where every item is assumed a character: "".
+    const string = characters.length > 0 || (skolem.every.size === 1 && skolem.every.has("char"));
+    if (string && characters.every((character) => character !== null)) {
       return stringText(characters);
     }
     return `(${items.join(", ")}${items.length === 1 ? "," : ""})`;
+  }
+  if (skolem.segments !== null) return null;
+  // A tuple of unknown length the world knows something of: its length and
+  // items as the facts and the summary allow. One it knows nothing of is
+  // drawn among the kinds below, as before.
+  if (skolem.length !== null || skolem.every.size < everyKind.size) {
+    return unknownLengthSource(world, skolem, values, strategy);
   }
   const value = values.get(id);
   if (value !== undefined) {
@@ -995,5 +1569,66 @@ function skolemSource(
   // Last, so that witnesses of a value never asked about stay as they were.
   if (skolem.kinds.has("char"))
     options.push(charText(PRINTABLE[strategy % PRINTABLE.length] ?? "a"));
+  return options[strategy % Math.max(options.length, 1)] ?? null;
+}
+
+/**
+ * A tuple of unknown length as source: as long as the integers make its
+ * length, each known item at the position its index takes, and each other
+ * position a value of a kind the every-item summary allows, varied by the
+ * strategy and the position. A tuple of characters is written as a string.
+ */
+function unknownLengthSource(
+  world: World,
+  skolem: Skolem,
+  values: ReadonlyMap<SkolemId, bigint>,
+  strategy: number,
+): string | null {
+  // Without a length skolem, the shortest length not excluded, then longer ones.
+  const length =
+    skolem.length === null
+      ? shortestAllowed(skolem.notLengths) + BigInt(strategy % 4)
+      : values.get(skolem.length);
+  if (length === undefined || length < 0n || length > 1_000n) return null;
+  if (skolem.length === null && skolem.notLengths.has(Number(length))) return null;
+  const at = new Map<bigint, SkolemId>();
+  for (const { index, item } of skolem.known) {
+    const position = index.variable === null ? index.offset : (values.get(index.variable) ?? null);
+    if (position === null) return null;
+    at.set(index.variable === null ? position : position + index.offset, item);
+  }
+  const items: string[] = [];
+  for (let position = 0n; position < length; position++) {
+    const known = at.get(position);
+    const item =
+      known === undefined
+        ? fillerSource(skolem.every, strategy + Number(position))
+        : skolemSource(world, known, values, strategy);
+    if (item === null) return null;
+    items.push(item);
+  }
+  const characters = items.map(sourceCharacter);
+  if (characters.every((character) => character !== null)) {
+    // Every item a character, or none at all where the summary says only characters.
+    if (characters.length > 0 || (skolem.every.size === 1 && skolem.every.has("char"))) {
+      return stringText(characters.filter((character) => character !== null));
+    }
+  }
+  return `(${items.join(", ")}${items.length === 1 ? "," : ""})`;
+}
+
+function shortestAllowed(excluded: ReadonlySet<number>): bigint {
+  let length = 0;
+  while (excluded.has(length)) length++;
+  return BigInt(length);
+}
+
+/** A value of one of these kinds, for an item no question looked at; null where none can be written. */
+function fillerSource(kinds: ReadonlySet<Kind>, strategy: number): string | null {
+  const options: string[] = [];
+  if (kinds.has("char")) options.push(charText(PRINTABLE[strategy % PRINTABLE.length] ?? "a"));
+  if (kinds.has("int")) options.push(["0", "1", "-2", "7"][strategy % 4] ?? "0");
+  if (kinds.has("tuple")) options.push("()");
+  if (kinds.has("function")) options.push("((q: any) => q)");
   return options[strategy % Math.max(options.length, 1)] ?? null;
 }

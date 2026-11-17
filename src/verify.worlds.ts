@@ -45,6 +45,12 @@ export interface WorldOutcome {
    */
   readonly trustsOpenResult: boolean;
   /**
+   * Whether the world summarises a tuple of unknown length (World.summarised):
+   * it may describe no argument, so a finding from it stands only with a
+   * concrete example (src/verify.ts).
+   */
+  readonly summarised: boolean;
+  /**
    * Whether the world took a call to an unknown function of the argument
    * that `type` holds of as <decides> (World.typeResults): its path speaks
    * of a result no argument determines.
@@ -225,12 +231,17 @@ function worldOutcome(lambda: Lambda, world: Branch): WorldOutcome {
     inner.length > 0 &&
     // Every alternative has ended (a check broken inside one leaves it stuck).
     inner.every((branch) => branch.status !== "running" && branch.status !== "stuck");
+  // A world that ran on a fact the solver could not hold (World.lost) is
+  // abandoned, wherever it stopped: the machine abandons it as it splits, and
+  // this reads any that was not.
+  const lost =
+    world.dropped === null && world.store.world !== null ? world.store.world.current.lost : null;
   return {
     id: world.id,
-    status: world.status,
-    dropped: world.dropped,
-    abandonedFor: world.abandonedFor,
-    diagnostic: world.diagnostic,
+    status: lost === null ? world.status : "pruned",
+    dropped: lost === null ? world.dropped : "abandoned",
+    abandonedFor: lost === null ? world.abandonedFor : "unmodelled",
+    diagnostic: lost ?? world.diagnostic,
     assumptions: world.store.world?.current.assumed ?? [],
     witness: world.store.world === null ? null : witness(world.store.world.current),
     world: world.store.world?.current ?? null,
@@ -241,6 +252,7 @@ function worldOutcome(lambda: Lambda, world: Branch): WorldOutcome {
       world.dropped !== "discharged" &&
       trustsOpenResult(world.store.world.current),
     callsType: (world.store.world?.current.typeResults.size ?? 0) > 0,
+    summarised: world.store.world?.current.summarised ?? false,
     check:
       check === undefined
         ? null
