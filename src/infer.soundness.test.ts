@@ -114,6 +114,7 @@ function inferenceProgram(
   if (literals) {
     forms.push(
       () => `char[${sub()}]`,
+      () => `string[${sub()}]`,
       () => `tuple[${sub()}]`,
       () =>
         `{f${depth}(${name}: char) := (${name}, ${sub([...names, name])}); f${depth}[${sub()}]}`,
@@ -121,6 +122,12 @@ function inferenceProgram(
         `{f${depth}(${name}: any) := { ${name} = ${pick(literalAtoms)}; ${sub()} }; (f${depth}[${sub()}], f${depth}[${sub()}])}`,
       () => `${sub()}[${pick(["0", "1"])}]`,
       () => `{exists ${name} { char[${name}]; ${name} = ${sub()}; ${name} }}`,
+      () =>
+        `{exists ${name} { s${depth} := string[${name} + ${sub()}]; ${name} = ${sub()}; s${depth} }}`,
+      () =>
+        `{exists ${name}, x${depth} { string[x${depth}]; z${depth} := ${name} + ${sub()}; ${pick([`x${depth} = z${depth}`, `z${depth} = x${depth}`])}; ${name} = ${sub()}; x${depth} }}`,
+      () =>
+        `{exists ${name}, x${depth} { z${depth} := ${name} + ${sub()}; ${pick(["char", "int", "string"])}[x${depth}]; x${depth} = z${depth}; ${name} = ${sub()}; x${depth} }}`,
     );
   }
   return pick(forms)();
@@ -191,6 +198,7 @@ function verifyBody(
       () => `{${someName("'a'")} = ${pick(literalAtoms)}; ${sub()}}`,
       () => `if (${someName("'a'")} = ${pick(literalAtoms)}) then { ${sub()} } else { ${sub()} }`,
       () => `if (char[${sub()}]) then { ${sub()} } else { ${sub()} }`,
+      () => `if (string[${sub()}]) then { ${sub()} } else { ${sub()} }`,
       () => `${pick(literalAtoms)} + ${pick(literalAtoms)}`,
     );
   }

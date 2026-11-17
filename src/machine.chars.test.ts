@@ -3,6 +3,7 @@ import * as ast from "./ast.ts";
 import type { Expression } from "./ast.ts";
 import { printCore } from "./coreView.ts";
 import { infer } from "./infer.ts";
+import { inconclusiveText } from "./verify.ts";
 import { charText, stringText } from "./lexer.ts";
 import { Machine } from "./machine.ts";
 import { parse } from "./parser.ts";
@@ -207,6 +208,105 @@ describe("the char type", () => {
   });
 });
 
+/*
+ * `string`, an approved departure (docs/departures.md, "A `string` type"):
+ * the rewriter has none; shipped Verse's is []char. It holds of a tuple of
+ * characters, `()` included, and is `char` of each item.
+ */
+describe("the string type", () => {
+  it.each([
+    ['string["ab"]', ['"ab"']],
+    ["string[('a', 'b')]", ['"ab"']],
+    ['string[""]', ["()"]],
+    ["string[()]", ["()"]],
+    ["string[(1, 2)]", []],
+    ["string[(1, 'a')]", []],
+    ["string['a']", []],
+    ["string[3]", []],
+    ["string[string]", []],
+    ['string[("a", "b")]', []],
+    // Annotations: a declared range, and a parameter.
+    ['f(x: int)<decides>: string := "hiii"; f[5]', ['"hiii"']],
+    ['f(x: string) := (x, x); f("ab")', ['("ab", "ab")']],
+    ['f(x: string) := x; f[""] | f[()]', ["()", "()"]],
+    ["f(x: string) := x; f[(1, 2)]", []],
+    ["f(x: string) := x; f['a']", []],
+    ['f(x: string): int := 1; f["ab"] | f[3] | f["c"]', ["1", "1"]],
+    // A string's items are characters, so its type is []char.
+    ['s: string = "ab"; s[1]', ["'b'"]],
+    ['exists s { string[s]; s = ("ab" | (1,) | "") }', ['"ab"', "()"]],
+    // As a value: a built-in function, which type holds of.
+    ["type[string]", ["string"]],
+    ["string", ["string"]],
+    ['t: type = string; t["x"]', ['"x"']],
+  ])("%s gives %j", (source, expected) => {
+    expect(answers(source)).toEqual(expected);
+  });
+
+  it("leaves a declared range's check stuck on a value that is not a string", () => {
+    // As for any declared range: the body is check<succeeds>{string[…]}.
+    expect(run("f(x: int): string := (1, 2); f[5]").status).toBe("stuck");
+  });
+
+  it("returns an unknown at once and waits to check it", () => {
+    expect(answers("exists x { s := string[x]; x = ('a', 'b'); s }")).toEqual(['"ab"']);
+    expect(answers("exists x { s := string[x]; x = (1,); s }")).toEqual([]);
+    const waiting = run("exists x { string[x] }");
+    expect(waiting.status).toBe("stuck");
+    expect(waiting.events.find((event) => event.kind === "suspend")?.message).toBe(
+      "string waits until its argument is known.",
+    );
+  });
+
+  it("waits on unknown items, as char[y] does, then holds or fails", () => {
+    expect(answers("exists y { s := string[('a', y)]; y = 'b'; s }")).toEqual(['"ab"']);
+    expect(answers("exists y { s := string[('a', y)]; y = 1; s }")).toEqual([]);
+    expect(answers("exists x, y { s := string[x]; x = ('a', y); y = 'c'; s }")).toEqual(['"ac"']);
+    // The tuple is returned before its items are known: y is bound through s.
+    expect(answers("exists y { s := string[('a', y)]; s = \"ab\"; y }")).toEqual(["'b'"]);
+    const waiting = run("exists y, z { string[(y, 'a', z, y)] }");
+    expect(waiting.status).toBe("stuck");
+    expect(waiting.events.find((event) => event.kind === "suspend")?.message).toMatch(
+      /^string waits until every item of \(\?y#\d+, 'a', \?z#\d+, \?y#\d+\) is known\.$/,
+    );
+  });
+
+  it("fails on a known item that is not a character, whatever the unknown ones become", () => {
+    const failed = run("exists y { string[(y, 1)] }");
+    expect(failed.status).toBe("complete");
+    expect(failed.answers).toEqual([]);
+    expect(run("string[(1, 'a')]").events.at(-1)?.message).toBe(
+      "string fails: (1, 'a') has 1, which is an integer.",
+    );
+    expect(run("string[3]").events.at(-1)?.message).toBe("string fails: 3 is an integer.");
+    expect(run("string['a']").events.at(-1)?.message).toBe("string fails: 'a' is a character.");
+  });
+
+  it("fails once a suspended sum gives a tuple that is not a string", () => {
+    expect(answers('exists y { s := string[y + "ab"]; y = (1,); s }')).toEqual([]);
+    expect(answers('exists y { s := string["ab" + y]; y = (1,); s }')).toEqual([]);
+    expect(answers('exists y { z := y + "ab"; string[z]; y = (1,); 5 }')).toEqual([]);
+    expect(answers('exists y { s := string[y + "ab"]; y = "c"; s }')).toEqual(['"cab"']);
+    expect(answers('exists x, y { string[x]; z := y + "ab"; x = z; y = (1,); x }')).toEqual([]);
+    expect(answers('exists x, y { string[x]; z := y + "ab"; z = x; y = (1,); x }')).toEqual([]);
+    expect(answers('exists x, y { z := y + "ab"; string[x]; x = z; y = (1,); x }')).toEqual([]);
+    expect(answers('exists x, y { s: string = y + "ab"; y = (1,); s }')).toEqual([]);
+  });
+
+  it("explains the check it runs", () => {
+    const messages = run('string["ab"]').events.map((event) => event.message);
+    expect(messages).toContain('string holds: "ab" is a string, so the check returns it.');
+    expect(run("string[()]").events.map((event) => event.message)).toContain(
+      "string holds: () is a string, so the check returns it.",
+    );
+  });
+
+  it("parses as a reserved built-in", () => {
+    expect(parse("string")).toMatchObject({ kind: "builtin", name: "string" });
+    expect(() => parse("string := 1")).toThrow();
+  });
+});
+
 describe("arithmetic and comparisons on characters", () => {
   it.each([
     ["'a' + 1", "+ only accepts integers, not characters."],
@@ -239,6 +339,29 @@ describe("inference with characters", () => {
     ['"ab"', "(char, char)", { min: 1, max: 1 }],
     ['"ab" = "ac"', "none", { min: 0, max: 0 }],
     ['tuple["ab"]', "(char, char)", { min: 1, max: 1 }],
+    ['string["ab"]', "(char, char)", { min: 1, max: 1 }],
+    ["string[()]", "()", { min: 1, max: 1 }],
+    ["string[(1, 'a')]", "none", { min: 0, max: 0 }],
+    ["string['a']", "none", { min: 0, max: 0 }],
+    ["string", "function", { min: 1, max: 1 }],
+    // An unknown item may still become a character: the check may hold.
+    ["exists y { string[('a', y)] }", "(char, char)", { min: 0, max: 1 }],
+    ["exists y { s := string[('a', y)]; y = 1; s }", "none", { min: 0, max: 0 }],
+    // A suspended sum's result gets its value from the sum, not from a
+    // binding this search checks: the check only decides.
+    ['exists y { s := string[y + "ab"]; y = (1,); s }', "[]char", { min: 0, max: 1 }],
+    ['exists y { s := string["ab" + y]; y = (1,); s }', "[]char", { min: 0, max: 1 }],
+    ['exists y { z := y + "ab"; string[z]; y = (1,); 5 }', "int", { min: 0, max: 1 }],
+    [
+      'f(a: any) := a + "x"; exists y { s := string[f[y]]; y = (1,); s }',
+      "[]char",
+      { min: 0, max: 1 },
+    ],
+    // Through a link between the checked cell and the sum's result, either way round.
+    ['exists x, y { string[x]; z := y + "ab"; x = z; y = (1,); x }', "[]char", { min: 0, max: 1 }],
+    ['exists x, y { string[x]; z := y + "ab"; z = x; y = (1,); x }', "[]char", { min: 0, max: 1 }],
+    ['exists x, y { z := y + "ab"; string[x]; x = z; y = (1,); x }', "[]char", { min: 0, max: 1 }],
+    ['exists x, y { s: string = y + "ab"; y = (1,); s }', "[]char", { min: 0, max: 1 }],
   ])("%s has shape %s", (source, shape, count) => {
     const found = inferred(source);
     expect(found?.count).toEqual(count);
@@ -469,5 +592,69 @@ describe("verify with characters", () => {
     expect(checked('f(x: any)<fails> := { x = "ab"; x = (97, 98) }').verdict).toBe("proved");
     expect(answers('"ab" = (97, 98)')).toEqual([]);
     expect(checked("f(x: char, n: int)<fails> := x = n").verdict).toBe("proved");
+  });
+});
+
+describe("verify with the string type", () => {
+  it("proves a range met by a tuple of character skolems", () => {
+    const report = checked("f(x: char, y: char)<succeeds>: string := (x, y)");
+    expect(report.verdict).toBe("proved");
+  });
+
+  it("asks of a skolem item whether it is a character, as char does", () => {
+    const report = checked("f(x: any)<decides>: string := (x, 'a')");
+    // The range's check is stuck on a non-character x, as for `: char`.
+    expect(report.verdict).toBe("stuck");
+    expect(report.worlds.map((world) => world.assumptions)).toEqual([
+      ["x is a character"],
+      ["x is not a character"],
+    ]);
+    expect(report.findings.map((finding) => [finding.condition, finding.witness])).toEqual([
+      [["x is not a character"], "0"],
+    ]);
+  });
+
+  it("checks each item of a skolem tuple of known length", () => {
+    const report = checked('f(x: any)<decides>: string := if (x = (_, _)) then { x } else { "" }');
+    expect(report.verdict).toBe("stuck");
+    expect(report.worlds.map((world) => world.assumptions)).toEqual([
+      ["x is a tuple of 2", "x.0 is a character", "x.1 is a character"],
+      ["x is a tuple of 2", "x.0 is a character", "x.1 is not a character"],
+      ["x is a tuple of 2", "x.0 is not a character"],
+      ["x is not a tuple of 2"],
+    ]);
+  });
+
+  it("fails on a skolem item known not to be a character before splitting on another", () => {
+    const report = checked("f(x: any)<fails> := { x = (_, _); int[x[1]]; string[x] }");
+    expect(report.verdict).toBe("proved");
+    // No world asks whether x.0 is a character: x.1 is an integer.
+    expect(report.worlds.map((world) => world.assumptions)).toEqual([
+      ["x is a tuple of 2", "x.1 is an integer"],
+      ["x is a tuple of 2", "x.1 is not an integer"],
+      ["x is not a tuple of 2"],
+    ]);
+  });
+
+  it("gives up on a skolem tuple of unknown length, which may hold anything", () => {
+    for (const [definition, shown] of [
+      ["f(x: string)<decides> := x", "x"],
+      ["f(x: any)<decides> := string[x]", "x"],
+      // A callee's declared range is skolemised: its result is such a tuple.
+      ['g(x: int): string := "hi"; f(x: int)<succeeds> := g(x)', "g[x]"],
+    ] as const) {
+      const report = checked(definition);
+      expect(report.verdict).toBe("inconclusive");
+      expect(report.inconclusive.map(inconclusiveText)).toEqual([
+        `Verify does not model string of a tuple of unknown length (${shown}).`,
+      ]);
+    }
+    // The function's own ascription forgets its value for a skolem too.
+    expect(checked('f(x: int)<succeeds> := { s: string = "ab"; s }').verdict).toBe("inconclusive");
+    // What is not a tuple fails the check, as in a run.
+    expect(checked("f(x: string)<decides> := x").worlds.map((world) => world.assumptions)).toEqual([
+      ["x is a tuple"],
+      ["x is not a tuple"],
+    ]);
   });
 });

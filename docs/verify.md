@@ -984,6 +984,13 @@ verify claims proved only for every argument. Approved as one principle:
   parameter's type made is inconclusive. The rewriter's answer on such
   programs is not measured.
 - **References** make a verification inconclusive. They have none.
+- **`string` of a skolem tuple of unknown length** makes a verification
+  inconclusive ("Verify does not model string of a tuple of unknown
+  length"), so a parameter `x: string`, a callee declared `: string`, or a
+  `: string` ascription in the body (`s: string = "ab"`, whose value is
+  skolemised) does.
+  The rewriter has no `string` type (an approved departure,
+  [departures.md](departures.md#a-string-type)).
 - **An `<iterates>` callee is inlined**, not taken by its declaration, and a
   recursive one is inconclusive.
 - **A call holding an unknown** in its argument or captures is inlined, or,

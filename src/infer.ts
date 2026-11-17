@@ -191,10 +191,30 @@ const SIGNATURE_BUDGET = 12;
 /** Shape text longer than this is cut short. */
 const SHAPE_TEXT_LENGTH = 400;
 
+/**
+ * The values a checking built-in holds of. A string is a tuple of characters
+ * of any length, `()` included.
+ */
+function builtinTypeShape(name: "int" | "char" | "string" | "tuple" | "type"): Shape {
+  switch (name) {
+    case "int":
+      return intShape;
+    case "char":
+      return charShape;
+    case "string":
+      return arrayShape(charShape);
+    case "tuple":
+      return arrayShape(anyShape);
+    case "type":
+      return unknownFunction;
+  }
+}
+
 /** Built-in functions as signatures, so that the function int never reads as an integer. */
 const builtinSignatures: Readonly<Record<BuiltinName, string>> = {
   int: "(any)<decides> => int",
   char: "(any)<decides> => char",
+  string: "(any)<decides> => []char",
   tuple: "(any)<decides> => []any",
   any: "(any)<succeeds> => any",
   type: "(any)<decides> => function",
@@ -528,6 +548,13 @@ class Analysis {
   private frames = 0;
   private level = 0;
   private cells = 0;
+  /**
+   * How many times a check has narrowed a pending cell to fewer values than
+   * its shape holds. That check waits for the work that gives the cell its
+   * value, so it may fail after an enclosing check<succeeds> has returned:
+   * then the failure is the enclosing search's, not the check's stuck end.
+   */
+  private pendingNarrowings = 0;
   /**
    * Cells of exists that nothing has read yet. Such a cell occurs in no
    * term, so an equation that is its first use cannot fail the occurs check:
@@ -1256,6 +1283,11 @@ class Analysis {
     const allowed = meet(shape, cell.shape);
     const sure = within(shape, cell.shape);
     if (term.kind === "cell") {
+      // A pending cell gets its value from waiting work, not from a binding
+      // this search checks: narrowing it here only decides.
+      const linked = this.store.get(term.id);
+      const narrowsPending =
+        (linked?.pending === true && !sure) || (cell.pending && !within(cell.shape, shape));
       this.store.set(id, { ...cell, link: term.id });
       this.narrowTerm(term, cell.shape);
       const target = this.store.get(term.id);
@@ -1265,7 +1297,10 @@ class Analysis {
       // Linking to a cell that may hold this one can fail the occurs check.
       if (target?.binding !== "free") return isEmpty(allowed) ? never : maybe;
       // Two unknowns that both stand for values to come may get different ones.
-      if (cell.pending && target.pending) return isEmpty(allowed) ? never : maybe;
+      if (narrowsPending) this.pendingNarrowings++;
+      if ((cell.pending && target.pending) || narrowsPending) {
+        return isEmpty(allowed) ? never : maybe;
+      }
       // Linking two unknowns of this search never fails: their checks wait
       // for a value, and the binding that gives one is where a check can
       // fail. An outer search's unknown may get its value only after this
@@ -1540,7 +1575,11 @@ class Analysis {
    * count is that of its results when it is not stuck.
    */
   private check(effect: CheckEffect, body: Expression, environment: Environment): Result {
+    const narrowedBefore = this.pendingNarrowings;
     const { result: inner } = this.nested(() => this.analyze(body, environment), true);
+    // A check in the body that waits on a value still to come may fail
+    // after this check has its one result (pendingNarrowings).
+    const deferred = this.pendingNarrowings > narrowedBefore;
     // A body with no result yet, as a recursive call's first round, decides nothing.
     if (inner.count === null) return { term: inner.term, count: null };
     const allowed = effectCount(effect);
@@ -1556,7 +1595,8 @@ class Analysis {
     // A body that fails makes the check fail or stuck: it gives no result.
     if (low > high) return { term: known(none), count: never, notes, ...failure(inner) };
     // No result is a failure, so only one result counts as the value.
-    const count = effect === "succeeds" ? once : { min: low, max: high };
+    const count =
+      effect === "succeeds" && !deferred ? once : { min: deferred ? 0 : low, max: high };
     return {
       term: count.max === 0 ? known(none) : inner.term,
       count,
@@ -1885,17 +1925,11 @@ class Analysis {
     switch (callee.name) {
       case "int":
       case "char":
+      case "string":
       case "tuple":
       case "type": {
         // A type is a partial identity: it returns its argument when the check holds.
-        const type =
-          callee.name === "int"
-            ? intShape
-            : callee.name === "char"
-              ? charShape
-              : callee.name === "tuple"
-                ? arrayShape(anyShape)
-                : unknownFunction;
+        const type = builtinTypeShape(callee.name);
         const shape = this.shapeOf(argument);
         // `type` rejects a function declared <iterates>.
         const held = callee.name === "type" ? withoutIterating(shape) : shape;
@@ -1915,11 +1949,17 @@ class Analysis {
         // search to anything, so there the check only decides. So may
         // `type`'s: a function shape does not say whether the function it
         // is bound to later is declared <iterates>, which `type` rejects.
-        if (target.kind === "cell" && this.store.get(target.id)?.binding === "free") {
+        // A pending cell, a suspended sum's result, gets its value from that
+        // work, not from a binding this search checks, so there the check
+        // decides too, unless the cell's shape already meets the type.
+        const cell = target.kind === "cell" ? this.store.get(target.id) : undefined;
+        if (target.kind === "cell" && cell?.binding === "free") {
+          const settled = !cell.pending || within(cell.shape, type);
+          if (!settled) this.pendingNarrowings++;
           this.narrowTerm(target, type);
           return {
             term: target,
-            count: this.isFree(target.id) && callee.name !== "type" ? once : maybe,
+            count: this.isFree(target.id) && settled && callee.name !== "type" ? once : maybe,
           };
         }
         const narrowed = this.narrowTerm(argument, type);

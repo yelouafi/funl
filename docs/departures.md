@@ -348,8 +348,9 @@ gives on such a program is not measured.
 ### Characters and strings
 
 A character is a literal and a string is the tuple of its characters, as
-in the authors' rewriter (srcToTerm). funl departs from it only in how it
-shows them, and in what verify and its tooling take for granted:
+in the authors' rewriter (srcToTerm). funl departs from it in how it
+shows them, in what verify and its tooling take for granted, and in adding
+a `string` type:
 
 #### A tuple of characters is shown as a string
 
@@ -371,6 +372,32 @@ does (trustsOpenResult in src/world.ts): it holds no unknown. So
 A message names a non-empty tuple of characters "a string":
 `int fails: "ab" is a string`, `'a' does not match "ab": a character is
 not a string`. The rewriter has no such word; its values are arrays.
+
+#### A `string` type
+
+The rewriter's prelude has `char` but no `string`, so there
+`f(x: int)<decides>: string := "hi"` has an unbound name. Shipped Verse's
+`string` is `[]char`, an array of characters. funl adds a built-in `string`
+for the same set of values: `string[x]` holds of a tuple whose every item
+is a character, `()` (`""`) included, and fails on any other value. It is
+a visible partial identity like `int` and `char`: an unknown x is returned
+at once and only the check waits. On a tuple it is `char` of each item: a
+known item that is not a character fails it, `string fails: (1, 'a') has 1,
+which is an integer.`, and while an item is unknown it waits for it, as
+`char[y]` does. Inference gives it the shape `[]char`.
+
+Inside a verification an item that is a skolem is asked whether it is a
+character, as `char` asks. A skolem tuple of no assumed length could have
+any number of items, which the world cannot say are all characters, so
+`string` of one gives up the world (unmodelled). A function is then
+inconclusive, unless a match first fixes the tuple's length, if it has a
+parameter `x: string`, calls a function declared `: string`, or ascribes
+`: string` in its body, even `s: string = "ab"`: the ascribed value is
+skolemised (verify.md, "Skolemise"), so the check meets a skolem tuple.
+
+`string` is a reserved built-in name, as `int` and `char` are. The
+rewriter has no `string`, so a program that binds the name, `string := 1`,
+is valid there and a parse error in funl.
 
 #### Grid and boundary arguments include characters and strings
 

@@ -957,6 +957,8 @@ function kindOf(value: Exclude<Value, Variable>): string {
 const typeKind: Readonly<Record<Exclude<TypeName, "any">, Kind>> = {
   int: "int",
   char: "char",
+  // A string is first a tuple; checkString then checks its items.
+  string: "tuple",
   tuple: "tuple",
   type: "function",
 };
@@ -982,7 +984,8 @@ function valueKind(value: Exclude<Value, Variable | { kind: "skolem" }>): Kind {
 
 /**
  * `int[x]` returns x when x is an integer and fails otherwise; `tuple[x]` does
- * the same for tuples, and `type[x]` for functions (see typeKind). While x is unknown the check waits, like `isInt[y]` in
+ * the same for tuples, and `type[x]` for functions (see typeKind); `string[x]`
+ * is `tuple[x]` and then `char` of each item (checkString). While x is unknown the check waits, like `isInt[y]` in
  * the Verse lecture notes: it neither fails nor guesses an integer, and later
  * work, such as an index lookup, may supply one.
  *
@@ -1036,6 +1039,15 @@ function checkType(
     if (answer === "false") {
       return { kind: "failure", message: `${type} fails: ${shown} is not ${kindText[wanted]}.` };
     }
+    if (type === "string") {
+      // A skolem assumed to be a tuple of some length resolves to its items
+      // and is checked as a known tuple. One of no assumed length could have
+      // any number of items, which the world has no question for.
+      return {
+        kind: "unmodelled",
+        message: `Verify does not model string of a tuple of unknown length (${formatValue(store, argument)}).`,
+      };
+    }
     if (type === "type") {
       // A function, and then a type, or a function declared <iterates>.
       const typed: Question = { kind: "type", skolem: argument.id };
@@ -1052,6 +1064,9 @@ function checkType(
   ) {
     return { kind: "failure", message: iteratesText(shown) };
   }
+  if (type === "string" && argument.kind === "tuple") {
+    return checkString(store, operation, argument, shown);
+  }
   // A check that waited has already returned its argument. Unifying a tuple
   // with itself would compare its items, which may be unknown or functions,
   // so only the shape check remains.
@@ -1063,6 +1078,74 @@ function checkType(
     kind: "unify",
     left: operation.destination,
     right: argument,
+  });
+}
+
+/**
+ * `string[x]` once x is a tuple: `char` of each item, so `()` holds. A known
+ * item that is not a character fails the check whatever the others become;
+ * otherwise, like `char[y]`, the check waits for items still unknown, having
+ * returned the tuple at once as a partial identity does (see checkType).
+ * Inside a verification an item may be a skolem, which the world says is a
+ * character, or splits on.
+ */
+function checkString(
+  store: Store,
+  operation: Extract<Operation, { kind: "apply" }>,
+  tuple: Extract<Value, { kind: "tuple" }>,
+  shown: string,
+): Transition {
+  const items = tuple.items.map((item) => dereference(store, item));
+  for (const item of items) {
+    if (item.kind !== "variable" && item.kind !== "skolem" && item.kind !== "char") {
+      return {
+        kind: "failure",
+        message: `string fails: ${shown} has ${formatValue(store, item)}, which is ${kindOf(item)}.`,
+      };
+    }
+  }
+  // A skolem item the world already knows is not a character fails the
+  // check as a known item does, before any other is split on.
+  const skolems = items.flatMap((item) => {
+    if (item.kind !== "skolem") return [];
+    if (store.world === null) throw new Error("A skolem exists only inside a verification.");
+    const question: Question = { kind: "is", skolem: item.id, is: "char" };
+    return [{ item, question, answer: ask(store.world.current, question) }];
+  });
+  const notCharacter = skolems.find(({ answer }) => answer === "false");
+  if (notCharacter !== undefined) {
+    return {
+      kind: "failure",
+      message: `string fails: ${shown} has ${formatValue(store, notCharacter.item)}, which is not a character.`,
+    };
+  }
+  const open = skolems.find(({ answer }) => answer === "unknown");
+  if (open !== undefined) return { kind: "assume", question: open.question };
+  const unknown = [
+    ...new Set(items.flatMap((item) => (item.kind === "variable" ? [item.id] : []))),
+  ];
+  if (unknown.length > 0) {
+    if (operation.returned !== true) {
+      return progress(
+        `string returns ${shown} now; its check waits until its items are known.`,
+        { kind: "unify", left: operation.destination, right: tuple },
+        { ...operation, returned: true },
+      );
+    }
+    return {
+      kind: "blocked",
+      blocker: {
+        reason: "unknown",
+        message: `string waits until every item of ${shown} is known.`,
+        variables: unknown,
+      },
+    };
+  }
+  if (operation.returned === true) return progress(`string holds: ${shown} is a string.`);
+  return progress(`string holds: ${shown} is a string, so the check returns it.`, {
+    kind: "unify",
+    left: operation.destination,
+    right: tuple,
   });
 }
 

@@ -35,11 +35,15 @@ export type Pattern = SourceNode &
  * Verse, where `t: type` is written for a parameter that is a type.
  *
  * `char` is the reference rewriter's prelude `char`, `isChar$[x]; x`: it
- * returns a character and fails on any other value. There is no `string`
- * type, as in the rewriter, where a string is a tuple of characters (see
- * the char atom); `tuple["ab"]` holds.
+ * returns a character and fails on any other value. A string is a tuple of
+ * characters, as in the rewriter (see the char atom), so `tuple["ab"]` holds.
+ *
+ * `string` holds of a tuple whose every item is a character, `()` (`""`)
+ * included: `string[x]` is `tuple[x]` and then `char` of each item. The
+ * rewriter's prelude has no `string`; shipped Verse's `string` is `[]char`,
+ * the same set of values (an approved departure, docs/departures.md).
  */
-export type TypeName = "int" | "char" | "tuple" | "any" | "type";
+export type TypeName = "int" | "char" | "string" | "tuple" | "any" | "type";
 
 /**
  * Updatable references, as in VC Appendix F: `alloc(v)` creates one holding v,
@@ -53,6 +57,7 @@ export type BuiltinName = TypeName | EffectName;
 export const builtinNames: readonly BuiltinName[] = [
   "int",
   "char",
+  "string",
   "tuple",
   "any",
   "type",
@@ -62,7 +67,19 @@ export const builtinNames: readonly BuiltinName[] = [
 ];
 
 export function isTypeName(name: BuiltinName): name is TypeName {
-  return name === "int" || name === "char" || name === "tuple" || name === "any" || name === "type";
+  switch (name) {
+    case "int":
+    case "char":
+    case "string":
+    case "tuple":
+    case "any":
+    case "type":
+      return true;
+    case "alloc":
+    case "read":
+    case "write":
+      return false;
+  }
 }
 
 /**
