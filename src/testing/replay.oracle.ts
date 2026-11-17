@@ -128,6 +128,9 @@ function claimAlone(world: WorldOutcome): Claim {
       if (stuckBy(world) === "declaration") {
         return { kind: "none", reason: "it waits on a call taken by its declaration" };
       }
+      if (stuckBy(world) === "for") {
+        return { kind: "none", reason: "it waits on a for checked per item kind" };
+      }
       // A held check is verify's: only results that wait on the matches
       // are read from such a world (heldEnding).
       if (heldEnding(world) === "inconclusive") return { kind: "none", reason: HELD };

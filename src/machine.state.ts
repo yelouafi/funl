@@ -14,6 +14,7 @@ import type {
   Operation,
   SearchKind,
   SearchRequest,
+  SkolemId,
   Variable,
   VariableId,
 } from "./runtime.ts";
@@ -270,4 +271,10 @@ export interface SearchState {
    * every search under it but the one of its obligation.
    */
   readonly matching: boolean;
+  /**
+   * For an each search (src/each.ts): the world's first skolem it made, its
+   * items and what its bodies make. A question about one asks more of an
+   * item than its kind, and abandons the world. Null for any other search.
+   */
+  readonly eachBase: SkolemId | null;
 }

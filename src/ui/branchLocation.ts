@@ -34,7 +34,7 @@ export function locationName({ searchPath, branchId }: BranchLocation): string {
   // The search that runs a declared range is named for what it runs, as in the tree.
   const parts = searchPath.flatMap((segment) => [
     branchName(segment.branchId),
-    segment.kind === "assume" ? "range" : segment.kind,
+    segment.kind === "assume" ? "range" : segment.kind === "each" ? "for · per kind" : segment.kind,
   ]);
   if (branchId !== "root" || parts.length === 0) parts.push(branchName(branchId));
   return parts.join(" › ");

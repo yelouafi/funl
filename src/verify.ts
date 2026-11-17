@@ -141,6 +141,11 @@ export type InconclusiveReason =
       /** Every call that waits is a call to an unknown type, not one taken by declaration. */
       readonly typeCall: boolean;
     }
+  /**
+   * A for over a tuple of unknown length, checked per item kind, waits on
+   * its body (stuckBy): a run over () does not.
+   */
+  | { readonly kind: "for-waits"; readonly message: string }
   /** The body waits to bind an unknown the parameter's type made, which only verify's check forbids (WorldOutcome.bindsAcrossCheck). */
   | { readonly kind: "binds-across-check" }
   /** The check ended with no result while a parameter's match never finishes (heldEnding). */
@@ -172,6 +177,8 @@ export function inconclusiveText(reason: InconclusiveReason): string {
       return reason.typeCall
         ? `A call to an unknown type, which verify does not run, waits: ${reason.message}`
         : `A call taken by its declaration waits: ${reason.message}`;
+    case "for-waits":
+      return `A for over a tuple of unknown length waits on its body, which a run over () never starts: ${reason.message}`;
     case "held-ending":
       return "Its parameter's match never finishes on some argument, and how such a call then ends cannot be read from the verification.";
     case "binds-across-check":
@@ -404,13 +411,17 @@ function relative(made: readonly Made[], run: Run): FunctionReport[] {
  * once and may fail the run or not wait at all. So the run may be stuck,
  * fail or go on, and the world says nothing. It is asked first: a world
  * that says nothing is neither a finding nor a note, whatever else waits.
+ * "for": a for over a tuple of unknown length, checked per item kind,
+ * waits on its body (src/each.ts). A run over () gives () at once, and one
+ * over items may never reach the wait, so the world says nothing either.
  * "matches": a parameter's match still waits, and all that waits is the
  * run's own work (a type with no declaration to take it by is run inline).
  * "run": the matches are done, and the body is stuck as a run on such an
  * argument would be.
  */
-export function stuckBy(world: WorldOutcome): "matches" | "declaration" | "run" {
+export function stuckBy(world: WorldOutcome): "matches" | "declaration" | "for" | "run" {
   if (world.waiting.some((work) => work.declared)) return "declaration";
+  if (world.waiting.some((work) => work.each)) return "for";
   return world.matched ? "run" : "matches";
 }
 
@@ -621,6 +632,9 @@ function readWorlds(made: Made, worlds: readonly WorldOutcome[], standing: Stand
               message: waits(world),
               typeCall: world.waiting.every((work) => !work.declared || work.typeCall),
             });
+            break;
+          case "for":
+            inconclusiveFor({ kind: "for-waits", message: waits(world) });
             break;
           case "run":
             stuck.push(world);
@@ -934,7 +948,8 @@ function parameterFacts(lambda: Lambda): ParameterFacts {
 function waits(world: WorldOutcome): string {
   // A diagnostic names skolems plainly, as the path condition beside it does.
   return readerText(
-    world.waiting.map((work) => work.message).join(" ") || (world.diagnostic ?? ""),
+    // Each round of a for checked per item kind may wait the same way: said once.
+    [...new Set(world.waiting.map((work) => work.message))].join(" ") || (world.diagnostic ?? ""),
   );
 }
 

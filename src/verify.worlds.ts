@@ -124,6 +124,11 @@ export interface Waiting {
   readonly declared: boolean;
   /** Of those, a call to an unknown type (callToType in src/declaration.ts). */
   readonly typeCall: boolean;
+  /**
+   * The work is, or waits inside, a for checked per item kind (src/each.ts)
+   * whose body waits: verify's own waiting, since a run over () does not.
+   */
+  readonly each: boolean;
 }
 
 /** One verification a run started: the function term, and its worlds so far. */
@@ -308,7 +313,7 @@ function bindsMadeByMatches(world: Branch, inCheck: Branch): boolean {
 }
 
 /** The work a stuck branch waits on, down through the searches that wait with it. */
-function waitingWork(branch: Branch, tasks: readonly Task[] = branch.work): Waiting[] {
+export function waitingWork(branch: Branch, tasks: readonly Task[] = branch.work): Waiting[] {
   const found: Waiting[] = [];
   for (const task of tasks) {
     if (task.waiting === null) continue;
@@ -325,6 +330,7 @@ function waitingWork(branch: Branch, tasks: readonly Task[] = branch.work): Wait
       operation.kind === "assume" ||
       (operation.kind === "apply" && operation.late === true);
     const entry = branch.searches.get(task.id);
+    const each = entry?.request.kind === "each";
     const inner =
       task.waiting.blocker.reason === "search" && entry !== undefined
         ? entry.state.branches
@@ -332,10 +338,16 @@ function waitingWork(branch: Branch, tasks: readonly Task[] = branch.work): Wait
             .flatMap((child) => waitingWork(child))
         : [];
     if (inner.length > 0) {
-      found.push(...inner.map((work) => (declared ? { ...work, declared, typeCall } : work)));
+      found.push(
+        ...inner.map((work) => ({
+          ...work,
+          ...(declared ? { declared, typeCall } : {}),
+          each: work.each || each,
+        })),
+      );
     } else {
       const { message, reason } = task.waiting.blocker;
-      found.push({ message, source: task.source, reason, declared, typeCall });
+      found.push({ message, source: task.source, reason, declared, typeCall, each });
     }
   }
   return found;

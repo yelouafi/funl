@@ -1056,7 +1056,7 @@ function checkType(
       // A skolem assumed to be a tuple of some length resolves to its items
       // and is checked as a known tuple (checkString). One of unknown length
       // is asked whether every item is a character (src/tuples.ts).
-      const every = everyItem(store, argument.id, "char");
+      const every = everyItem(store, argument.id, ["char"]);
       if (every.kind === "ask") return every.transition;
       if (!every.value.holds) {
         return { kind: "failure", message: notEveryText(store, shown, every.value.item, "char") };

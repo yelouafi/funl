@@ -448,6 +448,25 @@ world may describe no argument: a finding only such worlds show, with no
 concrete run confirming it, is inconclusive rather than violated or stuck
 (`summarised`).
 
+#### A for over a skolem tuple is checked once per item kind
+
+Inside verify, `for (c: x) { e }` over a skolem tuple of unknown length,
+with a body that makes no choice, runs `e` once on an item of each kind the
+items may be, then asks the world whether every item is of a kind whose
+round succeeded ([verify.md](verify.md#a-for-over-a-tuple-of-unknown-length)).
+The rewriter instead runs one optimistic round: its `x[i]` on the skolem is
+`VSkolApply`, one fresh result, so it reads a for over any tuple as one item
+of whatever the body needs. That accepts `for (c: x) { int[c] }` declared
+`<succeeds>` on `x: tuple`, whose run fails on `((),)`; funl reports it
+violated with that example, and proves `<decides>`. A for in a function's
+tail (MFor) is checked the same way, each round's input an unknown of its
+own that must end as the body's value. A round that asks
+about a value made inside the for (its item beyond its kind, say), binds a variable outside the for, is stuck
+for good or takes a call by declaration makes the world inconclusive, and a
+world stuck with the for waiting is inconclusive (`for-waits`). Where the
+rounds compute a value, the for's tuple is a summary as long as `x`
+(`summarised`). Pre-approved as going beyond Verse's limitations.
+
 ## Extensions beyond the authors' implementation
 
 These add what the authors' implementation does not have. Each follows a

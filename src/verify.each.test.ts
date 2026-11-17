@@ -1,0 +1,421 @@
+import { describe, expect, it } from "vite-plus/test";
+import { Machine } from "./machine.ts";
+import { parse } from "./parser.ts";
+import { grid } from "./testing/grid.oracle.ts";
+import { replay } from "./testing/replay.oracle.ts";
+import { verifyingMachine } from "./verify.ts";
+
+/*
+ * A for over a tuple of unknown length, checked once per item kind
+ * (docs/verify.md, "A for over a tuple of unknown length"; src/each.ts).
+ * Each program defines f; `checked` verifies it and holds it to both
+ * oracles: every finished world is replayed on its witnesses, and a proved
+ * function keeps its effect over the grid.
+ *
+ * A for in a function's tail is matched against the function's result
+ * (MFor); most fors here are bound to a name first, and the tail form is
+ * tested on its own.
+ */
+function checked(definitions: string, unreplayed: readonly string[] = []) {
+  const { report, mismatches, skipped } = replay(definitions, "f");
+  expect(mismatches).toEqual([]);
+  expect(skipped.map((world) => world.reason)).toEqual(unreplayed);
+  expect(grid(definitions, "f").violations).toEqual([]);
+  return report;
+}
+
+/** The finding's condition and example, for each finding. */
+function shown(report: ReturnType<typeof checked>) {
+  return report.findings.map((finding) => [finding.message, finding.condition, finding.witness]);
+}
+
+function reasons(report: ReturnType<typeof checked>) {
+  return report.inconclusive.map((reason) =>
+    reason.kind === "abandoned" ? reason.message : reason.kind,
+  );
+}
+
+/** The answers of a program that runs to completion. */
+function answers(source: string): readonly string[] {
+  const result = new Machine(parse(source)).run(20_000);
+  expect(result.status).toBe("complete");
+  return result.answers.map((answer) => answer.text);
+}
+
+describe("verify of a for over a tuple of unknown length", () => {
+  it("proves a for that checks every item, and keeps the tuple as it is", () => {
+    const report = checked("f(x: tuple)<decides> := { for (c: x) { int[c] }; x }");
+    expect(report.verdict).toBe("proved");
+    expect(report.worlds.map((world) => world.assumptions)).toEqual([
+      ["x is a tuple", "every item of x is an integer"],
+      ["x is a tuple", "some item of x is not an integer"],
+      ["x is not a tuple"],
+    ]);
+  });
+
+  it("finds an item the body fails on", () => {
+    const report = checked("f(x: tuple)<succeeds> := { r := for (c: x) { int[c] }; r }");
+    expect(shown(report)).toEqual([
+      [
+        "declared <succeeds>, but this function may fail",
+        ["x is a tuple", "some item of x is not an integer"],
+        "((),)",
+      ],
+    ]);
+    expect(answers("f(x: tuple) := { r := for (c: x) { int[c] }; r }; all{f[((),)]}")).toEqual([
+      "()",
+    ]);
+  });
+
+  it("proves a for over a string that checks characters", () => {
+    const report = checked("f(s: string)<succeeds> := { r := for (c: s) { char[c] }; r }");
+    expect(report.verdict).toBe("proved");
+    // Every item is a character already: one round, and no question.
+    expect(report.worlds[0]?.assumptions).toEqual([
+      "s is a tuple",
+      "every item of s is a character",
+    ]);
+  });
+
+  it("gives a tuple as long as x where each body computes a value", () => {
+    const report = checked(
+      "f(x: tuple)<decides> := { for (c: x) { int[c] }; r := for (c: x) { c + 1 }; r }",
+    );
+    expect(report.verdict).toBe("proved");
+    // The result shares x's length: indexing it asks about that length.
+    const read = checked(
+      "f(x: tuple)<decides>: int := { for (c: x) { int[c] }; r := for (c: x) { c + 1 }; r[0] }",
+    );
+    expect(read.verdict).toBe("proved");
+    expect(read.worlds[0]?.assumptions).toEqual([
+      "x is a tuple",
+      "every item of x is an integer",
+      "0 < length(x)",
+    ]);
+    const succeeds = checked(
+      "f(x: tuple)<succeeds> := { for (c: x) { int[c] }; r := for (c: x) { c + 1 }; r[0] }",
+    );
+    expect(shown(succeeds)).toEqual([
+      [
+        "declared <succeeds>, but this function may fail",
+        ["x is a tuple", "every item of x is an integer", "length(x) <= 0"],
+        "()",
+      ],
+    ]);
+  });
+
+  it("matches the result against a tuple through the shared length", () => {
+    const report = checked(
+      "f(x: tuple)<decides> := { for (c: x) { int[c] }; r := for (c: x) { c + 1 }; a: any; b: any; r = (a, b); a }",
+    );
+    expect(report.verdict).toBe("proved");
+    expect(report.worlds.map((world) => [world.assumptions.at(-1), world.witness])).toEqual([
+      ["for(x) is a tuple of 2", "(0, 0)"],
+      ["for(x) is not a tuple of 2", "()"],
+      ["some item of x is not an integer", "((),)"],
+      ["x is not a tuple", "0"],
+    ]);
+  });
+
+  it("fails on every item where the body always fails: succeeds only on ()", () => {
+    const report = checked("f(x: tuple)<succeeds> := { r := for (c: x) { fail }; r }");
+    expect(report.worlds.map((world) => [world.assumptions, world.status])).toEqual([
+      [["x is a tuple", "x is empty"], "succeeded"],
+      [["x is a tuple", "x is not empty"], "error"],
+      [["x is not a tuple"], "failed"],
+    ]);
+    expect(shown(report)).toEqual([
+      [
+        "declared <succeeds>, but this function may fail",
+        ["x is a tuple", "x is not empty"],
+        "(0,)",
+      ],
+    ]);
+    expect(checked("f(x: tuple)<decides> := { r := for (c: x) { fail }; r }").verdict).toBe(
+      "proved",
+    );
+  });
+
+  it("gives x itself where each round gives its item, and a tuple summary otherwise", () => {
+    expect(checked("f(x: tuple)<decides> := { r := for (c: x) { c }; r = x; 1 }").verdict).toBe(
+      "proved",
+    );
+    expect(checked("f(x: tuple)<decides> := { r := for (c: x) { (c, 1) }; r }").verdict).toBe(
+      "proved",
+    );
+    expect(checked("f(x: tuple, y: int)<decides> := { r := for (c: x) { y }; r }").verdict).toBe(
+      "proved",
+    );
+  });
+
+  it("reads the items read before the for kind by kind", () => {
+    const report = checked(
+      "f(x: tuple)<decides> := { a := x[0]; int[a]; r := for (c: x) { int[c] }; r }",
+    );
+    expect(report.verdict).toBe("proved");
+    expect(report.worlds[0]?.assumptions).toEqual([
+      "x is a tuple",
+      "0 < length(x)",
+      "x.0 is an integer",
+      "every item of x is an integer",
+    ]);
+    // A known item of a kind whose round fails fails the for, with no every-item question.
+    const failing = checked(
+      "f(x: tuple)<succeeds> := { a := x[0]; tuple[a]; r := for (c: x) { int[c] }; r }",
+    );
+    expect(failing.worlds.map((world) => world.assumptions)).toEqual([
+      ["x is a tuple", "0 < length(x)", "x.0 is a tuple"],
+      ["x is a tuple", "0 < length(x)", "x.0 is not a tuple"],
+      ["x is a tuple", "length(x) <= 0"],
+      ["x is not a tuple"],
+    ]);
+  });
+
+  it("splits the world on a question about the world outside the body", () => {
+    const report = checked("f(x: tuple, y: int)<decides> := { r := for (c: x) { y > 0 }; r }");
+    expect(report.verdict).toBe("proved");
+    expect(report.worlds.slice(0, 3).map((world) => world.assumptions.slice(3))).toEqual([
+      ["0 < y"],
+      ["y <= 0", "x is empty"],
+      ["y <= 0", "x is not empty"],
+    ]);
+  });
+
+  it("waits for an outer variable the program binds later", () => {
+    expect(
+      checked("f(x: tuple)<decides> := { exists y { for (c: x) { y > 0 }; y = 1; 1 } }").verdict,
+    ).toBe("proved");
+    // Never bound: a run over () is not stuck, one over items is.
+    const report = checked("f(x: tuple)<decides> := { exists y { for (c: x) { y > 0 }; 1 } }", [
+      "it waits on a for checked per item kind",
+    ]);
+    expect(report.verdict).toBe("inconclusive");
+    expect(reasons(report)).toEqual(["for-waits"]);
+  });
+
+  it("keeps the order of choices around the for", () => {
+    expect(
+      checked(
+        "f(x: tuple)<decides> := { exists y { z := if (y > 0) then { 1 } else { 2 }; for (c: x) { int[c] }; y = 1; z } }",
+      ).verdict,
+    ).toBe("proved");
+    const twice = checked(
+      "f(x: tuple)<decides> := { exists y { z := (y | 2); for (c: x) { int[c] }; y = 1; z } }",
+    );
+    expect(shown(twice)).toEqual([
+      [
+        "declared <decides>, but this function may give several results",
+        ["x is a tuple", "every item of x is an integer"],
+        "()",
+      ],
+    ]);
+  });
+});
+
+describe("verify of a for over a tuple of unknown length, in a function's tail (MFor)", () => {
+  it("checks a tail for per item kind, matching the function's result", () => {
+    const violated = checked("f(x: tuple)<succeeds> := { for (c: x) { int[c] } }");
+    expect(shown(violated)).toEqual([
+      [
+        "declared <succeeds>, but this function may fail",
+        ["x is a tuple", "some item of x is not an integer"],
+        "((),)",
+      ],
+    ]);
+    expect(checked("f(x: tuple)<decides> := { for (c: x) { int[c] } }").verdict).toBe("proved");
+    expect(checked("f(s: string)<succeeds> := { for (c: s) { char[c] } }").verdict).toBe("proved");
+    expect(
+      checked("f(x: tuple)<decides>: tuple := { for (c: x) { int[c]; (c, 1) } }").verdict,
+    ).toBe("proved");
+  });
+
+  it("succeeds only on () where every round fails", () => {
+    const report = checked("f(x: tuple)<succeeds> := { for (c: x) { fail } }");
+    expect(shown(report)).toEqual([
+      [
+        "declared <succeeds>, but this function may fail",
+        ["x is a tuple", "x is not empty"],
+        "(0,)",
+      ],
+    ]);
+    expect(checked("f(x: tuple)<decides> := { for (c: x) { fail } }").verdict).toBe("proved");
+  });
+
+  it("waits where a round leaves its input waiting", () => {
+    const report = checked("f(x: tuple)<decides> := { for (c: x) { :int } }", [
+      "it waits on a for checked per item kind",
+    ]);
+    expect(reasons(report)).toEqual(["for-waits"]);
+  });
+});
+
+describe("verify of a for over a tuple of unknown length: summarised tuples", () => {
+  // The for's tuple keeps only its items' kinds: a path that asks about an
+  // item has no witness, and its finding needs a concrete run.
+  const noWitness =
+    "its path asks about an item of a for's tuple, of which only the kinds are kept";
+
+  it("gives no witness to a path that asks about an item of the for's tuple", () => {
+    for (const [source, skipped] of [
+      [
+        "f(x: tuple)<succeeds> := { r := for (c: x) { 1 }; if (r[0] = 2) then { fail } else { 1 } }",
+        2,
+      ],
+      [
+        "f(s: string)<succeeds> := { r := for (c: s) { 'x' }; if (r = \"xy\") then { fail } else { 1 } }",
+        3,
+      ],
+      [
+        "f(x: tuple)<succeeds> := { r := for (c: x) { (c, c) }; if (p := r[0]) then { p = (a: any, b: any); 1 } else { 1 } }",
+        2,
+      ],
+      [
+        'f(s: string)<succeeds> := { r := for (c: s) { (c,) }; if (p := r[0]) then { string[p]; 1 } else { s = ""; 1 } }',
+        2,
+      ],
+    ] as const) {
+      const report = checked(
+        source,
+        Array.from({ length: skipped }, () => noWitness),
+      );
+      expect(report.verdict).toBe("inconclusive");
+      expect(report.inconclusive.map((reason) => reason.kind)).toEqual(["summarised"]);
+    }
+  });
+
+  it("gives no witness to a path that asks about what was derived from an item", () => {
+    for (const source of [
+      // A sum and a product of items: computed integers.
+      "f(x: tuple)<succeeds> := { r := for (c: x) { 1 }; if (a := r[0]; b := r[1]; a + b > 5) then { fail } else { 1 } }",
+      "f(x: tuple)<succeeds> := { r := for (c: x) { 2 }; if (a := r[0]; a * a > 5) then { fail } else { 1 } }",
+      // The length of an item that is a tuple.
+      "f(x: tuple)<succeeds> := { r := for (c: x) { (c,) }; if (p := r[0]; p[0]) then { 1 } else { x = (); 1 } }",
+      "f(x: tuple)<succeeds> := { r := for (c: x) { (c,) }; if (p := r[0]; p[1]) then { fail } else { 1 } }",
+    ]) {
+      const report = checked(source, [noWitness, noWitness]);
+      expect(report.verdict).toBe("inconclusive");
+      expect(report.inconclusive.map((reason) => reason.kind)).toEqual(["summarised"]);
+    }
+    // A for over an item: its tuple's length is the item's, derived too.
+    for (const asked of ["p[1]", "q[1]", "q = ()"]) {
+      const report = checked(
+        `f(x: tuple)<succeeds> := { r := for (c: x) { (c,) }; if (p := r[0]; q := for (d: p) { 1 }; ${asked}) then { fail } else { 1 } }`,
+        [noWitness, noWitness],
+      );
+      expect(report.verdict).toBe("inconclusive");
+      expect(report.inconclusive.map((reason) => reason.kind)).toEqual(["summarised"]);
+    }
+    // An item plus a constant, appended: a skolem the facts tie to the item.
+    const tied = checked(
+      "f(x: tuple)<succeeds> := { r := for (c: x) { 1 }; y := (r[0] + 1,) + x; if (y[0] = 3) then { fail } else { 1 } }",
+      [noWitness, noWitness],
+    );
+    // Only the run on () fails, as it does: r[0] has no item there.
+    expect(shown(tied)).toEqual([
+      ["declared <succeeds>, but this function may fail", ["x is a tuple", "length(x) <= 0"], "()"],
+    ]);
+  });
+});
+
+describe("verify of a for over a tuple of unknown length: what it does not model", () => {
+  const unmodelled = (source: string) => {
+    const report = checked(source);
+    expect(report.verdict).toBe("inconclusive");
+    return reasons(report);
+  };
+
+  it("gives up where the body binds a variable from outside the for", () => {
+    const binds =
+      "Verify does not model this for over x, a tuple of unknown length: its body binds a variable from outside the for.";
+    expect(unmodelled("f(x: tuple)<decides> := { exists y { for (c: x) { y = c }; y } }")).toEqual([
+      binds,
+    ]);
+    expect(
+      unmodelled("f(x: tuple)<decides> := { y: any; for (c: x) { y = c }; y = 1; 1 }"),
+    ).toEqual([binds]);
+  });
+
+  it("gives up where the body asks about a value made inside the for", () => {
+    const asks = (question: string) =>
+      `Verify does not model this for over a tuple of unknown length: its body asks about a value made inside the for (${question}).`;
+    expect(unmodelled("f(x: tuple)<decides> := { r := for (c: x) { c > 0 }; r }")).toEqual([
+      asks("0 < c"),
+    ]);
+    expect(unmodelled("f(x: tuple)<decides> := { r := for (c: x) { c = 'a' }; r }")).toEqual([
+      asks("c = 'a'"),
+    ]);
+    expect(
+      unmodelled("f(x: tuple)<decides> := { r := for (c: x) { tuple[c]; c = () }; r }"),
+    ).toEqual([asks("c is a tuple of 0")]);
+    // An ascription's value is a skolem the round made.
+    expect(unmodelled("f(x: tuple)<decides> := { r := for (c: x) { y: int := c; y }; r }")).toEqual(
+      [asks(":int is an integer")],
+    );
+  });
+
+  it("gives up on a nested for over an item", () => {
+    expect(
+      checked("f(x: tuple)<decides> := { r := for (c: x) { s := for (d: c) { int[d] }; s }; r }")
+        .verdict,
+    ).toBe("inconclusive");
+  });
+
+  it("gives up where the body is stuck for good on an item of some kind", () => {
+    // `c + 1` on a character is stuck in a run too; the for is not read.
+    expect(unmodelled("f(x: tuple)<decides> := { r := for (c: x) { c + 1 }; r }")).toEqual([
+      "Verify does not model this for over x, a tuple of unknown length: its body is stuck on an item of x that is a character (+ only accepts integers, not characters.).",
+    ]);
+  });
+
+  it("gives up where the body takes a call by its declaration", () => {
+    expect(
+      checked(
+        "g(n: int)<decides>: int := { n > 0; n }; f(x: tuple)<decides> := { r := for (c: x) { all{ g(c) } }; r }",
+      ).verdict,
+    ).toBe("inconclusive");
+  });
+
+  it("runs a body that may choose as before", () => {
+    // all{…} makes no choice of the for's: it is checked per kind.
+    expect(
+      checked("f(x: tuple)<decides> := { r := for (c: x) { all{ int[c] } }; r }").verdict,
+    ).toBe("proved");
+    // So is a call, inlined in the round as anywhere else.
+    expect(
+      checked("g(n: any) := n; f(x: tuple)<decides> := { r := for (c: x) { g(c) }; r }").verdict,
+    ).toBe("proved");
+    // A choice: the for runs as it does elsewhere, and stays unmodelled.
+    expect(
+      unmodelled("f(x: tuple)<decides> := { r := for (c: x) { (int[c] | char[c]) }; r }"),
+    ).toEqual([
+      "Verify does not model an unknown index into a tuple of unknown length (x): a run would choose among its positions.",
+    ]);
+  });
+
+  it("leaves a for over a value that is not a tuple as it was", () => {
+    // `for (c: 5)` is stuck in a run, and verify does not model a call to an unknown value.
+    const report = checked("f(x: any)<decides> := { for (c: x) { int[c] }; x }");
+    expect(report.verdict).toBe("inconclusive");
+    expect(report.worlds.map((world) => world.assumptions)).toEqual([
+      ["x is a tuple", "every item of x is an integer"],
+      ["x is a tuple", "some item of x is not an integer"],
+      ["x is not a tuple"],
+    ]);
+  });
+
+  it("names the search in the debugger", () => {
+    const machine = verifyingMachine(
+      parse("f(x: tuple)<decides> := { for (c: x) { int[c] }; x }; 0"),
+    );
+    const events = machine.run(20_000).events;
+    const messages: string[] = [];
+    for (const event of events) {
+      for (let inner = event.searchEvent; inner !== undefined; inner = inner.searchEvent) {
+        messages.push(inner.message);
+      }
+    }
+    expect(messages).toContain(
+      "for over ⟨x⟩, a tuple of unknown length: run int[c] once on an item of each kind (an integer, a character, a tuple, a function, a reference).",
+    );
+  });
+});

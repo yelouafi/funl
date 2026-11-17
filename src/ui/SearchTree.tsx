@@ -114,6 +114,8 @@ interface Level {
   readonly condition: boolean;
   /** The search is a verification: its branches are worlds. */
   readonly worlds: boolean;
+  /** The search runs a for's body once per item kind, inside a verification: its branches are those rounds. */
+  readonly kindRounds: boolean;
 }
 
 /**
@@ -160,6 +162,15 @@ export function levelDetails(
       resultTags: new Map(),
       behindEarlier: new Set(),
       rootNote: decided ? (successes.length > 0 ? "accepts" : "rejects") : null,
+    };
+  }
+  if (kind === "each") {
+    // One round per kind of item, each on its own: no order, no results of the program.
+    const kinds = branches.length;
+    return {
+      resultTags: new Map(),
+      behindEarlier: new Set(),
+      rootNote: decided ? `holds for ${successes.length} of ${kinds} kinds` : null,
     };
   }
   if (kind === "for") {
@@ -335,6 +346,7 @@ function BranchSearches({
             enclosingRunning: branch.status === "running",
             condition: searchesCondition(search.kind),
             worlds: search.kind === "verify",
+            kindRounds: search.kind === "each",
           }}
           props={props}
         />
@@ -346,6 +358,8 @@ function BranchSearches({
 /** How a nested search's root is named: its kind, and for a verification its function. */
 function searchLabel(kind: SearchKind, verifying: string | null): string {
   if (kind === "verify") return verifying === null ? "verify" : `verify ${verifying}`;
+  // The search that runs a for's body once per item kind, inside a verification.
+  if (kind === "each") return "for · per kind";
   // The search that runs a declared range on the unknown result of a call.
   return kind === "assume" ? "range" : kind;
 }
@@ -479,6 +493,8 @@ function ForkRow({
 }) {
   // A world splits on a question its assumptions leave open; nothing was chosen.
   const split = node.children[0]?.choice.assumption === true;
+  // The rounds of a for checked per item kind are no choice either: one per kind.
+  const rounds = level.kindRounds && node.step === 0;
   return (
     <div
       className={styles.treeRow}
@@ -488,10 +504,12 @@ function ForkRow({
         {
           kind: "range",
           source: node.forkSource,
-          label: `${split ? "Split" : "Fork"} · step ${node.step}`,
-          description: split
-            ? "No assumption settles this step: the world splits in two, one per answer."
-            : `Fork into ${node.count} ordered alternatives.`,
+          label: rounds ? "Rounds per kind" : `${split ? "Split" : "Fork"} · step ${node.step}`,
+          description: rounds
+            ? `The for's body runs once on an item of each of ${node.count} kinds, each round on its own.`
+            : split
+              ? "No assumption settles this step: the world splits in two, one per answer."
+              : `Fork into ${node.count} ordered alternatives.`,
         },
         props,
       )}
@@ -499,9 +517,11 @@ function ForkRow({
       <BranchNumber id={node.id} />
       <EdgeLabel choice={choice} level={level} />
       <span className={styles.treeFork} data-split={split || undefined}>
-        {split
-          ? `split @${node.step} · ${node.count} worlds`
-          : `fork @${node.step} · ${node.count} alternatives`}
+        {rounds
+          ? `${node.count} rounds, one per item kind`
+          : split
+            ? `split @${node.step} · ${node.count} worlds`
+            : `fork @${node.step} · ${node.count} alternatives`}
       </span>
     </div>
   );
@@ -585,6 +605,7 @@ export function SearchTree({
                 enclosingRunning: false,
                 condition: false,
                 worlds: false,
+                kindRounds: false,
               }}
               props={props}
             />

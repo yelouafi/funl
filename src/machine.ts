@@ -25,6 +25,7 @@ import type {
   SearchRequest,
   Transition,
   Value,
+  Variable,
   VariableId,
 } from "./runtime.ts";
 import {
@@ -47,7 +48,17 @@ import type { Store } from "./store.ts";
 import type { SourceRange } from "./source.ts";
 import { codeSnippet, describeAlternative, describeOperation } from "./describe.ts";
 import { isBookkeeping } from "./bookkeeping.ts";
-import { ARGUMENT, ask, assume, newWorld, partName, questionText } from "./world.ts";
+import {
+  ARGUMENT,
+  ask,
+  assume,
+  kindText,
+  newWorld,
+  partName,
+  questionSkolems,
+  questionText,
+} from "./world.ts";
+import { eachInto, eachOver } from "./each.ts";
 import type { WorldHolder } from "./world.ts";
 import { reachesUnknown } from "./declaration.ts";
 import { assumedInto, verificationsIn, verifiedInto } from "./verify.worlds.ts";
@@ -285,7 +296,10 @@ function createSearch(
   const declaredNames =
     request.kind === "if" || request.kind === "for" || request.kind === "verify"
       ? request.declared
-      : [];
+      : request.kind === "each"
+        ? // A matched for's round has its own input, a local unknown its body matches.
+          [request.item, ...(request.input === undefined ? [] : [request.input.item])]
+        : [];
   // A verification starts a world of its own; any other search is in its branch's world.
   const world: WorldHolder | null =
     request.kind === "verify"
@@ -321,6 +335,7 @@ function createSearch(
     obligation:
       request.kind === "verify" ? (checkedBody(request.lambda)?.check.body ?? null) : null,
     matching: request.kind === "verify" || matching,
+    eachBase: request.kind === "each" ? request.base : null,
   };
   // A verification's body runs inside its own function: a call back to it is recursion.
   const root = {
@@ -331,6 +346,10 @@ function createSearch(
     rounds: null,
     operands: null,
   };
+  if (request.kind === "each") {
+    state.branches.push(...eachRounds(state, request, store, output, environment, declared, root));
+    return state;
+  }
   state.branches.push({
     id: "root",
     choices: [],
@@ -375,6 +394,76 @@ function createSearch(
     rigidWaits: [],
   });
   return state;
+}
+
+/**
+ * The branches of an each search (src/each.ts): one round per kind the
+ * tuple's items may be, each binding the for's variable to its item, a
+ * skolem of exactly that kind, and running the body. They are not
+ * alternatives of a choice: each says what the body does on every item of
+ * its kind, and runs on its own, as worlds do.
+ */
+function eachRounds(
+  state: SearchState,
+  request: Extract<SearchRequest, { kind: "each" }>,
+  store: Store,
+  output: Variable,
+  environment: Environment,
+  declared: ReadonlyMap<string, VariableId>,
+  root: Pick<Task, "source" | "frame" | "origin" | "calls" | "rounds" | "operands">,
+): Branch[] {
+  const item = declared.get(request.item);
+  if (item === undefined) throw new Error(`An each search declares its item ${request.item}.`);
+  return request.rounds.map((round, position): Branch => {
+    const own = cloneStore(store);
+    return {
+      id: `root.${position}`,
+      choices: [
+        {
+          step: 0,
+          forkSource: null,
+          alternative: position,
+          count: request.rounds.length,
+          label: `${partName(request.item) ?? "item"}: ${kindText[round.kind]}`,
+          source: null,
+          within: null,
+        },
+      ],
+      store: own,
+      output,
+      work: [
+        createTask(
+          state,
+          0,
+          {
+            kind: "unify",
+            left: { kind: "variable", id: item },
+            right: { kind: "skolem", id: round.item, offset: 0n },
+          },
+          root,
+        ),
+        createTask(
+          state,
+          0,
+          { kind: "evaluate", expression: request.body, environment, destination: output },
+          root,
+        ),
+      ],
+      revision: 0,
+      status: "running",
+      diagnostic: null,
+      searches: new Map(),
+      lastStep: null,
+      lastVisibleStep: null,
+      settled: true,
+      heapAt: 0,
+      successAt: null,
+      dropped: null,
+      abandonedFor: null,
+      dischargedBy: null,
+      rigidWaits: [],
+    };
+  });
 }
 
 /**
@@ -496,6 +585,7 @@ function cloneSearch(state: SearchState, world: WorldHolder | null = null): Sear
     references: state.references,
     obligation: state.obligation,
     matching: state.matching,
+    eachBase: state.eachBase,
     branches: state.branches.map((branch) => {
       const holder = ownWorld(state, branch) ?? world;
       return {
@@ -619,7 +709,11 @@ function stepBranch(state: SearchState, branch: Branch): StepEvent {
   // turn: none hands its heap on. A program that mentions no reference has
   // no heap to hand on (the purity gate), and no work waits for earlier
   // work's references (effectAllowed below).
-  const ownTurn = !state.references || state.kind === "verify" || earlierResolved(state, branch);
+  const ownTurn =
+    !state.references ||
+    state.kind === "verify" ||
+    state.kind === "each" ||
+    earlierResolved(state, branch);
   if (ownTurn && !branch.settled) takeTurn(state, branch);
 
   if (branch.work.length === 0) {
@@ -708,6 +802,13 @@ function stepBranch(state: SearchState, branch: Branch): StepEvent {
           : branch.store.world === null
             ? { kind: "error", message }
             : { kind: "unmodelled", message };
+    }
+    if (transition.kind === "collect" && entry === undefined) {
+      // Inside a verification, a for over a tuple of unknown length is
+      // checked once per item kind (src/each.ts).
+      transition = eachOver(branch.store, current.operation, transition) ?? transition;
+    } else if (transition.kind === "collect" && entry?.request.kind === "each") {
+      transition = { ...transition, search: entry.request };
     }
     if (transition.kind === "collect") {
       if (!entry) {
@@ -824,6 +925,9 @@ function stepBranch(state: SearchState, branch: Branch): StepEvent {
             break;
           case "assume":
             transition = assumedInto(search, branch.store, request, destination);
+            break;
+          case "each":
+            transition = eachInto(search, branch.store, request, destination);
             break;
           default:
             unreachable(request);
@@ -950,6 +1054,25 @@ function stepBranch(state: SearchState, branch: Branch): StepEvent {
       });
     }
 
+    if (transition.kind === "fork" && state.kind === "each") {
+      // A round's body makes no choice (eachOver): a fork would multiply
+      // the for's results, which one round per kind does not count.
+      const request: WorldRequest = {
+        kind: "abandon",
+        reason:
+          "Verify does not model a for over a tuple of unknown length whose body makes a choice.",
+      };
+      return requestOfWorld(state, branch, request, {
+        kind: "assume",
+        operation: current.operation.kind,
+        resumed: previousWait !== null,
+        message: requestMessage(branch, request),
+        source: current.source,
+        taskId: current.id,
+        bodyStart: current.opensBody,
+        frame: current.frame,
+      });
+    }
     if (transition.kind === "fork") {
       const doomed = failureAhead(branch, index, transition.alternatives);
       if (doomed) {
@@ -1113,15 +1236,48 @@ function brokenCheckIn(branch: Branch): string | null {
 function requestOfWorld(
   state: SearchState,
   branch: Branch,
-  request: WorldRequest | undefined,
+  asked: WorldRequest | undefined,
   details: EventDetails,
 ): StepEvent {
+  const request = asked === undefined ? undefined : roundRequest(state, branch, asked);
   const event = recordEvent(state, branch, request ? { ...details, world: request } : details);
   if (request !== undefined && state.kind === "verify") actOnRequest(state, branch, event, request);
   return event;
 }
 
-/** Whether work of a call's parameter matches is still pending before its `opaque` rest. */
+/**
+ * A request from a round of an each search, as it leaves the search
+ * (src/each.ts). The round speaks for every item of its kind only if it
+ * asks nothing more of its item: a question about a skolem the search made
+ * (its item, or what was computed from it) abandons the world. A question
+ * about the world outside goes up and splits it, copying the search. A
+ * discharge is abandoned too: a round's item may be of a kind no item
+ * has, so its contradiction need not be the world's.
+ */
+function roundRequest(state: SearchState, branch: Branch, request: WorldRequest): WorldRequest {
+  const base = state.eachBase;
+  if (base === null) return request;
+  const holder = branch.store.world;
+  if (
+    request.kind === "assume" &&
+    holder !== null &&
+    questionSkolems(request.question).some((id) => id >= base)
+  ) {
+    const asked = questionText(holder.current, request.question, true);
+    return {
+      kind: "abandon",
+      reason: `Verify does not model this for over a tuple of unknown length: its body asks about a value made inside the for (${asked}).`,
+    };
+  }
+  if (request.kind === "discharge") {
+    return {
+      kind: "abandon",
+      reason: `Verify does not model this for over a tuple of unknown length: its body finds a world that cannot be (${request.reason}).`,
+    };
+  }
+  return request;
+}
+
 /**
  * For a for-result: the first of its rounds, numbered from 1, that some other
  * work of the branch belongs to, so that round's body is not a value yet.
@@ -1594,8 +1750,8 @@ function snapshotSearch(state: SearchState): MachineSnapshot {
 /** one cannot pass an unresolved earlier alternative. In particular, waiting
  * must yield to the enclosing computation, not run a possibly divergent fallback. */
 function nextBranch(state: SearchState): Branch | undefined {
-  // Worlds are not alternatives: each runs on its own.
-  if (state.kind === "verify" || state.kind === "assume") {
+  // Worlds are not alternatives: each runs on its own. Nor are the rounds of an each.
+  if (state.kind === "verify" || state.kind === "assume" || state.kind === "each") {
     return state.branches.find((branch) => branch.status === "running");
   }
   // Essential Verse's iter ALL reduces only its first unresolved
@@ -1618,7 +1774,8 @@ function nextBranch(state: SearchState): Branch | undefined {
  */
 function brokenBranch(state: SearchState): Branch | undefined {
   // A world with an error is a finding of the verification; the others still run.
-  if (state.kind === "verify") return undefined;
+  // A round's error is read once every round has ended (eachInto).
+  if (state.kind === "verify" || state.kind === "each") return undefined;
   if (state.kind === "assume") return state.branches.find((branch) => branch.status === "error");
   const first =
     state.kind === "all" || state.kind === "check" ? firstUnresolved(state) : firstOpen(state);
@@ -1668,6 +1825,10 @@ function startMessage(request: SearchRequest): string {
       return `Verify ${codeSnippet(request.lambda)} on an unknown argument.`;
     case "assume":
       return `Assume the declared range of the unknown result: ${codeSnippet(request.body)}.`;
+    case "each": {
+      const kinds = request.rounds.map((round) => kindText[round.kind]).join(", ");
+      return `for over ${request.shown}, a tuple of unknown length: run ${codeSnippet(request.body)} once on an item of each kind (${kinds}).`;
+    }
     case "if":
     case "for": {
       const declared =

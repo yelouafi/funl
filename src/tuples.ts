@@ -220,24 +220,33 @@ export function indexUnknownLength(
   });
 }
 
-/** Whether every item of a skolem tuple is of a kind: yes, or the first item found not to be (null: one at an index of its own). */
+/** Whether every item of a skolem tuple is of one of some kinds: yes, or the first item found not to be (null: one at an index of its own). */
 type Every = Answer<
   { readonly holds: true } | { readonly holds: false; readonly item: SkolemId | null }
 >;
 
 /**
- * Whether every item of a skolem known to be a tuple is of a kind, as
- * `string` asks with char. Each item the world knows individually is asked
- * first, as checkString asks each item of a known tuple; then, for a tuple
- * of unknown length, the every-item question (src/world.ts), whose "no" is
- * an item at an index of its own. An append's items are its parts'.
+ * Whether every item of a skolem known to be a tuple is of one of these
+ * kinds, as `string` asks with char. Each item the world knows
+ * individually is asked first, kind by kind, as checkString asks each item
+ * of a known tuple; then, for a tuple of unknown length, the every-item
+ * question (src/world.ts), whose "no" is an item at an index of its own. An
+ * append's items are its parts'.
  */
-export function everyItem(store: Store, id: SkolemId, kind: Kind): Every {
+export function everyItem(store: Store, id: SkolemId, kinds: readonly Kind[]): Every {
   const holder = holderOf(store);
   const model = tupleModel(holder.current, id);
+  /** Whether the item is of one of the kinds, asking it of each it may be. */
+  const isOne = (item: SkolemId): Answer<boolean> => {
+    for (const kind of kinds) {
+      const is = decide(holder.current, { kind: "is", skolem: item, is: kind });
+      if (is.kind === "ask" || is.value) return is;
+    }
+    return answer(false);
+  };
   const eachIs = (items: readonly SkolemId[]): Every | null => {
     for (const item of items) {
-      const is = decide(holder.current, { kind: "is", skolem: item, is: kind });
+      const is = isOne(item);
       if (is.kind === "ask") return is;
       if (!is.value) return answer({ holds: false, item });
     }
@@ -248,7 +257,7 @@ export function everyItem(store: Store, id: SkolemId, kind: Kind): Every {
       return eachIs(model.items) ?? answer({ holds: true });
     case "segments": {
       for (const segment of model.segments) {
-        const found = everyItem(store, segment, kind);
+        const found = everyItem(store, segment, kinds);
         if (found.kind === "ask" || !found.value.holds) return found;
       }
       return answer({ holds: true });
@@ -258,7 +267,7 @@ export function everyItem(store: Store, id: SkolemId, kind: Kind): Every {
       if (settled !== null) return asking(settled);
       const known = eachIs(model.known.map(({ item }) => item));
       if (known !== null) return known;
-      const every = decide(holder.current, { kind: "every", skolem: id, is: kind });
+      const every = decide(holder.current, { kind: "every", skolem: id, kinds });
       if (every.kind === "ask") return every;
       return answer(every.value ? { holds: true } : { holds: false, item: null });
     }
