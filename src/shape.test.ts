@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   anyShape,
   arrayShape,
+  charShape,
   countText,
   intShape,
   isEmpty,
@@ -24,6 +25,23 @@ import {
 const pair = tupleShape([intShape, intShape]);
 
 describe("shapes", () => {
+  it("keep characters apart from integers and tuples", () => {
+    expect(within(charShape, intShape)).toBe(false);
+    expect(within(intShape, charShape)).toBe(false);
+    expect(within(charShape, charShape)).toBe(true);
+    expect(within(charShape, join(intShape, charShape))).toBe(true);
+    expect(within(join(intShape, charShape), charShape)).toBe(false);
+    expect(within(tupleShape([charShape, charShape]), arrayShape(charShape))).toBe(true);
+    expect(within(tupleShape([charShape]), arrayShape(intShape))).toBe(false);
+    expect(shapeText(join(charShape, intShape))).toBe("int | char");
+    expect(shapeText(join(charShape, charShape))).toBe("char");
+    expect(isEmpty(meet(charShape, intShape))).toBe(true);
+    expect(isEmpty(meet(charShape, pair))).toBe(true);
+    expect(shapeText(meet(join(intShape, charShape), charShape))).toBe("char");
+    expect(isEmpty(charShape)).toBe(false);
+    expect(tupleItems(join(charShape, tupleShape([intShape])), 1)?.sure).toBe(false);
+  });
+
   it("prints unions in a normal form", () => {
     expect(shapeText(join(pair, intShape))).toBe("int | (int, int)");
     expect(shapeText(join(pair, tupleShape([intShape, pair])))).toBe("(int, int | (int, int))");

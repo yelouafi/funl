@@ -1,5 +1,6 @@
 import { effectsText, unreachable } from "./ast.ts";
 import type { Atom, Expression, Pattern } from "./ast.ts";
+import { atomStringText, charText } from "./lexer.ts";
 import type { SourceRange } from "./source.ts";
 
 /**
@@ -146,6 +147,7 @@ class Writer {
   private print(expression: Expression, depth: number): void {
     switch (expression.kind) {
       case "integer":
+      case "char":
       case "variable":
       case "current":
       case "tuple":
@@ -267,7 +269,12 @@ class Writer {
     const { callee, argument } = expression;
     this.atom(callee, depth);
     this.write("[");
-    if (argument.kind === "tuple" && argument.items.length !== 1) {
+    // A string argument is one value, printed as written: f["ab"].
+    if (
+      argument.kind === "tuple" &&
+      argument.items.length !== 1 &&
+      atomStringText(argument.items) === null
+    ) {
       this.node(argument, () =>
         argument.items.forEach((item, index) => {
           if (index > 0) this.write(", ");
@@ -285,19 +292,25 @@ class Writer {
       switch (atom.kind) {
         case "integer":
           return this.write(String(atom.value));
+        case "char":
+          return this.write(charText(atom.value));
         case "variable":
         case "builtin":
           return this.write(atom.name);
         case "current":
           // The step that resolves this name reads the var's reference.
           return this.write(`read[${atom.name}]`);
-        case "tuple":
+        case "tuple": {
+          // A string literal is lowered to its characters; it is shown as written.
+          const text = atomStringText(atom.items);
+          if (text !== null) return this.write(text);
           this.write("(");
           atom.items.forEach((item, index) => {
             if (index > 0) this.write(", ");
             this.atom(item, depth);
           });
           return this.write(atom.items.length === 1 ? ",)" : ")");
+        }
         case "lambda":
           // A count the parser defaulted is not written, as the source has none.
           const effects = atom.declared === undefined ? "" : effectsText(atom.declared);
@@ -363,6 +376,7 @@ function hasBlock(expression: Expression): boolean {
     case "for":
       return true;
     case "integer":
+    case "char":
     case "variable":
     case "current":
     case "builtin":

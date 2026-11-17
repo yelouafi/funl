@@ -163,6 +163,8 @@ export type Variable = { readonly kind: "variable"; readonly id: VariableId };
 
 export type Value =
   | { readonly kind: "integer"; readonly value: bigint }
+  /** A character, one Unicode code point (see the char atom). */
+  | { readonly kind: "char"; readonly value: string }
   | Variable
   | { readonly kind: "tuple"; readonly items: readonly Value[] }
   | {

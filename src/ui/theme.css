@@ -126,7 +126,8 @@ pre {
 [data-token="keyword"] {
   color: var(--syntax-keyword);
 }
-[data-token="number"] {
+[data-token="number"],
+[data-token="literal"] {
   color: var(--syntax-number);
 }
 [data-token="choice"] {

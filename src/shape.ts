@@ -4,7 +4,7 @@ import type { BuiltinName, Expression, Pattern } from "./ast.ts";
  * The static side of a value, for inference shown beside the run: a shape is a
  * set of values, as a Verse type is. `int | (int, int)` holds integers and
  * pairs of integers; `any` holds every value and the empty union none. Unions
- * are kept in a normal form: integers, at most one tuple per arity (whose
+ * are kept in a normal form: integers, characters, at most one tuple per arity (whose
  * items are joined), tuples of any length (`[]t`, Verse's array notation),
  * functions and references.
  */
@@ -25,6 +25,8 @@ export type Shape =
 export interface Union {
   readonly kind: "union";
   readonly int: boolean;
+  /** Characters; a string is a tuple of them (see the char atom). */
+  readonly char: boolean;
   /** Fixed-length tuples, at most one per arity, sorted by arity. */
   readonly tuples: readonly (readonly Shape[])[];
   /** Tuples of any length whose items have this shape. */
@@ -90,6 +92,7 @@ function externalized(shape: Shape): Shape {
 export const none: Union = {
   kind: "union",
   int: false,
+  char: false,
   tuples: [],
   array: null,
   functions: null,
@@ -97,6 +100,8 @@ export const none: Union = {
 };
 
 export const intShape: Shape = { ...none, int: true };
+
+export const charShape: Shape = { ...none, char: true };
 
 export function tupleShape(items: readonly Shape[]): Shape {
   return items.some(isEmpty) ? none : limit({ ...none, tuples: [items] });
@@ -150,6 +155,7 @@ export function isEmpty(shape: Shape): boolean {
   return (
     shape.kind === "union" &&
     !shape.int &&
+    !shape.char &&
     shape.tuples.length === 0 &&
     shape.array === null &&
     shape.functions === null &&
@@ -184,6 +190,7 @@ export function join(left: Shape, right: Shape): Shape {
   return limit({
     kind: "union",
     int: left.int || right.int,
+    char: left.char || right.char,
     tuples: sortedTuples(tuples),
     array,
     functions: joinFunctions(left.functions, right.functions),
@@ -221,6 +228,7 @@ export function meet(left: Shape, right: Shape): Shape {
   return {
     kind: "union",
     int: left.int && right.int,
+    char: left.char && right.char,
     tuples: sortedTuples(tuples),
     array,
     functions: meetFunctions(left.functions, right.functions),
@@ -233,6 +241,7 @@ export function within(shape: Shape, other: Shape): boolean {
   if (other.kind === "any") return true;
   if (shape.kind === "any") return false;
   if (shape.int && !other.int) return false;
+  if (shape.char && !other.char) return false;
   // Each tuple must fit one alternative whole: a fixed tuple, or the array.
   for (const items of shape.tuples) {
     const fixed = other.tuples.find((allowed) => allowed.length === items.length);
@@ -278,6 +287,7 @@ export function tupleItems(
   if (items === null) return null;
   const only =
     !shape.int &&
+    !shape.char &&
     shape.array === null &&
     shape.functions === null &&
     shape.reference === null &&
@@ -409,6 +419,7 @@ function text(
   if (shape.kind === "any") return keyed && shape.external === true ? "any!" : "any";
   const parts: string[] = [];
   if (shape.int) parts.push("int");
+  if (shape.char) parts.push("char");
   for (const items of shape.tuples) {
     const shown = items.map((item) => text(item, functions, references, keyed));
     parts.push(shown.length === 1 ? `(${shown[0] ?? ""},)` : `(${shown.join(", ")})`);

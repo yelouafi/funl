@@ -4,7 +4,7 @@ import { infer } from "./infer.ts";
 import { Machine } from "./machine.ts";
 import { parse } from "./parser.ts";
 import type { Value } from "./runtime.ts";
-import { countText, intShape, shapeText, tupleShape, within } from "./shape.ts";
+import { charShape, countText, intShape, shapeText, tupleShape, within } from "./shape.ts";
 import type { Shape } from "./shape.ts";
 import { replay } from "./testing/replay.oracle.ts";
 import { runsOver } from "./testing/grid.oracle.ts";
@@ -41,9 +41,10 @@ type Random = ReturnType<typeof generator>;
 const effects = ["succeeds", "decides", "fails"] as const;
 type Effect = (typeof effects)[number];
 
-/** The answer's shape, for answers made of integers and tuples only. */
+/** The answer's shape, for answers made of integers, characters and tuples only. */
 function answerShape(value: Value): Shape | null {
   if (value.kind === "integer") return intShape;
+  if (value.kind === "char") return charShape;
   if (value.kind !== "tuple") return null;
   const items: Shape[] = [];
   for (const item of value.items) {
@@ -54,13 +55,33 @@ function answerShape(value: Value): Shape | null {
   return tupleShape(items);
 }
 
+/**
+ * Characters and strings for the generators that take literals: a string is
+ * a tuple of characters, so it meets tuples, indexing and appending.
+ */
+const literalAtoms = ["'a'", "'b'", '"ab"', '"a"', '""'];
+
 /** Programs over the whole language: choice, search, functions, references. */
-function inferenceProgram(random: Random, depth: number, names: readonly string[]): string {
+function inferenceProgram(
+  random: Random,
+  depth: number,
+  names: readonly string[],
+  literals = false,
+): string {
   const { pick } = random;
-  const atoms = ["0", "1", "2", "(1, 2)", "()", ...names, ...names];
+  const atoms = [
+    "0",
+    "1",
+    "2",
+    "(1, 2)",
+    "()",
+    ...(literals ? literalAtoms : []),
+    ...names,
+    ...names,
+  ];
   if (depth <= 0) return pick(atoms);
   const sub = (scope: readonly string[] = names): string =>
-    inferenceProgram(random, depth - 1, scope);
+    inferenceProgram(random, depth - 1, scope, literals);
   const name = `v${depth}${random.digit()}`;
   const forms: (() => string)[] = [
     () => pick(atoms),
@@ -90,6 +111,18 @@ function inferenceProgram(random: Random, depth: number, names: readonly string[
     () =>
       `{g${depth} := (int | tuple); exists ${name} { g${depth}[${name}]; ${name} = ${sub()}; ${name} }}`,
   ];
+  if (literals) {
+    forms.push(
+      () => `char[${sub()}]`,
+      () => `tuple[${sub()}]`,
+      () =>
+        `{f${depth}(${name}: char) := (${name}, ${sub([...names, name])}); f${depth}[${sub()}]}`,
+      () =>
+        `{f${depth}(${name}: any) := { ${name} = ${pick(literalAtoms)}; ${sub()} }; (f${depth}[${sub()}], f${depth}[${sub()}])}`,
+      () => `${sub()}[${pick(["0", "1"])}]`,
+      () => `{exists ${name} { char[${name}]; ${name} = ${sub()}; ${name} }}`,
+    );
+  }
   return pick(forms)();
 }
 
@@ -99,12 +132,23 @@ function verifyBody(
   depth: number,
   names: readonly string[],
   higherOrder: boolean,
+  literals = false,
 ): string {
   const { pick } = random;
-  const atoms = ["0", "1", "2", "(1, 2)", "()", ...names, ...names, ...names];
+  const atoms = [
+    "0",
+    "1",
+    "2",
+    "(1, 2)",
+    "()",
+    ...(literals ? literalAtoms : []),
+    ...names,
+    ...names,
+    ...names,
+  ];
   if (depth <= 0) return pick(atoms);
   const sub = (scope: readonly string[] = names): string =>
-    verifyBody(random, depth - 1, scope, higherOrder);
+    verifyBody(random, depth - 1, scope, higherOrder, literals);
   const name = `v${depth}${random.digit()}`;
   const someName = (fallback: string): string => pick(names.length > 0 ? names : [fallback]);
   const forms: (() => string)[] = [
@@ -139,6 +183,15 @@ function verifyBody(
         `{h${depth} := type{(:int)<${pick(effects)}> => :${pick(["int", "tuple"])}}[${someName("int")}]; h${depth}[${sub()}]}`,
       () =>
         `{h${depth} := type{(:int)<${pick(["decides", "succeeds"])}> => :int}[${someName("int")}]; ${name} := h${depth}[${pick(["0", "1"])}]; ${sub([...names, name])}}`,
+    );
+  }
+  if (literals) {
+    forms.push(
+      () => `char[${sub()}]`,
+      () => `{${someName("'a'")} = ${pick(literalAtoms)}; ${sub()}}`,
+      () => `if (${someName("'a'")} = ${pick(literalAtoms)}) then { ${sub()} } else { ${sub()} }`,
+      () => `if (char[${sub()}]) then { ${sub()} } else { ${sub()} }`,
+      () => `${pick(literalAtoms)} + ${pick(literalAtoms)}`,
     );
   }
   return pick(forms)();
@@ -620,4 +673,110 @@ describe("verify soundness with a type parameter against the Machine", () => {
     const decides = parse("f(t: type)<decides> := t[0]; 0");
     expect(verify(decides).functions.map((report) => report.verdict)).toEqual(["inconclusive"]);
   });
+});
+
+describe("soundness with characters and strings against the Machine", () => {
+  it.each([4, 5, 6])(
+    "inference keeps every answer within its shape and count (seed %i)",
+    (seed) => {
+      const random = generator(seed);
+      const unsound: string[] = [];
+      let checked = 0;
+      for (let i = 0; i < 400; i++) {
+        const source = inferenceProgram(random, 3, [], true);
+        const program = parsed(source);
+        if (program === null) continue;
+        const result = new Machine(program).run(3000);
+        if (result.status !== "complete") continue;
+        checked++;
+        const info = infer(program).info(program);
+        for (const answer of result.answers) {
+          const shape = answerShape(answer.value);
+          if (shape !== null && info !== undefined && !within(shape, info.shape)) {
+            unsound.push(`answer ${answer.text} outside ${shapeText(info.shape)}: ${source}`);
+          }
+        }
+        const count = info?.count ?? null;
+        const n = result.answers.length;
+        const ok = count === null ? n === 0 : count.min <= n && n <= count.max;
+        if (!ok) {
+          unsound.push(
+            `${n} answers, inferred ${count === null ? "no result" : countText(count)}: ${source}`,
+          );
+        }
+      }
+      expect(checked).toBeGreaterThan(100);
+      expect(unsound).toEqual([]);
+    },
+  );
+
+  const characters = ["'a'", "'b'", "'z'"];
+  // An argument the parameter's type rejects makes no call, so `p: char` is run on characters.
+  const anything = [...characters, '"ab"', '"a"', '""', "0", "(1, 2)", "('a', 1)"];
+  it.each([1, 2, 3, 4])(
+    "verify, with either analysis, accepts only functions that keep their effect (seed %i)",
+    (seed) => {
+      const random = generator(seed);
+      const missed: string[] = [];
+      let proved = 0;
+      let vouched = 0;
+      for (let i = 0; i < 150; i++) {
+        const effect = random.pick(effects);
+        const parameter = random.pick(["any", "char", "pair"]);
+        // A pair of parameters, so that two skolems meet in an equation.
+        const definition =
+          parameter === "pair"
+            ? `f(p: char, q: any)<${effect}> := ${verifyBody(random, 3, ["p", "q"], false, true)}`
+            : `f(p: ${parameter})<${effect}> := ${verifyBody(random, 3, ["p"], false, true)}`;
+        const arguments_ =
+          parameter === "pair"
+            ? characters.flatMap((p) => ["'b'", "()", "0", '"a"'].map((q) => `(${p}, ${q})`))
+            : parameter === "char"
+              ? characters
+              : anything;
+        const alone = parsed(`${definition}; 0`);
+        if (alone === null) continue;
+        // The machine's verify: each world replays on its witnesses, and a
+        // proved function keeps its effect on every argument.
+        const { report, mismatches } = replay(definition, "f");
+        // As in typeBody: verify's worlds take an append of a tuple that is
+        // not known as stuck, where a run appends, a mismatch that has
+        // nothing to do with characters. Such bodies are held to the grid only.
+        if (!definition.includes(" + ")) {
+          missed.push(...mismatches.map((mismatch) => `replay ${mismatch}: ${definition}`));
+        }
+        if (report.verdict === "proved") {
+          proved++;
+          for (const violation of runsOver(definition, "f", arguments_).violations) {
+            missed.push(`${violation} (proved): ${definition}`);
+          }
+        }
+        if (!vouches(alone)) continue;
+        vouched++;
+        const { min, max } = allowed[effect];
+        for (const argument of arguments_) {
+          const source = `${definition}; all{f[${argument}]}`;
+          const program = parse(source);
+          const result = new Machine(program).run(4000);
+          const broken = result.snapshot.branches.some((branch) =>
+            branch.diagnostic?.startsWith("No runnable work remains: "),
+          );
+          if (result.status === "stuck" && broken) {
+            if (vouches(program)) missed.push(`a broken check with no diagnostic: ${source}`);
+            continue;
+          }
+          if (result.status !== "complete") continue;
+          const results = result.answers[0]?.value;
+          const n = results?.kind === "tuple" ? results.items.length : 0;
+          if ((n < min || n > max) && vouches(program)) {
+            missed.push(`${n} results, declared ${effect} (infer vouches): ${source}`);
+          }
+        }
+      }
+      expect(proved).toBeGreaterThan(10);
+      expect(vouched).toBeGreaterThan(10);
+      expect(missed.slice(0, 3)).toEqual([]);
+    },
+    60_000,
+  );
 });

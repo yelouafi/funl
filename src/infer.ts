@@ -19,6 +19,7 @@ import {
   either,
   functionShape,
   intShape,
+  charShape,
   isEmpty,
   isExternal,
   join,
@@ -193,6 +194,7 @@ const SHAPE_TEXT_LENGTH = 400;
 /** Built-in functions as signatures, so that the function int never reads as an integer. */
 const builtinSignatures: Readonly<Record<BuiltinName, string>> = {
   int: "(any)<decides> => int",
+  char: "(any)<decides> => char",
   tuple: "(any)<decides> => []any",
   any: "(any)<succeeds> => any",
   type: "(any)<decides> => function",
@@ -275,6 +277,7 @@ function parameters(domain: Shape, context: SignatureContext, depth: number): st
 function countParts(shape: Extract<Shape, { kind: "union" }>): number {
   return (
     (shape.int ? 1 : 0) +
+    (shape.char ? 1 : 0) +
     shape.tuples.length +
     (shape.array === null ? 0 : 1) +
     (shape.functions === null ? 0 : 1) +
@@ -304,6 +307,12 @@ type Term =
        * outside has no number: not even a constant may specialize it.
        */
       readonly frame?: number;
+      /**
+       * Which character it is, for a character literal, and the call
+       * analysis it was written in: as for numbers, a literal from another
+       * frame does not specialize this one.
+       */
+      readonly literal?: { readonly char: string; readonly frame: number };
     };
 
 /**
@@ -754,6 +763,7 @@ class Analysis {
   private evaluate(expression: Expression, environment: Environment): Result {
     switch (expression.kind) {
       case "integer":
+      case "char":
       case "variable":
       case "current":
       case "tuple":
@@ -1057,6 +1067,13 @@ class Analysis {
     switch (atom.kind) {
       case "integer":
         return valueWithNumber(intShape, constantNumber(atom.value), this.frame);
+      case "char":
+        return {
+          kind: "value",
+          shape: charShape,
+          opaque: false,
+          literal: { char: atom.value, frame: this.frame },
+        };
       case "variable": {
         const id = this.cellId(environment, atom.name);
         return id === undefined ? opaque(anyShape) : { kind: "cell", id };
@@ -1119,6 +1136,10 @@ class Analysis {
     }
     if (left.kind === "value" && right.kind === "value") {
       if (isEmpty(meet(left.shape, right.shape))) return never;
+      // Two character literals are equal exactly when they are the same
+      // character (the rewriter's EqVal and EqValFail).
+      const [leftChar, rightChar] = [this.charOf(left), this.charOf(right)];
+      if (leftChar !== null && rightChar !== null) return leftChar === rightChar ? once : never;
       // On success the two are equal, whatever they are, so that is a fact
       // after it. Only integers are surely equal by it: two closures that
       // are the same value may still not unify.
@@ -1179,6 +1200,13 @@ class Analysis {
    * A term's number when it is a ground value: its constant if the facts fix
    * it. Without the facts' help, only the number it carries.
    */
+  /** The character a term is known to be, in this call analysis; null when not known. */
+  private charOf(term: Term): string | null {
+    const target = this.deref(term);
+    if (target.kind !== "value" || target.opaque || target.literal === undefined) return null;
+    return target.literal.frame === this.frame ? target.literal.char : null;
+  }
+
   private numberOf(term: Term, fold = true): Number_ | null {
     const target = this.deref(term);
     if (target.kind !== "value" || target.opaque || target.number === undefined) return null;
@@ -1761,7 +1789,7 @@ class Analysis {
         targets.push(() => this.callee(node, function_, argument));
       }
     }
-    // An integer or a reference applied is stuck: no result, and no failure either.
+    // An integer, a character or a reference applied is stuck: no result, and no failure either.
     if (targets.length === 0) {
       return {
         term: known(none),
@@ -1856,15 +1884,18 @@ class Analysis {
     }
     switch (callee.name) {
       case "int":
+      case "char":
       case "tuple":
       case "type": {
         // A type is a partial identity: it returns its argument when the check holds.
         const type =
           callee.name === "int"
             ? intShape
-            : callee.name === "tuple"
-              ? arrayShape(anyShape)
-              : unknownFunction;
+            : callee.name === "char"
+              ? charShape
+              : callee.name === "tuple"
+                ? arrayShape(anyShape)
+                : unknownFunction;
         const shape = this.shapeOf(argument);
         // `type` rejects a function declared <iterates>.
         const held = callee.name === "type" ? withoutIterating(shape) : shape;
@@ -3528,6 +3559,7 @@ function sameContext(node: Expression): readonly Expression[] {
     case "for":
       return [node.body];
     case "integer":
+    case "char":
     case "variable":
     case "current":
     case "tuple":
@@ -3729,7 +3761,9 @@ function sameTerm(left: Term, right: Term, walk: Walk = newWalk(), depth = 0): b
       left.opaque === right.opaque &&
       shapeKey(left.shape) === shapeKey(right.shape) &&
       left.frame === right.frame &&
-      sameNumber(left.number, right.number)
+      sameNumber(left.number, right.number) &&
+      left.literal?.char === right.literal?.char &&
+      left.literal?.frame === right.literal?.frame
     );
   }
   return false;

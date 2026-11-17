@@ -873,6 +873,7 @@ function parameterFacts(lambda: Lambda): ParameterFacts {
   const parameter = parameterPattern(lambda);
   visit(parameter, "argument");
   const integers = new Set<string>();
+  const chars = new Set<string>();
   const types = new Set<string>();
   const { matches } = bodySpine(lambda.body, lambda.declared?.domain ?? 0);
   for (const match of matches) {
@@ -881,14 +882,23 @@ function parameterFacts(lambda: Lambda): ParameterFacts {
       check.kind === "apply" &&
       check.typeCheck === true &&
       check.callee.kind === "builtin" &&
-      (check.callee.name === "int" || check.callee.name === "type") &&
+      (check.callee.name === "int" ||
+        check.callee.name === "char" ||
+        check.callee.name === "type") &&
       check.argument.kind === "variable"
     ) {
       const name = shown.get(check.argument.name);
-      if (name !== undefined) (check.callee.name === "int" ? integers : types).add(name);
+      const annotated =
+        check.callee.name === "int" ? integers : check.callee.name === "char" ? chars : types;
+      if (name !== undefined) annotated.add(name);
     }
   }
-  return { integers, types, length: parameter.kind === "tuple" ? parameter.items.length : null };
+  return {
+    integers,
+    chars,
+    types,
+    length: parameter.kind === "tuple" ? parameter.items.length : null,
+  };
 }
 
 /** Why a world waits, in the machine's words. */

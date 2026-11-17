@@ -32,6 +32,7 @@ import { bodySpine, checkedBody, parameterPattern, subexpressions } from "./ast.
 import type { Expression, Pattern } from "./ast.ts";
 import { Machine } from "./machine.ts";
 import type { BranchSnapshot, MachineSnapshot, RunResult } from "./machine.ts";
+import { charText } from "./lexer.ts";
 import { parse } from "./parser.ts";
 import type { Lambda } from "./runtime.ts";
 import type { SourceRange } from "./source.ts";
@@ -42,7 +43,8 @@ const few = ["-2", "0", "1", "3"];
 const far = ["-1000000000000", "-1000", "-100", "-17", "17", "100", "1000", "1000000000000"];
 /**
  * Integers from -4 to 9, some far from zero, and small tuples of them, one
- * nested. The program's own boundaries are added to these (boundaryValues).
+ * nested, then a character and a string (a tuple of characters). The
+ * program's own boundaries are added to these (boundaryValues).
  */
 export const GRID_ARGUMENTS: readonly string[] = [
   ...integers,
@@ -54,19 +56,23 @@ export const GRID_ARGUMENTS: readonly string[] = [
   "((1, 2), 3)",
   "(-1000, 1000)",
   "(100, -100)",
+  "'a'",
+  '"ab"',
 ];
 
 /**
  * Arguments at the program's own boundaries: each integer it writes, the
  * one below and the one above (a function that compares with 100 changes at
- * 100, not near zero). For a parameter that is a tuple pattern, tuples of
+ * 100, not near zero), and each character it writes. For a parameter that is a tuple pattern, tuples of
  * that length instead: a boundary value in every position, and in each
  * position with zeros around it.
  */
 export function boundaryValues(program: Expression, parameter: Pattern | undefined): string[] {
   const literals = new Set<bigint>();
+  const characters = new Set<string>();
   const visit = (node: Expression): void => {
     if (node.kind === "integer") literals.add(node.value);
+    if (node.kind === "char") characters.add(node.value);
     for (const part of subexpressions(node)) visit(part);
   };
   visit(program);
@@ -74,7 +80,10 @@ export function boundaryValues(program: Expression, parameter: Pattern | undefin
   for (const literal of literals) {
     for (const value of [literal - 1n, literal, literal + 1n]) around.add(value);
   }
-  const values = [...around].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).map(String);
+  const values = [
+    ...[...around].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).map(String),
+    ...[...characters].map(charText),
+  ];
   if (parameter?.kind !== "tuple" || parameter.items.length < 2) return values;
   const positions = parameter.items.map((_, position) => position);
   const tuple = (items: readonly string[]): string => `(${items.join(", ")})`;

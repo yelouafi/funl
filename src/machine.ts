@@ -2231,6 +2231,7 @@ function changedCells(
       case "tuple":
         return value.items.some(valueChanged);
       case "integer":
+      case "char":
       case "closure":
       case "builtin":
       case "ref":

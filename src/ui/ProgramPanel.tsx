@@ -15,8 +15,15 @@ import { highlightedLines } from "./sourceHighlight.ts";
 import type { SourceHighlight } from "./sourceHighlight.ts";
 import styles from "./App.module.css";
 
+/** A character literal, `'a'`, `'\n'` or `'''`: not the prime of a name before it. */
+const charLiteral = /^(?:\\.|[^\\])'$/u;
+
 function Syntax({ text }: { readonly text: string }) {
-  return text.split(/('?[A-Za-z_][\w']*|'\d+|\$\w+|\b\d+\b|\|)/g).map((token, index) => (
+  // String and character literals come first, so that a name or a number
+  // inside one is not taken apart.
+  const tokens =
+    /("(?:[^"\\]|\\.)*"?|(?<![\w'])'(?:\\.|[^\\])'|'?[A-Za-z_][\w']*|'\d+|\$\w+|\b\d+\b|\|)/gu;
+  return text.split(tokens).map((token, index) => (
     <span
       key={index}
       data-token={
@@ -26,9 +33,11 @@ function Syntax({ text }: { readonly text: string }) {
             ? "choice"
             : /^\d+$/.test(token)
               ? "number"
-              : /^['$]/.test(token)
-                ? "internal"
-                : "plain"
+              : token.startsWith('"') || (token.startsWith("'") && charLiteral.test(token.slice(1)))
+                ? "literal"
+                : /^['$]/.test(token)
+                  ? "internal"
+                  : "plain"
       }
     >
       {token}

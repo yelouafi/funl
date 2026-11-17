@@ -33,8 +33,13 @@ export type Pattern = SourceNode &
  * tuple or a reference. Essential Verse's prelude has no `type` (a free name
  * there is an unknown constant, so `type[v]` is stuck); funl follows shipped
  * Verse, where `t: type` is written for a parameter that is a type.
+ *
+ * `char` is the reference rewriter's prelude `char`, `isChar$[x]; x`: it
+ * returns a character and fails on any other value. There is no `string`
+ * type, as in the rewriter, where a string is a tuple of characters (see
+ * the char atom); `tuple["ab"]` holds.
  */
-export type TypeName = "int" | "tuple" | "any" | "type";
+export type TypeName = "int" | "char" | "tuple" | "any" | "type";
 
 /**
  * Updatable references, as in VC Appendix F: `alloc(v)` creates one holding v,
@@ -47,6 +52,7 @@ export type BuiltinName = TypeName | EffectName;
 
 export const builtinNames: readonly BuiltinName[] = [
   "int",
+  "char",
   "tuple",
   "any",
   "type",
@@ -56,7 +62,7 @@ export const builtinNames: readonly BuiltinName[] = [
 ];
 
 export function isTypeName(name: BuiltinName): name is TypeName {
-  return name === "int" || name === "tuple" || name === "any" || name === "type";
+  return name === "int" || name === "char" || name === "tuple" || name === "any" || name === "type";
 }
 
 /**
@@ -279,6 +285,14 @@ export type ComparisonOperator = "<" | "<=" | ">" | ">=";
 export type Atom = SourceNode &
   (
     | { readonly kind: "integer"; readonly value: bigint }
+    /**
+     * A character, the reference rewriter's `LChar`: one Unicode code point,
+     * a literal like an integer, equal only to itself. A string literal
+     * `"ab"` is no atom of its own: as the rewriter's srcToTerm, the parser
+     * lowers it to the tuple of its characters, `('a', 'b')`, and `""` to
+     * `()`.
+     */
+    | { readonly kind: "char"; readonly value: string }
     | {
         readonly kind: "variable";
         readonly name: string;
@@ -457,6 +471,25 @@ export function integer(value: number | bigint): Atom {
     throw new Error("Integer literals must be safe integers or bigint values.");
   }
   return { kind: "integer", value: BigInt(value) };
+}
+
+/**
+ * A string's characters: its Unicode code points, as the rewriter's Haskell
+ * Char is one (not UTF-16 units, nor grapheme clusters).
+ */
+export function codePoints(value: string): string[] {
+  return Array.from(value);
+}
+
+/** A character atom; value must be exactly one Unicode code point. */
+export function char(value: string): Atom {
+  if (codePoints(value).length !== 1) throw new Error("A character holds exactly one code point.");
+  return { kind: "char", value };
+}
+
+/** A string as the parser lowers it: the tuple of its characters. */
+export function string(value: string): Atom {
+  return { kind: "tuple", items: codePoints(value).map(char) };
 }
 
 export function variable(name: string): Atom {
@@ -787,6 +820,7 @@ export function mentionsReferences(expression: Expression): boolean {
     case "builtin":
       return !isTypeName(expression.name);
     case "integer":
+    case "char":
     case "variable":
     case "fail":
       return false;
@@ -846,6 +880,7 @@ export function visitFreeVariables(
   function visit(node: Expression, bound: ReadonlySet<string>): void {
     switch (node.kind) {
       case "integer":
+      case "char":
       case "builtin":
       case "fail":
         return;
@@ -947,6 +982,7 @@ export function validateScope(expression: Expression): void {
 export function subexpressions(node: Expression): readonly Expression[] {
   switch (node.kind) {
     case "integer":
+    case "char":
     case "variable":
     case "builtin":
     case "current":

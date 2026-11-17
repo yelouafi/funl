@@ -1,8 +1,10 @@
+import { unreachable } from "./ast.ts";
 import type { Transition, Value, VariableId } from "./runtime.ts";
 import { bindVariable, dereference, formatValue, occursIn } from "./store.ts";
 import type { Store } from "./store.ts";
 import { showDestination } from "./describe.ts";
-import { ask, integerTerm, partName } from "./world.ts";
+import { ask, characterTerm, integerTerm, partName } from "./world.ts";
+import type { Term } from "./solver.ts";
 import type { Kind, Question } from "./world.ts";
 
 export function unify(store: Store, left: Value, right: Value): Transition {
@@ -114,7 +116,7 @@ export function unify(store: Store, left: Value, right: Value): Transition {
     const data = isFunction(first) ? second : first;
     return {
       kind: "failure",
-      message: `${shown(left)} does not match ${shown(right)}: a function is not ${data.kind === "integer" ? "an integer" : "a tuple"}.`,
+      message: `${shown(left)} does not match ${shown(right)}: a function is not ${dataText(data)}.`,
     };
   }
 
@@ -122,6 +124,17 @@ export function unify(store: Store, left: Value, right: Value): Transition {
     return first.value === second.value
       ? { kind: "progress", operations: [], message: `${shown(left)} matches ${shown(right)}.` }
       : { kind: "failure", message: `${shown(left)} does not match ${shown(right)}.` };
+  }
+
+  // Characters are literals, as integers are: the reference rewriter's
+  // EqVal and EqValFail.
+  if (first.kind === "char" && second.kind === "char") {
+    return first.value === second.value
+      ? { kind: "progress", operations: [], message: `${shown(left)} matches ${shown(right)}.` }
+      : {
+          kind: "failure",
+          message: `${shown(left)} does not match ${shown(right)}: they are different characters.`,
+        };
   }
 
   if (first.kind === "tuple" && second.kind === "tuple") {
@@ -144,8 +157,32 @@ export function unify(store: Store, left: Value, right: Value): Transition {
 
   return {
     kind: "failure",
-    message: `${shown(left)} does not match ${shown(right)}: an integer is not a tuple.`,
+    message: `${shown(left)} does not match ${shown(right)}: ${dataText(first)} is not ${dataText(second)}.`,
   };
+}
+
+/** What kind of data a value that is not a function is, for a failure's message. */
+function dataText(value: Value): string {
+  switch (value.kind) {
+    case "integer":
+      return "an integer";
+    case "char":
+      return "a character";
+    case "tuple":
+      return value.items.length > 0 && value.items.every((item) => item.kind === "char")
+        ? "a string"
+        : "a tuple";
+    case "ref":
+      return "a reference";
+    case "closure":
+    case "builtin":
+      return "a function";
+    case "variable":
+    case "skolem":
+      return "an unknown value";
+    default:
+      return unreachable(value);
+  }
 }
 
 /**
@@ -176,16 +213,22 @@ function unifySkolem(
     message: `${skolemShown} does not match ${otherShown}: ${why}.`,
   });
   const is = (id: number, kind: Kind): Question => ({ kind: "is", skolem: id, is: kind });
-  /** The equation between two integers, once both are known to be integers. */
-  const equalIntegers = (right: Extract<Value, { kind: "skolem" | "integer" }>): Transition => {
+  /**
+   * The equation between two integers, or two characters, once both are
+   * known to be such: the facts hold a character as its code point
+   * (isCharacter in src/world.ts).
+   */
+  const equalFacts = (right: Term, what: "integers" | "characters"): Transition => {
     const question: Question = {
       kind: "compare",
-      comparison: { left: integerTerm(skolem), relation: "=", right: integerTerm(right) },
+      comparison: { left: integerTerm(skolem), relation: "=", right },
     };
     const answer = ask(world, question);
     if (answer === "unknown") return { kind: "assume", question };
-    return answer === "true" ? matches : differs("they are different integers");
+    return answer === "true" ? matches : differs(`they are different ${what}`);
   };
+  const equalIntegers = (right: Extract<Value, { kind: "skolem" | "integer" }>): Transition =>
+    equalFacts(integerTerm(right), "integers");
   const functionEquality: Transition = {
     kind: "blocked",
     blocker: {
@@ -202,6 +245,13 @@ function unifySkolem(
       if (integer === "unknown") return { kind: "assume", question: is(skolem.id, "int") };
       return integer === "true" ? equalIntegers(other) : differs("it is not an integer");
     }
+    case "char": {
+      // First whether it is a character at all, then whether it is this one.
+      const character = ask(world, is(skolem.id, "char"));
+      if (character === "unknown") return { kind: "assume", question: is(skolem.id, "char") };
+      if (character === "false") return differs("it is not a character");
+      return equalFacts(characterTerm(other.value), "characters");
+    }
     case "skolem": {
       if (other.id === skolem.id) {
         if (other.offset !== skolem.offset) return differs("they are different integers");
@@ -217,9 +267,25 @@ function unifySkolem(
       if (open !== undefined) return { kind: "assume", question: open.question };
       if (kinds.every(({ answer }) => answer === "true")) return equalIntegers(other);
       if (kinds.some(({ answer }) => answer === "true")) return differs("only one is an integer");
+      // Neither is an integer: then whether each is a character. Two
+      // characters are an equation of the facts, as two integers are (the
+      // authors' solver relates its ground values); values of other kinds
+      // are not modelled.
+      const characters = [skolem.id, other.id].map((id) => {
+        const question = is(id, "char");
+        return { question, answer: ask(world, question) };
+      });
+      const unsure = characters.find(({ answer }) => answer === "unknown");
+      if (unsure !== undefined) return { kind: "assume", question: unsure.question };
+      if (characters.every(({ answer }) => answer === "true")) {
+        return equalFacts(integerTerm(other), "characters");
+      }
+      if (characters.some(({ answer }) => answer === "true")) {
+        return differs("only one is a character");
+      }
       return {
         kind: "unmodelled",
-        message: `Verify does not model the equation of two unknown values that are not integers (${skolemShown} and ${otherShown}).`,
+        message: `Verify does not model the equation of two unknown values that are neither integers nor characters (${skolemShown} and ${otherShown}).`,
       };
     }
     case "tuple": {
@@ -274,7 +340,7 @@ function sameCell(store: Store, left: VariableId, right: VariableId): boolean {
 
 /**
  * Whether two values are the same value, as Essential Verse's EqVal sees
- * two values that are syntactically equal: one cell, equal integers, the
+ * two values that are syntactically equal: one cell, equal integers or characters, the
  * same built-in, the same reference, tuples of the same values, or the
  * same closure (sameCell). An unknown is the same only as itself.
  */
@@ -287,6 +353,8 @@ function sameValue(store: Store, left: Value, right: Value): boolean {
       return second.kind === "variable" && first.id === second.id;
     case "integer":
       return second.kind === "integer" && first.value === second.value;
+    case "char":
+      return second.kind === "char" && first.value === second.value;
     case "builtin":
       return second.kind === "builtin" && first.name === second.name;
     case "ref":

@@ -24,6 +24,7 @@ function scopeError(source: string): ScopeError {
 function children(expression: Expression): readonly Expression[] {
   switch (expression.kind) {
     case "integer":
+    case "char":
     case "variable":
     case "current":
     case "builtin":

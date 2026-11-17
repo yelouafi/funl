@@ -552,6 +552,7 @@ export function reachesUnknown(
     case "closure":
       return captures(resolved).some((id) => reachesUnknown(store, { kind: "variable", id }, seen));
     case "integer":
+    case "char":
     case "builtin":
     case "ref":
     case "skolem":
@@ -613,6 +614,7 @@ function mayMakeContract(store: Store, value: Value, seen: Set<VariableId>): boo
         captures(resolved).some((id) => mayMakeContract(store, { kind: "variable", id }, seen))
       );
     case "integer":
+    case "char":
     case "builtin":
     case "ref":
     // Calling an unknown value is not modelled at all.

@@ -25,21 +25,27 @@ import {
 } from "./solver.ts";
 import type { Comparison, Facts, Term } from "./solver.ts";
 import { unreachable } from "./ast.ts";
+import { charText, literalCodePoints, stringText, tokenize } from "./lexer.ts";
 import type { ArithmeticOperator } from "./ast.ts";
 import type { Lambda, SkolemId, Value } from "./runtime.ts";
 
 /** What a value can be, as far as the machine's operations tell values apart. */
-export type Kind = "int" | "tuple" | "function" | "reference";
+export type Kind = "int" | "char" | "tuple" | "function" | "reference";
 
 export const everyKind: ReadonlySet<Kind> = new Set<Kind>([
   "int",
+  "char",
   "tuple",
   "function",
   "reference",
 ]);
 
 export type Question =
-  /** A comparison or equation between integers, at least one a skolem. */
+  /**
+   * A comparison or equation between integers, at least one a skolem; or an
+   * equation between characters, each as its code point (see
+   * characterTerm).
+   */
   | { readonly kind: "compare"; readonly comparison: Comparison }
   | { readonly kind: "is"; readonly skolem: SkolemId; readonly is: Kind }
   /**
@@ -390,7 +396,8 @@ export function ascribedSkolem(world: World, name: string): [World, SkolemId] {
 export function trustsOpenResult(world: World): boolean {
   const open = (id: SkolemId): boolean => {
     const { kinds } = skolemAt(world, id);
-    return !(kinds.size === 1 && kinds.has("int"));
+    // An integer or a character is ground: it holds no unknown.
+    return !(kinds.size === 1 && (kinds.has("int") || kinds.has("char")));
   };
   // A type declares no range at all: its result may be anything.
   return (
@@ -415,7 +422,24 @@ export function relying(world: World, callee: Lambda): World {
   return world.relies.has(callee) ? world : { ...world, relies: new Set(world.relies).add(callee) };
 }
 
-/** A skolem as an integer term for the facts; only meaningful once it is an int. */
+/**
+ * Whether the skolem is known to be a character. The facts then hold it as
+ * its code point: `x = 'a'` is `x = 97`, and two such skolems are an
+ * ordinary equation (`x = y`, `x ≠ y`), as the authors' solver relates its
+ * ground values. Characters and integers never meet in one equation: their
+ * kinds differ, so the equation fails before it reaches the facts.
+ */
+export function isCharacter(world: World, id: SkolemId): boolean {
+  const { kinds } = skolemAt(world, id);
+  return kinds.size === 1 && kinds.has("char");
+}
+
+/** A character as a term for the facts: its code point. */
+export function characterTerm(value: string): Term {
+  return { variable: null, offset: BigInt(value.codePointAt(0) ?? 0) };
+}
+
+/** A skolem as an integer term for the facts; only meaningful once it is an int or a char. */
 export function integerTerm(value: Extract<Value, { kind: "skolem" | "integer" }>): Term {
   return value.kind === "integer"
     ? { variable: null, offset: value.value }
@@ -424,8 +448,8 @@ export function integerTerm(value: Extract<Value, { kind: "skolem" | "integer" }
 
 /**
  * A skolem as the value the assumptions make it: its tuple of skolems, or
- * the integer the facts fix it to (`z = 666` makes `708 - z` computable,
- * the authors' test Dec8a). Otherwise the skolem itself.
+ * the integer or character the facts fix it to (`z = 666` makes `708 - z`
+ * computable, the authors' test Dec8a). Otherwise the skolem itself.
  */
 export function resolveSkolem(world: World, value: Extract<Value, { kind: "skolem" }>): Value {
   const skolem = skolemAt(world, value.id);
@@ -436,7 +460,12 @@ export function resolveSkolem(world: World, value: Extract<Value, { kind: "skole
     };
   }
   const fixed = valueOf(world.facts, integerTerm(value));
-  return fixed === null ? value : { kind: "integer", value: fixed };
+  if (fixed === null) return value;
+  // The facts hold characters as code points: a character skolem fixed by
+  // them reads as that character.
+  return isCharacter(world, value.id)
+    ? { kind: "char", value: String.fromCodePoint(Number(fixed)) }
+    : { kind: "integer", value: fixed };
 }
 
 /** What the assumptions say of a question: it holds, it does not, or either may be. */
@@ -573,6 +602,7 @@ function termText(world: World, term: Term): string {
 
 export const kindText: Readonly<Record<Kind, string>> = {
   int: "an integer",
+  char: "a character",
   tuple: "a tuple",
   function: "a function",
   reference: "a reference",
@@ -587,6 +617,21 @@ export const kindText: Readonly<Record<Kind, string>> = {
  * for the debugger, which shows the cells they name.
  */
 export function readerText(text: string): string {
+  // Only the machine's own words are rewritten: a character or string
+  // literal ('a', "cost $5") is a value, shown as it is.
+  return text
+    .split(literalPattern)
+    .map((part, index) => (index % 2 === 1 ? part : readerPart(part)))
+    .join("");
+}
+
+/**
+ * A character or string literal as funl prints one (charText, stringText),
+ * as RuntimeText matches it: a quote after a name is that name's prime.
+ */
+const literalPattern = /((?<![\w'])'(?:\\.|[^'\\])'|"(?:[^"\\]|\\.)*")/u;
+
+function readerPart(text: string): string {
   return unmarked(text)
     .replace(/Outer variable \?([^\s#?]+)#\d+/g, (_, name: string) =>
       partName(name) === null
@@ -606,7 +651,15 @@ export function questionText(world: World, question: Question, answer: boolean):
     case "compare": {
       const { left, relation, right } = answer ? question.comparison : negate(question.comparison);
       const shown = relation === "!=" ? "≠" : relation;
-      return `${termText(world, left)} ${shown} ${termText(world, right)}`;
+      // An equation between characters shows its constant as one: x = 'a'.
+      const characters = [left, right].some(
+        (term) => term.variable !== null && isCharacter(world, term.variable),
+      );
+      const text = (term: Term): string =>
+        characters && term.variable === null
+          ? charText(String.fromCodePoint(Number(term.offset)))
+          : termText(world, term);
+      return `${text(left)} ${shown} ${text(right)}`;
     }
     case "is":
       return `${skolemAt(world, question.skolem).name} is ${answer ? "" : "not "}${kindText[question.is]}`;
@@ -623,6 +676,8 @@ export function questionText(world: World, question: Question, answer: boolean):
 export interface ParameterFacts {
   /** The parts annotated `: int`, by name: `x` of `(x: int)`. */
   readonly integers: ReadonlySet<string>;
+  /** The parts annotated `: char`, by name: `c` of `(c: char)`. */
+  readonly chars: ReadonlySet<string>;
   /** The parts annotated `: type`, by name: `t` of `(t: type)`. */
   readonly types: ReadonlySet<string>;
   /** The length of the parameter's tuple pattern; null when it is not one. */
@@ -633,9 +688,10 @@ export interface ParameterFacts {
  * The path condition with only what is worth showing: an assumption the
  * later ones imply is left out (`x <= 5` beside `x <= 3`), and so is one
  * the parameter already says of every argument it takes (`x is an integer`
- * for `x: int`, `t is a type` for `t: type`, `argument is a tuple of 2` for
+ * for `x: int`, `c is a character` for `c: char`, `t is a type` for `t: type`, `argument is a tuple of 2` for
  * `(x, y)`), and so is `t is a function` beside `t is a type` or `t is
- * declared <iterates>`. It describes the
+ * declared <iterates>`, and `x is a character` beside `x = 'a'` (`x ≠ 'b'`
+ * there goes with the comparisons). It describes the
  * same arguments of the function as the whole condition does. Comparisons
  * are compared with each other only, not with the bounds of what was
  * computed: leaving one in is harmless.
@@ -667,17 +723,24 @@ export function minimalCondition(world: World, parameter: ParameterFacts): strin
   // What `t: type` says of every argument the function takes.
   const typed = (id: SkolemId): boolean =>
     isArgumentPart(world, id) && parameter.types.has(skolemAt(world, id).name);
+  // `x = 'a'` says x is a character: the facts fix it to one.
+  const fixedCharacter = (id: SkolemId): boolean =>
+    isCharacter(world, id) && valueOf(world.facts, { variable: id, offset: 0n }) !== null;
   return kept
     .filter(({ question, answer }) => {
       if (!answer) return true;
+      if (question.kind === "is" && question.is === "char" && fixedCharacter(question.skolem)) {
+        return false;
+      }
       if (question.kind === "is" && question.is === "function") {
         return !functions.has(question.skolem) && !typed(question.skolem);
       }
       if (question.kind === "type") return !typed(question.skolem);
-      if (question.kind === "is" && question.is === "int") {
+      if (question.kind === "is" && (question.is === "int" || question.is === "char")) {
+        const annotated = question.is === "int" ? parameter.integers : parameter.chars;
         return !(
           isArgumentPart(world, question.skolem) &&
-          parameter.integers.has(skolemAt(world, question.skolem).name)
+          annotated.has(skolemAt(world, question.skolem).name)
         );
       }
       if (question.kind === "tuple") {
@@ -776,9 +839,11 @@ function integers(world: World, strategy: number): Map<SkolemId, bigint> | null 
     if (id === undefined) return true;
     const computation = world.computed.get(id);
     const candidates =
-      computation === undefined
-        ? candidateIntegers(facts, id, valueOfTerm, strategy)
-        : [calculated(computation, valueOfTerm)];
+      computation !== undefined
+        ? [calculated(computation, valueOfTerm)]
+        : isCharacter(world, id)
+          ? candidateCharacters(facts, id, valueOfTerm, strategy)
+          : candidateIntegers(facts, id, valueOfTerm, strategy);
     for (const candidate of candidates) {
       if (candidate === null || tries++ > WITNESS_TRIES) break;
       values.set(id, candidate);
@@ -820,6 +885,51 @@ function candidateIntegers(
   valueOfTerm: (term: Term) => bigint | null,
   strategy: number,
 ): bigint[] {
+  const { low, high } = boundsAgainst(facts, id, valueOfTerm);
+  const nearest = low !== null && low > 0n ? low : high !== null && high < 0n ? high : 0n;
+  const bottom = low ?? (high !== null && high < 0n ? high : 0n) - WITNESS_REACH;
+  const top = high ?? (low !== null && low > 0n ? low : 0n) + WITNESS_REACH;
+  const ordered = [nearest, bottom, top, bottom + 1n, top - 1n, nearest + 1n, nearest - 1n];
+  const allowed = [...new Set(ordered)].filter(
+    (value) => (low === null || value >= low) && (high === null || value <= high),
+  );
+  const first = strategy % Math.max(allowed.length, 1);
+  return [...allowed.slice(first), ...allowed.slice(0, first)];
+}
+
+/** Printable characters a witness tries for a character skolem the facts leave open. */
+const PRINTABLE: readonly string[] = Array.from(
+  "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+);
+
+/**
+ * Code points to try for a character skolem: the one the facts pin it to
+ * (an equation with a character, or with a character chosen already), or
+ * else printable characters; the disequalities are checked on them as they
+ * are chosen. The facts hold no bounds of their own on a character, so a
+ * pinned value is a real character, and an open one may be any.
+ */
+function candidateCharacters(
+  facts: readonly Comparison[],
+  id: SkolemId,
+  valueOfTerm: (term: Term) => bigint | null,
+  strategy: number,
+): bigint[] {
+  const { low, high } = boundsAgainst(facts, id, valueOfTerm);
+  if (low !== null && low === high) return [low];
+  const points = PRINTABLE.map((character) => characterTerm(character).offset).filter(
+    (value) => (low === null || value >= low) && (high === null || value <= high),
+  );
+  const first = strategy % Math.max(points.length, 1);
+  return [...points.slice(first), ...points.slice(0, first)];
+}
+
+/** The bounds the facts give one skolem against the values already chosen. */
+function boundsAgainst(
+  facts: readonly Comparison[],
+  id: SkolemId,
+  valueOfTerm: (term: Term) => bigint | null,
+): { readonly low: bigint | null; readonly high: bigint | null } {
   let low: bigint | null = null;
   let high: bigint | null = null;
   for (const { left, relation, right } of facts) {
@@ -837,15 +947,14 @@ function candidateIntegers(
       }
     }
   }
-  const nearest = low !== null && low > 0n ? low : high !== null && high < 0n ? high : 0n;
-  const bottom = low ?? (high !== null && high < 0n ? high : 0n) - WITNESS_REACH;
-  const top = high ?? (low !== null && low > 0n ? low : 0n) + WITNESS_REACH;
-  const ordered = [nearest, bottom, top, bottom + 1n, top - 1n, nearest + 1n, nearest - 1n];
-  const allowed = [...new Set(ordered)].filter(
-    (value) => (low === null || value >= low) && (high === null || value <= high),
-  );
-  const first = strategy % Math.max(allowed.length, 1);
-  return [...allowed.slice(first), ...allowed.slice(0, first)];
+  return { low, high };
+}
+
+/** The character a witness's source text writes, or null when it is not one character literal. */
+function sourceCharacter(text: string): string | null {
+  const [token, end] = tokenize(text);
+  if (token?.kind !== "char" || end?.kind !== "eof") return null;
+  return literalCodePoints(token)[0] ?? null;
 }
 
 /** A skolem as source, under the integers chosen; null when no source can stand for it. */
@@ -859,10 +968,17 @@ function skolemSource(
   if (skolem.items !== null) {
     const items = skolem.items.map((item) => skolemSource(world, item, values, strategy));
     if (items.some((item) => item === null)) return null;
+    // A tuple of characters is written as the string it is: ('a', 'b') as "ab".
+    const characters = items.map((item) => (item === null ? null : sourceCharacter(item)));
+    if (characters.length > 0 && characters.every((character) => character !== null)) {
+      return stringText(characters);
+    }
     return `(${items.join(", ")}${items.length === 1 ? "," : ""})`;
   }
   const value = values.get(id);
-  if (value !== undefined) return String(value);
+  if (value !== undefined) {
+    return isCharacter(world, id) ? charText(String.fromCodePoint(Number(value))) : String(value);
+  }
   // Whatever the assumptions leave open: each kind in turn, and tuples holding functions.
   const options: string[] = [];
   if (skolem.kinds.has("int")) options.push(["0", "1", "-2", "7"][strategy % 4] ?? "0");
@@ -876,5 +992,8 @@ function skolemSource(
     options.push(skolem.type === false ? "((q: any)<iterates> => q)" : "((q: any) => q)");
   }
   options.push(...longer);
+  // Last, so that witnesses of a value never asked about stay as they were.
+  if (skolem.kinds.has("char"))
+    options.push(charText(PRINTABLE[strategy % PRINTABLE.length] ?? "a"));
   return options[strategy % Math.max(options.length, 1)] ?? null;
 }

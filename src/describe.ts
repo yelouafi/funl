@@ -7,8 +7,9 @@ import {
   splitCondition,
 } from "./ast.ts";
 import type { Atom, Expression } from "./ast.ts";
+import { atomStringText, charText } from "./lexer.ts";
 import type { Operation, Value } from "./runtime.ts";
-import { dereference, formatValue } from "./store.ts";
+import { dereference, formatValue, knownString } from "./store.ts";
 import type { Store } from "./store.ts";
 import type { SourceRange } from "./source.ts";
 
@@ -35,12 +36,18 @@ function printExpression(expression: Expression, depth: number): string {
   switch (expression.kind) {
     case "integer":
       return String(expression.value);
+    case "char":
+      return charText(expression.value);
     case "variable":
     case "current":
     case "builtin":
       return expression.name;
     case "tuple":
-      return `(${expression.items.map(show).join(", ")}${expression.items.length === 1 ? "," : ""})`;
+      // A string literal is lowered to its characters; it is shown as written.
+      return (
+        atomStringText(expression.items) ??
+        `(${expression.items.map(show).join(", ")}${expression.items.length === 1 ? "," : ""})`
+      );
     case "lambda": {
       const plain = plainBody(expression);
       return plain === null
@@ -108,7 +115,10 @@ function callText(
 ): string {
   const { callee, argument } = expression;
   const inside =
-    argument.kind === "tuple" && argument.items.length !== 1
+    // A string argument is one value, printed as written: f["ab"].
+    argument.kind === "tuple" &&
+    argument.items.length !== 1 &&
+    atomStringText(argument.items) === null
       ? argument.items.map(show).join(", ")
       : show(argument);
   return `${show(callee)}${open}${inside}${close}`;
@@ -124,9 +134,16 @@ export function showDestination(store: Store, destination: Value): string {
   return dereference(store, destination).kind === "variable" ? shown : `${name} (is ${shown})`;
 }
 
-/** Tuples other than `(x,)` print their own parentheses, so a call needs none: `add(1, 2)`. */
-export function isMultiTuple(value: Value): boolean {
-  return value.kind === "tuple" && value.items.length !== 1;
+/**
+ * Tuples other than `(x,)` print their own parentheses, so a call lists
+ * their items: `add[1, 2]`. Not a string, which is one value: `f["ab"]`.
+ */
+export function isMultiTuple(store: Store, value: Value): boolean {
+  return (
+    value.kind === "tuple" &&
+    value.items.length !== 1 &&
+    knownString(value.items.map((item) => dereference(store, item))) === null
+  );
 }
 
 export function describeOperation(store: Store, operation: Operation): string {
@@ -163,7 +180,7 @@ export function describeOperation(store: Store, operation: Operation): string {
       const callee = dereference(store, operation.callee);
       const argument = dereference(store, operation.argument);
       const inside =
-        argument.kind === "tuple" && isMultiTuple(argument)
+        argument.kind === "tuple" && isMultiTuple(store, argument)
           ? argument.items.map(show).join(", ")
           : show(operation.argument);
       return `${show(callee)}[${inside}] → ${to(operation.destination)}`;
@@ -218,7 +235,7 @@ export function callLabel(
   const show = (value: Value): string => formatValue(store, value, { showInternalNames: false });
   const argument = dereference(store, operation.argument);
   const inside =
-    argument.kind === "tuple" && isMultiTuple(argument)
+    argument.kind === "tuple" && isMultiTuple(store, argument)
       ? argument.items.map(show).join(", ")
       : show(operation.argument);
   return `${operation.name}[${inside}]`;
@@ -303,6 +320,7 @@ function matchedTuple(match: Expression): Expression | null {
 function isAtomExpression(expression: Expression): expression is Atom {
   switch (expression.kind) {
     case "integer":
+    case "char":
     case "variable":
     case "tuple":
     case "lambda":

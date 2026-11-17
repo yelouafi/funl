@@ -85,6 +85,13 @@ A definition `f(p)<fx> := e` takes funl's whole effect set: `<iterates>` and
 the [heap effects](#heap-effects) as well as `<succeeds>`, `<decides>` and
 `<fails>`. The reference's `getLamSpecs` rejects the others (`SpecError`).
 
+#### Block-comment marks inside literals
+
+`"<#a#>"` is a string of five characters, and `'#'` before `'>'` is fine.
+The authors' parser reads `<#` and `#>` as the marks of a block comment and
+rejects them inside a character or string literal (pPrintable). funl has no
+block comments (its comments are `//`), so the marks are plain characters.
+
 #### Forms the reference reads and funl rejects
 
 These are gaps: each is an error in funl rather than given a meaning, to keep
@@ -337,6 +344,40 @@ inconclusive (`held-ending`, [verify.md](verify.md#what-is-a-call)). For
 example, with `nat(n: any)<decides> := { n >= 0; n }`, the function
 `g(x: nat)<succeeds> := { int[x]; 1 }` is inconclusive. What the rewriter
 gives on such a program is not measured.
+
+### Characters and strings
+
+A character is a literal and a string is the tuple of its characters, as
+in the authors' rewriter (srcToTerm). funl departs from it only in how it
+shows them, and in what verify and its tooling take for granted:
+
+#### A tuple of characters is shown as a string
+
+A non-empty tuple whose items are all known characters prints as a string:
+`('a', 'b')` and `"ab"` both print `"ab"`, as does `all{f["aa"]}` for a
+function returning `'a'` (`"a"`). `()` stays `()`. A verify witness that is a
+tuple of characters is written the same way (`"aa"`). Printed text parses back
+to the same value. The rewriter prints the array of characters.
+
+#### A character result is a known value
+
+Where verify takes the result of a function-typed argument for a known
+value, a result known to be a character counts as ground, as an integer
+does (trustsOpenResult in src/world.ts): it holds no unknown. So
+`f(g: type{(:char) => :char})<succeeds> := char[g['a']]` is proved.
+
+#### Messages call a tuple of characters a string
+
+A message names a non-empty tuple of characters "a string":
+`int fails: "ab" is a string`, `'a' does not match "ab": a character is
+not a string`. The rewriter has no such word; its values are arrays.
+
+#### Grid and boundary arguments include characters and strings
+
+Verify's search for examples, and the test grid, run each function on
+`'a'` and `"ab"` beside the integers and tuples, and on each character the
+program writes. This is tooling, not semantics: it changes which arguments
+are tried.
 
 ## Extensions beyond the authors' implementation
 

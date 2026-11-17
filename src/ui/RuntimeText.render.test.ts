@@ -27,3 +27,12 @@ describe("the lowering's names in runtime text", () => {
     expect(markup).toContain("int[n'];");
   });
 });
+
+describe("character and string literals in runtime text", () => {
+  it("are known values, not the lowering's names", () => {
+    const markup = render("Value 'a' must match ?x#1; \"a'b 3\" matches 'u2.");
+    expect(quiet(markup)).toEqual(["'u2"]);
+    expect(markup).toContain(">'a'<");
+    expect(markup).toContain(">&quot;a'b 3&quot;<");
+  });
+});

@@ -64,6 +64,7 @@ function atomValue(
 ): Value {
   switch (atom.kind) {
     case "integer":
+    case "char":
       return atom;
     case "variable": {
       const id = environment.get(atom.name);
@@ -100,6 +101,7 @@ function atomValue(
 function immediateAtoms(expression: Expression): readonly Atom[] {
   switch (expression.kind) {
     case "integer":
+    case "char":
     case "variable":
     case "tuple":
     case "lambda":
@@ -260,6 +262,7 @@ function evaluateWith(
 ): Transition {
   switch (expression.kind) {
     case "integer":
+    case "char":
     case "variable":
     case "tuple":
     case "lambda":
@@ -551,14 +554,17 @@ function executePrimitive(
     return executeOnSkolems(store, operation, left, right);
   }
   if (left.kind !== "integer" || right.kind !== "integer") {
+    // As the authors' rewriter, whose arithmetic and comparisons are stuck
+    // outside integers: characters are neither added nor ordered.
     const tuples = operation.operator === "+" && (left.kind === "tuple" || right.kind === "tuple");
+    const characters = left.kind === "char" || right.kind === "char";
     return {
       kind: "blocked",
       blocker: {
         reason: "unsupported",
         message: tuples
           ? "+ adds two integers or appends two tuples, not one of each."
-          : `${operation.operator} only accepts integers.`,
+          : `${operation.operator} only accepts integers${characters ? ", not characters" : ""}.`,
         variables: [],
       },
     };
@@ -633,11 +639,18 @@ function executeOnSkolems(
 ): Transition {
   if (store.world === null) throw new Error("A skolem exists only inside a verification.");
   const holder = store.world;
+  // Worded as the machine's own message for known values: a skolem known
+  // to be a character is a character there.
+  const character = (operand: Value): boolean =>
+    operand.kind === "char" ||
+    (operand.kind === "skolem" &&
+      ask(holder.current, { kind: "is", skolem: operand.id, is: "char" }) === "true");
+  const characters = character(left) || character(right);
   const notIntegers: Transition = {
     kind: "blocked",
     blocker: {
       reason: "unsupported",
-      message: `${operation.operator} only accepts integers.`,
+      message: `${operation.operator} only accepts integers${characters ? ", not characters" : ""}.`,
       variables: [],
     },
   };
@@ -751,11 +764,12 @@ function apply(
         },
       };
     case "integer":
+    case "char":
       return {
         kind: "blocked",
         blocker: {
           reason: "unsupported",
-          message: "An integer cannot be applied as a function.",
+          message: `${callee.kind === "integer" ? "An integer" : "A character"} cannot be applied as a function.`,
           variables: [],
         },
       };
@@ -913,8 +927,12 @@ function kindOf(value: Exclude<Value, Variable>): string {
   switch (value.kind) {
     case "integer":
       return "an integer";
+    case "char":
+      return "a character";
     case "tuple":
-      return "a tuple";
+      return value.items.length > 0 && value.items.every((item) => item.kind === "char")
+        ? "a string"
+        : "a tuple";
     case "closure":
     case "builtin":
       return "a function";
@@ -938,6 +956,7 @@ function kindOf(value: Exclude<Value, Variable>): string {
  */
 const typeKind: Readonly<Record<Exclude<TypeName, "any">, Kind>> = {
   int: "int",
+  char: "char",
   tuple: "tuple",
   type: "function",
 };
@@ -947,6 +966,8 @@ function valueKind(value: Exclude<Value, Variable | { kind: "skolem" }>): Kind {
   switch (value.kind) {
     case "integer":
       return "int";
+    case "char":
+      return "char";
     case "tuple":
       return "tuple";
     case "closure":
@@ -1506,6 +1527,7 @@ export function expressionMayChoose(expression: Expression): boolean {
     case "all": // Inner alternatives never split the enclosing search.
     case "check":
     case "integer":
+    case "char":
     case "variable":
     case "current":
     case "tuple":
@@ -1534,6 +1556,7 @@ function expressionMayUseReferences(expression: Expression): boolean {
         case "builtin":
           return !isTypeName(expression.callee.name);
         case "integer":
+        case "char":
         case "tuple":
           return false;
         case "variable":
@@ -1565,6 +1588,7 @@ function expressionMayUseReferences(expression: Expression): boolean {
     case "choice":
       return visit(expression.left) || visit(expression.right);
     case "integer":
+    case "char":
     case "variable":
     case "current":
     case "tuple":

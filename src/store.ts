@@ -1,5 +1,6 @@
 import { parameterSource, unreachable } from "./ast.ts";
 import type { Pattern } from "./ast.ts";
+import { charText, stringText } from "./lexer.ts";
 import type { Environment, RefId, Value, Variable, VariableId } from "./runtime.ts";
 import { markedSkolemText, resolveSkolem } from "./world.ts";
 import type { WorldHolder } from "./world.ts";
@@ -71,6 +72,7 @@ export function cloneStore(store: Store, world: WorldHolder | null = null): Stor
 function mapVariables(value: Value, variable: (id: VariableId) => Variable): Value {
   switch (value.kind) {
     case "integer":
+    case "char":
     case "builtin":
     case "ref":
     case "skolem":
@@ -416,6 +418,7 @@ export function occursIn(store: Store, id: VariableId, value: Value): boolean {
     case "tuple":
       return resolved.items.some((item) => occursIn(store, id, item));
     case "integer":
+    case "char":
     case "closure":
     case "builtin":
     case "ref":
@@ -435,6 +438,8 @@ export function formatValue(
   switch (resolved.kind) {
     case "integer":
       return String(resolved.value);
+    case "char":
+      return charText(resolved.value);
     case "variable": {
       const name = cellAt(store, resolved.id).name;
       if (!showInternalNames && name.startsWith("$")) {
@@ -450,6 +455,11 @@ export function formatValue(
       return `?${name}#${resolved.id}`;
     }
     case "tuple": {
+      // A string is a tuple of characters (see the char atom), shown as one
+      // once every item is known to be a character. () stays ().
+      const characters = resolved.items.map((item) => dereference(store, item));
+      const text = knownString(characters);
+      if (text !== null) return text;
       const contents = resolved.items
         .map((item) => formatValue(store, item, { showInternalNames }))
         .join(", ");
@@ -468,6 +478,20 @@ export function formatValue(
     default:
       return unreachable(resolved);
   }
+}
+
+/**
+ * `"ab"` for a non-empty tuple whose items are all characters, as funl
+ * writes a string; null for anything else, the empty tuple included.
+ */
+export function knownString(items: readonly Value[]): string | null {
+  if (items.length === 0) return null;
+  const characters: string[] = [];
+  for (const item of items) {
+    if (item.kind !== "char") return null;
+    characters.push(item.value);
+  }
+  return stringText(characters);
 }
 
 /** Copy data results out of the store while preserving IDs of residual unknowns. */

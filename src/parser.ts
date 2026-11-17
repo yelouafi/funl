@@ -11,7 +11,7 @@ import {
   unreachable,
 } from "./ast.ts";
 import type { Atom, CheckEffect, Effects, Expression, HeapEffect, Pattern } from "./ast.ts";
-import { tokenize } from "./lexer.ts";
+import { literalCodePoints, tokenize } from "./lexer.ts";
 import type { Token } from "./lexer.ts";
 import { ParseError } from "./source.ts";
 import type { SourceRange } from "./source.ts";
@@ -269,6 +269,7 @@ interface Temporary {
 function isAtom(expression: LocatedExpression): expression is LocatedExpression & Atom {
   switch (expression.kind) {
     case "integer":
+    case "char":
     case "variable":
     case "tuple":
     case "lambda":
@@ -1605,8 +1606,9 @@ class Parser {
         value: variable(result, range),
       };
     }
+    const literalKind = this.current().kind;
     const literal =
-      this.current().kind === "integer"
+      literalKind === "integer" || literalKind === "char" || literalKind === "string"
         ? endsItem(next(1))
         : this.at("-") && this.tokens[this.position + 1]?.kind === "integer" && endsItem(next(2));
     if (literal) {
@@ -2912,6 +2914,26 @@ class Parser {
         source: { start: token.range.start, end: digits.range.end },
       };
     }
+    if (token.kind === "char") {
+      this.take();
+      const [value] = literalCodePoints(token);
+      if (value === undefined) this.error("Expected a character.");
+      return { kind: "char", value, source: token.range };
+    }
+    if (token.kind === "string") {
+      // As the reference rewriter's srcToTerm, a string is the tuple of its
+      // characters: "ab" is ('a', 'b'), and "" is ().
+      this.take();
+      return {
+        kind: "tuple",
+        items: literalCodePoints(token).map((value) => ({
+          kind: "char",
+          value,
+          source: token.range,
+        })),
+        source: token.range,
+      };
+    }
     if (token.kind === "identifier") {
       this.take();
       return { kind: "variable", name: token.text, source: token.range };
@@ -3061,6 +3083,7 @@ function markReads(program: LocatedExpression, source: string): LocatedExpressio
           body: visit(node.body, without(vars, patternNames(node.parameter))),
         };
       case "integer":
+      case "char":
       case "builtin":
       case "current":
         return node;
@@ -3071,6 +3094,7 @@ function markReads(program: LocatedExpression, source: string): LocatedExpressio
   function visit(node: Expression, vars: ReadonlySet<string>): Expression {
     switch (node.kind) {
       case "integer":
+      case "char":
       case "variable":
       case "tuple":
       case "lambda":
