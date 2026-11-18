@@ -35,20 +35,11 @@ import { difference } from "./solver.ts";
 import type { Comparison, Term } from "./solver.ts";
 import { waitingWork } from "./verify.worlds.ts";
 import type { Waiting } from "./verify.worlds.ts";
-import {
-  ask,
-  everyKind,
-  forgetItem,
-  kindItem,
-  kindText,
-  kindsOf,
-  partName,
-  sameLengthTuple,
-  sameValueTuple,
-  skolemText,
-  tupleModel,
-} from "./world.ts";
-import type { Kind, Question, World } from "./world.ts";
+import { everyKind, kindText, kindsOf, partName, skolemText } from "./world.state.ts";
+import type { Kind, Question, World } from "./world.state.ts";
+import { forgetItem } from "./world.cells.ts";
+import { kindItem, sameLengthTuple, sameValueTuple, tupleModel } from "./world.tuples.ts";
+import { ask } from "./world.ts";
 
 type EachRequest = Extract<SearchRequest, { readonly kind: "each" }>;
 

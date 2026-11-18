@@ -5,7 +5,7 @@
  * means a symbolic step disagrees with the concrete one it stands for. Used
  * by the tests; it is not part of verify.
  *
- * Several witnesses are drawn from each world (src/world.ts): near zero, at
+ * Several witnesses are drawn from each world (src/world.witnesses.ts): near zero, at
  * the ends of its bounds and inside them, and, where the assumptions leave a
  * value open, of each kind. A finished world that is not replayed is listed
  * with the reason, so a test can say which worlds it leaves to the second
@@ -18,7 +18,7 @@ import type { Lambda } from "../runtime.ts";
 import { boundedRun } from "../verify.examples.ts";
 import { heldEnding, stuckBy, verify } from "../verify.ts";
 import type { FunctionReport, VerifyOptions } from "../verify.ts";
-import { witnesses } from "../world.ts";
+import { witnesses } from "../world.witnesses.ts";
 
 /** How a call ends: its number of results, or the way it does not finish. */
 type Ending = number | "stuck" | "limited";

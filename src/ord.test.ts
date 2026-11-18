@@ -6,7 +6,9 @@ import { countText, shapeText } from "./shape.ts";
 import { grid } from "./testing/grid.oracle.ts";
 import { replay } from "./testing/replay.oracle.ts";
 import { verdicts } from "./verdicts.ts";
-import { assume, codePointOf, newWorld, witnesses } from "./world.ts";
+import { newWorld } from "./world.state.ts";
+import { witnesses } from "./world.witnesses.ts";
+import { assume, codePointOf } from "./world.ts";
 
 /*
  * `ord`, a character's code point (docs/language.md; an approved departure,

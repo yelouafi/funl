@@ -2,8 +2,9 @@ import { parameterSource, unreachable } from "./ast.ts";
 import type { Pattern } from "./ast.ts";
 import { charText, stringText } from "./lexer.ts";
 import type { Environment, RefId, SkolemId, Value, Variable, VariableId } from "./runtime.ts";
-import { markedSkolemText, resolveSkolem } from "./world.ts";
-import type { WorldHolder } from "./world.ts";
+import { markedSkolemText } from "./world.state.ts";
+import type { WorldHolder } from "./world.state.ts";
+import { resolveSkolem } from "./world.ts";
 
 interface Cell {
   readonly name: string;

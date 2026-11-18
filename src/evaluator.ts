@@ -39,16 +39,10 @@ import {
   outsideVerify,
 } from "./declaration.ts";
 import type { VerifyContext } from "./declaration.ts";
-import {
-  ask,
-  codePointOf,
-  computedInteger,
-  integerTerm,
-  kindText,
-  kindsOf,
-  readAtComputed,
-} from "./world.ts";
-import type { Kind, Question } from "./world.ts";
+import { computedInteger, integerTerm, kindText, kindsOf } from "./world.state.ts";
+import type { Kind, Question } from "./world.state.ts";
+import { readAtComputed } from "./world.tuples.ts";
+import { ask, codePointOf } from "./world.ts";
 import type { Comparison } from "./solver.ts";
 import { callLabel, codeSnippet, showDestination } from "./describe.ts";
 import { dereference, formatValue, freshVariable, instantiatePattern, refName } from "./store.ts";

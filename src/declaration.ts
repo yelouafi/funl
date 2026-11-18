@@ -34,17 +34,18 @@ import type {
 } from "./runtime.ts";
 import { bindVariable, dereference, freshVariable, instantiatePattern } from "./store.ts";
 import type { Store } from "./store.ts";
+import { partName } from "./world.state.ts";
+import type { Question, World } from "./world.state.ts";
 import {
   ask,
   inRound,
   isArgumentPart,
   narrowedResult,
-  partName,
   relying,
   resultSkolem,
   typeResultSkolem,
 } from "./world.ts";
-import type { KindRange, Question, World } from "./world.ts";
+import type { KindRange } from "./world.ts";
 
 /**
  * What verify knows, at a step inside a verification, beyond the store: the

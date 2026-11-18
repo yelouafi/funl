@@ -3,10 +3,11 @@ import type { Transition, Value, VariableId } from "./runtime.ts";
 import { bindVariable, dereference, formatValue, occursIn } from "./store.ts";
 import type { Store } from "./store.ts";
 import { showDestination } from "./describe.ts";
-import { ask, characterTerm, integerTerm, partName } from "./world.ts";
+import { characterTerm, integerTerm, partName } from "./world.state.ts";
+import type { Kind, Question } from "./world.state.ts";
+import { tupleModel } from "./world.tuples.ts";
+import { ask } from "./world.ts";
 import type { Term } from "./solver.ts";
-import type { Kind, Question } from "./world.ts";
-import { tupleModel } from "./world.ts";
 import { matchAppend, settleBeforeMatch } from "./tuples.ts";
 
 export function unify(store: Store, left: Value, right: Value): Transition {
@@ -218,7 +219,7 @@ function unifySkolem(
   /**
    * The equation between two integers, or two characters, once both are
    * known to be such: the facts hold a character as its code point
-   * (isCharacter in src/world.ts).
+   * (isCharacter in src/world.state.ts).
    */
   const equalFacts = (right: Term, what: "integers" | "characters"): Transition => {
     const question: Question = {

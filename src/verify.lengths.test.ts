@@ -4,8 +4,11 @@ import { parse } from "./parser.ts";
 import { grid } from "./testing/grid.oracle.ts";
 import { replay } from "./testing/replay.oracle.ts";
 import { inconclusiveText } from "./verify.ts";
-import { ARGUMENT, assume, computedInteger, newWorld, withLength, witnesses } from "./world.ts";
-import type { World } from "./world.ts";
+import { ARGUMENT, computedInteger, newWorld } from "./world.state.ts";
+import type { World } from "./world.state.ts";
+import { withLength } from "./world.tuples.ts";
+import { witnesses } from "./world.witnesses.ts";
+import { assume } from "./world.ts";
 
 /*
  * Skolem tuples of unknown length (docs/verify.md, "Tuples of unknown

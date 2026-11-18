@@ -28,7 +28,8 @@ import type { Lambda } from "./runtime.ts";
 import type { SourceRange } from "./source.ts";
 import { EXAMPLE_STEPS, exampleSearch, noExamples } from "./verify.examples.ts";
 import type { ExampleSearch, Shown } from "./verify.examples.ts";
-import { minimalCondition, partName, readerText } from "./world.ts";
+import { partName } from "./world.state.ts";
+import { minimalCondition, readerText } from "./world.ts";
 import type { ParameterFacts } from "./world.ts";
 
 /**

@@ -13,8 +13,9 @@ import type { Blocker, Lambda, SearchRequest, Transition, Value } from "./runtim
 import type { SourceRange } from "./source.ts";
 import { answerImporter, dereference, formatValue } from "./store.ts";
 import type { Store } from "./store.ts";
-import { trustsOpenResult, witness } from "./world.ts";
-import type { World } from "./world.ts";
+import type { World } from "./world.state.ts";
+import { witness } from "./world.witnesses.ts";
+import { trustsOpenResult } from "./world.ts";
 
 /** One world of a verification, as it stands. */
 export interface WorldOutcome {

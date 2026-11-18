@@ -2,7 +2,7 @@
  * Tuples of unknown length inside a verification (docs/verify.md, "Tuples
  * of unknown length"). A skolem known to be a tuple may have no length the
  * world knows: a parameter `x: string`, or `tuple[x]`. The world keeps such
- * a tuple lazily (TupleModel in src/world.ts): a length skolem n, made only
+ * a tuple lazily (TupleModel in src/world.tuples.ts): a length skolem n, made only
  * once an operation needs it, the items read so far at their indices, and
  * the kinds every other item may be. An append of such tuples keeps its
  * parts. Each step here asks the world as a step on a skolem does ("Asking
@@ -17,21 +17,19 @@ import type { SkolemId } from "./runtime.ts";
 import type { Comparison, Term } from "./solver.ts";
 import { dereference, formatValue } from "./store.ts";
 import type { Store } from "./store.ts";
+import { integerTerm, kindText, kindsOf } from "./world.state.ts";
+import type { Kind, Question, World, WorldHolder } from "./world.state.ts";
 import {
   appended,
-  ask,
   indexPast,
-  integerTerm,
-  kindText,
-  kindsOf,
   lengthTerm,
   positionQuestion,
   readAtComputed,
   skolemFor,
   tupleModel,
   withItemAt,
-} from "./world.ts";
-import type { Kind, Question, World, WorldHolder } from "./world.ts";
+} from "./world.tuples.ts";
+import { ask } from "./world.ts";
 import { cellFacts, cellIntervals, contains } from "./cells.ts";
 import type { Cell } from "./cells.ts";
 
@@ -86,7 +84,7 @@ function adopt(holder: WorldHolder, next: World | "unsat"): Transition | null {
  * but not where each known item is, the world splits on each such index's
  * position (positionQuestion). The solver alone does not see that three
  * different indices below 2 cannot be; once each index is a constant, the
- * tuple is made one of known items (materialiseFixed in src/world.ts).
+ * tuple is made one of known items (materialiseFixed in src/world.tuples.ts).
  */
 function settle(world: World, id: SkolemId): Transition | null {
   const question = positionQuestion(world, id);
@@ -235,7 +233,7 @@ type Every = Answer<
  * kinds, as `string` asks with char. Each item the world knows
  * individually is asked first, kind by kind, as checkString asks each item
  * of a known tuple; then, for a tuple of unknown length, the every-item
- * question (src/world.ts), whose "no" is an item at an index of its own. An
+ * question (src/world.tuples.ts), whose "no" is an item at an index of its own. An
  * append's items are its parts'.
  */
 export function everyItem(store: Store, id: SkolemId, kinds: readonly Kind[]): Every {

@@ -19,7 +19,10 @@ verify is skolemised (`reduceOfType`, 1771-1791, "Skolemise" below).
 
 Code: `src/verify.ts` (the run, and how worlds are read),
 `src/verify.worlds.ts` (a verification read from the machine's state),
-`src/world.ts` (worlds), `src/solver.ts` (facts about integers),
+`src/world.ts` (asking and assuming, path conditions), `src/world.state.ts`
+(what a world holds), `src/world.tuples.ts` and `src/world.cells.ts`
+(tuples of unknown length and value cells, as a world keeps them),
+`src/world.witnesses.ts` (witnesses), `src/solver.ts` (facts about integers),
 `src/tuples.ts` and `src/each.ts` (tuples of unknown length, and a `for`
 over one),
 `src/declaration.ts` (calls taken by declaration), `src/skolemise.ts`
@@ -171,7 +174,7 @@ ground: it binds a logic variable like any value, crosses search boundaries
 without a proxy, and nothing binds it. What is known of it is in the world.
 
 **A world** is one copy of a verification: a path condition and the machine
-state under it (`World` in `src/world.ts`). The path condition is the facts
+state under it (`World` in `src/world.state.ts`). The path condition is the facts
 about integer skolems ("The solver"); per skolem, the kinds it may still be
 (int, tuple, function, reference), its items once assumed a tuple of known
 length, and the lengths it is assumed not to have; for a function, whether
@@ -241,7 +244,7 @@ A skolem known to be a tuple may have no length the world knows: `x:
 string`, `tuple[x]`, a callee's `: string` result. The authors' verify keeps
 it opaque (indexing is `VSkolApply`, `+` is stuck); funl models it, and each
 step is listed in departures.md ("Tuples of unknown length"). Code:
-`src/tuples.ts` (the steps), `TupleModel` in `src/world.ts` (the state).
+`src/tuples.ts` (the steps), `TupleModel` in `src/world.tuples.ts` (the state).
 
 **Lazy length.** Such a skolem has, besides its kinds and `notLengths`, a
 length skolem n, made only when an operation needs it: an index, the "no"

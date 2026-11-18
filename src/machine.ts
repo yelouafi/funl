@@ -48,19 +48,10 @@ import type { Store } from "./store.ts";
 import type { SourceRange } from "./source.ts";
 import { codeSnippet, describeAlternative, describeOperation } from "./describe.ts";
 import { isBookkeeping } from "./bookkeeping.ts";
-import {
-  ARGUMENT,
-  ask,
-  assume,
-  cellItem,
-  forgetItem,
-  skolemText,
-  kindText,
-  newWorld,
-  partName,
-  questionSkolems,
-  questionText,
-} from "./world.ts";
+import { ARGUMENT, kindText, newWorld, partName, skolemText } from "./world.state.ts";
+import type { Question, WorldHolder } from "./world.state.ts";
+import { cellItem, forgetItem } from "./world.cells.ts";
+import { ask, assume, questionSkolems, questionText } from "./world.ts";
 import {
   CELLS_PER_KIND,
   ROUND_CALLS,
@@ -71,7 +62,6 @@ import {
   roundCondition,
 } from "./each.ts";
 import { cellText, sameCell, splitCell, wholeLine } from "./cells.ts";
-import type { Question, WorldHolder } from "./world.ts";
 import { reachesUnknown } from "./declaration.ts";
 import { assumedInto, verificationsIn, verifiedInto } from "./verify.worlds.ts";
 import type { Verification } from "./verify.worlds.ts";

@@ -20,7 +20,7 @@ import type {
 } from "./runtime.ts";
 import type { SourceRange } from "./source.ts";
 import type { Store } from "./store.ts";
-import type { Kind, Question } from "./world.ts";
+import type { Kind, Question } from "./world.state.ts";
 import type { Cell } from "./cells.ts";
 import type { Environment, SearchRequest as Request } from "./runtime.ts";
 

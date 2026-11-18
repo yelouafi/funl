@@ -6,17 +6,10 @@ import { infer } from "./infer.ts";
 import { DEFAULT_VERIFY_LIMITS, Machine } from "./machine.ts";
 import type { RunResult } from "./machine.ts";
 import { parse } from "./parser.ts";
-import {
-  ARGUMENT,
-  ask,
-  assume,
-  computedInteger,
-  newWorld,
-  readerText,
-  witness,
-  witnesses,
-} from "./world.ts";
-import type { Question, World } from "./world.ts";
+import { ARGUMENT, computedInteger, newWorld } from "./world.state.ts";
+import type { Question, World } from "./world.state.ts";
+import { witness, witnesses } from "./world.witnesses.ts";
+import { ask, assume, readerText } from "./world.ts";
 import { GRID_ARGUMENTS, boundaryArguments, grid, runsOver } from "./testing/grid.oracle.ts";
 import {
   boundedRun,

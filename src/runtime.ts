@@ -7,7 +7,7 @@ import type {
   Pattern,
   BuiltinName,
 } from "./ast.ts";
-import type { Kind, Question } from "./world.ts";
+import type { Kind, Question } from "./world.state.ts";
 
 /**
  * verify, assume and each exist only in verify mode (docs/verify.md): each

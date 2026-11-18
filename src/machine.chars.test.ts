@@ -10,7 +10,9 @@ import { shapeText as shapeTextOf } from "./shape.ts";
 import { ParseError } from "./source.ts";
 import { grid } from "./testing/grid.oracle.ts";
 import { replay } from "./testing/replay.oracle.ts";
-import { ARGUMENT, assume, characterTerm, newWorld, readerText, witnesses } from "./world.ts";
+import { ARGUMENT, characterTerm, newWorld } from "./world.state.ts";
+import { witnesses } from "./world.witnesses.ts";
+import { assume, readerText } from "./world.ts";
 
 /*
  * Characters and strings, as the reference rewriter has them: a character
