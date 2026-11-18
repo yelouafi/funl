@@ -23,6 +23,7 @@ import type {
   Operation,
   SearchKind,
   SearchRequest,
+  SkolemId,
   Transition,
   Value,
   Variable,
@@ -58,8 +59,8 @@ import {
   questionSkolems,
   questionText,
 } from "./world.ts";
-import { allOver, eachInto, eachMayChoose, eachOver } from "./each.ts";
-import type { WorldHolder } from "./world.ts";
+import { ROUND_CALLS, allOver, eachInto, eachMayChoose, eachOver } from "./each.ts";
+import type { Question, WorldHolder } from "./world.ts";
 import { reachesUnknown } from "./declaration.ts";
 import { assumedInto, verificationsIn, verifiedInto } from "./verify.worlds.ts";
 import type { Verification } from "./verify.worlds.ts";
@@ -307,6 +308,8 @@ function createSearch(
       : (outerStore?.world ?? null);
   const store = createStore(outerStore?.refs, world);
   if (outerStore) captureHeap(outerStore, store);
+  // A search inside a round of a for checked per item kind is in its case.
+  store.round = outerStore?.round ?? null;
   const output = freshVariable(store, "$result", frame);
   const names = freeVariables(expression);
   const captures = new Map(
@@ -416,6 +419,8 @@ function eachRounds(
   if (item === undefined) throw new Error(`An each search declares its item ${request.item}.`);
   return request.rounds.map((round, position): Branch => {
     const own = cloneStore(store);
+    // A round starts with no case of its own (Store.round).
+    own.round = new Map(store.round ?? []);
     return {
       id: `root.${position}`,
       choices: [
@@ -1243,10 +1248,105 @@ function requestOfWorld(
   asked: WorldRequest | undefined,
   details: EventDetails,
 ): StepEvent {
+  if (asked?.kind === "assume" && isRoundCase(state, branch, asked.question)) {
+    // Whether a call taken by declaration in a round returns is a case of
+    // the round, not a question for the world: the round is split, up to
+    // a number of calls per round (each doubles its cases).
+    if (roundCalls(state, branch.choices[0]?.alternative).size < ROUND_CALLS) {
+      const event = recordEvent(state, branch, details);
+      splitRound(state, branch, event, asked.question);
+      return event;
+    }
+    asked = {
+      kind: "abandon",
+      reason: `Verify does not model this for over a tuple of unknown length: a round of it takes more than ${ROUND_CALLS} calls that may fail by their declaration, each of which doubles its cases.`,
+    };
+  }
   const request = asked === undefined ? undefined : roundRequest(state, branch, asked);
   const event = recordEvent(state, branch, request ? { ...details, world: request } : details);
   if (request !== undefined && state.kind === "verify") actOnRequest(state, branch, event, request);
   return event;
+}
+
+/**
+ * Whether a question from a round of an each search is whether a call its
+ * round took by its <decides> declaration returns (World.roundResults).
+ */
+function isRoundCase(state: SearchState, branch: Branch, question: Question): boolean {
+  const holder = branch.store.world;
+  return (
+    state.kind === "each" &&
+    holder !== null &&
+    question.kind === "returns" &&
+    holder.current.roundResults.has(question.skolem)
+  );
+}
+
+/** The calls a round of an each search has split its cases on (Store.round), by result. */
+export function roundCalls(state: SearchState, round: number | undefined): Set<SkolemId> {
+  const calls = new Set<SkolemId>();
+  for (const branch of state.branches) {
+    if (branch.choices[0]?.alternative !== round) continue;
+    for (const id of (branch.store.round ?? new Map<SkolemId, boolean>()).keys()) calls.add(id);
+  }
+  return calls;
+}
+
+/**
+ * Split the branch that asked whether a call it took by its <decides>
+ * declaration returns: it, and every search in it, is copied once per
+ * answer, the answer kept in its stores (Store.round). The copies are cases
+ * of the round, not alternatives of a choice, nor worlds: the world is
+ * shared, and each case says what the body does on the items where the
+ * call goes that way. Only the asking branch is split: its sibling
+ * alternatives have made no call yet, or their own (src/each.ts classes
+ * the round over every assignment of answers to its calls).
+ */
+function splitRound(
+  state: SearchState,
+  asking: Branch,
+  event: StepEvent,
+  question: Question,
+): void {
+  if (question.kind !== "returns") throw new Error("A round splits on whether a call returns.");
+  const holder = asking.store.world;
+  if (holder === null) throw new Error("A round belongs to a verification.");
+  const copies = [true, false].map((answer, position): Branch => {
+    const copy: Branch = {
+      ...asking,
+      id: `${asking.id}.${position}`,
+      choices: [
+        ...asking.choices,
+        {
+          step: event.step,
+          forkSource: event.source,
+          alternative: position,
+          count: 2,
+          label: questionText(holder.current, question, answer),
+          source: event.source,
+          within: null,
+          roundCase: true,
+        },
+      ],
+      store: cloneStore(asking.store),
+      searches: cloneSearches(asking),
+      work: asking.work.map((pending) => ({ ...pending })),
+      revision: asking.revision + 1,
+      status: "running",
+      diagnostic: null,
+    };
+    takeCase(copy, question.skolem, answer);
+    return copy;
+  });
+  state.branches.splice(state.branches.indexOf(asking), 1, ...copies);
+}
+
+/** A branch, and every search in it, in the case where the call with this result went so. */
+function takeCase(branch: Branch, result: SkolemId, answer: boolean): void {
+  branch.store.round = new Map(branch.store.round ?? []).set(result, answer);
+  for (const search of branch.searches.values()) {
+    for (const inner of search.state.branches) takeCase(inner, result, answer);
+  }
 }
 
 /**
@@ -1331,7 +1431,15 @@ function requestMessage(branch: Branch, request: WorldRequest): string {
   if (request.kind !== "assume") return request.reason;
   const world = branch.store.world;
   if (world === null) throw new Error("Only a step inside a verification asks its world.");
-  return `No assumption settles whether ${questionText(world.current, request.question, true)}: the verification splits on it.`;
+  const question = request.question;
+  if (
+    branch.store.round !== null &&
+    question.kind === "returns" &&
+    world.current.roundResults.has(question.skolem)
+  ) {
+    return `Whether ${questionText(world.current, question, true)} is a case of the round: it splits in two, the call returning in one and failing in the other.`;
+  }
+  return `No assumption settles whether ${questionText(world.current, question, true)}: the verification splits on it.`;
 }
 
 /**

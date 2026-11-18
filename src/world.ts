@@ -82,7 +82,22 @@ export type Question =
    * concrete witness. With no kinds, it asks whether the tuple has no items
    * but those known, which are then none.
    */
-  | { readonly kind: "every"; readonly skolem: SkolemId; readonly kinds: readonly Kind[] };
+  | { readonly kind: "every"; readonly skolem: SkolemId; readonly kinds: readonly Kind[] }
+  /**
+   * Whether no item of the tuple (skolem) lands in a case of its round that
+   * fails, in one for checked per item kind, known by its tuple and its
+   * search's first skolem (base): the cases of a round are how the calls it
+   * took by their <decides> declaration went (src/each.ts). Asked where a
+   * kind's round fails in some of its cases and not in others: "no" is an
+   * item on which the calls fail the body, and the for fails. callees names
+   * the calls, as `d[c]`, for the text.
+   */
+  | {
+      readonly kind: "noFailingCase";
+      readonly skolem: SkolemId;
+      readonly base: SkolemId;
+      readonly callees: readonly string[];
+    };
 
 /**
  * An item of a tuple of unknown length, read at an index: a constant, or an
@@ -206,6 +221,14 @@ export interface World {
    */
   readonly forResults: ReadonlyMap<SkolemId, SkolemId>;
   /**
+   * The results of calls taken by declaration inside a round of a for
+   * checked per item kind: whether such a call returns is a case of its
+   * round, not a question for the world (src/machine.ts).
+   */
+  readonly roundResults: ReadonlySet<SkolemId>;
+  /** The answers to "noFailingCase" questions, by `tuple@base`. */
+  readonly failingCases: ReadonlyMap<string, boolean>;
+  /**
    * Whether the world summarises a tuple of unknown length: it read items at
    * two indices that are not constants (the solver keeps no count of
    * distinct indices: three different indices below 2 are not found unsat),
@@ -249,6 +272,8 @@ export function newWorld(argumentName: string): World {
     typeResults: new Set(),
     lengths: new Set(),
     forResults: new Map(),
+    roundResults: new Set(),
+    failingCases: new Map(),
     summarised: false,
     lost: null,
   };
@@ -460,6 +485,41 @@ export function typeResultSkolem(world: World, name: string): [World, SkolemId] 
   ];
 }
 
+/** The world, knowing this call's result was made in a round of a for checked per item kind. */
+export function inRound(world: World, result: SkolemId): World {
+  return { ...world, roundResults: new Set(world.roundResults).add(result) };
+}
+
+/** A built-in type a declared range may be, which says only what kind its value is. */
+export type KindRange = "int" | "char" | "tuple" | "string" | "any";
+
+/**
+ * The result of a call taken by declaration, narrowed to what a range of a
+ * built-in type accepts, as running the range on it would conclude: its
+ * kind, and for `string` that every item is a character. Used inside a
+ * round of a for checked per item kind, where running the range would ask
+ * the world about a value the round made (docs/departures.md).
+ */
+export function narrowedResult(world: World, id: SkolemId, range: KindRange): World {
+  const skolem = skolemAt(world, id);
+  const only = (kind: Kind): ReadonlySet<Kind> =>
+    new Set([...skolem.kinds].filter((k) => k === kind));
+  switch (range) {
+    case "any":
+      return world;
+    case "int":
+    case "char":
+    case "tuple":
+      return withSkolem(world, id, { ...skolem, kinds: only(range) });
+    case "string":
+      return withSkolem(world, id, {
+        ...skolem,
+        kinds: only("tuple"),
+        every: new Set([...skolem.every].filter((kind) => kind === "char")),
+      });
+  }
+}
+
 /** A new skolem for an ascription's value (World.ascribed). */
 export function ascribedSkolem(world: World, name: string): [World, SkolemId] {
   const id = world.next;
@@ -587,6 +647,10 @@ export function ask(world: World, question: Question): "true" | "false" | "unkno
       const { returned } = skolemAt(world, question.skolem);
       return returned === null ? "unknown" : returned ? "true" : "false";
     }
+    case "noFailingCase": {
+      const answered = world.failingCases.get(failingCaseKey(question));
+      return answered === undefined ? "unknown" : answered ? "true" : "false";
+    }
     case "type": {
       const { kinds, type } = skolemAt(world, question.skolem);
       if (!kinds.has("function")) return "false";
@@ -692,7 +756,22 @@ function assumeOnly(world: World, question: Question, answer: boolean): World | 
         : someItemIsNot(world, question.skolem, question.kinds);
       return next === "unsat" ? next : { ...next, assumed, asked };
     }
+    case "noFailingCase": {
+      const key = failingCaseKey(question);
+      const earlier = world.failingCases.get(key);
+      if (earlier !== undefined && earlier !== answer) return "unsat";
+      return {
+        ...world,
+        failingCases: new Map(world.failingCases).set(key, answer),
+        assumed,
+        asked,
+      };
+    }
   }
+}
+
+function failingCaseKey(question: Extract<Question, { kind: "noFailingCase" }>): string {
+  return `${question.skolem}@${question.base}`;
 }
 
 // Tuples of unknown length (docs/verify.md, "Tuples of unknown length").
@@ -1335,6 +1414,11 @@ export function questionText(world: World, question: Question, answer: boolean):
       return `${skolemAt(world, question.skolem).name} is ${answer ? "" : "not "}a tuple of ${question.length}`;
     case "returns":
       return `${skolemAt(world, question.skolem).name} ${answer ? "returns" : "fails"}`;
+    case "noFailingCase": {
+      const calls = question.callees.join(", ");
+      const { name } = skolemAt(world, question.skolem);
+      return `the calls ${calls} fail the body on ${answer ? "no" : "some"} item of ${name}`;
+    }
     case "type":
       return `${skolemAt(world, question.skolem).name} ${answer ? "is a type" : "is declared <iterates>"}`;
     case "every": {

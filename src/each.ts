@@ -40,9 +40,10 @@ import {
   partName,
   sameLengthTuple,
   sameValueTuple,
+  skolemText,
   tupleModel,
 } from "./world.ts";
-import type { Kind, World } from "./world.ts";
+import type { Kind, Question, World } from "./world.ts";
 
 type EachRequest = Extract<SearchRequest, { readonly kind: "each" }>;
 
@@ -66,9 +67,13 @@ function itemOf(condition: Expression): { readonly item: string; readonly tuple:
   return { item, tuple: callee.name };
 }
 
-/** How many skolems of the sorts a call taken by declaration or an ascription adds. */
+/**
+ * How many skolems of the sorts an ascription or a call to an unknown type
+ * adds. A call taken by declaration is followed (its result, and whether
+ * it returns, are cases of its round).
+ */
 function escapes(world: World): number {
-  return world.relies.size + world.results.size + world.ascribed.size + world.typeResults.size;
+  return world.ascribed.size + world.typeResults.size;
 }
 
 /**
@@ -341,12 +346,8 @@ function asked(transition: Transition): Exclude<Transition, { readonly kind: "co
 function stuckFor(
   shown: string,
   stuckKinds: readonly Kind[],
-  classes: ReadonlyMap<Kind, RoundClass>,
+  rounds: readonly Extract<RoundClass, { kind: "K" }>[],
 ): Extract<Transition, { readonly kind: "blocked" }> {
-  const rounds = stuckKinds.flatMap((kind) => {
-    const found = classes.get(kind);
-    return found?.kind === "K" ? [found] : [];
-  });
   const [first] = rounds;
   const broken =
     first !== undefined &&
@@ -380,10 +381,8 @@ export function eachMayChoose(branch: Branch, task: Task): boolean {
   }
   const ended = task.waiting?.blocker.reason;
   if (ended !== "unsupported" && ended !== "broken") return true;
-  // Stuck for good: its K kinds agree here, or the for waits instead (eachInto).
-  return [...roundClasses(entry.state, entry.request).values()].some(
-    (found) => found.kind === "K" && found.holds,
-  );
+  // Stuck for good: its K cases agree here, or the for waits instead (eachInto).
+  return stuckCases(kindEndings(entry.state, entry.request)).some((found) => found.holds);
 }
 
 /** Whether an alternative's work that waits may still choose, as a run's leftover work would. */
@@ -483,13 +482,114 @@ function classOf(alternatives: readonly Branch[]): RoundClass {
   };
 }
 
-/** Each kind's round, classed (classOf): its alternatives are the branches it began. */
-function roundClasses(state: SearchState, request: EachRequest): Map<Kind, RoundClass> {
-  return new Map(
-    request.rounds.map(({ kind }) => [
-      kind,
-      classOf(state.branches.filter((branch) => roundOf(request, branch).kind === kind)),
+/** "No item lands in a failing case of its round", with the names of the calls its cases split on. */
+function noFailingCase(world: World, state: SearchState, request: EachRequest): Question {
+  const calls = new Set(
+    state.branches.flatMap((branch) => [
+      ...(branch.store.round ?? new Map<SkolemId, boolean>()).keys(),
     ]),
+  );
+  const names = [...calls]
+    .filter((id) => id >= request.base)
+    .map((id) => skolemText(world, id, 0n));
+  return {
+    kind: "noFailingCase",
+    skolem: request.tuple,
+    base: request.base,
+    callees: [...new Set(names)],
+  };
+}
+
+/**
+ * How one kind's round ends, over its cases. A call taken by its <decides>
+ * declaration in a round splits it in two cases (src/machine.ts): one goes
+ * on with the call's result, the other fails there. Each case is classed
+ * (classOf); the kind ends as its most severe case but F, and straddles
+ * where some case is F: whether its round fails on an item then depends on
+ * how the calls go on it (the "noFailingCase" question, eachInto). It waits
+ * where a case waits, and holds where a case holds.
+ */
+type KindEnding =
+  | { readonly kind: "W"; readonly holds: boolean }
+  | { readonly kind: "F" }
+  | {
+      readonly kind: "S" | "K" | "M";
+      /** Its cases but the failing ones. */
+      readonly cases: readonly RoundClass[];
+      readonly straddles: boolean;
+      readonly holds: boolean;
+    };
+
+/**
+ * The most calls taken by <decides> declaration one round of a for splits
+ * its cases on (splitRound in src/machine.ts, which abandons the world
+ * past it): casesOf enumerates 2 ** calls cases. A call is counted by its
+ * result, so one written once but reached in two alternatives of a round
+ * (`(d[c]; 1) | (d[c]; 2)`, after the fork) counts twice; so do the calls an
+ * enclosing round split on, which a nested for's rounds inherit.
+ */
+export const ROUND_CALLS = 6;
+
+/**
+ * The cases of one round: for each way its calls may go (each call
+ * returning or failing), the alternatives that go that way. A branch is in
+ * every case its own answers (Store.round) do not contradict: one that has
+ * not made a call yet is in the cases of both answers to it.
+ */
+function casesOf(round: readonly Branch[]): Branch[][] {
+  const answers = (branch: Branch): ReadonlyMap<SkolemId, boolean> =>
+    branch.store.round ?? new Map<SkolemId, boolean>();
+  // A call answered alike in every branch (one an enclosing round split
+  // on) is no case of this round.
+  const calls = [...new Set(round.flatMap((branch) => [...answers(branch).keys()]))].filter(
+    (call) => new Set(round.map((branch) => answers(branch).get(call))).size > 1,
+  );
+  if (calls.length > ROUND_CALLS) throw new Error("A round splits on at most ROUND_CALLS calls.");
+  const cases: Branch[][] = [];
+  for (let assignment = 0; assignment < 2 ** calls.length; assignment++) {
+    const answer = (index: number): boolean => (assignment & (1 << index)) === 0;
+    cases.push(
+      round.filter((branch) =>
+        calls.every((call, index) => {
+          const taken = branch.store.round?.get(call);
+          return taken === undefined || taken === answer(index);
+        }),
+      ),
+    );
+  }
+  return cases;
+}
+
+/** Each kind's round, over its cases (KindEnding). */
+function kindEndings(state: SearchState, request: EachRequest): Map<Kind, KindEnding> {
+  const endings = new Map<Kind, KindEnding>();
+  for (const { kind } of request.rounds) {
+    const round = state.branches.filter((branch) => roundOf(request, branch).kind === kind);
+    const cases = casesOf(round).map(classOf);
+    const holds = cases.some((found) => found.kind !== "S" && found.kind !== "F" && found.holds);
+    if (cases.some((found) => found.kind === "W")) {
+      endings.set(kind, { kind: "W", holds });
+      continue;
+    }
+    const rest = cases.filter((found) => found.kind !== "F");
+    const most = rest.reduce<"S" | "K" | "M" | null>((worst, found) => {
+      if (found.kind === "W") return worst;
+      return worst === null || severity[found.kind] > severity[worst] ? found.kind : worst;
+    }, null);
+    endings.set(
+      kind,
+      most === null
+        ? { kind: "F" }
+        : { kind: most, cases: rest, straddles: rest.length < cases.length, holds },
+    );
+  }
+  return endings;
+}
+
+/** The K cases of the kinds that end K. */
+function stuckCases(endings: ReadonlyMap<Kind, KindEnding>): Extract<RoundClass, { kind: "K" }>[] {
+  return [...endings.values()].flatMap((ending) =>
+    ending.kind === "K" ? ending.cases.flatMap((found) => (found.kind === "K" ? [found] : [])) : [],
   );
 }
 
@@ -534,20 +634,21 @@ export function eachInto(
       return notModelled(`its body ends ${on} with ${branch.diagnostic ?? "an error"}`);
     }
   }
-  const classes = roundClasses(state, request);
-  for (const [kind, found] of classes) {
+  const endings = kindEndings(state, request);
+  for (const [kind, ending] of endings) {
     // A matched for matches its argument once its condition is done, even
     // while a body is stuck: what a run then does is not read here.
-    if (found.kind === "K" && request.input !== undefined) {
+    const [stuck] = ending.kind === "K" ? stuckCases(new Map([[kind, ending]])) : [];
+    if (stuck !== undefined && request.input !== undefined) {
       return notModelled(
-        `its body is stuck on an item of ${shown} that is ${kindText[kind]} (${found.message}), and the for is matched against a value`,
+        `its body is stuck on an item of ${shown} that is ${kindText[kind]} (${stuck.message}), and the for is matched against a value`,
       );
     }
   }
-  const kindsWhere = (matches: (found: RoundClass) => boolean): Kind[] =>
+  const kindsWhere = (matches: (ending: KindEnding) => boolean): Kind[] =>
     [...everyKind].filter((kind) => {
-      const found = classes.get(kind);
-      return found !== undefined && matches(found);
+      const ending = endings.get(kind);
+      return ending !== undefined && matches(ending);
     });
   /** The world's answer to "every item of x is of one of these kinds", or the split. */
   const everyIn = (kinds: readonly Kind[]) => everyItem(store, request.tuple, kinds);
@@ -560,95 +661,117 @@ export function eachInto(
         ? `for fails: ${shown} has an item, and the body fails on every item.`
         : `for fails: some item of ${shown} is not ${kindsText(holding)}, and the body fails on an item of its kind.`,
   });
-  const waiting = kindsWhere((found) => found.kind === "W").length > 0;
-  const holdingBack = kindsWhere(
-    (found) => found.kind !== "S" && found.kind !== "F" && found.holds,
-  );
-  const notFailing = kindsWhere((found) => found.kind !== "F");
-  if (notFailing.length < classes.size && (waiting || holdingBack.length > 0)) {
+  const waitsFor = (why: string): Extract<Transition, { kind: "blocked" }> => ({
+    kind: "blocked",
+    blocker: { reason: "search", variables: [], message: `for waits: ${why}.` },
+  });
+  const straddles = (ending: KindEnding): boolean =>
+    ending.kind !== "W" && ending.kind !== "F" && ending.straddles;
+  const waiting = kindsWhere((ending) => ending.kind === "W").length > 0;
+  const holdingBack = kindsWhere((ending) => ending.kind !== "F" && ending.holds);
+  const notFailing = kindsWhere((ending) => ending.kind !== "F");
+  const sure = kindsWhere((ending) => ending.kind !== "F" && !straddles(ending));
+  if (waiting || holdingBack.length > 0) {
     // An item whose round fails fails the for, wherever another waits or is
     // stuck; but not where a round left stuck may still choose: that work
     // is the run's, before a later item's round, whose own choices then
-    // wait behind it, so the failure may never come.
+    // wait behind it, so the failure may never come. Nor where an item's
+    // round fails only in some cases, beside one that holds.
+    if (notFailing.length < endings.size) {
+      const every = everyIn(notFailing);
+      if (every.kind === "ask") return asked(every.transition);
+      if (!every.value.holds) {
+        if (holdingBack.length === 0) return failure(notFailing);
+        return waitsFor(
+          `its body fails on some items of ${shown}, and is stuck on others where it may still choose`,
+        );
+      }
+    }
+    if (holdingBack.length > 0 && sure.length < notFailing.length) {
+      const every = everyIn(sure);
+      if (every.kind === "ask") return asked(every.transition);
+      if (!every.value.holds) {
+        return waitsFor(
+          `its body may fail on some items of ${shown}, and is stuck on others where it may still choose`,
+        );
+      }
+    }
+  }
+  if (waiting) return waitsFor(`its body waits on an item of ${shown}`);
+  if (escapes(holder.current) !== request.before) {
+    return notModelled("its body forgets an ascription's value or calls an unknown type");
+  }
+  const severityOf = (ending: KindEnding): number => {
+    if (ending.kind === "W") throw new Error("A waiting round ends nothing: the for waits.");
+    return severity[ending.kind];
+  };
+  // F: an item of a kind whose round always fails fails the for; then, where
+  // some kind's round fails only in some cases, whether an item lands in one.
+  if (notFailing.length < endings.size) {
     const every = everyIn(notFailing);
     if (every.kind === "ask") return asked(every.transition);
-    if (!every.value.holds) {
-      if (holdingBack.length === 0) return failure(notFailing);
+    if (!every.value.holds) return failure(notFailing);
+  }
+  if (sure.length < notFailing.length) {
+    const calls = noFailingCase(holder.current, state, request);
+    const answer = ask(holder.current, calls);
+    if (answer === "unknown") return { kind: "assume", question: calls };
+    if (answer === "false") {
+      // Some item lands in a failing case: one of a kind whose round has one.
+      const every = everyIn(sure);
+      if (every.kind === "ask") return asked(every.transition);
+      if (every.value.holds) {
+        return {
+          kind: "discharge",
+          message: `no item of ${shown} is of a kind whose round has a failing case, so none lands in one.`,
+        };
+      }
       return {
-        kind: "blocked",
-        blocker: {
-          reason: "search",
-          variables: [],
-          message: `for waits: its body fails on some items of ${shown}, and is stuck on others where it may still choose.`,
-        },
+        kind: "failure",
+        message: `for fails: the calls its body takes by declaration fail it on some item of ${shown}.`,
       };
     }
   }
-  if (waiting) {
-    return {
-      kind: "blocked",
-      blocker: {
-        reason: "search",
-        variables: [],
-        message: `for waits: its body waits on an item of ${shown}.`,
-      },
-    };
-  }
-  if (escapes(holder.current) !== request.before) {
-    return notModelled("its body takes a call by its declaration or forgets an ascription's value");
-  }
-  const severityOf = (found: RoundClass): number => {
-    if (found.kind === "W") throw new Error("A waiting round ends nothing: the for waits.");
-    return severity[found.kind];
-  };
-  const above: readonly (readonly [Ending, Exclude<Ending, "S">])[] = [
-    ["M", "F"],
+  const above: readonly (readonly [Ending, "M" | "K"])[] = [
     ["K", "M"],
     ["S", "K"],
   ];
   for (const [threshold, next] of above) {
-    if (kindsWhere((found) => found.kind === next).length === 0) continue;
-    const within = kindsWhere((found) => severityOf(found) <= severity[threshold]);
+    if (kindsWhere((ending) => ending.kind === next).length === 0) continue;
+    const within = kindsWhere((ending) => severityOf(ending) <= severity[threshold]);
     const every = everyIn(within);
     if (every.kind === "ask") return asked(every.transition);
     if (every.value.holds) continue;
     switch (next) {
-      case "F":
-        return failure(within);
       case "M":
         return notModelled(
-          `its body gives several results, or a result beside a stuck alternative, on an item of ${shown} that is ${kindsText(kindsWhere((found) => found.kind === "M"))}`,
+          `its body gives several results, or a result beside a stuck alternative, on an item of ${shown} that is ${kindsText(kindsWhere((ending) => ending.kind === "M"))}`,
         );
       case "K": {
         // Later choices wait for the for while a stuck round's leftover
         // work may still choose (eachMayChoose). Rounds that differ there
         // leave the run's order to the kinds present: verify's own wait.
-        const leftovers = [...classes.values()].flatMap((found) =>
-          found.kind === "K" ? [found.holds] : [],
-        );
+        const leftovers = stuckCases(endings).map((found) => found.holds);
         if (leftovers.some((choose) => choose) && !leftovers.every((choose) => choose)) {
-          return {
-            kind: "blocked",
-            blocker: {
-              reason: "search",
-              variables: [],
-              message: `for waits: its body is stuck on some items of ${shown}, where it may still choose on some kinds and not on others.`,
-            },
-          };
+          return waitsFor(
+            `its body is stuck on some items of ${shown}, where it may still choose on some kinds and not on others`,
+          );
         }
         return stuckFor(
           shown,
-          kindsWhere((found) => found.kind === "K"),
-          classes,
+          kindsWhere((ending) => ending.kind === "K"),
+          stuckCases(endings),
         );
       }
       default:
         return unreachable(next);
     }
   }
-  const holding = kindsWhere((found) => found.kind === "S");
-  const succeeded = [...classes.values()].flatMap((found) =>
-    found.kind === "S" ? [found.branch] : [],
+  const holding = kindsWhere((ending) => ending.kind === "S");
+  const succeeded = [...endings.values()].flatMap((ending) =>
+    ending.kind === "S"
+      ? ending.cases.flatMap((found) => (found.kind === "S" ? [found.branch] : []))
+      : [],
   );
   // Every item is of a kind whose round succeeded: the for's tuple.
   let itself = true;

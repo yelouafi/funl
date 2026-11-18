@@ -34,8 +34,17 @@ import type {
 } from "./runtime.ts";
 import { bindVariable, dereference, freshVariable, instantiatePattern } from "./store.ts";
 import type { Store } from "./store.ts";
-import { ask, isArgumentPart, partName, relying, resultSkolem, typeResultSkolem } from "./world.ts";
-import type { Question, World } from "./world.ts";
+import {
+  ask,
+  inRound,
+  isArgumentPart,
+  narrowedResult,
+  partName,
+  relying,
+  resultSkolem,
+  typeResultSkolem,
+} from "./world.ts";
+import type { KindRange, Question, World } from "./world.ts";
 
 /**
  * What verify knows, at a step inside a verification, beyond the store: the
@@ -741,7 +750,9 @@ export function finishByDeclaration(
   }
   if (operation.result === null) {
     const [world, result] = resultSkolem(holder.current, name, callee);
-    holder.current = world;
+    // In a round of a for checked per item kind, whether it returns is a
+    // case of the round (src/machine.ts).
+    holder.current = store.round === null ? world : inRound(world, result);
     return {
       kind: "progress",
       message:
@@ -753,7 +764,7 @@ export function finishByDeclaration(
   }
   if (declaration.effect === "decides") {
     const failed = returnsSplit(
-      holder.current,
+      store,
       operation.result,
       `${what} fails here, as <decides> allows.`,
     );
@@ -761,6 +772,18 @@ export function finishByDeclaration(
   }
   const result: Value = { kind: "skolem", id: operation.result, offset: 0n };
   const { range } = declaration;
+  const narrowing = store.round === null ? null : kindRange(range);
+  if (narrowing !== null && operation.ascribed === undefined) {
+    // In a round, a range of a built-in type is not run on the result:
+    // the result is given the kind it accepts, which is all running it
+    // concludes (docs/departures.md).
+    holder.current = narrowedResult(holder.current, operation.result, narrowing);
+    return {
+      kind: "progress",
+      message: `${name} returns as declared: its result is ${narrowing === "any" ? "any value" : `of type ${narrowing}`}.`,
+      operations: [{ kind: "unify", left: operation.destination, right: result }],
+    };
+  }
   const input = freshVariable(store, range.input, name);
   bindVariable(store, input, result);
   return {
@@ -800,13 +823,37 @@ function waitsAsChoice(what: string): Transition {
 }
 
 /**
+ * The built-in type a declared range is, `: char` written as `char[q]` on
+ * the range's input; null for any other range (a user's type, or one that
+ * reads the argument).
+ */
+function kindRange(range: Declaration["range"]): KindRange | null {
+  const { check, input } = range;
+  if (check.kind !== "apply" || check.typeCheck !== true) return null;
+  if (check.argument.kind !== "variable" || check.argument.name !== input) return null;
+  if (check.callee.kind !== "builtin") return null;
+  const name = check.callee.name;
+  return name === "int" ||
+    name === "char" ||
+    name === "tuple" ||
+    name === "string" ||
+    name === "any"
+    ? name
+    : null;
+}
+
+/**
  * The split of a call taken as one result or none: on whether it returned,
  * its result being this skolem. The step that asks, as a failure where it
  * did not return, or null to go on with the result.
  */
-function returnsSplit(world: World, result: SkolemId, fails: string): Transition | null {
+function returnsSplit(store: Store, result: SkolemId, fails: string): Transition | null {
+  if (store.world === null) throw new Error("A call is taken by declaration only in a verify.");
   const question: Question = { kind: "returns", skolem: result };
-  const answer = ask(world, question);
+  // In a round, the round's case says (Store.round); asking splits it.
+  const taken = store.round?.get(result);
+  const answer =
+    taken === undefined ? ask(store.world.current, question) : taken ? "true" : "false";
   if (answer === "unknown") return { kind: "assume", question };
   return answer === "false" ? { kind: "failure", message: fails } : null;
 }
@@ -838,7 +885,7 @@ export function finishTypeCall(
     };
   }
   const failed = returnsSplit(
-    holder.current,
+    store,
     operation.result,
     `${name} fails here: a type may reject its argument.`,
   );

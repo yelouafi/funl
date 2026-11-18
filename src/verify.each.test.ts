@@ -492,12 +492,216 @@ describe("verify of a for over a tuple of unknown length: a body that may choose
     ]);
   });
 
-  it("still gives up where a round takes a call by declaration", () => {
+  it("takes a call by declaration in a round (cases of the round)", () => {
     expect(
       checked(
         "g(n: int)<decides>: int := n; f(x: tuple)<decides> := { r := for (c: x) { g[c] }; r }",
+        Array.from({ length: 3 }, () => "its path takes a call by its declaration"),
       ).verdict,
-    ).toBe("inconclusive");
+    ).toBe("proved");
+  });
+});
+
+describe("verify of a for over a tuple of unknown length: calls taken by declaration", () => {
+  const byDeclaration = "its path takes a call by its declaration";
+  const d = "d(c: char)<decides>: char := ((c = '0') | (c = '1')); ";
+
+  it("proves a for whose rounds take a <decides> call, relative to it", () => {
+    const source = `${d}f(s: string)<decides> := { r := for (c: s) { d[c] }; r }`;
+    const report = checked(source, [byDeclaration, byDeclaration]);
+    expect(report.verdict).toBe("proved");
+    expect(report.relies.map((lambda) => lambda === report.lambda)).toEqual([false]);
+    expect(report.worlds.map((world) => [world.assumptions.slice(2), world.status])).toEqual([
+      [["the calls d[c] fail the body on no item of s"], "succeeded"],
+      // "Some call fails" is not the empty string: that world is discharged.
+      [["the calls d[c] fail the body on some item of s", "s is empty"], "pruned"],
+      [["the calls d[c] fail the body on some item of s", "s is not empty"], "failed"],
+      [[], "failed"],
+      [[], "failed"],
+    ]);
+    expect(answers(`${d}f(s: string) := { r := for (c: s) { d[c] }; r }; all{ f["01"] }`)).toEqual([
+      '("01",)',
+    ]);
+    expect(answers(`${d}f(s: string) := { r := for (c: s) { d[c] }; r }; all{ f["0a"] }`)).toEqual([
+      "()",
+    ]);
+    expect(
+      grid(source, "f", ['""', '"0"', '"01"', '"0a"', "('0', 1)", "(1, '0')"]).violations,
+    ).toEqual([]);
+  });
+
+  it("finds a for that may fail where a call may", () => {
+    const report = checked(`${d}f(s: string)<succeeds> := { r := for (c: s) { d[c] }; r }`, [
+      byDeclaration,
+      byDeclaration,
+    ]);
+    expect(shown(report).map(([message, condition]) => [message, condition])).toEqual([
+      [
+        "declared <succeeds>, but this function may fail",
+        ["the calls d[c] fail the body on some item of s", "s is not empty"],
+      ],
+    ]);
+  });
+
+  it("splits a tuple's items on their kind, then on whether the calls fail the body", () => {
+    const report = checked(`${d}f(x: tuple)<decides> := { r := for (c: x) { d[c] }; r }`, [
+      byDeclaration,
+      byDeclaration,
+      byDeclaration,
+    ]);
+    expect(report.verdict).toBe("proved");
+    expect(report.worlds.map((world) => [world.assumptions.slice(1), world.status])).toEqual([
+      [
+        ["every item of x is a character", "the calls d[c] fail the body on no item of x"],
+        "succeeded",
+      ],
+      [
+        [
+          "every item of x is a character",
+          "the calls d[c] fail the body on some item of x",
+          "x is empty",
+        ],
+        "pruned",
+      ],
+      [
+        [
+          "every item of x is a character",
+          "the calls d[c] fail the body on some item of x",
+          "x is not empty",
+        ],
+        "failed",
+      ],
+      [["some item of x is not a character"], "failed"],
+      [[], "failed"],
+    ]);
+  });
+
+  it("takes a <succeeds> call with a built-in range as one result of that kind", () => {
+    const source =
+      "g(n: int)<succeeds>: int := n + 1; f(x: tuple)<succeeds> := { for (c: x) { int[c] }; r := for (c: x) { g[c] }; a := for (e: r) { int[e] }; 1 }";
+    expect(
+      checked(source.replace("<succeeds> := { for", "<decides> := { for"), [byDeclaration]).verdict,
+    ).toBe("proved");
+    expect(grid(source, "f", ["()", "(1, 2)"]).violations).toEqual([]);
+  });
+
+  it("reads a string range's result afterwards, and a tail for", () => {
+    expect(
+      checked(
+        'w(c: char)<decides>: string := "ab"; f(s: string)<decides> := { r := for (c: s) { w[c] }; r[0] }',
+        [byDeclaration, byDeclaration, byDeclaration],
+      ).verdict,
+    ).toBe("proved");
+    expect(
+      checked(`${d}f(s: string)<decides> := { for (c: s) { d[c] } }`, [
+        byDeclaration,
+        byDeclaration,
+      ]).verdict,
+    ).toBe("proved");
+  });
+
+  it("takes two calls in one body, a recursive one, and one beside a choice around the for", () => {
+    expect(
+      checked(`${d}f(s: string)<decides> := { r := for (c: s) { (d[c], d[c]) }; r }`, [
+        byDeclaration,
+        byDeclaration,
+      ]).verdict,
+    ).toBe("proved");
+    expect(
+      checked(
+        "f(x: tuple)<decides>: tuple := { for (c: x) { int[c] }; r := for (c: x) { (c, f[()]) }; r }",
+        [byDeclaration, byDeclaration],
+      ).verdict,
+    ).toBe("proved");
+    const twice = checked(
+      `${d}f(x: tuple)<decides> := { r := for (c: x) { d[c] }; z := (1 | 2); r }`,
+      [byDeclaration, byDeclaration, byDeclaration],
+    );
+    expect(shown(twice).map(([message]) => message)).toEqual([
+      "declared <decides>, but this function may give several results",
+    ]);
+  });
+
+  it("stays relative to a callee that breaks its declaration", () => {
+    const broken = "d(c: char)<succeeds>: char := ((c = '0') | (c = '1')); ";
+    const report = checked(`${broken}f(s: string)<succeeds> := { r := for (c: s) { d[c] }; r }`, [
+      byDeclaration,
+    ]);
+    expect(report.verdict).toBe("proved");
+    expect(report.relies.length).toBe(1);
+  });
+
+  it("gives up where a round asks about the result, or the range is a user's type", () => {
+    const made = (question: string) =>
+      `Verify does not model this for over a tuple of unknown length: its body asks about a value made inside the for (${question}).`;
+    expect(
+      reasons(
+        checked(`${d}f(s: string)<decides> := { r := for (c: s) { e := d[c]; e = '0' }; r }`),
+      ),
+    ).toEqual([made("d[c] = '0'")]);
+    expect(
+      reasons(
+        checked(
+          "n(k: any) := { k >= 0; k }; g(c: int)<decides>: n := { c >= 0; c }; f(x: tuple)<decides> := { for (c: x) { int[c] }; r := for (c: x) { g[c] }; r }",
+        ),
+      ),
+    ).toEqual([made("g[c] is an integer")]);
+  });
+
+  it("narrows a string range's result to a tuple of characters", () => {
+    expect(
+      checked(
+        "w(c: char)<succeeds>: string := (c, c); f(s: string)<succeeds> := { r := for (c: s) { p := w(c); string[p] }; 1 }",
+        [byDeclaration],
+      ).verdict,
+    ).toBe("proved");
+  });
+
+  it("classes a round over every way its calls may go, splitting only the call's branch", () => {
+    const e = "e(c: char)<decides>: char := (c = 'a'); ";
+    // Both alternatives may return on one item: several results, not modelled.
+    const both = checked(
+      `${d}${e}f(s: string)<decides> := { r := for (c: s) { (d[c] | e[c]) }; r }`,
+      [byDeclaration, byDeclaration],
+    );
+    expect(reasons(both)).toEqual([
+      "Verify does not model this for over s, a tuple of unknown length: its body gives several results, or a result beside a stuck alternative, on an item of s that is a character.",
+    ]);
+    expect(
+      checked(`${d}${e}f(s: string)<decides> := { r := for (c: s) { one{ d[c] | e[c] } }; r }`, [
+        byDeclaration,
+        byDeclaration,
+      ]).verdict,
+    ).toBe("proved");
+  });
+
+  it("takes no answer an enclosing round split on for a case of a nested for's round", () => {
+    // The inner for's rounds inherit the outer round's answer to d[c]: it is
+    // the same in each of them, so no case of theirs, and none of them fails.
+    expect(
+      checked(
+        `${d}f(s: string)<succeeds> := { r := for (c: s) { one{ d[c] | 0 }; for (g: s) { 0 } }; 1 }`,
+        [byDeclaration],
+      ).verdict,
+    ).toBe("proved");
+  });
+
+  it("gives up on a round that takes too many calls", () => {
+    const report = checked(
+      `${d}f(s: string)<decides> := { r := for (c: s) { (d[c], d[c], d[c], d[c], d[c], d[c], d[c]) }; r }`,
+    );
+    expect(reasons(report)).toEqual([
+      "Verify does not model this for over a tuple of unknown length: a round of it takes more than 6 calls that may fail by their declaration, each of which doubles its cases.",
+    ]);
+  });
+
+  it("says nothing where a call's round may fail beside one that holds", () => {
+    const report = checked(
+      `${d}f(s: string)<decides> := { r := for (c: s) { d[c]; one{ c + 1 } }; r }`,
+      [byDeclaration, byDeclaration],
+    );
+    expect(report.verdict).toBe("inconclusive");
+    expect(report.inconclusive.map((reason) => reason.kind)).toEqual(["for-waits"]);
   });
 });
 
@@ -785,12 +989,16 @@ describe("verify of a for over a tuple of unknown length: what it does not model
     ]);
   });
 
-  it("gives up where the body takes a call by its declaration", () => {
-    expect(
-      checked(
-        "g(n: int)<decides>: int := { n > 0; n }; f(x: tuple)<decides> := { r := for (c: x) { all{ g(c) } }; r }",
-      ).verdict,
-    ).toBe("inconclusive");
+  it("reads a check broken on a call taken by declaration as stuck", () => {
+    // g(c) is stuck where g fails: on any item that is no integer, and,
+    // relative to g's <decides>, on some integer (g[0] fails).
+    const report = checked(
+      "g(n: int)<decides>: int := { n > 0; n }; f(x: tuple)<decides> := { r := for (c: x) { all{ g(c) } }; r }",
+      Array.from({ length: 2 }, () => "its path takes a call by its declaration"),
+    );
+    expect(shown(report).map(([, condition, example]) => [condition, example])).toEqual([
+      [["x is a tuple", "x is not empty"], "(0,)"],
+    ]);
   });
 
   it("runs a body that may choose as before", () => {

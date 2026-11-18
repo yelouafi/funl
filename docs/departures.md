@@ -336,6 +336,26 @@ runs it before forgetting its value, where the rewriter skolemises. (f), (g)
 and (h) close soundness holes, where Verse's own rule proves callers whose
 runs fail.
 
+#### Skolemise inside a round of a for checked per item kind
+
+Approved by the user. Inside a round of a for over a skolem tuple of
+unknown length ("A for over a skolem tuple is checked once per item kind"),
+a call taken by its declaration is skolemised differently. The rewriter's
+Skolemise makes two copies of the whole `verify` for a `<decides>` call,
+one where it returns and one where it fails, and runs the declared range
+on the result skolem (`z = t[sk]`), dropping the copy it rejects. In a
+round, funl makes the two copies cases of the round, not of the world:
+the round stands for every item of its kind at once, and the call may
+return on some items and fail on others, so the world cannot take one
+answer for all of them. And a range that is a built-in type (`int`,
+`char`, `tuple`, `string`, `any`) is not run: the result skolem is given
+the kind it accepts, which is all running it concludes, since running it
+would ask the world about a value the round made. Both reach the same
+conclusion about each item as the rewriter's rule would about that item
+alone; a range of a user's type, or one that reads the argument, is run
+as before and asks about the result, which is not modelled
+([verify.md](verify.md#a-for-over-a-tuple-of-unknown-length)).
+
 #### A held check is not read
 
 Where a verified function's check ends with no result while a parameter's
@@ -482,7 +502,13 @@ about a value made inside the for (its item beyond its kind, say), binds a varia
 call by declaration makes the world inconclusive; one stuck for good on its
 item's kind makes the for stuck on such an item, unless an item of a kind
 whose round fails fails it (in a function's tail it is inconclusive); and a
-world stuck with the for waiting is inconclusive (`for-waits`). Where every
+world stuck with the for waiting is inconclusive (`for-waits`). A round may take
+a call by its declared range and count: a `<decides>` call splits the
+round in two cases (it returns, it fails), and where a kind's round fails
+in some cases and not others, the world is asked whether the calls fail
+the body on no item ("the calls d[c] fail the body on no item of x"; no:
+the for fails, on some item of such a kind).
+Where every
 round gives the same value known before the for, the for's tuple is that
 value at each of `x`'s positions, exactly; where the rounds compute values
 from their items, it is a summary as long as `x` (`summarised`). A tail `for

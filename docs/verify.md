@@ -348,10 +348,10 @@ world, which copies the search with it. It may not:
   branch and bind it; a round that waited to bind one (`Branch.rigidWaits`)
   is not modelled;
 - discharge the world or end with an error: not modelled;
-- take a call by declaration or forget an ascription's value (the world's
-  `relies`, `results`, `ascribed` or `typeResults` grew while the search ran,
-  which also catches the program's other work doing so meanwhile: not
-  modelled, conservatively).
+- forget an ascription's value or call an unknown type (the world's
+  `ascribed` or `typeResults` grew while the search ran, which also catches
+  the program's other work doing so meanwhile: not modelled,
+  conservatively). A call taken by its declaration is followed (below).
 
 A round that waits on what the program may still bind (`y > 0` before `y =
 1`) makes the for wait, and it tries again when the program binds it. A
@@ -418,6 +418,45 @@ and where they disagree the ending is unknown (`for-waits`).
 An M kind abandons only the worlds where some item is of it:
 `r := for (c: x) { (c | 0) }` keeps the world `x is empty`, with its
 witness.
+
+**Calls taken by declaration in a round.** A round may call a function
+with a declared range and count, which is taken by its declaration as
+anywhere ("Calls"): the parameter's and domain's matches run for real on
+the round's item (`d(c: char)` on an integer round fails there), then the
+declared count says what the call may do: `<succeeds>` one result,
+`<fails>` none, `<decides>` either. A `<decides>` call does not split the
+world on whether it returns: the call may return on some items of the
+round's kind and fail on others. It splits the round instead: the branch that
+took the call is copied in two cases (`splitRound` in `src/machine.ts`;
+each copy's answer is kept in its stores, `Store.round`), one going on with
+the result, the other failing there. Only that branch is split; the
+round's other alternatives make their own calls, or none. The round's
+cases are then every way its calls may go, each holding the alternatives
+whose own answers do not contradict it (`casesOf` in `src/each.ts`); a
+round of more than 6 such calls is not modelled, each doubling its cases.
+In the debugger such a split reads `cases @n · the call returns / fails`.
+Each case is classed as above, and the
+kind's round ends as its most severe case but F (`KindEnding` in
+`src/each.ts`); it waits where a case waits and holds where a case holds.
+Where some case is F and another is not, the kind straddles: whether its
+round fails on an item depends on which case the item lands in, that is,
+on how the calls go on it. So after "every item is of a kind that does not
+always fail", the world is asked "the calls d[c] fail the body on no item
+of x" (the question `noFailingCase`, known by the for's tuple and its
+search's first skolem): yes, every item lands in a case that does not
+fail, and the straddling kinds end as those cases do; no, some item lands
+in a failing case, and the for fails (the world where no item is of a
+straddling kind is discharged, so the empty tuple is never said to fail).
+This partition is exact, relative to the callees' declarations: on `"0a"`
+with `{ one{ d[c] | 0 } }` the call `d['a']` fails, and the item lands in a
+case that does not fail. A range of a
+built-in type (`int`, `char`, `tuple`, `string`, `any`) is not run on the
+result: the result skolem is given its kind (`narrowedResult`), all that
+running it would conclude; a range of a user's type is run, and asks about
+the result, which abandons the world. Both are approved departures
+([departures.md](departures.md#skolemise-inside-a-round-of-a-for-checked-per-item-kind)).
+A kind whose cases mix S with K or M ends as K or M: a "may" relative to
+the callee's declaration, since some item may land in the K or M case.
 
 **A body that may choose waits as a choice does.** A run's rounds fork the
 for's own branch, so an each search whose body may choose starts its

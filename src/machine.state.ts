@@ -66,6 +66,12 @@ export interface ChoiceStep {
   readonly within: number | null;
   /** Set on a world's split: the copies differ by an assumption, not by a choice the program made. */
   readonly assumption?: true;
+  /**
+   * Set on a case split of a round of a for checked per item kind: the
+   * copies differ by whether a call taken by declaration returned, a case
+   * of the round, in the one shared world (src/each.ts).
+   */
+  readonly roundCase?: true;
 }
 
 /** One alternative of a search, with all its state. Exported for reading only. */
