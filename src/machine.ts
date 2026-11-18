@@ -58,7 +58,7 @@ import {
   questionSkolems,
   questionText,
 } from "./world.ts";
-import { allOver, eachInto, eachOver } from "./each.ts";
+import { allOver, eachInto, eachMayChoose, eachOver } from "./each.ts";
 import type { WorldHolder } from "./world.ts";
 import { reachesUnknown } from "./declaration.ts";
 import { assumedInto, verificationsIn, verifiedInto } from "./verify.worlds.ts";
@@ -734,15 +734,17 @@ function stepBranch(state: SearchState, branch: Branch): StepEvent {
   // references, such as starting a search, runs as it would without it.
   let effectAllowed = true;
   // Waiting work keeps later choices and reference operations in program order.
-  const passWaiting = (operation: Operation): void => {
-    choiceAllowed = choiceAllowed && !mayChoose(operation, branch.store);
+  const passWaiting = (task: Task): void => {
+    const operation = task.operation;
+    choiceAllowed =
+      choiceAllowed && !mayChoose(operation, branch.store) && !eachMayChoose(branch, task);
     effectAllowed =
       effectAllowed && !(state.references && mayUseReferences(branch.store, operation));
   };
   for (const [index, current] of branch.work.entries()) {
     const previousWait = current.waiting;
     if (!needsAttempt(current, branch.revision)) {
-      passWaiting(current.operation);
+      passWaiting(current);
       continue;
     }
 
@@ -812,6 +814,24 @@ function stepBranch(state: SearchState, branch: Branch): StepEvent {
         transition;
     } else if (transition.kind === "collect" && entry?.request.kind === "each") {
       transition = { ...transition, search: entry.request };
+    }
+    if (
+      transition.kind === "collect" &&
+      entry?.request.kind === "each" &&
+      entry.request.chooses &&
+      !choiceAllowed
+    ) {
+      // Its rounds fork where a run's rounds would fork this branch: as a
+      // choice, the search waits while earlier work may still choose.
+      transition = {
+        kind: "blocked",
+        blocker: {
+          reason: "search",
+          variables: [],
+          message:
+            "for waits as a choice does: its body may choose, and an earlier computation may still introduce a choice.",
+        },
+      };
     }
     if (transition.kind === "collect") {
       if (!entry) {
@@ -1023,7 +1043,7 @@ function stepBranch(state: SearchState, branch: Branch): StepEvent {
           frame: current.frame,
         });
       }
-      passWaiting(current.operation);
+      passWaiting(current);
       continue;
     }
 
@@ -1057,25 +1077,6 @@ function stepBranch(state: SearchState, branch: Branch): StepEvent {
       });
     }
 
-    if (transition.kind === "fork" && state.kind === "each") {
-      // A round's body makes no choice (eachOver): a fork would multiply
-      // the for's results, which one round per kind does not count.
-      const request: WorldRequest = {
-        kind: "abandon",
-        reason:
-          "Verify does not model a for over a tuple of unknown length whose body makes a choice.",
-      };
-      return requestOfWorld(state, branch, request, {
-        kind: "assume",
-        operation: current.operation.kind,
-        resumed: previousWait !== null,
-        message: requestMessage(branch, request),
-        source: current.source,
-        taskId: current.id,
-        bodyStart: current.opensBody,
-        frame: current.frame,
-      });
-    }
     if (transition.kind === "fork") {
       const doomed = failureAhead(branch, index, transition.alternatives);
       if (doomed) {

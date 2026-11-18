@@ -354,7 +354,177 @@ describe("verify of an all over a tuple of unknown length (a tail for of a name)
   });
 });
 
+describe("verify of a for over a tuple of unknown length: a body that may choose", () => {
+  it("checks a body with an if, a call or a choice per item kind", () => {
+    expect(
+      checked(
+        "f(x: tuple)<decides> := { r := for (c: x) { if (int[c]) then { c } else { 0 } }; r }",
+      ).verdict,
+    ).toBe("proved");
+    const isInt = "isInt(v: any)<decides> := int[v]; ";
+    expect(
+      checked(`${isInt}f(x: tuple)<decides> := { r := for (c: x) { isInt[c] }; r }`).verdict,
+    ).toBe("proved");
+    const succeeds = checked(
+      `${isInt}f(x: tuple)<succeeds> := { r := for (c: x) { isInt[c] }; r }`,
+    );
+    expect(shown(succeeds)).toEqual([
+      [
+        "declared <succeeds>, but this function may fail",
+        ["x is a tuple", "some item of x is not an integer"],
+        "((),)",
+      ],
+    ]);
+    const either = checked("f(x: tuple)<decides> := { r := for (c: x) { (int[c] | char[c]) }; r }");
+    expect(either.verdict).toBe("proved");
+    expect(either.worlds.map((world) => world.assumptions.at(-1))).toEqual([
+      "every item of x is an integer or a character",
+      "some item of x is neither an integer nor a character",
+      "x is not a tuple",
+    ]);
+  });
+
+  it("checks a choosing body inside all, one and if, and in a function's tail", () => {
+    for (const source of [
+      "f(x: tuple)<decides> := { r := for (c: x) { one{ (int[c] | 0) } }; r }",
+      "f(x: tuple)<decides> := { r := for (c: x) { all{ (c | 0) } }; r }",
+      "f(x: tuple)<decides> := { for (c: x) { if (int[c]) then { c } else { 0 } } }",
+      "f(x: tuple)<decides> := { for (c: x) { (int[c] | char[c]) } }",
+      // A round's if waits for an outer unknown the program binds later.
+      "f(x: tuple)<decides> := { exists y { r := for (c: x) { if (y > 0) then { c } else { 0 } }; y = 1; r } }",
+    ]) {
+      expect(checked(source).verdict).toBe("proved");
+    }
+  });
+
+  it("keeps the order of choices: a choice around the for counts", () => {
+    for (const source of [
+      "f(x: tuple)<decides> := { z := (1 | 2); r := for (c: x) { (int[c] | char[c]) }; z }",
+      "f(x: tuple)<decides> := { r := for (c: x) { (int[c] | char[c]) }; z := (1 | 2); z }",
+    ]) {
+      expect(shown(checked(source)).map(([message]) => message)).toEqual([
+        "declared <decides>, but this function may give several results",
+      ]);
+    }
+  });
+
+  const waits = "it waits on a for checked per item kind";
+  const saysNothing = (source: string) => {
+    const report = checked(source, [waits]);
+    expect(report.verdict).toBe("inconclusive");
+    expect(report.inconclusive.map((reason) => reason.kind)).toEqual(["for-waits"]);
+    expect(report.findings).toEqual([]);
+  };
+
+  it("starts its rounds only where a choice could fire (rule 1)", () => {
+    // The for waits behind the if, which waits for y, which waits for the
+    // for: a run over () is not stuck, so the world says nothing.
+    saysNothing(
+      "f(x: tuple)<decides> := { exists y { if (y > 0) then { 1 } else { 2 }; r := for (c: x) { (c | c) }; y = r[0]; r } }",
+    );
+  });
+
+  it("holds later choices back until it ends (rule 2)", () => {
+    // A round waits for y, and the choice binding it waits for the for.
+    saysNothing(
+      "f(x: tuple)<decides> := { exists y { r := for (c: x) { if (y > 0) then { c } else { 0 } }; y = (1 | 2); r } }",
+    );
+  });
+
+  it("lets later choices fire once it is stuck, unless a stuck round may still choose", () => {
+    // `c + 'a'` is stuck, choice-free: in a run (1 | 2) fires, and y = 3 fails.
+    expect(
+      checked(
+        "f(x: tuple)<decides> := { r := for (c: x) { if (int[c]) then { 1 } else { 2 }; c + 'a' }; y := (1 | 2); y = 3; 1 }",
+      ).verdict,
+    ).toBe("proved");
+    // A one{…} left waiting may still choose: (1 | 2) waits behind it, stuck.
+    const one = checked(
+      "f(x: tuple)<decides> := { r := for (c: x) { one{ c + 1 } }; y := (1 | 2); y = 3; 1 }",
+    );
+    expect(one.verdict).toBe("stuck");
+    expect(shown(one).map(([, condition, example]) => [condition, example])).toEqual([
+      [["x is a tuple", "some item of x is not an integer"], "((),)"],
+    ]);
+  });
+
+  it("says nothing where the stuck kinds differ in whether they may still choose", () => {
+    // f[('a',)] fails in a run: c + 1 is stuck, choice-free, and y = 3 fails.
+    // With an integer item the one{…} waits, holding (1 | 2) back: stuck.
+    saysNothing(
+      "f(x: tuple)<decides> := { r := for (c: x) { if (int[c]) then { one{ c + 'a' } } else { c + 1 } }; y := (1 | 2); y = 3; 1 }",
+    );
+  });
+
+  it("does not let a failing item beat a stuck one that may still choose", () => {
+    // On (1, f) the int round's one{…} waits, and holds back the choice in
+    // the function's round, which would fail: the run is stuck. On (f, 1) it
+    // fails. The world says nothing.
+    const report = checked(
+      "f(x: tuple)<decides> := { r := for (c: x) { (int[c]; one{ c + 'a' }) | (tuple[c]; 0) }; 1 }",
+      [waits],
+    );
+    expect(report.inconclusive.map((reason) => reason.kind)).toEqual(["for-waits"]);
+  });
+
+  it("gives up on a kind whose body gives several results, in that world only", () => {
+    const several =
+      "Verify does not model this for over x, a tuple of unknown length: its body gives several results, or a result beside a stuck alternative, on an item of x that is a character.";
+    // A result beside a stuck alternative: a one{…} or an if around the for takes the result.
+    for (const source of [
+      "f(x: tuple)<decides> := { r := for (c: x) { ((char[c]; c + 1) | 0) }; r }",
+      "f(x: tuple)<decides> := { r := one{ for (c: x) { ((char[c]; c + 1) | 0) } }; r }",
+      "f(x: tuple)<decides> := { r := all{ for (c: x) { ((char[c]; c + 1) | 0) } }; r }",
+      "f(x: tuple)<decides> := { if (r := for (c: x) { ((char[c]; c + 1) | 0) }) then { 1 } else { 2 } }",
+    ]) {
+      const report = checked(source);
+      expect(report.verdict).toBe("inconclusive");
+      expect(reasons(report)).toEqual([several]);
+      expect(report.findings).toEqual([]);
+      // The other worlds keep their witnesses.
+      expect(report.worlds[0]?.witness).toBe("()");
+    }
+    const twice = checked("f(x: tuple)<decides> := { r := for (c: x) { (c | 0) }; r }");
+    expect(twice.worlds.map((world) => [world.assumptions.at(-1), world.status])).toEqual([
+      ["x is empty", "succeeded"],
+      ["x is not empty", "pruned"],
+      ["x is not a tuple", "failed"],
+    ]);
+  });
+
+  it("still gives up where a round takes a call by declaration", () => {
+    expect(
+      checked(
+        "g(n: int)<decides>: int := n; f(x: tuple)<decides> := { r := for (c: x) { g[c] }; r }",
+      ).verdict,
+    ).toBe("inconclusive");
+  });
+});
+
 describe("verify of a for over a tuple of unknown length: a body stuck on some kinds", () => {
+  it("is stuck where a round both waits and is stuck for good, and fails where the wait fails", () => {
+    // y is never bound: the round gives no result whatever comes.
+    const unbound = checked(
+      "f(x: tuple)<decides> := { y: any; r := for (c: x) { y > 0; c + 'a' }; r }",
+    );
+    expect(shown(unbound)).toEqual([
+      [
+        "declared <decides>, but this function may get stuck: > needs two known integer operands. + only accepts integers, not characters.",
+        ["x is a tuple", "x is not empty"],
+        "(0,)",
+      ],
+    ]);
+    // Bound later: the round runs again, stuck where y > 0, failing where not.
+    expect(
+      checked("f(x: tuple)<decides> := { y: any; r := for (c: x) { y > 0; c + 'a' }; y = 1; r }")
+        .verdict,
+    ).toBe("stuck");
+    expect(
+      checked("f(x: tuple)<decides> := { y: any; r := for (c: x) { y > 0; c + 'a' }; y = -1; r }")
+        .verdict,
+    ).toBe("proved");
+  });
+
   // The finding says where the rounds are stuck, in their own words, as a
   // run on such an item is stuck in the for's body.
   const stuck =
@@ -632,12 +802,10 @@ describe("verify of a for over a tuple of unknown length: what it does not model
     expect(
       checked("g(n: any) := n; f(x: tuple)<decides> := { r := for (c: x) { g(c) }; r }").verdict,
     ).toBe("proved");
-    // A choice: the for runs as it does elsewhere, and stays unmodelled.
+    // A choice too: each round keeps the alternatives it takes.
     expect(
-      unmodelled("f(x: tuple)<decides> := { r := for (c: x) { (int[c] | char[c]) }; r }"),
-    ).toEqual([
-      "Verify does not model an unknown index into a tuple of unknown length (x): a run would choose among its positions.",
-    ]);
+      checked("f(x: tuple)<decides> := { r := for (c: x) { (int[c] | char[c]) }; r }").verdict,
+    ).toBe("proved");
   });
 
   it("runs a for over a value that is not a tuple as before: stuck, as in a run", () => {

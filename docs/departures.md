@@ -469,7 +469,13 @@ The rewriter instead runs one optimistic round: its `x[i]` on the skolem is
 `VSkolApply`, one fresh result, so it reads a for over any tuple as one item
 of whatever the body needs. That accepts `for (c: x) { int[c] }` declared
 `<succeeds>` on `x: tuple`, whose run fails on `((),)`; funl reports it
-violated with that example, and proves `<decides>`. A for in a function's
+violated with that example, and proves `<decides>`. The body may choose (an `if`, a
+`one`, `|`, an inlined call): each round keeps its alternatives, and the
+for ends as its most severe item (fails, gives several results, is stuck,
+or succeeds). Such a for waits as a choice does, and holds later choices
+back until it ends; a world where it waits is inconclusive. A kind on which
+the body gives several results (or a result beside a stuck alternative) is
+not modelled. A for in a function's
 tail (MFor) is checked the same way, each round's input an unknown of its
 own that must end as the body's value. A round that asks
 about a value made inside the for (its item beyond its kind, say), binds a variable outside the for or takes a

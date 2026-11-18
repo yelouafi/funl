@@ -126,6 +126,13 @@ export type SearchRequest =
        * the end means a body made one, which this search does not follow.
        */
       readonly before: number;
+      /**
+       * Whether the body may choose (expressionMayChoose). Its rounds then
+       * fork where a run's rounds fork the for's branch, so the search
+       * waits as a choice does, and holds later choices back until it ends
+       * (stepBranch in src/machine.ts).
+       */
+      readonly chooses: boolean;
     };
 
 /**

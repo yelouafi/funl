@@ -207,7 +207,7 @@ verdict is inconclusive.
 | `type[v]`                                        | progress, or failure on a value that is not a function or is declared `<iterates>` | a split on "is a function", then on "is a type"; only this step makes a skolem a type                                                                                                                                                                                                                                                                                           |
 | `t[i]`, t a tuple                                | i an integer: progress, or failure out of bounds; else a choice over positions     | a split on "is an int" (else the same choice), then on `i = 0`, `i = 1`, …; none holds: failure                                                                                                                                                                                                                                                                                 |
 | `t[i]`, t a skolem tuple of unknown length       | (as above)                                                                         | a split on "is an int" (else a choice with no alternatives), then on `0 <= i < length(t)` (outside: failure), then on `i = j` for each index j read before: that item, or a fresh one; an unknown i: not modelled                                                                                                                                                               |
-| `for (c: t)`, t a skolem tuple of unknown length | a round of the body per item, in this branch; a failing round fails the for        | where the body makes no choice: one round per kind the items may be, on an item of exactly that kind ("A for over a tuple of unknown length"), then the every-item question with the kinds whose round succeeded; else as concrete, and the unknown index is not modelled                                                                                                       |
+| `for (c: t)`, t a skolem tuple of unknown length | a round of the body per item, in this branch; a failing round fails the for        | one round per kind the items may be, on an item of exactly that kind, its alternatives kept where the body chooses ("A for over a tuple of unknown length"), then every-item questions by how each kind's round ended; with a filter, as concrete, and the unknown index is not modelled                                                                                        |
 | `v = k`, `v = w`                                 | integers compared; an integer against another kind fails                           | a split on the kinds, then on `=`; two different skolems that are not integers: not modelled                                                                                                                                                                                                                                                                                    |
 | `v = v`                                          | holds, whatever v is (EqVal)                                                       | the same: a skolem matches itself, whatever it is                                                                                                                                                                                                                                                                                                                               |
 | `v = (a, b)`                                     | by items, or failure                                                               | a split on "is a tuple of 2": fresh skolems as items, or failure; an append splits on its first part's length, 0 to 2                                                                                                                                                                                                                                                           |
@@ -317,9 +317,8 @@ or an empty one whose items must be characters, is written as a string.
 
 `for (c: x) { e }` runs `e` once per item of `x`, in the for's own branch,
 and fails as soon as one round fails. On a skolem `x` of unknown length
-there is no item to start a round with. Where `e` makes no choice
-(`expressionMayChoose`), verify runs `e` once per kind `x`'s items
-may be, each round in a branch of its own of an `each` search, its item
+there is no item to start a round with. So verify runs `e` once per kind
+`x`'s items may be, each round in a branch of its own of an `each` search, its item
 `c` a fresh skolem of exactly that kind; then it asks the world one
 every-item question. Code: `src/each.ts`; the search is created and its
 requests routed in `src/machine.ts`.
@@ -348,7 +347,7 @@ world, which copies the search with it. It may not:
   where outer variables are rigid, while a run's rounds run in the for's
   branch and bind it; a round that waited to bind one (`Branch.rigidWaits`)
   is not modelled;
-- fork, discharge the world or end with an error: not modelled;
+- discharge the world or end with an error: not modelled;
 - take a call by declaration or forget an ascription's value (the world's
   `relies`, `results`, `ascribed` or `typeResults` grew while the search ran,
   which also catches the program's other work doing so meanwhile: not
@@ -363,27 +362,77 @@ run over `()` never starts the body.
 allows. Each item of `x` is of exactly one kind K, and K is one of the
 kinds the rounds ran for (the kinds every item may be). The round of K ran
 the body on an item of kind K and asked nothing more of it, else the world
-was abandoned. The body binds nothing outside the for, uses no heap (verify
-models no reference) and makes no choice, so the rounds of the real for do
-not depend on each other or on their order: each round on an item of kind K
-does what the round of K did, the world's own questions answered as in
-this world. So the real for fails exactly when some item's kind is one
+was abandoned. The body binds nothing outside the for and uses no heap (verify
+models no reference), so the rounds of the real for do not depend on each
+other: each round on an item of kind K does what the round of K did, the
+world's own questions answered as in this world, and its choices are the
+round's alternatives (below). So the real for fails exactly when some item's kind is one
 whose round failed, and otherwise gives the tuple of the rounds' results.
 The every-item question asks exactly that, of the known items first, kind
 by kind, then of the rest; its "no" is an item at an index of its own, of a
 kind whose round failed, as for `string`.
 
-**A round stuck for good.** A round may be stuck for good on its item's
-kind (`c + 1` on a character, a check broken): a run's round on such an
-item is stuck in the for's branch, which is then stuck, unless a round on
-another item fails it, as a failure fails a branch whatever else waits.
-With S the kinds whose round succeeded, F those whose round failed and K
-those stuck for good, the for asks, for an exact partition: where F is not
-empty, whether every item is of a kind in S or K (no: an item of a kind in
-F, and the for fails); then whether every item is of a kind in S (yes: the
-for's tuple, as above; no: an item of a kind in K, and the for is blocked
-for good: a check broken in each stuck round, alike, is that broken check;
-otherwise it is stuck for good). Such a world waits where its stuck rounds
+**How the rounds add up.** A round's body may choose (`|`, `if`, `one`,
+an inlined call): its alternatives are the branches of its round, which
+run as an `all`'s do, and the failed ones are gone, as in a run. Each
+kind's round has a class (`classOf` in `src/each.ts`):
+
+- F: no alternative left, the body fails on such an item;
+- S: exactly one, with its result;
+- K: exactly one, stuck for good (`c + 1` on a character, a check broken),
+  whatever else it waits on: it gives no result whatever comes, and what
+  comes can only fail it (`y > 0; c + 'a'`, y unbound, is stuck with `(0,)`;
+  the round runs again when the program binds y, and fails where y ≤ 0);
+- M: several left, whatever they are: several results, or a result beside a
+  stuck alternative (`((char[c]; c + 1) | 0)`), where a `one{…}` or an `if`
+  around the for takes the result;
+- W: an alternative waits only on what the program may still bind.
+
+A run's for ends as its most severe item, along S < K < M < F: a round
+that fails fails the for's branch whatever else waits or is stuck; one with
+several results multiplies the for's, which verify does not count, so M is
+not modelled; one stuck for good leaves the branch stuck. So the for asks
+the world, from the top down, whether every item is of a kind no more
+severe than M, then K, then S, skipping a question that no kind just above
+it would answer no to: "no" ends the for as that kind's class does (F
+fails it, M abandons the world, K blocks it for good: a check broken in
+each stuck round, alike, is that broken check; otherwise it is stuck for
+good), and "yes" to the last gives the for's tuple, as above. Where a round
+waits (W), the for waits, unless an item's round fails, which fails it all
+the same. A failure does not beat a round left waiting or stuck whose
+leftover work may still choose (a `one{…}` waiting): in a run that work
+comes before a later item's round, whose own choices wait behind it, so
+the failure may never come; such a world, where some item's round fails,
+says nothing (`for-waits`). So K, M and W each carry a bit, whether the
+round holds (an alternative left stuck has work that may still choose), and
+the for ends as this table says (`severity` in `src/each.ts`):
+
+| the other items' rounds | no item's round fails | some item's round fails     |
+| ----------------------- | --------------------- | --------------------------- |
+| one waits (W)           | the for waits         | fails; unknown if one holds |
+| none waits              | the max of S, K and M | fails; unknown if one holds |
+
+Once it ends stuck (K), later choices wait for it only if its K kinds hold,
+and where they disagree the ending is unknown (`for-waits`).
+
+An M kind abandons only the worlds where some item is of it:
+`r := for (c: x) { (c | 0) }` keeps the world `x is empty`, with its
+witness.
+
+**A body that may choose waits as a choice does.** A run's rounds fork the
+for's own branch, so an each search whose body may choose starts its
+rounds only where a choice would be allowed (no earlier work may still
+choose), and while it has not ended it holds later choices back, as work
+that may still choose does (`eachMayChoose` in `src/each.ts`). Once it is
+stuck for good (K) it holds them back only while a stuck round's leftover
+work may still choose, as that work would in a run: `c + 'a'` stuck lets a
+later `(1 | 2)` fire, a waiting `one{ c + 1 }` does not. Where the stuck
+kinds differ there, the order is the items', and the world says nothing
+(`for-waits`). Where it
+waits so, its world says nothing (`for-waits`): with `exists y { if (y >
+0) then {1} else {2}; r := for (c: x) { (c | c) }; y = r[0]; r }` the for
+waits behind the `if`, which waits for `y`, and the world is inconclusive,
+not stuck, as a run over `()` is not. Such a world waits where its stuck rounds
 do (`waitingWork`), as a run's for waits in those rounds' bodies, so the
 finding names their steps and their words, and a run confirms it. So `{ r :=
 for (c: x) { c + 1 }; r }` on `x: tuple` may get stuck, with `((),)`, and is
@@ -444,9 +493,8 @@ value. A name still unknown runs as before (an unknown index, not
 modelled), and so does `x` that is no tuple (a call to it, stuck where it
 is neither a tuple nor a function).
 
-**Not covered.** A for whose body may choose (a choice, an `if`, a `one`, a
-call written `f[x]`) and one with a filter run as before: their unknown
-index is not modelled. A nested `for (d: c)` over an item asks
+**Not covered.** A for with a filter runs as before: its unknown index is
+not modelled. A nested `for (d: c)` over an item asks
 about the item, and is abandoned.
 
 ## The solver
@@ -1217,9 +1265,10 @@ verify claims proved only for every argument. Approved as one principle:
   with no example, is inconclusive (`summarised`), as `{ s: string = "ab";
   … }` read at two unknown indices can be.
 - **`for` over a tuple of unknown length** is checked once per item kind
-  where its body makes no choice ("A for over a tuple of unknown length");
-  any other, and an unknown index, are not modelled: inconclusive. A world
-  stuck with such a for waiting is inconclusive (`for-waits`).
+  ("A for over a tuple of unknown length"); a kind on which its body gives
+  several results, a filter, and an unknown index are not modelled:
+  inconclusive. A world stuck with such a for waiting, on its rounds or as
+  a choice does, is inconclusive (`for-waits`).
 - **An `<iterates>` callee is inlined**, not taken by its declaration, and a
   recursive one is inconclusive.
 - **A call holding an unknown** in its argument or captures is inlined, or,
@@ -1298,7 +1347,7 @@ count is stuck, all as theirs.
   already decides show as a pruned branch in the tree, for teaching, although
   no state is copied for it?
 - **Not modelled**, inconclusive: a `for` over a tuple of unknown length
-  whose body may choose, an unknown
+  with a filter, or whose body gives several results on an item, an unknown
   index into one, appending a tuple that holds an unknown or
   a function to one, skolem references, two different skolems that are not
   integers.
