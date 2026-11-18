@@ -22,15 +22,23 @@
  * docs/departures.md.
  */
 import { expressionMayChoose, mayChoose } from "./evaluator.ts";
-import { unreachable } from "./ast.ts";
+import { freeVariables, unreachable } from "./ast.ts";
 import type { Expression } from "./ast.ts";
 import type { Branch, Round, SearchState, Task } from "./machine.state.ts";
-import type { Operation, SearchRequest, SkolemId, Transition, Value } from "./runtime.ts";
+import type {
+  Environment,
+  Operation,
+  SearchInput,
+  SearchRequest,
+  SkolemId,
+  Transition,
+  Value,
+} from "./runtime.ts";
 import { dereference, formatValue, resolveValue } from "./store.ts";
 import type { Store } from "./store.ts";
 import { everyInCells } from "./tuples.ts";
-import { cellText, wholeLine } from "./cells.ts";
-import type { Cell, Condition } from "./cells.ts";
+import { cellIntervals, cellText, wholeLine } from "./cells.ts";
+import type { Cell, Condition, Interval, Intervals } from "./cells.ts";
 import { difference } from "./solver.ts";
 import type { Comparison, Term } from "./solver.ts";
 import { waitingWork } from "./verify.worlds.ts";
@@ -38,7 +46,14 @@ import type { Waiting } from "./verify.worlds.ts";
 import { everyKind, kindText, kindsOf, partName, skolemText } from "./world.state.ts";
 import type { Kind, Question, World } from "./world.state.ts";
 import { forgetItem } from "./world.cells.ts";
-import { kindItem, sameLengthTuple, sameValueTuple, tupleModel } from "./world.tuples.ts";
+import {
+  boundedTuple,
+  kindItem,
+  sameLengthTuple,
+  sameValueTuple,
+  skolemFor,
+  tupleModel,
+} from "./world.tuples.ts";
 import { ask } from "./world.ts";
 
 type EachRequest = Extract<SearchRequest, { readonly kind: "each" }>;
@@ -64,6 +79,41 @@ function itemOf(condition: Expression): { readonly item: string; readonly tuple:
 }
 
 /**
+ * A for's condition as one generator and what follows it: `exists c {
+ * exists c' { c = x[c']; rest } }`, rest the filter (null where there is
+ * none). Null for any other condition, or one whose rest reads the index.
+ */
+function generatorOf(
+  condition: Expression,
+): { readonly item: string; readonly tuple: string; readonly rest: Expression | null } | null {
+  const whole = itemOf(condition);
+  if (whole !== null) return { ...whole, rest: null };
+  if (condition.kind !== "exists" || condition.body.kind !== "exists") return null;
+  // The statements in order, however the sequence nests them: the
+  // generator first (the parser nests `all{ c: x; filter; e }` leftwards).
+  const statements: Expression[] = [];
+  const flatten = (expression: Expression): void => {
+    if (expression.kind !== "sequence") {
+      statements.push(expression);
+      return;
+    }
+    flatten(expression.first);
+    flatten(expression.second);
+  };
+  flatten(condition.body.body);
+  const [generator, ...after] = statements;
+  if (generator === undefined || after.length === 0) return null;
+  const names = itemOf({
+    kind: "exists",
+    name: condition.name,
+    body: { kind: "exists", name: condition.body.name, body: generator },
+  });
+  const rest = after.reduceRight((second, first) => ({ kind: "sequence", first, second }));
+  if (names === null || freeVariables(rest).has(condition.body.name)) return null;
+  return { ...names, rest };
+}
+
+/**
  * How many skolems of the sorts an ascription or a call to an unknown type
  * adds. A call taken by declaration is followed (its result, and whether
  * it returns, are cases of its round).
@@ -83,15 +133,49 @@ export function eachOver(
   operation: Operation,
   collect: Extract<Transition, { readonly kind: "collect" }>,
 ): Transition | null {
-  const holder = store.world;
-  if (holder === null || operation.kind !== "evaluate") return null;
+  if (operation.kind !== "evaluate") return null;
   const { expression, environment, destination } = operation;
   if (expression.kind !== "for" || collect.search.kind !== "for") return null;
   // A matched for (MFor) brings its input, resolved where the for starts.
   const input = collect.search.input;
-  const names = itemOf(expression.condition);
+  const names = generatorOf(expression.condition);
   if (names === null) return null;
-  const variable = environment.get(names.tuple);
+  // With a filter, a round runs the filter and the body as a for of its
+  // own, which gives the round's segment of the result.
+  const round: Expression =
+    names.rest === null
+      ? expression.body
+      : { kind: "for", condition: names.rest, body: expression.body };
+  return eachSearch(store, names, {
+    body: round,
+    filtered: names.rest !== null,
+    chooses: expressionMayChoose(expression.body),
+    input,
+    environment,
+    destination,
+  });
+}
+
+/**
+ * The each search over the tuple a name holds, a skolem tuple of unknown
+ * length, running this body per round; after a split on whether it is a
+ * tuple where the world does not say. Null where it is not one.
+ */
+function eachSearch(
+  store: Store,
+  names: { readonly item: string; readonly tuple: string },
+  run: {
+    readonly body: Expression;
+    readonly filtered: boolean;
+    readonly chooses: boolean;
+    readonly input: SearchInput | undefined;
+    readonly environment: Environment;
+    readonly destination: Value;
+  },
+): Transition | null {
+  const holder = store.world;
+  if (holder === null) return null;
+  const variable = run.environment.get(names.tuple);
   if (variable === undefined) return null;
   const tuple = dereference(store, { kind: "variable", id: variable });
   if (tuple.kind !== "skolem" || tuple.offset !== 0n) return null;
@@ -116,18 +200,19 @@ export function eachOver(
     kind: "collect",
     search: {
       kind: "each",
-      body: expression.body,
+      body: run.body,
       item: names.item,
-      ...(input === undefined ? {} : { input }),
+      ...(run.input === undefined ? {} : { input: run.input }),
       tuple: tuple.id,
       shown: formatValue(store, tuple),
       rounds,
       base,
       before: escapes(world),
-      chooses: expressionMayChoose(expression.body),
+      chooses: run.chooses,
+      filtered: run.filtered,
     },
-    environment,
-    destination,
+    environment: run.environment,
+    destination: run.destination,
   };
 }
 
@@ -166,7 +251,21 @@ export function allOver(store: Store, operation: Operation): Transition | null {
   const { expression, environment, destination } = operation;
   if (expression.kind !== "all") return null;
   const names = allItemsOf(expression.body);
-  if (names === null) return null;
+  if (names === null) {
+    // `all{ c: x; filter; e }`: a round per item runs `all{ filter; e }`,
+    // which gives the item's segment of the result, as a filtering for's
+    // rounds do.
+    const filtered = generatorOf(expression.body);
+    if (filtered === null || filtered.rest === null) return null;
+    return eachSearch(store, filtered, {
+      body: { kind: "all", body: filtered.rest },
+      filtered: true,
+      chooses: false,
+      input: undefined,
+      environment,
+      destination,
+    });
+  }
   const variable = environment.get(names.tuple);
   if (variable === undefined) return null;
   const tuple = dereference(store, { kind: "variable", id: variable });
@@ -325,6 +424,131 @@ function unmatchedInput(
   if (id === undefined) throw new Error("A matched each search declares its round's input.");
   const input = resolveValue(branch.store, { kind: "variable", id });
   return sameValue(input, value) ? null : formatValue(branch.store, input);
+}
+
+/**
+ * For a matched for (MFor) whose filter drops a round's item: how the round
+ * left its own input, where it is not left unbound (no item of the
+ * argument stands for a dropped one); null where it is.
+ */
+function droppedInput(state: SearchState, request: EachRequest, branch: Branch): string | null {
+  if (request.input === undefined) return null;
+  const id = state.declared.get(request.input.item);
+  if (id === undefined) throw new Error("A matched each search declares its round's input.");
+  const input = resolveValue(branch.store, { kind: "variable", id });
+  return input.kind === "variable" ? null : formatValue(branch.store, input);
+}
+
+/**
+ * The tuple of a filtering for whose filter drops some items: `()` where it
+ * keeps none; otherwise a tuple of a length of its own, at most the for's
+ * tuple's (boundedTuple in src/world.tuples.ts), every item the one value
+ * kept where each kept round gives the same one made before the for, else
+ * of the kinds the kept rounds' results may be, and for a kind whose kept
+ * rounds give their item, among those rounds' cells. A summary: the world is
+ * marked summarised.
+ */
+function filteredResult(
+  state: SearchState,
+  store: Store,
+  request: EachRequest,
+  destination: Value,
+  kept: readonly Branch[],
+  segments: ReadonlyMap<Branch, readonly Value[]>,
+): Exclude<Transition, { readonly kind: "collect" }> {
+  const holder = store.world;
+  if (holder === null) throw new Error("An each search runs inside a verification.");
+  const shown = request.shown;
+  const done = (value: Value, what: string): Exclude<Transition, { readonly kind: "collect" }> => ({
+    kind: "progress",
+    message: `for over ${shown}: its filter ${what}${matchedText(store, request)}.`,
+    operations: [
+      ...matchedArgument(request, value),
+      { kind: "unify", left: destination, right: value },
+    ],
+  });
+  if (kept.length === 0)
+    return done({ kind: "tuple", items: [] }, "drops every item, so the for gives ()");
+  const values = kept.map((branch) => {
+    const [only] = segments.get(branch) ?? [];
+    if (only === undefined) throw new Error("A kept round keeps one result.");
+    return only;
+  });
+  for (const [position, branch] of kept.entries()) {
+    const value = values[position];
+    if (value === undefined) continue;
+    const unmatched = unmatchedInput(state, request, branch, value);
+    if (unmatched !== null) {
+      return unmodelled(
+        `Verify does not model this for over ${shown}, a tuple of unknown length: its body leaves its item ${unmatched}, where it gives ${formatValue(branch.store, value)}.`,
+      );
+    }
+  }
+  const name = `for(${shown})`;
+  const [first] = values;
+  let made: ReturnType<typeof boundedTuple>;
+  if (
+    first !== undefined &&
+    values.every((value) => sameValue(value, first)) &&
+    !madeInside(first, request.base)
+  ) {
+    const item = skolemFor(holder.current, first, (value) => dereference(store, value));
+    if (item === null || item === "unsat") {
+      return unmodelled(
+        `Verify does not model this for over ${shown}: its kept value has no skolem.`,
+      );
+    }
+    made = boundedTuple(item[0], request.tuple, name, { same: item[1] });
+  } else {
+    const kinds = new Set<Kind>();
+    // For a kind whose kept rounds each give their item: those rounds' cells.
+    const itself = new Map<Kind, Interval[] | null>();
+    for (const [position, branch] of kept.entries()) {
+      const round = roundOf(state, branch);
+      const value = values[position];
+      if (value === undefined) continue;
+      const found = resultKinds(holder.current, value, round.item);
+      if (found === null) {
+        return unmodelled(
+          `Verify does not model this for over ${shown}, a tuple of unknown length: its body gives ${formatValue(branch.store, value)}, which a summary of the for's tuple does not describe.`,
+        );
+      }
+      if (found === "itself") {
+        kinds.add(round.kind);
+        const so = itself.get(round.kind);
+        if (so !== null) {
+          itself.set(round.kind, [...(so ?? []), ...cellIntervals(round.cell ?? wholeLine)]);
+        }
+      } else {
+        for (const kind of found) {
+          kinds.add(kind);
+          itself.set(kind, null);
+        }
+      }
+    }
+    const allowed = new Map<Kind, Intervals>();
+    for (const [kind, parts] of itself) {
+      if (parts !== null && (kind === "int" || kind === "char")) {
+        allowed.set(
+          kind,
+          [...parts].sort((a, b) =>
+            a.low === null ? -1 : b.low === null ? 1 : a.low < b.low ? -1 : a.low > b.low ? 1 : 0,
+          ),
+        );
+      }
+    }
+    made = boundedTuple(holder.current, request.tuple, name, {
+      kinds,
+      allowed: allowed.size === 0 ? null : allowed,
+    });
+  }
+  if (made === "unsat") return unmodelled(`Verify cannot give ${shown} a length the facts allow.`);
+  const [world, result] = made;
+  holder.current = { ...world, summarised: true };
+  return done(
+    { kind: "skolem", id: result, offset: 0n },
+    `keeps some items and drops others, so the for gives a tuple of at most as many items as ${shown}`,
+  );
 }
 
 /** Whether a value holds a skolem the search made: its items, or what its bodies made. */
@@ -751,7 +975,14 @@ export function eachInto(
   const straddles = (ending: KindEnding): boolean =>
     ending.kind !== "W" && ending.kind !== "F" && ending.straddles;
   const waiting = cellsWhere((ending) => ending.kind === "W").length > 0;
-  const holdingBack = cellsWhere((ending) => ending.kind !== "F" && ending.holds);
+  // In a filtering for, a round stuck or waiting is unknown beside one that
+  // may fail, as one that holds is: its filter may be what is stuck, which
+  // holds back the items after it (conservative where the body is).
+  const holdingBack = cellsWhere(
+    (ending) =>
+      (ending.kind !== "F" && ending.holds) ||
+      (request.filtered && (ending.kind === "K" || ending.kind === "W")),
+  );
   const notFailing = cellsWhere((ending) => ending.kind !== "F");
   const sure = cellsWhere((ending) => ending.kind !== "F" && !straddles(ending));
   if (waiting || holdingBack.length > 0) {
@@ -859,12 +1090,42 @@ export function eachInto(
   );
   // The rounds are done: their items no longer take places in the solver.
   for (const round of rounds) holder.current = forgetItem(holder.current, round.item);
+  // A filtering for's rounds each give a segment, the results kept for the
+  // item: none where the filter drops it, one where it keeps it.
+  const segments = new Map<Branch, readonly Value[]>();
+  if (request.filtered) {
+    for (const branch of succeeded) {
+      const segment = resolveValue(branch.store, branch.output);
+      if (segment.kind !== "tuple" || segment.items.length > 1) {
+        return notModelled(
+          `its filter keeps an item ${segment.kind === "tuple" ? `${segment.items.length} times` : "otherwise than once or not at all"}`,
+        );
+      }
+      segments.set(branch, segment.items);
+    }
+    const kept = succeeded.filter((branch) => segments.get(branch)?.length === 1);
+    if (kept.length < succeeded.length) {
+      for (const branch of succeeded) {
+        if (kept.includes(branch)) continue;
+        const unmatched = droppedInput(state, request, branch);
+        if (unmatched !== null) {
+          return notModelled(`its body leaves its item ${unmatched}, where the filter drops it`);
+        }
+      }
+      return filteredResult(state, store, request, destination, kept, segments);
+    }
+  }
+  /** What a round gives for its item: its result, or the one its filter keeps. */
+  const valueOf = (branch: Branch): Value => {
+    const [only] = segments.get(branch) ?? [];
+    return only ?? resolveValue(branch.store, branch.output);
+  };
   // Every item is of a kind whose round succeeded: the for's tuple.
   let itself = true;
   const resultKindsAll = new Set<Kind>();
   const results: Value[] = [];
   for (const branch of succeeded) {
-    const value = resolveValue(branch.store, branch.output);
+    const value = valueOf(branch);
     results.push(value);
     const unmatched = unmatchedInput(state, request, branch, value);
     if (unmatched !== null) {

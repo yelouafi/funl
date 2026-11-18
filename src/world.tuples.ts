@@ -25,7 +25,7 @@ import {
   skolemText,
   termText,
 } from "./world.state.ts";
-import type { Kind, Question, KnownItem, World } from "./world.state.ts";
+import type { Kind, Question, KnownItem, Skolem, World } from "./world.state.ts";
 import { HOLE, inheritAllowed } from "./world.cells.ts";
 
 /** How the world knows a skolem tuple's items. */
@@ -451,6 +451,51 @@ export function sameLengthTuple(
       ];
     }
   }
+}
+
+/**
+ * A new tuple skolem for what a filtering for over a tuple keeps
+ * (src/each.ts), where its filter keeps some items and drops others: a
+ * length of its own, between 0 and the tuple's (World.boundedLengths), and
+ * items of these kinds, among these values (Skolem.allowed), or each the
+ * one value given (Skolem.same). Unless every item is that value, its items
+ * are a for's summarised ones (World.forResults). "unsat" where the tuple
+ * can have no length.
+ */
+export function boundedTuple(
+  world: World,
+  tuple: SkolemId,
+  name: string,
+  items:
+    | { readonly kinds: ReadonlySet<Kind>; readonly allowed: Skolem["allowed"] }
+    | { readonly same: SkolemId },
+): [World, SkolemId] | "unsat" {
+  const lengthOf = lengthTerm(world, tuple);
+  if (lengthOf === null || lengthOf === "unsat") return "unsat";
+  const [withN, length] = lengthOf;
+  const [counted, count] = freshSkolem(withN, `length(${name})`, new Set<Kind>(["int"]));
+  const term: Term = { variable: count, offset: 0n };
+  let next: World | "unsat" = {
+    ...counted,
+    lengths: new Set(counted.lengths).add(count),
+    boundedLengths: new Set(counted.boundedLengths).add(count),
+  };
+  next = withFact(next, { left: ZERO, relation: "<=", right: term });
+  if (next !== "unsat") next = withFact(next, { left: term, relation: "<=", right: length });
+  if (next === "unsat") return next;
+  const [made, id] = freshSkolem(next, name, new Set<Kind>(["tuple"]));
+  const skolem = skolemAt(made, id);
+  if ("same" in items) {
+    const every = skolemAt(made, items.same).kinds;
+    return [withSkolem(made, id, { ...skolem, length: count, every, same: items.same }), id];
+  }
+  const result = withSkolem(made, id, {
+    ...skolem,
+    length: count,
+    every: items.kinds,
+    allowed: items.allowed,
+  });
+  return [{ ...result, forResults: new Map(result.forResults).set(id, tuple) }, id];
 }
 
 /**

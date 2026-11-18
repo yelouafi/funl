@@ -133,6 +133,13 @@ export type SearchRequest =
        * (stepBranch in src/machine.ts).
        */
       readonly chooses: boolean;
+      /**
+       * Whether the for filters its items (`for (c: x; c > 0) { c }`): each
+       * round then runs the filter and the body as a for of its own, and
+       * gives its item's segment of the result, a tuple of the results it
+       * keeps for the item (src/each.ts).
+       */
+      readonly filtered: boolean;
     };
 
 /**

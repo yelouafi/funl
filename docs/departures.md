@@ -539,7 +539,14 @@ question per cell some rounds of whose kind end otherwise, never a
 disjunctive world); and the interval summary of a tuple's items (per kind,
 the values they may still be, kept on the tuple, honoured by items read
 later and by witnesses). A comparison against a value from outside the for
-stays not modelled. Pre-approved as going beyond Verse's limitations.
+stays not modelled. And three for a for with a filter, named: segment
+rounds (a round runs the filter and the body as a for of its own, and
+gives its item's segment, the results kept for it); the result of a
+filtering for as a bounded-length summary (a length of its own, at most
+the tuple's, which no argument fixes); and a stuck filter beside a failing
+item read as unknown (a round stuck or waiting beside one that may fail
+makes the for wait, since in a run a stuck filter holds back the items
+after it). Pre-approved as going beyond Verse's limitations.
 
 ## Extensions beyond the authors' implementation
 

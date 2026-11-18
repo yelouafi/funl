@@ -137,6 +137,9 @@ function forItemsAndDerived(world: World): Set<SkolemId> {
       add(item);
     }
   }
+  // The length a filtering for's tuple has of its own: how many items the
+  // filter keeps, which no argument fixes.
+  for (const length of world.boundedLengths) derived.add(length);
   const tied = variables(world.facts);
   let grew = true;
   while (grew) {

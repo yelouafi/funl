@@ -229,6 +229,13 @@ export interface World {
    */
   readonly forResults: ReadonlyMap<SkolemId, SkolemId>;
   /**
+   * The lengths of the tuples a filtering for gave (boundedTuple in
+   * src/world.tuples.ts): at most its tuple's, but no argument fixes how
+   * many items the filter keeps, so a path that asks about one has no
+   * witness.
+   */
+  readonly boundedLengths: ReadonlySet<SkolemId>;
+  /**
    * The results of calls taken by declaration inside a round of a for
    * checked per item kind: whether such a call returns is a case of its
    * round, not a question for the world (src/machine.ts).
@@ -287,6 +294,7 @@ export function newWorld(argumentName: string): World {
     typeResults: new Set(),
     lengths: new Set(),
     forResults: new Map(),
+    boundedLengths: new Set(),
     roundResults: new Set(),
     failingCases: new Map(),
     ords: new Map(),

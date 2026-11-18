@@ -211,7 +211,7 @@ verdict is inconclusive.
 | `ord[v]`                                         | a character: its code point; an unknown: waits; anything else: blocked for good    | a split on "is a character"; not one: blocked, as concrete; one: an integer skolem equal to it in the facts, between 0 and 1114111, the same for the same character (`codePointOf`)                                                                                                                                                                                             |
 | `t[i]`, t a tuple                                | i an integer: progress, or failure out of bounds; else a choice over positions     | a split on "is an int" (else the same choice), then on `i = 0`, `i = 1`, …; none holds: failure                                                                                                                                                                                                                                                                                 |
 | `t[i]`, t a skolem tuple of unknown length       | (as above)                                                                         | a split on "is an int" (else a choice with no alternatives), then on `0 <= i < length(t)` (outside: failure), then on `i = j` for each index j read before: that item, or a fresh one; an unknown i: not modelled                                                                                                                                                               |
-| `for (c: t)`, t a skolem tuple of unknown length | a round of the body per item, in this branch; a failing round fails the for        | one round per kind the items may be, on an item of exactly that kind, its alternatives kept where the body chooses ("A for over a tuple of unknown length"), then every-item questions by how each kind's round ended; with a filter, as concrete, and the unknown index is not modelled                                                                                        |
+| `for (c: t)`, t a skolem tuple of unknown length | a round of the body per item, in this branch; a failing round fails the for        | one round per kind the items may be, on an item of exactly that kind, its alternatives kept where the body chooses ("A for over a tuple of unknown length"), then every-item questions by how each kind's round ended; with a filter, each round gives its item's segment of the result ("A for with a filter")                                                                 |
 | `v = k`, `v = w`                                 | integers compared; an integer against another kind fails                           | a split on the kinds, then on `=`; two different skolems that are not integers: not modelled                                                                                                                                                                                                                                                                                    |
 | `v = v`                                          | holds, whatever v is (EqVal)                                                       | the same: a skolem matches itself, whatever it is                                                                                                                                                                                                                                                                                                                               |
 | `v = (a, b)`                                     | by items, or failure                                                               | a split on "is a tuple of 2": fresh skolems as items, or failure; an append splits on its first part's length, 0 to 2                                                                                                                                                                                                                                                           |
@@ -578,9 +578,46 @@ value. A name still unknown runs as before (an unknown index, not
 modelled), and so does `x` that is no tuple (a call to it, stuck where it
 is neither a tuple nor a function).
 
-**Not covered.** A for with a filter runs as before: its unknown index is
-not modelled. A nested `for (d: c)` over an item asks
-about the item, and is abandoned.
+**A for with a filter.** funl writes a filter as further statements of
+the condition, `for (c: x; c > 0) { c }`. As in a run (the rewriter's iter
+FOR does the same): a filter that fails drops the item, its names scope
+over the body, the body runs once per success of the filter, a filter may
+not bind a variable from outside the for, and a filter stuck on an item
+holds back the items after it (`for (c: ((), 1); c > 0) { fail }` is
+stuck, `(1, ())` fails). A round then evaluates `for (filter) { body }`,
+the Machine's own for, with `c` bound to its item: it gives the item's
+SEGMENT of the result, a tuple of the results kept for it, 0 or 1 of them
+(more is not modelled). The classes are unchanged: a dropped item is an S
+round with an empty segment, so a for that only drops asks nothing.
+Comparisons in the filter split cells as the body's do, and a call taken
+by declaration in it gives call cases (`isD[c]`: returns, a segment of
+one; fails, an empty one; neither is F). One rule is added: in a filtering
+for, a round stuck or waiting beside a round that may fail is unknown
+(`for-waits`), as a round that holds is, since the filter may be what is
+stuck, and a stuck filter holds back the items after it (conservative where
+it is the body that is stuck, after its filter finished). The scheduling
+rules are those of the body alone. The for's tuple, by the segments of its
+S rounds:
+
+| Segments                 | The for's tuple                                                                 |
+| ------------------------ | ------------------------------------------------------------------------------- |
+| every one has one result | as without a filter: x itself, one value per item, or a summary as long as x    |
+| every one is empty       | `()`, exactly                                                                   |
+| some empty, some not     | a tuple with a length of its own, between 0 and x's (`boundedTuple`), a summary |
+| one with several results | not modelled                                                                    |
+
+In the third case the items are the one value kept where each kept round
+gives the same one made before the for, else of the kinds the kept results
+may be, and among the kept cells where the kept rounds give their item
+(`' '` dropped leaves a tuple with no space in it). Its length is no fact
+of the argument (`World.boundedLengths`), so a path that asks about it, or
+about its items, has no witness. In a function's tail the for is matched
+against the result, each round's input then its kept result, or left
+unbound where its item is dropped; `all{ c: x; filter; e }` runs `all{
+filter; e }` per round, the same segment.
+
+**Not covered.** A nested `for (d: c)` over an item asks about the item,
+and is abandoned.
 
 ## The solver
 
@@ -1372,7 +1409,8 @@ verify claims proved only for every argument. Approved as one principle:
   … }` read at two unknown indices can be.
 - **`for` over a tuple of unknown length** is checked once per item kind
   ("A for over a tuple of unknown length"); a kind on which its body gives
-  several results, a filter, and an unknown index are not modelled:
+  several results, a filter keeping an item more than once, and an unknown
+  index are not modelled:
   inconclusive. A world stuck with such a for waiting, on its rounds or as
   a choice does, is inconclusive (`for-waits`).
 - **An `<iterates>` callee is inlined**, not taken by its declaration, and a
@@ -1453,7 +1491,8 @@ count is stuck, all as theirs.
   already decides show as a pruned branch in the tree, for teaching, although
   no state is copied for it?
 - **Not modelled**, inconclusive: a `for` over a tuple of unknown length
-  with a filter, or whose body gives several results on an item, an unknown
+  whose filter keeps an item more than once, or whose body gives several
+  results on an item, an unknown
   index into one, appending a tuple that holds an unknown or
   a function to one, skolem references, two different skolems that are not
   integers.
