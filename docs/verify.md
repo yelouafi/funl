@@ -24,7 +24,8 @@ Code: `src/verify.ts` (the run, and how worlds are read),
 (tuples of unknown length and value cells, as a world keeps them),
 `src/world.witnesses.ts` (witnesses), `src/solver.ts` (facts about integers),
 `src/tuples.ts` and `src/each.ts` (tuples of unknown length, and a `for`
-over one),
+over one, with `src/each.classes.ts`, how its rounds end, and
+`src/each.results.ts`, its tuple),
 `src/declaration.ts` (calls taken by declaration), `src/skolemise.ts`
 (ascriptions), `src/machine.ts` (the `verify` search, world splits),
 `src/verify.examples.ts` (examples of findings), `src/verdicts.ts` (what the
@@ -328,8 +329,9 @@ and fails as soon as one round fails. On a skolem `x` of unknown length
 there is no item to start a round with. So verify runs `e` once per kind
 `x`'s items may be, each round in a branch of its own of an `each` search, its item
 `c` a fresh skolem of exactly that kind; then it asks the world one
-every-item question. Code: `src/each.ts`; the search is created and its
-requests routed in `src/machine.ts`.
+every-item question. Code: `src/each.ts` (the shapes, and the combine),
+`src/each.classes.ts` (how rounds end), `src/each.results.ts` (the for's
+tuple); the search is created and its requests routed in `src/machine.ts`.
 
 ```
 f(x: tuple)<decides> := { for (c: x) { int[c] }; x }
@@ -421,7 +423,7 @@ leave it only values in a hole between them is discharged (`ord(s[0]) <
 **How the rounds add up.** A round's body may choose (`|`, `if`, `one`,
 an inlined call): its alternatives are the branches of its round, which
 run as an `all`'s do, and the failed ones are gone, as in a run. Each
-kind's round has a class (`classOf` in `src/each.ts`):
+kind's round has a class (`classOf` in `src/each.classes.ts`):
 
 - F: no alternative left, the body fails on such an item;
 - S: exactly one, with its result;
@@ -451,7 +453,7 @@ comes before a later item's round, whose own choices wait behind it, so
 the failure may never come; such a world, where some item's round fails,
 says nothing (`for-waits`). So K, M and W each carry a bit, whether the
 round holds (an alternative left stuck has work that may still choose), and
-the for ends as this table says (`severity` in `src/each.ts`):
+the for ends as this table says (`severity` in `src/each.classes.ts`):
 
 | the other items' rounds | no item's round fails | some item's round fails     |
 | ----------------------- | --------------------- | --------------------------- |
@@ -478,12 +480,12 @@ each copy's answer is kept in its stores, `Store.round`), one going on with
 the result, the other failing there. Only that branch is split; the
 round's other alternatives make their own calls, or none. The round's
 cases are then every way its calls may go, each holding the alternatives
-whose own answers do not contradict it (`casesOf` in `src/each.ts`); a
+whose own answers do not contradict it (`casesOf` in `src/each.classes.ts`); a
 round of more than 6 such calls is not modelled, each doubling its cases.
 In the debugger such a split reads `cases @n · the call returns / fails`.
 Each case is classed as above, and the
 kind's round ends as its most severe case but F (`KindEnding` in
-`src/each.ts`); it waits where a case waits and holds where a case holds.
+`src/each.classes.ts`); it waits where a case waits and holds where a case holds.
 Where some case is F and another is not, the kind straddles: whether its
 round fails on an item depends on which case the item lands in, that is,
 on how the calls go on it. So after "every item is of a kind that does not
@@ -508,7 +510,7 @@ the callee's declaration, since some item may land in the K or M case.
 for's own branch, so an each search whose body may choose starts its
 rounds only where a choice would be allowed (no earlier work may still
 choose), and while it has not ended it holds later choices back, as work
-that may still choose does (`eachMayChoose` in `src/each.ts`). Once it is
+that may still choose does (`eachMayChoose` in `src/each.classes.ts`). Once it is
 stuck for good (K) it holds them back only while a stuck round's leftover
 work may still choose, as that work would in a run: `c + 'a'` stuck lets a
 later `(1 | 2)` fire, a waiting `one{ c + 1 }` does not. Where the stuck

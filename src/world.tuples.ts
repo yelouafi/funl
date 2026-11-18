@@ -455,7 +455,7 @@ export function sameLengthTuple(
 
 /**
  * A new tuple skolem for what a filtering for over a tuple keeps
- * (src/each.ts), where its filter keeps some items and drops others: a
+ * (src/each.results.ts), where its filter keeps some items and drops others: a
  * length of its own, between 0 and the tuple's (World.boundedLengths), and
  * items of these kinds, among these values (Skolem.allowed), or each the
  * one value given (Skolem.same). Unless every item is that value, its items

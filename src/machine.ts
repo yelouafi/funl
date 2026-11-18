@@ -52,15 +52,8 @@ import { ARGUMENT, kindText, newWorld, partName, skolemText } from "./world.stat
 import type { Question, WorldHolder } from "./world.state.ts";
 import { cellItem, forgetItem } from "./world.cells.ts";
 import { ask, assume, questionSkolems, questionText } from "./world.ts";
-import {
-  CELLS_PER_KIND,
-  ROUND_CALLS,
-  allOver,
-  eachInto,
-  eachMayChoose,
-  eachOver,
-  roundCondition,
-} from "./each.ts";
+import { CELLS_PER_KIND, allOver, eachInto, eachOver, roundCondition } from "./each.ts";
+import { ROUND_CALLS, eachMayChoose } from "./each.classes.ts";
 import { cellText, sameCell, splitCell, wholeLine } from "./cells.ts";
 import { reachesUnknown } from "./declaration.ts";
 import { assumedInto, verificationsIn, verifiedInto } from "./verify.worlds.ts";
@@ -1390,8 +1383,8 @@ export function roundCalls(state: SearchState, round: number | undefined): Set<S
  * of the round, not alternatives of a choice, nor worlds: the world is
  * shared, and each case says what the body does on the items where the
  * call goes that way. Only the asking branch is split: its sibling
- * alternatives have made no call yet, or their own (src/each.ts classes
- * the round over every assignment of answers to its calls).
+ * alternatives have made no call yet, or their own (src/each.classes.ts
+ * classes the round over every assignment of answers to its calls).
  */
 function splitRound(
   state: SearchState,

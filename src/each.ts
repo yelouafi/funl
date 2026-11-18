@@ -13,23 +13,25 @@
  * choose: its alternatives are the round's branches, and the search waits
  * and holds later choices back as a choice does (stepBranch). Then the
  * round of a kind says what the body does on every item of that kind
- * (classOf), and the for ends as its most severe item (eachInto): the world
- * is asked whether every item is of a kind whose round succeeded, as
- * `string` asks whether every item is a character.
+ * (classOf, in src/each.classes.ts), and the for ends as its most severe
+ * item (eachInto): the world is asked whether every item is of a kind whose
+ * round succeeded, as `string` asks whether every item is a character, and
+ * the for's tuple is made of the rounds' results (src/each.results.ts).
+ * This module recognises the shapes a for or an all over such a tuple
+ * takes, and combines the rounds' classes.
  *
  * This goes beyond Essential Verse, whose rewriter takes a for over a skolem
  * tuple as one optimistic round (VSkolApply on x[i]); recorded in
  * docs/departures.md.
  */
-import { expressionMayChoose, mayChoose } from "./evaluator.ts";
+import { expressionMayChoose } from "./evaluator.ts";
 import { freeVariables, unreachable } from "./ast.ts";
 import type { Expression } from "./ast.ts";
-import type { Branch, Round, SearchState, Task } from "./machine.state.ts";
+import type { Branch, Round, SearchState } from "./machine.state.ts";
 import type {
   Environment,
   Operation,
   SearchInput,
-  SearchRequest,
   SkolemId,
   Transition,
   Value,
@@ -37,26 +39,18 @@ import type {
 import { dereference, formatValue, resolveValue } from "./store.ts";
 import type { Store } from "./store.ts";
 import { everyInCells } from "./tuples.ts";
-import { cellIntervals, cellText, wholeLine } from "./cells.ts";
-import type { Cell, Condition, Interval, Intervals } from "./cells.ts";
+import { cellText, wholeLine } from "./cells.ts";
+import type { Cell, Condition } from "./cells.ts";
 import { difference } from "./solver.ts";
 import type { Comparison, Term } from "./solver.ts";
-import { waitingWork } from "./verify.worlds.ts";
-import type { Waiting } from "./verify.worlds.ts";
-import { everyKind, kindText, kindsOf, partName, skolemText } from "./world.state.ts";
+import { everyKind, kindText, partName, skolemText } from "./world.state.ts";
 import type { Kind, Question, World } from "./world.state.ts";
 import { forgetItem } from "./world.cells.ts";
-import {
-  boundedTuple,
-  kindItem,
-  sameLengthTuple,
-  sameValueTuple,
-  skolemFor,
-  tupleModel,
-} from "./world.tuples.ts";
+import { kindItem, sameValueTuple, tupleModel } from "./world.tuples.ts";
 import { ask } from "./world.ts";
-
-type EachRequest = Extract<SearchRequest, { readonly kind: "each" }>;
+import { cellEndings, roundOf, severity, stuckCases } from "./each.classes.ts";
+import type { EachRequest, Ending, KindEnding, RoundClass } from "./each.classes.ts";
+import { forTuple, kindsText, unmodelled } from "./each.results.ts";
 
 /**
  * The names in `for (c: x)` as the parser writes its condition, `exists c
@@ -304,17 +298,6 @@ export function allOver(store: Store, operation: Operation): Transition | null {
   };
 }
 
-function unmodelled(message: string): Extract<Transition, { readonly kind: "unmodelled" }> {
-  return { kind: "unmodelled", message };
-}
-
-/** The round a branch of an each search runs: its kind, item and cell. */
-function roundOf(state: SearchState, branch: Branch): Round {
-  const round = state.each?.rounds[branch.choices[0]?.alternative ?? -1];
-  if (round === undefined) throw new Error("Each branch of an each search runs one round.");
-  return round;
-}
-
 /** The most cells the rounds of one kind are split in, before verify gives up. */
 export const CELLS_PER_KIND = 16;
 
@@ -365,241 +348,6 @@ export function roundCondition(
   };
 }
 
-/** `an integer or a character`, for kinds in the order everyKind lists them. */
-function kindsText(kinds: readonly Kind[]): string {
-  const texts = kinds.map((kind) => kindText[kind]);
-  const last = texts.at(-1) ?? "nothing";
-  return texts.length <= 1 ? last : `${texts.slice(0, -1).join(", ")} or ${last}`;
-}
-
-/**
- * What a round's result says of the for's items: "itself" where it is the
- * round's item, so the for's tuple is x; otherwise the kinds the result may
- * be, for a value that holds no unknown and whose kind a skolem can stand
- * for; null for anything else (an unknown, a function value, a reference).
- */
-function resultKinds(world: World, value: Value, item: number): "itself" | Set<Kind> | null {
-  const ground = (part: Value): boolean => {
-    switch (part.kind) {
-      case "integer":
-      case "char":
-      case "skolem":
-        return true;
-      case "tuple":
-        return part.items.every(ground);
-      default:
-        return false;
-    }
-  };
-  switch (value.kind) {
-    case "skolem":
-      if (value.id === item && value.offset === 0n) return "itself";
-      return value.offset === 0n ? new Set(kindsOf(world, value.id)) : new Set<Kind>(["int"]);
-    case "integer":
-      return new Set<Kind>(["int"]);
-    case "char":
-      return new Set<Kind>(["char"]);
-    case "tuple":
-      return ground(value) ? new Set<Kind>(["tuple"]) : null;
-    default:
-      return null;
-  }
-}
-
-/**
- * For a matched for (MFor): how the round left its own input, where that
- * is not the value its body gives (an unknown left unbound, or another
- * value); null where the two are the same. A run's round gives its body's
- * value as the for's item and its input as the argument's, so where they
- * are the same the for's tuple is the argument's too.
- */
-function unmatchedInput(
-  state: SearchState,
-  request: EachRequest,
-  branch: Branch,
-  value: Value,
-): string | null {
-  if (request.input === undefined) return null;
-  const id = state.declared.get(request.input.item);
-  if (id === undefined) throw new Error("A matched each search declares its round's input.");
-  const input = resolveValue(branch.store, { kind: "variable", id });
-  return sameValue(input, value) ? null : formatValue(branch.store, input);
-}
-
-/**
- * For a matched for (MFor) whose filter drops a round's item: how the round
- * left its own input, where it is not left unbound (no item of the
- * argument stands for a dropped one); null where it is.
- */
-function droppedInput(state: SearchState, request: EachRequest, branch: Branch): string | null {
-  if (request.input === undefined) return null;
-  const id = state.declared.get(request.input.item);
-  if (id === undefined) throw new Error("A matched each search declares its round's input.");
-  const input = resolveValue(branch.store, { kind: "variable", id });
-  return input.kind === "variable" ? null : formatValue(branch.store, input);
-}
-
-/**
- * The tuple of a filtering for whose filter drops some items: `()` where it
- * keeps none; otherwise a tuple of a length of its own, at most the for's
- * tuple's (boundedTuple in src/world.tuples.ts), every item the one value
- * kept where each kept round gives the same one made before the for, else
- * of the kinds the kept rounds' results may be, and for a kind whose kept
- * rounds give their item, among those rounds' cells. A summary: the world is
- * marked summarised.
- */
-function filteredResult(
-  state: SearchState,
-  store: Store,
-  request: EachRequest,
-  destination: Value,
-  kept: readonly Branch[],
-  segments: ReadonlyMap<Branch, readonly Value[]>,
-): Exclude<Transition, { readonly kind: "collect" }> {
-  const holder = store.world;
-  if (holder === null) throw new Error("An each search runs inside a verification.");
-  const shown = request.shown;
-  const done = (value: Value, what: string): Exclude<Transition, { readonly kind: "collect" }> => ({
-    kind: "progress",
-    message: `for over ${shown}: its filter ${what}${matchedText(store, request)}.`,
-    operations: [
-      ...matchedArgument(request, value),
-      { kind: "unify", left: destination, right: value },
-    ],
-  });
-  if (kept.length === 0)
-    return done({ kind: "tuple", items: [] }, "drops every item, so the for gives ()");
-  const values = kept.map((branch) => {
-    const [only] = segments.get(branch) ?? [];
-    if (only === undefined) throw new Error("A kept round keeps one result.");
-    return only;
-  });
-  for (const [position, branch] of kept.entries()) {
-    const value = values[position];
-    if (value === undefined) continue;
-    const unmatched = unmatchedInput(state, request, branch, value);
-    if (unmatched !== null) {
-      return unmodelled(
-        `Verify does not model this for over ${shown}, a tuple of unknown length: its body leaves its item ${unmatched}, where it gives ${formatValue(branch.store, value)}.`,
-      );
-    }
-  }
-  const name = `for(${shown})`;
-  const [first] = values;
-  let made: ReturnType<typeof boundedTuple>;
-  if (
-    first !== undefined &&
-    values.every((value) => sameValue(value, first)) &&
-    !madeInside(first, request.base)
-  ) {
-    const item = skolemFor(holder.current, first, (value) => dereference(store, value));
-    if (item === null || item === "unsat") {
-      return unmodelled(
-        `Verify does not model this for over ${shown}: its kept value has no skolem.`,
-      );
-    }
-    made = boundedTuple(item[0], request.tuple, name, { same: item[1] });
-  } else {
-    const kinds = new Set<Kind>();
-    // For a kind whose kept rounds each give their item: those rounds' cells.
-    const itself = new Map<Kind, Interval[] | null>();
-    for (const [position, branch] of kept.entries()) {
-      const round = roundOf(state, branch);
-      const value = values[position];
-      if (value === undefined) continue;
-      const found = resultKinds(holder.current, value, round.item);
-      if (found === null) {
-        return unmodelled(
-          `Verify does not model this for over ${shown}, a tuple of unknown length: its body gives ${formatValue(branch.store, value)}, which a summary of the for's tuple does not describe.`,
-        );
-      }
-      if (found === "itself") {
-        kinds.add(round.kind);
-        const so = itself.get(round.kind);
-        if (so !== null) {
-          itself.set(round.kind, [...(so ?? []), ...cellIntervals(round.cell ?? wholeLine)]);
-        }
-      } else {
-        for (const kind of found) {
-          kinds.add(kind);
-          itself.set(kind, null);
-        }
-      }
-    }
-    const allowed = new Map<Kind, Intervals>();
-    for (const [kind, parts] of itself) {
-      if (parts !== null && (kind === "int" || kind === "char")) {
-        allowed.set(
-          kind,
-          [...parts].sort((a, b) =>
-            a.low === null ? -1 : b.low === null ? 1 : a.low < b.low ? -1 : a.low > b.low ? 1 : 0,
-          ),
-        );
-      }
-    }
-    made = boundedTuple(holder.current, request.tuple, name, {
-      kinds,
-      allowed: allowed.size === 0 ? null : allowed,
-    });
-  }
-  if (made === "unsat") return unmodelled(`Verify cannot give ${shown} a length the facts allow.`);
-  const [world, result] = made;
-  holder.current = { ...world, summarised: true };
-  return done(
-    { kind: "skolem", id: result, offset: 0n },
-    `keeps some items and drops others, so the for gives a tuple of at most as many items as ${shown}`,
-  );
-}
-
-/** Whether a value holds a skolem the search made: its items, or what its bodies made. */
-function madeInside(value: Value, base: SkolemId): boolean {
-  switch (value.kind) {
-    case "skolem":
-      return value.id >= base;
-    case "tuple":
-      return value.items.some((item) => madeInside(item, base));
-    default:
-      return false;
-  }
-}
-
-/** Whether two resolved values are the same ground value. */
-function sameValue(left: Value, right: Value): boolean {
-  switch (left.kind) {
-    case "integer":
-      return right.kind === "integer" && right.value === left.value;
-    case "char":
-      return right.kind === "char" && right.value === left.value;
-    case "skolem":
-      return right.kind === "skolem" && right.id === left.id && right.offset === left.offset;
-    case "tuple":
-      return (
-        right.kind === "tuple" &&
-        right.items.length === left.items.length &&
-        left.items.every((item, index) => {
-          const other = right.items[index];
-          return other !== undefined && sameValue(item, other);
-        })
-      );
-    default:
-      // An unknown, a function or a reference: not known to be the same.
-      return false;
-  }
-}
-
-/** For a matched for: the argument must be the for's tuple, as iterateInto requires it at the end. */
-function matchedArgument(request: EachRequest, tuple: Value): Operation[] {
-  return request.input === undefined
-    ? []
-    : [{ kind: "unify", left: request.input.argument, right: tuple }];
-}
-
-function matchedText(store: Store, request: EachRequest): string {
-  return request.input === undefined
-    ? ""
-    : `, which ${formatValue(store, request.input.argument)} must match`;
-}
-
 /** A question for the world, as it comes from everyItem: never a search. */
 function asked(transition: Transition): Exclude<Transition, { readonly kind: "collect" }> {
   if (transition.kind === "collect") throw new Error("An every-item question starts no search.");
@@ -636,122 +384,6 @@ function stuckFor(
   };
 }
 
-/**
- * Whether a task runs a for checked per item kind whose body may choose,
- * and its rounds may still fork where a run's rounds fork this branch, so
- * later choices wait for it, as for any work that may still choose: until
- * the for ends, and after it is stuck for good (K), while a stuck round's
- * leftover work may still choose (in a run that work is the branch's own:
- * `c + 'a'` stuck lets a later choice fire, a `one{…}` waiting does not).
- */
-export function eachMayChoose(branch: Branch, task: Task): boolean {
-  const entry = branch.searches.get(task.id);
-  if (entry?.request.kind !== "each" || !entry.request.chooses || entry.decidedAt !== null) {
-    return false;
-  }
-  const ended = task.waiting?.blocker.reason;
-  if (ended !== "unsupported" && ended !== "broken") return true;
-  // Stuck for good: its K cases agree here, or the for waits instead (eachInto).
-  return stuckCases(cellEndings(entry.state)).some((found) => found.holds);
-}
-
-/** Whether an alternative's work that waits may still choose, as a run's leftover work would. */
-function leftoverMayChoose(round: Branch): boolean {
-  return round.work.some(
-    (task) =>
-      task.waiting !== null &&
-      (mayChoose(task.operation, round.store) || eachMayChoose(round, task)),
-  );
-}
-
-/**
- * How the round of one kind ended: what the body does on every item of that
- * kind. A round's body may choose, so the round may hold several
- * alternatives (its branches); the failed ones are gone, as in a run.
- *
- * - F: no alternative left: the body fails on such an item.
- * - S: exactly one, with its result: one result per such item.
- * - K: exactly one, stuck for good (a check broken, `c + 1` on a
- *   character), whatever else it waits on: stuck on such an item, as a
- *   run is (what comes may only fail it, and the round runs again then).
- * - M: several left, whatever they are (two results, or a result beside a
- *   stuck alternative, where a one{…} around the for would take the
- *   result): not modelled.
- * - W: an alternative waits only on what the program may still bind.
- *
- * K, M and W also say whether the round holds: whether an alternative left
- * stuck has work that may still choose (a `one{…}` waiting, not `c + 'a'`
- * stuck). In a run that work is the for's branch's own, before the rounds
- * of later items, whose choices then wait behind it, as do the choices
- * after the for.
- */
-type RoundClass =
-  | { readonly kind: "S"; readonly branch: Branch }
-  | {
-      readonly kind: "K";
-      readonly branch: Branch;
-      readonly reason: "unsupported" | "broken";
-      readonly message: string;
-      readonly holds: boolean;
-    }
-  | { readonly kind: "M" | "W"; readonly holds: boolean }
-  | { readonly kind: "F" };
-
-/**
- * How a for over items of several kinds ends, from its rounds' classes: as
- * its most severe item, along S < K < M < F (a failure fails the for's
- * branch whatever else is stuck or gives several results; one stuck for
- * good leaves it stuck whatever the others give), with W making the for
- * wait. Except where a holding round meets a failing one: the failure may
- * never come, behind the holding work, so the for's ending is unknown
- * (verify's own wait, for-waits). And once the for ends stuck for good (K),
- * later choices wait for it only if its K kinds hold; where they disagree
- * the ending is unknown too.
- *
- * | the other items' rounds | no item's round fails | some item's round fails  |
- * | ----------------------- | --------------------- | ------------------------ |
- * | one waits (W)           | the for waits         | fails; unknown if one holds |
- * | none waits              | the max of S, K and M | fails; unknown if one holds |
- *
- * Where it ends K, it is stuck; later choices wait for it if its K kinds
- * hold, and its ending is unknown if they disagree.
- *
- * (An M round holds too where a stuck alternative of it does: the failure
- * may never come behind it.)
- */
-const severity = { S: 0, K: 1, M: 2, F: 3 } as const;
-type Ending = keyof typeof severity;
-
-function classOf(alternatives: readonly Branch[]): RoundClass {
-  const live = alternatives.filter((branch) => branch.status !== "failed");
-  const [only] = live;
-  if (only === undefined) return { kind: "F" };
-  const holds = live.some((branch) => branch.status === "stuck" && leftoverMayChoose(branch));
-  /**
-   * What a stuck alternative waits on for good, or null where all it waits
-   * on may still come. One step stuck for good is enough: the alternative
-   * gives no result whatever comes, and what comes can only fail it (the
-   * round is retried then, as the program binds what it waits on).
-   */
-  const forGood = (branch: Branch): Waiting | null =>
-    waitingWork(branch).find((work) => work.reason === "unsupported" || work.reason === "broken") ??
-    null;
-  if (live.some((branch) => branch.status === "stuck" && forGood(branch) === null)) {
-    return { kind: "W", holds };
-  }
-  if (live.length > 1) return { kind: "M", holds };
-  if (only.status === "succeeded") return { kind: "S", branch: only };
-  const stuck = forGood(only);
-  if (stuck === null) return { kind: "W", holds };
-  return {
-    kind: "K",
-    branch: only,
-    reason: stuck.reason === "broken" ? "broken" : "unsupported",
-    message: stuck.message,
-    holds,
-  };
-}
-
 /** "No item lands in a failing case of its round", with the names of the calls its cases split on. */
 function noFailingCase(world: World, state: SearchState, request: EachRequest): Question {
   const calls = new Set(
@@ -768,104 +400,6 @@ function noFailingCase(world: World, state: SearchState, request: EachRequest): 
     base: request.base,
     callees: [...new Set(names)],
   };
-}
-
-/**
- * How one kind's round ends, over its cases. A call taken by its <decides>
- * declaration in a round splits it in two cases (src/machine.ts): one goes
- * on with the call's result, the other fails there. Each case is classed
- * (classOf); the kind ends as its most severe case but F, and straddles
- * where some case is F: whether its round fails on an item then depends on
- * how the calls go on it (the "noFailingCase" question, eachInto). It waits
- * where a case waits, and holds where a case holds.
- */
-type KindEnding =
-  | { readonly kind: "W"; readonly holds: boolean }
-  | { readonly kind: "F" }
-  | {
-      readonly kind: "S" | "K" | "M";
-      /** Its cases but the failing ones. */
-      readonly cases: readonly RoundClass[];
-      readonly straddles: boolean;
-      readonly holds: boolean;
-    };
-
-/**
- * The most calls taken by <decides> declaration one round of a for splits
- * its cases on (splitRound in src/machine.ts, which abandons the world
- * past it): casesOf enumerates 2 ** calls cases. A call is counted by its
- * result, so one written once but reached in two alternatives of a round
- * (`(d[c]; 1) | (d[c]; 2)`, after the fork) counts twice; so do the calls an
- * enclosing round split on, which a nested for's rounds inherit.
- */
-export const ROUND_CALLS = 6;
-
-/**
- * The cases of one round: for each way its calls may go (each call
- * returning or failing), the alternatives that go that way. A branch is in
- * every case its own answers (Store.round) do not contradict: one that has
- * not made a call yet is in the cases of both answers to it.
- */
-function casesOf(round: readonly Branch[]): Branch[][] {
-  const answers = (branch: Branch): ReadonlyMap<SkolemId, boolean> =>
-    branch.store.round ?? new Map<SkolemId, boolean>();
-  // A call answered alike in every branch (one an enclosing round split
-  // on) is no case of this round.
-  const calls = [...new Set(round.flatMap((branch) => [...answers(branch).keys()]))].filter(
-    (call) => new Set(round.map((branch) => answers(branch).get(call))).size > 1,
-  );
-  if (calls.length > ROUND_CALLS) throw new Error("A round splits on at most ROUND_CALLS calls.");
-  const cases: Branch[][] = [];
-  for (let assignment = 0; assignment < 2 ** calls.length; assignment++) {
-    const answer = (index: number): boolean => (assignment & (1 << index)) === 0;
-    cases.push(
-      round.filter((branch) =>
-        calls.every((call, index) => {
-          const taken = branch.store.round?.get(call);
-          return taken === undefined || taken === answer(index);
-        }),
-      ),
-    );
-  }
-  return cases;
-}
-
-/** Each live round (a kind, and a cell of it), over its cases (KindEnding), by its number. */
-function cellEndings(state: SearchState): Map<number, KindEnding> {
-  const endings = new Map<number, KindEnding>();
-  for (const [index, round] of (state.each?.rounds ?? []).entries()) {
-    if (!round.live) continue;
-    const alternatives = state.branches.filter(
-      (branch) => branch.choices[0]?.alternative === index,
-    );
-    const cases = casesOf(alternatives).map(classOf);
-    const holds = cases.some((found) => found.kind !== "S" && found.kind !== "F" && found.holds);
-    if (cases.some((found) => found.kind === "W")) {
-      endings.set(index, { kind: "W", holds });
-      continue;
-    }
-    const rest = cases.filter((found) => found.kind !== "F");
-    const most = rest.reduce<"S" | "K" | "M" | null>((worst, found) => {
-      if (found.kind === "W") return worst;
-      return worst === null || severity[found.kind] > severity[worst] ? found.kind : worst;
-    }, null);
-    endings.set(
-      index,
-      most === null
-        ? { kind: "F" }
-        : { kind: most, cases: rest, straddles: rest.length < cases.length, holds },
-    );
-  }
-  return endings;
-}
-
-/** The K cases of the cells that end K. */
-function stuckCases(
-  endings: ReadonlyMap<number, KindEnding>,
-): Extract<RoundClass, { kind: "K" }>[] {
-  return [...endings.values()].flatMap((ending) =>
-    ending.kind === "K" ? ending.cases.flatMap((found) => (found.kind === "K" ? [found] : [])) : [],
-  );
 }
 
 /**
@@ -1090,113 +624,5 @@ export function eachInto(
   );
   // The rounds are done: their items no longer take places in the solver.
   for (const round of rounds) holder.current = forgetItem(holder.current, round.item);
-  // A filtering for's rounds each give a segment, the results kept for the
-  // item: none where the filter drops it, one where it keeps it.
-  const segments = new Map<Branch, readonly Value[]>();
-  if (request.filtered) {
-    for (const branch of succeeded) {
-      const segment = resolveValue(branch.store, branch.output);
-      if (segment.kind !== "tuple" || segment.items.length > 1) {
-        return notModelled(
-          `its filter keeps an item ${segment.kind === "tuple" ? `${segment.items.length} times` : "otherwise than once or not at all"}`,
-        );
-      }
-      segments.set(branch, segment.items);
-    }
-    const kept = succeeded.filter((branch) => segments.get(branch)?.length === 1);
-    if (kept.length < succeeded.length) {
-      for (const branch of succeeded) {
-        if (kept.includes(branch)) continue;
-        const unmatched = droppedInput(state, request, branch);
-        if (unmatched !== null) {
-          return notModelled(`its body leaves its item ${unmatched}, where the filter drops it`);
-        }
-      }
-      return filteredResult(state, store, request, destination, kept, segments);
-    }
-  }
-  /** What a round gives for its item: its result, or the one its filter keeps. */
-  const valueOf = (branch: Branch): Value => {
-    const [only] = segments.get(branch) ?? [];
-    return only ?? resolveValue(branch.store, branch.output);
-  };
-  // Every item is of a kind whose round succeeded: the for's tuple.
-  let itself = true;
-  const resultKindsAll = new Set<Kind>();
-  const results: Value[] = [];
-  for (const branch of succeeded) {
-    const value = valueOf(branch);
-    results.push(value);
-    const unmatched = unmatchedInput(state, request, branch, value);
-    if (unmatched !== null) {
-      return unmodelled(
-        `Verify does not model this for over ${shown}, a tuple of unknown length: its body leaves its item ${unmatched}, where it gives ${formatValue(branch.store, value)}.`,
-      );
-    }
-    const found = resultKinds(holder.current, value, roundOf(state, branch).item);
-    if (found === null) {
-      return unmodelled(
-        `Verify does not model this for over ${shown}, a tuple of unknown length: its body gives ${formatValue(branch.store, value)}, which a summary of the for's tuple does not describe.`,
-      );
-    }
-    if (found === "itself") {
-      resultKindsAll.add(roundOf(state, branch).kind);
-    } else {
-      itself = false;
-      for (const kind of found) resultKindsAll.add(kind);
-    }
-  }
-  const tuple: Value = { kind: "skolem", id: request.tuple, offset: 0n };
-  if (itself) {
-    return {
-      kind: "progress",
-      message: `for over ${shown}: every item is ${kindsText(holding)}, on which the body holds and gives the item, so the for gives ${shown}${matchedText(store, request)}.`,
-      operations: [
-        ...matchedArgument(request, tuple),
-        { kind: "unify", left: destination, right: tuple },
-      ],
-    };
-  }
-  // Every round gives one known value, the same, made before the for: each
-  // item of the for's tuple is that value, exactly.
-  const [first] = results;
-  if (
-    first !== undefined &&
-    results.every((value) => sameValue(value, first)) &&
-    !madeInside(first, request.base)
-  ) {
-    const same = sameValueTuple(holder.current, request.tuple, `for(${shown})`, first, (value) =>
-      dereference(store, value),
-    );
-    if (same === "unsat")
-      return unmodelled(`Verify cannot give ${shown} a length the facts allow.`);
-    if (same !== null) {
-      const [world, result] = same;
-      holder.current = world;
-      const value: Value = { kind: "skolem", id: result, offset: 0n };
-      return {
-        kind: "progress",
-        message: `for over ${shown}: every item is ${kindsText(holding)}, on which the body holds and gives ${formatValue(store, first)}, so the for gives a tuple as long as ${shown}, each item ${formatValue(store, first)}${matchedText(store, request)}.`,
-        operations: [
-          ...matchedArgument(request, value),
-          { kind: "unify", left: destination, right: value },
-        ],
-      };
-    }
-  }
-  const made = sameLengthTuple(holder.current, request.tuple, `for(${shown})`, resultKindsAll);
-  if (made === "unsat") {
-    return unmodelled(`Verify cannot give ${shown} a length the facts allow.`);
-  }
-  const [world, result] = made;
-  holder.current = { ...world, summarised: true };
-  const value: Value = { kind: "skolem", id: result, offset: 0n };
-  return {
-    kind: "progress",
-    message: `for over ${shown}: every item is ${kindsText(holding)}, on which the body holds, so the for gives a tuple as long as ${shown} of ${kindsText([...everyKind].filter((kind) => resultKindsAll.has(kind)))}${matchedText(store, request)}.`,
-    operations: [
-      ...matchedArgument(request, value),
-      { kind: "unify", left: destination, right: value },
-    ],
-  };
+  return forTuple(state, store, request, destination, succeeded, holding);
 }
