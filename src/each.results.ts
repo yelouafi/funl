@@ -152,7 +152,7 @@ function filteredResult(
     const item = skolemFor(holder.current, first, (value) => dereference(store, value));
     if (item === null || item === "unsat") {
       return unmodelled(
-        `Verify does not model this for over ${shown}: its kept value has no skolem.`,
+        `Verify does not model this for over ${shown}, a tuple of unknown length: its body keeps ${formatValue(kept[0]?.store ?? store, first)}, which a summary of the for's tuple does not describe.`,
       );
     }
     made = boundedTuple(item[0], request.tuple, name, { same: item[1] });
@@ -188,8 +188,9 @@ function filteredResult(
       if (parts !== null && (kind === "int" || kind === "char")) {
         allowed.set(
           kind,
+          // Kept cells of one kind are disjoint, so at most one has no low end.
           [...parts].sort((a, b) =>
-            a.low === null ? -1 : b.low === null ? 1 : a.low < b.low ? -1 : a.low > b.low ? 1 : 0,
+            a.low === b.low ? 0 : a.low === null ? -1 : b.low === null ? 1 : a.low < b.low ? -1 : 1,
           ),
         );
       }
