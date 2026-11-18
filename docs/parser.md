@@ -39,6 +39,7 @@ independent references.
 | `type`                               | The type of types: returns a function (closure, built-in, `type{…}`) not declared `<iterates>`, else fails |
 | `_`                                  | In a term matched against a value, matches anything and binds nothing                                      |
 | `alloc(v)`, `read(r)`, `write(r, v)` | Create, read and update a reference; plain calls, not checked                                              |
+| `ord(c)`, `ord[c]`                   | A character's code point, an integer; stuck on anything else                                               |
 | `a + b`, `a - b`, `a * b`            | Integer arithmetic; `+` also appends two tuples, `(1, 2) + (3,)` is `(1, 2, 3)`                            |
 | `a < b`, `<=`, `>`, `>=`             | Filter; return the left operand on success; chains, as `0 < x < 20`                                        |
 | `x => expression`                    | `(x) => expression`: x is an occurrence; use parentheses when embedded                                     |
@@ -50,7 +51,7 @@ independent references.
 | `// comment`                         | Line comment                                                                                               |
 
 `exists`, `fail`, `all`, `one`, `if`, `then`, `else`, `for`, `var`, `set`, `check`, `type`, `where`, `_`,
-`int`, `tuple`, `any`, `alloc`, `read`, and `write` are reserved. `type` is
+`int`, `tuple`, `any`, `alloc`, `read`, `write` and `ord` are reserved. `type` is
 both: followed by `{` (after any space) it starts `type{…}`, and anywhere else
 it is the built-in type of types, as in `t: type`, `:type`, `type[v]` and
 `type{(:type) => :int}`. No other reading of `type {` parses, since a built-in

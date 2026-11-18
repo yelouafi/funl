@@ -205,6 +205,7 @@ verdict is inconclusive.
 | `int[v]`, `tuple[v]`                             | progress or failure                                                                | the same, after a split on the kind                                                                                                                                                                                                                                                                                                                                             |
 | `string[v]`                                      | `tuple[v]`, then `char` of each item                                               | a split on "is a tuple"; of known items, each item's kind; of unknown length, each known item's, then the every-item question                                                                                                                                                                                                                                                   |
 | `type[v]`                                        | progress, or failure on a value that is not a function or is declared `<iterates>` | a split on "is a function", then on "is a type"; only this step makes a skolem a type                                                                                                                                                                                                                                                                                           |
+| `ord[v]`                                         | a character: its code point; an unknown: waits; anything else: blocked for good    | a split on "is a character"; not one: blocked, as concrete; one: an integer skolem equal to it in the facts, between 0 and 1114111, the same for the same character (`codePointOf`)                                                                                                                                                                                             |
 | `t[i]`, t a tuple                                | i an integer: progress, or failure out of bounds; else a choice over positions     | a split on "is an int" (else the same choice), then on `i = 0`, `i = 1`, …; none holds: failure                                                                                                                                                                                                                                                                                 |
 | `t[i]`, t a skolem tuple of unknown length       | (as above)                                                                         | a split on "is an int" (else a choice with no alternatives), then on `0 <= i < length(t)` (outside: failure), then on `i = j` for each index j read before: that item, or a fresh one; an unknown i: not modelled                                                                                                                                                               |
 | `for (c: t)`, t a skolem tuple of unknown length | a round of the body per item, in this branch; a failing round fails the for        | one round per kind the items may be, on an item of exactly that kind, its alternatives kept where the body chooses ("A for over a tuple of unknown length"), then every-item questions by how each kind's round ended; with a filter, as concrete, and the unknown index is not modelled                                                                                        |
@@ -548,6 +549,27 @@ wrongly. Facts are capped at 32 variables; a fact past the cap is dropped,
 which can keep a world no argument takes (a possible false finding, never a
 missed one). `src/solver.test.ts` checks it against brute force over a box of
 integers.
+
+**Characters are code points.** A skolem known to be a character is held
+in the facts as its code point (`characterTerm`): `x = 'a'` is `x = 97`,
+and `x ≠ y` on two characters is a disequality. `ord(c)` is then an integer
+skolem with the fact `ord(c) = c`, and `0 ≤ ord(c) ≤ 1114111`; comparisons
+on it bound the character itself (`isDigit(c: char)<decides>: char := {
+ord(c) >= ord('0'); ord(c) <= ord('9'); c }` is proved). A witness's
+character is the one the facts pin it to, or a printable ASCII one at an
+end of its bounds (`ord(c) < 48` gives `'/'`), or a letter or digit inside
+them; one that a literal would not read back as (a surrogate, past the
+range) is never written: the world then has no witness, rather than a
+wrong one. A world whose characters can only be unprintable (`ord(c) <
+32`) has none either, nor one whose only character is a control character,
+which no literal holds; past ASCII the low end of the bounds is tried
+first, then `é`, `λ`, `€`, `😀` and the high end (`ord(c) > 200` gives
+`'É'`).
+
+A known imprecision: the facts are a zone, convex, so they cannot leave out
+the surrogates U+D800 to U+DFFF, which are no characters. A world such as
+`ord(c) = 55296` describes no argument, yet is not discharged: its finding
+is a "may … (no example found)", as no witness is written for it.
 
 **Bounds on arithmetic.** A computed skolem keeps its defining equation
 (`World.computed`) and gets the bounds its operands' bounds imply, when it is

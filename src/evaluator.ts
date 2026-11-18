@@ -1,5 +1,6 @@
 import {
   checkedBody,
+  isEffectName,
   isTypeName,
   patternNames,
   patternText,
@@ -10,6 +11,7 @@ import type {
   ArithmeticOperator,
   Atom,
   ComparisonOperator,
+  BuiltinName,
   Expression,
   EffectName,
   TypeName,
@@ -37,7 +39,15 @@ import {
   outsideVerify,
 } from "./declaration.ts";
 import type { VerifyContext } from "./declaration.ts";
-import { ask, computedInteger, integerTerm, kindText, kindsOf, readAtComputed } from "./world.ts";
+import {
+  ask,
+  codePointOf,
+  computedInteger,
+  integerTerm,
+  kindText,
+  kindsOf,
+  readAtComputed,
+} from "./world.ts";
 import type { Kind, Question } from "./world.ts";
 import type { Comparison } from "./solver.ts";
 import { callLabel, codeSnippet, showDestination } from "./describe.ts";
@@ -780,9 +790,11 @@ function apply(
         },
       };
     case "builtin":
-      return isTypeName(callee.name)
-        ? checkType(store, callee.name, operation)
-        : useReference(store, callee.name, operation, effectWait);
+      if (isTypeName(callee.name)) return checkType(store, callee.name, operation);
+      if (isEffectName(callee.name)) {
+        return useReference(store, callee.name, operation, effectWait);
+      }
+      return codePoint(store, operation);
     case "ref":
       return {
         kind: "blocked",
@@ -1204,6 +1216,85 @@ function unsupported(message: string): Transition {
 }
 
 /**
+ * `ord[c]`: the code point of a character, an integer (funl's own built-in,
+ * docs/departures.md). It waits for an unknown argument and is stuck on
+ * any other value, as `+` is on what is not an integer, and it does not run
+ * backwards: `ord[c] = 97` does not bind c. Inside a verification, a skolem
+ * argument splits on "is a character"; one is given an integer skolem
+ * equal to it in the facts, which hold characters as code points
+ * (codePointOf in src/world.ts).
+ */
+function codePoint(store: Store, operation: Extract<Operation, { kind: "apply" }>): Transition {
+  const argument = dereference(store, operation.argument);
+  const stuck = (what: string): Transition => ({
+    kind: "blocked",
+    blocker: {
+      reason: "unsupported",
+      message: `ord only accepts characters, not ${what}.`,
+      variables: [],
+    },
+  });
+  const gives = (value: Value, text: string): Transition =>
+    progress(`ord[${formatValue(store, argument)}] is ${text}.`, {
+      kind: "unify",
+      left: operation.destination,
+      right: value,
+    });
+  switch (argument.kind) {
+    case "variable":
+      return {
+        kind: "blocked",
+        blocker: {
+          reason: "unknown",
+          message: "ord waits until its argument is known.",
+          variables: [argument.id],
+        },
+      };
+    case "char": {
+      const point = BigInt(argument.value.codePointAt(0) ?? 0);
+      return gives({ kind: "integer", value: point }, String(point));
+    }
+    case "skolem": {
+      if (store.world === null) throw new Error("A skolem exists only inside a verification.");
+      const holder = store.world;
+      const isChar = ask(holder.current, { kind: "is", skolem: argument.id, is: "char" });
+      if (isChar === "unknown") {
+        return { kind: "assume", question: { kind: "is", skolem: argument.id, is: "char" } };
+      }
+      if (isChar === "false") {
+        return {
+          kind: "blocked",
+          blocker: {
+            reason: "unsupported",
+            message: `ord only accepts characters, and ${formatValue(store, argument)} is not one.`,
+            variables: [],
+          },
+        };
+      }
+      const made = codePointOf(holder.current, argument.id);
+      if (made === "unsat") {
+        return { kind: "discharge", message: "No character has a code point the facts allow." };
+      }
+      const [world, point] = made;
+      holder.current = world;
+      if (world.lost !== null) return { kind: "unmodelled", message: world.lost };
+      return gives({ kind: "skolem", id: point, offset: 0n }, "its code point, an integer");
+    }
+    case "integer":
+      return stuck("integers");
+    case "tuple":
+      return stuck("tuples");
+    case "closure":
+    case "builtin":
+      return stuck("functions");
+    case "ref":
+      return stuck("references");
+    default:
+      return unreachable(argument);
+  }
+}
+
+/**
  * VC Appendix F's alloc, read and write. Like its store contexts, which let a
  * store operation run only when no other one is to its left, the machine runs
  * them in program order: one waits while earlier work may still use references.
@@ -1461,7 +1552,7 @@ export function executeOperation(
 function calledBuiltin(
   store: Store,
   operation: Extract<Operation, { kind: "apply" }>,
-): EffectName | TypeName | null {
+): BuiltinName | null {
   const callee = dereference(store, operation.callee);
   return callee.kind === "builtin" ? callee.name : null;
 }
@@ -1539,7 +1630,7 @@ export function mayUseReferences(store: Store, operation: Operation): boolean {
       );
     case "apply": {
       const builtin = calledBuiltin(store, operation);
-      if (builtin !== null) return !isTypeName(builtin);
+      if (builtin !== null) return isEffectName(builtin);
       // A tuple lookup or an integer never runs code; a function might, and
       // so might the unknown value of a verification.
       const callee = dereference(store, operation.callee);
@@ -1588,7 +1679,7 @@ export function runsBeforeFork(store: Store, operation: Operation): boolean {
     case "apply": {
       // A type check is as simple as a comparison.
       const builtin = calledBuiltin(store, operation);
-      return builtin !== null && isTypeName(builtin);
+      return builtin !== null && !isEffectName(builtin);
     }
     case "evaluate":
       switch (operation.expression.kind) {
@@ -1674,7 +1765,7 @@ function expressionMayUseReferences(expression: Expression): boolean {
     case "apply":
       switch (expression.callee.kind) {
         case "builtin":
-          return !isTypeName(expression.callee.name);
+          return isEffectName(expression.callee.name);
         case "integer":
         case "char":
         case "tuple":

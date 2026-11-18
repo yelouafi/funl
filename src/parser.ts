@@ -3,7 +3,7 @@ import {
   checkEffects,
   defaultEffect,
   heapEffects,
-  isTypeName,
+  isEffectName,
   freeVariables,
   patternNames,
   splitCondition,
@@ -2860,7 +2860,7 @@ class Parser {
       const argument = checked ? this.parenthesized() : this.arguments("[", "]");
       const applied = callee;
       const source = { start: applied.source.start, end: argument.source.end };
-      const wrap = checked && !(applied.kind === "builtin" && !isTypeName(applied.name));
+      const wrap = checked && !(applied.kind === "builtin" && isEffectName(applied.name));
       callee = this.named((atom): LocatedExpression => {
         const call: LocatedExpression = {
           kind: "apply",

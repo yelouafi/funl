@@ -496,8 +496,8 @@ order would unfold that call, and fork again, before ever reaching the check,
 so the search never ends.
 
 So before a fork, the machine tries the later work that cannot fork, call a
-function or start a search (unifications, arithmetic, comparisons, and taking
-expressions apart) on a scratch copy of the branch. The fork would copy that
+function or start a search (unifications, arithmetic, comparisons, type
+checks, `ord[c]`, and taking expressions apart) on a scratch copy of the branch. The fork would copy that
 work into every alternative, and alternatives only add bindings, so if it fails
 on the copy it fails in each of them (with one exception, below): the branch
 fails at once, with a
@@ -634,6 +634,16 @@ gives `(3, -1, 5)` and `(3, 5)`. As with closures, a type never equals data, so
 [Running backwards](#running-backwards)), and comparing two different
 functions is unsupported (`int = int` holds). The names `int`, `tuple`, `any`
 and `type` are reserved.
+
+A character is a single code point, written `'a'`, and a string `"ab"` is the
+tuple of its characters. Characters compare only for equality, as in
+Essential Verse; the built-in `ord` gives a character's code point, an
+integer, which integers compare: `ord['a']` is `97`, and `isDigit(c: char)
+:= { ord(c) >= ord('0'); ord(c) <= ord('9'); c }` keeps the digits. `ord`
+is stuck on anything that is not a character, waits for an unknown
+argument, and does not run backwards: `ord[c] = 97` does not bind `c`. It is
+funl's own, and reserved, like `int` (see
+[departures](departures.md#an-ord-built-in)).
 
 Verse also checks types statically and rejects a program that fails the
 check; funl's verify checks the types a function declares and reports findings

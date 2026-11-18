@@ -135,7 +135,8 @@ and the guide relies on it.
 #### The check ahead of a fork
 
 Before a fork, funl tries the later work that cannot fork (unifications,
-arithmetic, comparisons, taking expressions apart) on a scratch copy of the
+arithmetic, comparisons, type checks, `ord[c]`, taking expressions apart) on
+a scratch copy of the
 branch. If it fails there, it would fail in every alternative, so the branch
 fails at once. Essential Verse's rewriter takes the leftmost redex first and
 has no such check. VC's rules may apply in any order, so the check is an
@@ -417,6 +418,23 @@ and an ascription `s: string = "ab"` are verified:
 `string` is a reserved built-in name, as `int` and `char` are. The
 rewriter has no `string`, so a program that binds the name, `string := 1`,
 is valid there and a parse error in funl.
+
+#### An `ord` built-in
+
+The rewriter has no way to read a character's code point, and its
+relational operators reduce only on integers (`reduceRelOp` in `Red.hs`),
+so a character can be compared only for equality. funl adds a built-in
+`ord`: `ord[c]` (or `ord(c)`) is the code point of the character c, an
+integer from 0 to 1114111. It is stuck on any value that is not a
+character ("ord only accepts characters"), as `+` is on what is not an
+integer; it waits on an unknown and wakes when it is bound; it does not run
+backwards (`ord[c] = 97` does not bind c), and makes no choice. There is no
+`chr`. `ord` is a reserved built-in name, as `int` and `string` are, so a
+program that binds it is a parse error in funl. Inference gives it
+`(char)<succeeds> => int`. Inside a verification it is an integer skolem
+equal to the character's code point in the facts, which already hold
+characters as code points, bounded to the code-point range
+([verify.md](verify.md#the-solver)). Approved by the user.
 
 #### Grid and boundary arguments include characters and strings
 

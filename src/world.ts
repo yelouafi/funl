@@ -26,6 +26,7 @@ import {
 import type { Comparison, Facts, Term } from "./solver.ts";
 import { unreachable } from "./ast.ts";
 import { charText, literalCodePoints, stringText, tokenize } from "./lexer.ts";
+import { ParseError } from "./source.ts";
 import type { ArithmeticOperator } from "./ast.ts";
 import type { Lambda, SkolemId, Value } from "./runtime.ts";
 
@@ -226,6 +227,13 @@ export interface World {
    * round, not a question for the world (src/machine.ts).
    */
   readonly roundResults: ReadonlySet<SkolemId>;
+  /**
+   * The code point of each character skolem `ord` was applied to: an
+   * integer skolem equal to it in the facts, which hold characters as their
+   * code points (characterTerm). One per character, so `ord(c)` twice is
+   * one integer.
+   */
+  readonly ords: ReadonlyMap<SkolemId, SkolemId>;
   /** The answers to "noFailingCase" questions, by `tuple@base`. */
   readonly failingCases: ReadonlyMap<string, boolean>;
   /**
@@ -274,6 +282,7 @@ export function newWorld(argumentName: string): World {
     forResults: new Map(),
     roundResults: new Set(),
     failingCases: new Map(),
+    ords: new Map(),
     summarised: false,
     lost: null,
   };
@@ -518,6 +527,38 @@ export function narrowedResult(world: World, id: SkolemId, range: KindRange): Wo
         every: new Set([...skolem.every].filter((kind) => kind === "char")),
       });
   }
+}
+
+/** The largest code point, U+10FFFF: `ord` of any character is at most it. */
+export const MAX_CODE_POINT = 0x10ffffn;
+
+/**
+ * `ord(c)` of a character skolem: an integer skolem equal to c in the
+ * facts, which hold a character as its code point, and between 0 and
+ * MAX_CODE_POINT, as every code point is (World.ords). The same one for
+ * the same character. "unsat" where the facts already put c outside that
+ * range, which no character is.
+ */
+export function codePointOf(world: World, character: SkolemId): [World, SkolemId] | "unsat" {
+  const known = world.ords.get(character);
+  if (known !== undefined) return [world, known];
+  const [made, id] = freshSkolem(
+    world,
+    `ord(${skolemAt(world, character).name})`,
+    new Set<Kind>(["int"]),
+  );
+  const point: Term = { variable: id, offset: 0n };
+  let next: World | "unsat" = withFact(made, {
+    left: point,
+    relation: "=",
+    right: { variable: character, offset: 0n },
+  });
+  if (next !== "unsat") next = withFact(next, { left: ZERO, relation: "<=", right: point });
+  if (next !== "unsat") {
+    next = withFact(next, { left: point, relation: "<=", right: constant(MAX_CODE_POINT) });
+  }
+  if (next === "unsat") return next;
+  return [{ ...next, ords: new Map(next.ords).set(character, id) }, id];
 }
 
 /** A new skolem for an ascription's value (World.ascribed). */
@@ -1813,6 +1854,9 @@ function candidateLengths(
   return [...allowed.slice(first), ...allowed.slice(0, first)];
 }
 
+/** Characters past ASCII a witness tries where the facts put a character there. */
+const BEYOND_ASCII: readonly string[] = ["é", "λ", "€", "😀"];
+
 /** Printable characters a witness tries for a character skolem the facts leave open. */
 const PRINTABLE: readonly string[] = Array.from(
   "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
@@ -1832,12 +1876,39 @@ function candidateCharacters(
   strategy: number,
 ): bigint[] {
   const { low, high } = boundsAgainst(facts, id, valueOfTerm);
-  if (low !== null && low === high) return [low];
-  const points = PRINTABLE.map((character) => characterTerm(character).offset).filter(
-    (value) => (low === null || value >= low) && (high === null || value <= high),
-  );
-  const first = strategy % Math.max(points.length, 1);
-  return [...points.slice(first), ...points.slice(0, first)];
+  if (low !== null && low === high) return writable(low) ? [low] : [];
+  // The low end of the bounds, where a literal can write the character
+  // there (`ord(c) > 200` is 'É'), then letters and digits, a few
+  // characters past ASCII, and the high end (`ord(c) < 48` is '/'), inside
+  // them.
+  const points = [
+    ...(low === null ? [] : [low]),
+    ...PRINTABLE.map((character) => characterTerm(character).offset),
+    ...BEYOND_ASCII.map((character) => characterTerm(character).offset),
+    ...(high === null ? [] : [high]),
+  ].filter((value) => (low === null || value >= low) && (high === null || value <= high));
+  const unique = [...new Set(points)].filter(writable);
+  const first = strategy % Math.max(unique.length, 1);
+  return [...unique.slice(first), ...unique.slice(0, first)];
+}
+
+/**
+ * Whether a code point is a character a witness can write as a literal
+ * that reads back as it: never a wrong witness, rather none.
+ */
+function writable(point: bigint): boolean {
+  if (point < 0n || point > MAX_CODE_POINT || (point >= 0xd800n && point <= 0xdfffn)) {
+    return false;
+  }
+  const character = String.fromCodePoint(Number(point));
+  // A literal cannot hold a control character: the lexer rejects it, and
+  // such a character has no witness.
+  try {
+    return sourceCharacter(charText(character)) === character;
+  } catch (error) {
+    if (error instanceof ParseError) return false;
+    throw error;
+  }
 }
 
 /** The bounds the facts give one skolem against the values already chosen. */
