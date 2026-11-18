@@ -313,6 +313,10 @@ to three longer (so a world that allows `()` is also replayed on longer
 tuples); known items sit at the positions their indices take, and each other
 position holds a value of a kind every item may be. A tuple of characters,
 or an empty one whose items must be characters, is written as a string.
+Where a for has found that no item lies in some cells (below), each other
+position holds a value its items may still be: the ends of the intervals
+left, or the usual values where they lie there; a known item is drawn
+among them too.
 
 ## A for over a tuple of unknown length
 
@@ -338,9 +342,10 @@ failing (`for (c: x) { fail }`) the question has no kinds: "x is empty".
 skolem outside the search (`y > 0` on an outer `y`) goes up and splits the
 world, which copies the search with it. It may not:
 
-- ask anything of its item beyond its kind, or of what it computed from it
-  (`c > 0`, `c = 'a'`, `c = ()` on a tuple item, the value of an
-  ascription): a question about a skolem the search made abandons the world
+- ask anything of its item beyond its kind and value cell (below), or of
+  what it computed from it (`c > n` on an outer `n`, `c * c > 9`, `c = ()`
+  on a tuple item, the value of an ascription): a question about a skolem
+  the search made abandons the world
   ("its body asks about a value made inside the for"; this also catches a
   value a round makes that has nothing to do with its item, as `all{ g(1)
   }` or `z: int = 1`, which only costs a verdict);
@@ -362,8 +367,8 @@ run over `()` never starts the body.
 **Why it is sound.** Take a world that reaches the for, and a ground `x` it
 allows. Each item of `x` is of exactly one kind K, and K is one of the
 kinds the rounds ran for (the kinds every item may be). The round of K ran
-the body on an item of kind K and asked nothing more of it, else the world
-was abandoned. The body binds nothing outside the for and uses no heap (verify
+the body on an item of kind K and asked nothing more of it than its cell
+(below), else the world was abandoned. The body binds nothing outside the for and uses no heap (verify
 models no reference), so the rounds of the real for do not depend on each
 other: each round on an item of kind K does what the round of K did, the
 world's own questions answered as in this world, and its choices are the
@@ -372,6 +377,43 @@ whose round failed, and otherwise gives the tuple of the rounds' results.
 The every-item question asks exactly that, of the known items first, kind
 by kind, then of the rest; its "no" is an item at an index of its own, of a
 kind whose round failed, as for `string`.
+
+**Value cells.** An integer or a character item is a point on the line (a
+character as its code point). A round may compare its item with a
+constant, where the term compared is tied to the item at a fixed distance
+by the facts: the item itself, `ord(c)`, `c + 1` (`roundCondition` in
+`src/each.ts`). Such a question does not abandon the world, nor split it:
+the round is split in two cells, one per side (`src/cells.ts`). Its
+branches are dropped, its item is forgotten by the solver, and a round
+starts on each part that holds an integer, on a fresh item lying in it
+from the start (`refineRound` in `src/machine.ts`): the cell's comparisons
+are facts, so the body, which is deterministic, finds the question settled
+when it reaches it again. A cell is an interval with some points left out
+(`c ≠ 'a'`); the cells of a kind partition the line, so `ord(c) >=
+ord('0'); ord(c) <= ord('9')` gives three character cells, below 48, 48 to
+57, above 57. An empty cell runs no round. More than 16 cells of one kind
+are not modelled. Rounds index cells, not kinds: what is said of kinds
+below holds of cells, each with its own class. A condition against a value
+from outside the for (`c > n`) is not one: its cells would depend on `n`,
+and so would the every-item questions, which would then compare unknowns of
+two different sources; nor is one not at a fixed distance (`c * c > 9`),
+whose cells the zone cannot hold. Both abandon the world.
+
+**Every item in its cells.** The for's every-item question is then about
+cells (`everyInCells` in `src/tuples.ts`), never a disjunctive world. Each
+item the world knows is placed first: its kind, then whether it lies in
+each cell left out, by the cell's comparisons. Then, for a tuple of unknown
+length, whether every item is of a kind kept, and, for a kind some of whose
+cells are left out, one question per such cell: "some item of x is a
+character with code point in ..47" (`someInCell`). Yes is an item at an
+index of its own in the cell, with the cell's comparisons as facts (a
+concrete witness); the for ends as that cell does. No records on x that
+none of its items lies there (`Skolem.allowed`, intervals per kind), and
+the next cell is asked. So the continuing world's tuple keeps, per kind,
+the values its items may be: an item read later lies within their hull,
+its own copy of the intervals kept for witnesses, and a world whose facts
+leave it only values in a hole between them is discharged (`ord(s[0]) <
+48` after a for that kept only digits).
 
 **How the rounds add up.** A round's body may choose (`|`, `if`, `one`,
 an inlined call): its alternatives are the branches of its round, which

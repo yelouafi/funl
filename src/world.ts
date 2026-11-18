@@ -15,6 +15,7 @@
 import {
   ask as askFacts,
   assume as assumeFacts,
+  forget as forgetFacts,
   comparisons,
   difference,
   holds,
@@ -27,6 +28,18 @@ import type { Comparison, Facts, Term } from "./solver.ts";
 import { unreachable } from "./ast.ts";
 import { charText, literalCodePoints, stringText, tokenize } from "./lexer.ts";
 import { ParseError } from "./source.ts";
+import {
+  cellFacts,
+  cellPhrase,
+  contains,
+  endsWithin,
+  everywhere,
+  hull,
+  meets,
+  meetsCell,
+  subtract,
+} from "./cells.ts";
+import type { Cell, Intervals } from "./cells.ts";
 import type { ArithmeticOperator } from "./ast.ts";
 import type { Lambda, SkolemId, Value } from "./runtime.ts";
 
@@ -93,6 +106,20 @@ export type Question =
    * item on which the calls fail the body, and the for fails. callees names
    * the calls, as `d[c]`, for the text.
    */
+  /**
+   * Whether some item of a skolem tuple of unknown length is of this kind
+   * and lies in the cell (src/cells.ts): asked by a for checked per item
+   * kind, of a cell some of whose items' rounds end otherwise than those of
+   * the others. "Yes" is an item at an index of its own, in the cell; "no"
+   * leaves the cell out of what the tuple's items may be (Skolem.allowed).
+   * Asked only once each item the world knows is placed outside the cell.
+   */
+  | {
+      readonly kind: "someInCell";
+      readonly skolem: SkolemId;
+      readonly is: Kind;
+      readonly cell: Cell;
+    }
   | {
       readonly kind: "noFailingCase";
       readonly skolem: SkolemId;
@@ -157,6 +184,14 @@ interface Skolem {
    * made one of known items has it at every position.
    */
   readonly same: SkolemId | null;
+  /**
+   * Values the integers and characters may be, as code points, by kind,
+   * where a for checked per item kind has found some cells hold none
+   * (src/cells.ts): for a tuple of unknown length, what each of its items
+   * may be; for an item of one, what it may be. Null where nothing is
+   * known.
+   */
+  readonly allowed: ReadonlyMap<Kind, Intervals> | null;
 }
 
 /** The arithmetic a computed skolem stands for, over terms of the facts. */
@@ -303,6 +338,7 @@ function unknownSkolem(name: string, kinds: ReadonlySet<Kind> = everyKind): Skol
     segments: null,
     constant: null,
     same: null,
+    allowed: null,
   };
 }
 
@@ -688,6 +724,8 @@ export function ask(world: World, question: Question): "true" | "false" | "unkno
       const { returned } = skolemAt(world, question.skolem);
       return returned === null ? "unknown" : returned ? "true" : "false";
     }
+    case "someInCell":
+      return askSomeInCell(world, question.skolem, question.is, question.cell);
     case "noFailingCase": {
       const answered = world.failingCases.get(failingCaseKey(question));
       return answered === undefined ? "unknown" : answered ? "true" : "false";
@@ -703,8 +741,9 @@ export function ask(world: World, question: Question): "true" | "false" | "unkno
 /** The world with one more assumption: the question's answer. "unsat" when none satisfies it. */
 export function assume(world: World, question: Question, answer: boolean): World | "unsat" {
   const assumed = assumeOnly(world, question, answer);
-  // A length the facts now fix makes its tuple one of known items.
-  return assumed === "unsat" ? assumed : materialiseFixed(assumed);
+  // A length the facts now fix makes its tuple one of known items; an item
+  // whose kind is now known keeps to the values its tuple's items may be.
+  return assumed === "unsat" ? assumed : respectAllowed(materialiseFixed(assumed));
 }
 
 function assumeOnly(world: World, question: Question, answer: boolean): World | "unsat" {
@@ -768,7 +807,16 @@ function assumeOnly(world: World, question: Question, answer: boolean): World | 
         );
       }
       skolems.set(question.skolem, { ...skolem, kinds: new Set<Kind>(["tuple"]), items });
-      return { ...world, skolems, next: world.next + question.length, assumed, asked };
+      let made: World | "unsat" = {
+        ...world,
+        skolems,
+        next: world.next + question.length,
+        assumed,
+        asked,
+      };
+      for (const item of items)
+        if (made !== "unsat") made = inheritAllowed(made, question.skolem, item);
+      return made;
     }
     case "returns": {
       const skolem = skolemAt(world, question.skolem);
@@ -795,6 +843,12 @@ function assumeOnly(world: World, question: Question, answer: boolean): World | 
       const next = answer
         ? everyItemIs(world, question.skolem, question.kinds)
         : someItemIsNot(world, question.skolem, question.kinds);
+      return next === "unsat" ? next : { ...next, assumed, asked };
+    }
+    case "someInCell": {
+      const next = answer
+        ? someInCellIs(world, question.skolem, question.is, question.cell)
+        : noneInCell(world, question.skolem, question.is, question.cell);
       return next === "unsat" ? next : { ...next, assumed, asked };
     }
     case "noFailingCase": {
@@ -940,7 +994,10 @@ export function withItemAt(world: World, id: SkolemId, index: Term): [World, Sko
   const [made, item] = freshSkolem(world, itemName(world, id, index), skolem.every);
   const known = [...skolem.known, { index, item }];
   const next = withSkolem(made, id, { ...skolem, known });
-  return [{ ...next, summarised: next.summarised || distinctUnknowns(skolem.known, index) }, item];
+  const read = { ...next, summarised: next.summarised || distinctUnknowns(skolem.known, index) };
+  // A hole of the tuple's values discharges the world: none of its items lies there.
+  const kept = inheritAllowed(read, id, item);
+  return [kept === "unsat" ? { ...read, lost: read.lost ?? HOLE } : kept, item];
 }
 
 /**
@@ -977,7 +1034,8 @@ function materialise(world: World, id: SkolemId, names: readonly (string | null)
     }
     const name = names[position] ?? `${skolem.name}.${position}`;
     const [made, item] = freshSkolem(next, name, skolem.every);
-    next = made;
+    const kept = inheritAllowed(made, id, item);
+    next = kept === "unsat" ? { ...made, lost: made.lost ?? HOLE } : kept;
     items.push(item);
   }
   return withSkolem(next, id, { ...skolem, kinds: new Set<Kind>(["tuple"]), items });
@@ -1094,6 +1152,21 @@ function someItemIsNot(world: World, id: SkolemId, kinds: readonly Kind[]): Worl
   }
   const others = new Set([...skolem.every].filter((other) => !kinds.includes(other)));
   if (others.size === 0) return "unsat";
+  return itemOfItsOwn(world, id, others, () => []);
+}
+
+/**
+ * The world with an item of the tuple of unknown length at an index of its
+ * own: a fresh index k with `0 <= k < n`, different from each known index,
+ * and an item there of these kinds, with these facts about it (a cell's).
+ */
+function itemOfItsOwn(
+  world: World,
+  id: SkolemId,
+  kinds: ReadonlySet<Kind>,
+  facts: (item: SkolemId) => readonly Comparison[],
+): World | "unsat" {
+  const skolem = skolemAt(world, id);
   const made = withLength(world, id);
   if (made === "unsat") return made;
   const [withN, length] = made;
@@ -1112,13 +1185,160 @@ function someItemIsNot(world: World, id: SkolemId, kinds: readonly Kind[]): Worl
     if (next !== "unsat") next = withFact(next, { left: at, relation: "!=", right: known.index });
   }
   if (next === "unsat") return next;
-  const [withItem, item] = freshSkolem(next, itemName(next, id, at), others);
+  const [withItem, item] = freshSkolem(next, itemName(next, id, at), kinds);
   const current = skolemAt(withItem, id);
-  const read = withSkolem(withItem, id, {
+  let read: World | "unsat" = withSkolem(withItem, id, {
     ...current,
     known: [...current.known, { index: at, item }],
   });
+  for (const fact of facts(item)) {
+    if (read !== "unsat") read = withFact(read, fact);
+  }
+  if (read !== "unsat") read = inheritAllowed(read, id, item);
+  if (read === "unsat") return read;
   return { ...read, summarised: read.summarised || distinctUnknowns(skolem.known, at) };
+}
+
+// Value cells of a for checked per item kind (src/cells.ts, src/each.ts).
+
+/** Why a world whose item lies in a hole of its tuple's values is given up. */
+const HOLE = "An item of a tuple lies where none of its items may be.";
+
+/** Whether a kind's values lie on the line of the facts: integers, and characters as code points. */
+function onLine(kind: Kind): boolean {
+  return kind === "int" || kind === "char";
+}
+
+/**
+ * The item, of the tuple whose item it is, keeping to the values the
+ * tuple's items may be (Skolem.allowed): a kind none of them may be is not
+ * the item's, and where its kind is known the item lies within the hull of
+ * its values. "unsat" where it can be none of them.
+ */
+function inheritAllowed(world: World, tuple: SkolemId, item: SkolemId): World | "unsat" {
+  const { allowed } = skolemAt(world, tuple);
+  if (allowed === null) return world;
+  const own = skolemAt(world, item);
+  const kinds = new Set(
+    [...own.kinds].filter((kind) => !onLine(kind) || (allowed.get(kind) ?? everywhere).length > 0),
+  );
+  if (kinds.size === 0) return "unsat";
+  return respectAllowed(withSkolem(world, item, { ...own, kinds, allowed }));
+}
+
+/**
+ * Each item whose kind is known keeps to the values its tuple's items may
+ * be: within their hull as facts, and the world discharged ("unsat") where
+ * the facts leave it only values in a hole between them.
+ */
+function respectAllowed(world: World): World | "unsat" {
+  let next = world;
+  for (const [id, skolem] of world.skolems) {
+    const [kind] = skolem.kinds;
+    if (skolem.allowed === null || skolem.kinds.size !== 1 || kind === undefined || !onLine(kind)) {
+      continue;
+    }
+    const set = skolem.allowed.get(kind);
+    if (set === undefined) continue;
+    const range = hull(set);
+    if (range === null) return "unsat";
+    const term: Term = { variable: id, offset: 0n };
+    const bounds = [
+      ...(range.low === null
+        ? []
+        : [{ left: constant(range.low), relation: "<=" as const, right: term }]),
+      ...(range.high === null
+        ? []
+        : [{ left: term, relation: "<=" as const, right: constant(range.high) }]),
+    ];
+    for (const bound of bounds) {
+      const bounded = withFact(next, bound);
+      if (bounded === "unsat") return bounded;
+      next = bounded;
+    }
+    const { min, max } = difference(next.facts, term, ZERO);
+    if (!meets(set, min, max)) return "unsat";
+  }
+  return next;
+}
+
+/**
+ * Whether some item of the tuple is of the kind and in the cell: yes where
+ * a known item surely is, no where the tuple's items may not be there
+ * (Skolem.allowed, its every-item kinds), else unknown.
+ */
+function askSomeInCell(
+  world: World,
+  id: SkolemId,
+  kind: Kind,
+  cell: Cell,
+): "true" | "false" | "unknown" {
+  const skolem = skolemAt(world, id);
+  const inCell = (item: SkolemId): boolean => {
+    const { kinds } = skolemAt(world, item);
+    return (
+      kinds.size === 1 &&
+      kinds.has(kind) &&
+      cellFacts(cell, item).every((fact) => askFacts(world.facts, fact) === "true")
+    );
+  };
+  const items = skolem.items ?? skolem.known.map(({ item }) => item);
+  if (items.some(inCell)) return "true";
+  if (skolem.items !== null || !skolem.every.has(kind)) return "false";
+  return meetsCell(skolem.allowed?.get(kind) ?? everywhere, cell) ? "unknown" : "false";
+}
+
+/** Some item is of the kind and in the cell: one at an index of its own. */
+function someInCellIs(world: World, id: SkolemId, kind: Kind, cell: Cell): World | "unsat" {
+  return itemOfItsOwn(world, id, new Set<Kind>([kind]), (item) => cellFacts(cell, item));
+}
+
+/**
+ * No item is of the kind and in the cell: the tuple's items may not be
+ * there (Skolem.allowed), and none of them is of the kind where nowhere is
+ * left for it.
+ */
+function noneInCell(world: World, id: SkolemId, kind: Kind, cell: Cell): World | "unsat" {
+  const skolem = skolemAt(world, id);
+  const rest = subtract(skolem.allowed?.get(kind) ?? everywhere, cell);
+  const allowed = new Map(skolem.allowed ?? []).set(kind, rest);
+  const every =
+    rest.length === 0 ? new Set([...skolem.every].filter((other) => other !== kind)) : skolem.every;
+  return withSkolem(world, id, { ...skolem, allowed, every });
+}
+
+/**
+ * A new skolem for a round's item of a kind on the line, lying in a cell:
+ * the cell's comparisons are facts from the start. "unsat" where the facts
+ * cannot hold them, as for an empty cell.
+ */
+export function cellItem(
+  world: World,
+  name: string,
+  kind: Kind,
+  cell: Cell,
+): [World, SkolemId] | "unsat" {
+  const [made, id] = freshSkolem(world, name, new Set<Kind>([kind]));
+  let next: World | "unsat" = made;
+  for (const fact of cellFacts(cell, id)) if (next !== "unsat") next = withFact(next, fact);
+  return next === "unsat" ? next : [next, id];
+}
+
+/**
+ * The world without the facts about a round's item that is no longer run,
+ * nor about its code point (World.ords): they speak of a skolem nothing
+ * reads any more, and free their places in the solver.
+ */
+export function forgetItem(world: World, item: SkolemId): World {
+  let facts = forgetFacts(world.facts, item);
+  const point = world.ords.get(item);
+  if (point !== undefined) facts = forgetFacts(facts, point);
+  return { ...world, facts };
+}
+
+/** The values the items of a tuple may be, by kind, for witnesses (Skolem.allowed). */
+export function allowedOf(world: World, id: SkolemId): ReadonlyMap<Kind, Intervals> | null {
+  return skolemAt(world, id).allowed;
 }
 
 /**
@@ -1455,6 +1675,11 @@ export function questionText(world: World, question: Question, answer: boolean):
       return `${skolemAt(world, question.skolem).name} is ${answer ? "" : "not "}a tuple of ${question.length}`;
     case "returns":
       return `${skolemAt(world, question.skolem).name} ${answer ? "returns" : "fails"}`;
+    case "someInCell": {
+      const { name } = skolemAt(world, question.skolem);
+      const where = cellPhrase(question.cell, question.is === "char");
+      return `${answer ? "some" : "no"} item of ${name} is ${kindText[question.is]} ${where}`;
+    }
     case "noFailingCase": {
       const calls = question.callees.join(", ");
       const { name } = skolemAt(world, question.skolem);
@@ -1773,14 +1998,17 @@ function integers(world: World, strategy: number): Map<SkolemId, bigint> | null 
     const id = ids[position];
     if (id === undefined) return true;
     const computation = world.computed.get(id);
-    const candidates =
+    const candidates = keptTo(
+      world,
+      id,
       computation !== undefined
         ? [calculated(computation, valueOfTerm)]
         : isCharacter(world, id)
           ? candidateCharacters(facts, id, valueOfTerm, strategy)
           : world.lengths.has(id)
             ? candidateLengths(facts, id, valueOfTerm, strategy)
-            : candidateIntegers(facts, id, valueOfTerm, strategy);
+            : candidateIntegers(facts, id, valueOfTerm, strategy),
+    );
     for (const candidate of candidates) {
       if (candidate === null || tries++ > WITNESS_TRIES) break;
       values.set(id, candidate);
@@ -1808,6 +2036,26 @@ function calculated(
     default:
       return unreachable(operator);
   }
+}
+
+/**
+ * Candidates for a skolem that lies among some values only (Skolem.allowed,
+ * an item of a tuple some cells of which hold none): those of them in the
+ * values, and the ends of the values' intervals first.
+ */
+function keptTo(
+  world: World,
+  id: SkolemId,
+  candidates: readonly (bigint | null)[],
+): (bigint | null)[] {
+  const skolem = skolemAt(world, id);
+  const [kind] = skolem.kinds;
+  const set = kind === undefined || skolem.kinds.size !== 1 ? undefined : skolem.allowed?.get(kind);
+  if (set === undefined) return [...candidates];
+  const ends = endsWithin(set, null, null).filter((value) => kind !== "char" || writable(value));
+  return [...ends, ...candidates].filter(
+    (value): value is bigint => value !== null && contains(set, value),
+  );
 }
 
 /**
@@ -2024,7 +2272,7 @@ function unknownLengthSource(
     const known = at.get(position);
     const item =
       known === undefined
-        ? fillerSource(skolem.every, strategy + Number(position))
+        ? fillerSource(skolem.every, skolem.allowed, strategy + Number(position))
         : skolemSource(world, known, values, strategy);
     if (item === null) return null;
     items.push(item);
@@ -2046,10 +2294,33 @@ function shortestAllowed(excluded: ReadonlySet<number>): bigint {
 }
 
 /** A value of one of these kinds, for an item no question looked at; null where none can be written. */
-function fillerSource(kinds: ReadonlySet<Kind>, strategy: number): string | null {
+function fillerSource(
+  kinds: ReadonlySet<Kind>,
+  allowed: ReadonlyMap<Kind, Intervals> | null,
+  strategy: number,
+): string | null {
   const options: string[] = [];
-  if (kinds.has("char")) options.push(charText(PRINTABLE[strategy % PRINTABLE.length] ?? "a"));
-  if (kinds.has("int")) options.push(["0", "1", "-2", "7"][strategy % 4] ?? "0");
+  // Where the tuple's items may only be some integers or characters
+  // (Skolem.allowed), a filler is one of those: the ends of their
+  // intervals, or the usual values where they lie there.
+  const kept = (kind: Kind, usual: readonly bigint[]): bigint[] => {
+    const set = allowed?.get(kind);
+    if (set === undefined) return [...usual];
+    return [...usual, ...endsWithin(set, null, null)].filter((value) => contains(set, value));
+  };
+  if (kinds.has("char")) {
+    const points = kept(
+      "char",
+      PRINTABLE.map((character) => characterTerm(character).offset),
+    ).filter(writable);
+    const point = points[strategy % Math.max(points.length, 1)];
+    if (point !== undefined) options.push(charText(String.fromCodePoint(Number(point))));
+  }
+  if (kinds.has("int")) {
+    const values = kept("int", [0n, 1n, -2n, 7n]);
+    const value = values[strategy % Math.max(values.length, 1)];
+    if (value !== undefined) options.push(String(value));
+  }
   if (kinds.has("tuple")) options.push("()");
   if (kinds.has("function")) options.push("((q: any) => q)");
   return options[strategy % Math.max(options.length, 1)] ?? null;

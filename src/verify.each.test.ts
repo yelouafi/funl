@@ -959,12 +959,18 @@ describe("verify of a for over a tuple of unknown length: what it does not model
   it("gives up where the body asks about a value made inside the for", () => {
     const asks = (question: string) =>
       `Verify does not model this for over a tuple of unknown length: its body asks about a value made inside the for (${question}).`;
-    expect(unmodelled("f(x: tuple)<decides> := { r := for (c: x) { c > 0 }; r }")).toEqual([
-      asks("0 < c"),
-    ]);
-    expect(unmodelled("f(x: tuple)<decides> := { r := for (c: x) { c = 'a' }; r }")).toEqual([
-      asks("c = 'a'"),
-    ]);
+    // A comparison with a constant splits the round's cell instead (src/cells.ts);
+    // one with an outer value, or not at a fixed distance, does not.
+    expect(
+      unmodelled(
+        "f(x: tuple, n: int)<decides> := { for (c: x) { int[c] }; r := for (c: x) { c > n }; r }",
+      ),
+    ).toEqual([asks("n < c")]);
+    expect(
+      unmodelled(
+        "f(x: tuple)<decides> := { for (c: x) { int[c] }; r := for (c: x) { c * c > 9 }; r }",
+      ),
+    ).toEqual([asks("9 < (c * c)")]);
     expect(
       unmodelled("f(x: tuple)<decides> := { r := for (c: x) { tuple[c]; c = () }; r }"),
     ).toEqual([asks("c is a tuple of 0")]);

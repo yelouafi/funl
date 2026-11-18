@@ -233,9 +233,16 @@ describe("ord in verify", () => {
     ]);
   });
 
-  it("does not compare a round's code point: inconclusive, never proved", () => {
+  it("compares a round's code point with a constant by splitting its cells", () => {
+    // ord(c) >= 48 is a condition on c: the round is split in two cells.
     const report = checked("f(s: string)<decides> := { r := for (c: s) { ord(c) >= 48 }; r }");
-    expect(report.verdict).toBe("inconclusive");
+    expect(report.verdict).toBe("proved");
+    expect(report.worlds.map((world) => [world.assumptions.at(-1), world.witness])).toEqual([
+      ["some item of s is a character with code point in ..47", '"/"'],
+      ["no item of s is a character with code point in ..47", '""'],
+      ["some item of s is not a character", "(0,)"],
+      ["s is not a tuple", "0"],
+    ]);
   });
 
   it("gives up cleanly past what the solver holds", () => {

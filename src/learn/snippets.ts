@@ -271,7 +271,6 @@ twice[((n: int) => n + 1), 3] | twice[((n: int) => (n, n)), 3]`,
 nat(n: int)<decides> := { n >= 0; n };
 array[nat][(1, 2)] | array[nat][(1, -2)] | array[int][5]`,
     ["(1, 2)"],
-    { inconclusive: ["function at line 1"] },
   ),
   arrayMap: snippet(
     `array(t: type) := ((a: tuple)<decides> =>
@@ -279,7 +278,6 @@ array[nat][(1, 2)] | array[nat][(1, -2)] | array[int][5]`,
 abs(n: int) := if (n < 0) then { 0 - n } else { n };
 array[abs][(-1, 2, -3)]`,
     ["(1, 2, 3)"],
-    { inconclusive: ["function at line 1"] },
   ),
 
   // 9. Patterns

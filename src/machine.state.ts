@@ -20,7 +20,9 @@ import type {
 } from "./runtime.ts";
 import type { SourceRange } from "./source.ts";
 import type { Store } from "./store.ts";
-import type { Question } from "./world.ts";
+import type { Kind, Question } from "./world.ts";
+import type { Cell } from "./cells.ts";
+import type { Environment, SearchRequest as Request } from "./runtime.ts";
 
 /** An error, such as a broken check, stops a branch without being a failure. */
 export type BranchStatus = "running" | "succeeded" | "failed" | "stuck" | "error" | "pruned";
@@ -283,4 +285,34 @@ export interface SearchState {
    * item than its kind, and abandons the world. Null for any other search.
    */
   readonly eachBase: SkolemId | null;
+  /** For an each search: its rounds, and what a new round starts from; null for any other. */
+  readonly each: EachState | null;
+}
+
+/**
+ * One round of an each search (src/each.ts): its item, a skolem of one
+ * kind and, for an integer or a character, lying in a cell of the line.
+ * A round that asks its item a comparison with a constant is split in two
+ * rounds, one per side, and is then no longer run (`live` false).
+ */
+export interface Round {
+  readonly kind: Kind;
+  readonly item: SkolemId;
+  /** For an integer or a character: the values the item may be. */
+  readonly cell: Cell | null;
+  live: boolean;
+}
+
+/** An each search's rounds, by the number its branches carry (their first choice). */
+export interface EachState {
+  readonly rounds: Round[];
+  /** What a new round's branch starts from: the search's first store and its names. */
+  readonly start: {
+    readonly request: Extract<Request, { readonly kind: "each" }>;
+    readonly store: Store;
+    readonly output: Variable;
+    readonly environment: Environment;
+    readonly declared: ReadonlyMap<string, VariableId>;
+    readonly root: Pick<Task, "source" | "frame" | "origin" | "calls" | "rounds" | "operands">;
+  };
 }

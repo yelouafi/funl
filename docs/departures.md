@@ -531,7 +531,15 @@ round gives the same value known before the for, the for's tuple is that
 value at each of `x`'s positions, exactly; where the rounds compute values
 from their items, it is a summary as long as `x` (`summarised`). A tail `for
 (c: x) { c }` (MAll), or `all{ c: x; c }`, gives `x` itself, and one of a
-known name that value at each position. Pre-approved as going beyond Verse's limitations.
+known name that value at each position. Three more, named: rounds per
+value cell (a round that compares its item, or `ord` of it, with a constant
+is split in two rounds, one per side, each on an item lying in its cell);
+the per-cell question "some item of x is … in a..b" (one existential
+question per cell some rounds of whose kind end otherwise, never a
+disjunctive world); and the interval summary of a tuple's items (per kind,
+the values they may still be, kept on the tuple, honoured by items read
+later and by witnesses). A comparison against a value from outside the for
+stays not modelled. Pre-approved as going beyond Verse's limitations.
 
 ## Extensions beyond the authors' implementation
 

@@ -24,16 +24,21 @@
 import { expressionMayChoose, mayChoose } from "./evaluator.ts";
 import { unreachable } from "./ast.ts";
 import type { Expression } from "./ast.ts";
-import type { Branch, SearchState, Task } from "./machine.state.ts";
+import type { Branch, Round, SearchState, Task } from "./machine.state.ts";
 import type { Operation, SearchRequest, SkolemId, Transition, Value } from "./runtime.ts";
 import { dereference, formatValue, resolveValue } from "./store.ts";
 import type { Store } from "./store.ts";
-import { everyItem } from "./tuples.ts";
+import { everyInCells } from "./tuples.ts";
+import { cellText, wholeLine } from "./cells.ts";
+import type { Cell, Condition } from "./cells.ts";
+import { difference } from "./solver.ts";
+import type { Comparison, Term } from "./solver.ts";
 import { waitingWork } from "./verify.worlds.ts";
 import type { Waiting } from "./verify.worlds.ts";
 import {
   ask,
   everyKind,
+  forgetItem,
   kindItem,
   kindText,
   kindsOf,
@@ -213,11 +218,61 @@ function unmodelled(message: string): Extract<Transition, { readonly kind: "unmo
   return { kind: "unmodelled", message };
 }
 
-/** The round a branch of an each search runs: its kind and item. */
-function roundOf(request: EachRequest, branch: Branch): EachRequest["rounds"][number] {
-  const round = request.rounds[branch.choices[0]?.alternative ?? -1];
+/** The round a branch of an each search runs: its kind, item and cell. */
+function roundOf(state: SearchState, branch: Branch): Round {
+  const round = state.each?.rounds[branch.choices[0]?.alternative ?? -1];
   if (round === undefined) throw new Error("Each branch of an each search runs one round.");
   return round;
+}
+
+/** The most cells the rounds of one kind are split in, before verify gives up. */
+export const CELLS_PER_KIND = 16;
+
+/**
+ * A question a round asks of its item that splits its cell (src/cells.ts):
+ * a comparison between a constant and a term the facts tie to the round's
+ * item at a fixed distance (the item, `ord(c)`, `c + 1`), as a condition on
+ * the item. Null for any other question, which a round may not ask (it
+ * asks about a value made inside the for, and abandons the world): one
+ * against an outer value (`c > n`) is no condition on the item alone, nor
+ * is one not at a fixed distance (`c * c > 9`).
+ */
+export function roundCondition(
+  state: SearchState,
+  branch: Branch,
+  question: Question,
+): { readonly round: number; readonly condition: Condition } | null {
+  const holder = branch.store.world;
+  const index = branch.choices[0]?.alternative;
+  const round = index === undefined ? undefined : state.each?.rounds[index];
+  if (holder === null || index === undefined || round === undefined || round.cell === null) {
+    return null;
+  }
+  if (question.kind !== "compare") return null;
+  const { left, relation, right } = question.comparison;
+  // One side a term of the facts, the other a constant.
+  const [term, value, flipped] =
+    left.variable !== null && right.variable === null
+      ? [left, right.offset, false]
+      : left.variable === null && right.variable !== null
+        ? [right, left.offset, true]
+        : [null, 0n, false];
+  if (term === null || term.variable === null) return null;
+  const item: Term = { variable: round.item, offset: 0n };
+  const { min, max } = difference(holder.current.facts, term, item);
+  if (min === null || min !== max) return null;
+  // term = item + min, so `term rel value` is `item rel value - min`.
+  const shifted = value - min;
+  const mirrored: Record<Comparison["relation"], Condition["relation"]> = {
+    "<": ">",
+    "<=": ">=",
+    "=": "=",
+    "!=": "!=",
+  };
+  return {
+    round: index,
+    condition: { relation: flipped ? mirrored[relation] : relation, value: shifted },
+  };
 }
 
 /** `an integer or a character`, for kinds in the order everyKind lists them. */
@@ -382,7 +437,7 @@ export function eachMayChoose(branch: Branch, task: Task): boolean {
   const ended = task.waiting?.blocker.reason;
   if (ended !== "unsupported" && ended !== "broken") return true;
   // Stuck for good: its K cases agree here, or the for waits instead (eachInto).
-  return stuckCases(kindEndings(entry.state, entry.request)).some((found) => found.holds);
+  return stuckCases(cellEndings(entry.state)).some((found) => found.holds);
 }
 
 /** Whether an alternative's work that waits may still choose, as a run's leftover work would. */
@@ -560,15 +615,18 @@ function casesOf(round: readonly Branch[]): Branch[][] {
   return cases;
 }
 
-/** Each kind's round, over its cases (KindEnding). */
-function kindEndings(state: SearchState, request: EachRequest): Map<Kind, KindEnding> {
-  const endings = new Map<Kind, KindEnding>();
-  for (const { kind } of request.rounds) {
-    const round = state.branches.filter((branch) => roundOf(request, branch).kind === kind);
-    const cases = casesOf(round).map(classOf);
+/** Each live round (a kind, and a cell of it), over its cases (KindEnding), by its number. */
+function cellEndings(state: SearchState): Map<number, KindEnding> {
+  const endings = new Map<number, KindEnding>();
+  for (const [index, round] of (state.each?.rounds ?? []).entries()) {
+    if (!round.live) continue;
+    const alternatives = state.branches.filter(
+      (branch) => branch.choices[0]?.alternative === index,
+    );
+    const cases = casesOf(alternatives).map(classOf);
     const holds = cases.some((found) => found.kind !== "S" && found.kind !== "F" && found.holds);
     if (cases.some((found) => found.kind === "W")) {
-      endings.set(kind, { kind: "W", holds });
+      endings.set(index, { kind: "W", holds });
       continue;
     }
     const rest = cases.filter((found) => found.kind !== "F");
@@ -577,7 +635,7 @@ function kindEndings(state: SearchState, request: EachRequest): Map<Kind, KindEn
       return worst === null || severity[found.kind] > severity[worst] ? found.kind : worst;
     }, null);
     endings.set(
-      kind,
+      index,
       most === null
         ? { kind: "F" }
         : { kind: most, cases: rest, straddles: rest.length < cases.length, holds },
@@ -586,8 +644,10 @@ function kindEndings(state: SearchState, request: EachRequest): Map<Kind, KindEn
   return endings;
 }
 
-/** The K cases of the kinds that end K. */
-function stuckCases(endings: ReadonlyMap<Kind, KindEnding>): Extract<RoundClass, { kind: "K" }>[] {
+/** The K cases of the cells that end K. */
+function stuckCases(
+  endings: ReadonlyMap<number, KindEnding>,
+): Extract<RoundClass, { kind: "K" }>[] {
   return [...endings.values()].flatMap((ending) =>
     ending.kind === "K" ? ending.cases.flatMap((found) => (found.kind === "K" ? [found] : [])) : [],
   );
@@ -626,7 +686,7 @@ export function eachInto(
   const notModelled = (why: string) =>
     unmodelled(`Verify does not model this for over ${shown}, a tuple of unknown length: ${why}.`);
   for (const branch of state.branches) {
-    const on = `on an item of ${shown} that is ${kindText[roundOf(request, branch).kind]}`;
+    const on = `on an item of ${shown} that is ${kindText[roundOf(state, branch).kind]}`;
     if (branch.rigidWaits.length > 0) {
       return notModelled("its body binds a variable from outside the for");
     }
@@ -634,43 +694,75 @@ export function eachInto(
       return notModelled(`its body ends ${on} with ${branch.diagnostic ?? "an error"}`);
     }
   }
-  const endings = kindEndings(state, request);
-  for (const [kind, ending] of endings) {
+  const endings = cellEndings(state);
+  const rounds = state.each?.rounds ?? [];
+  const roundAt = (index: number): Round => {
+    const round = rounds[index];
+    if (round === undefined) throw new Error("A cell is a round of the search.");
+    return round;
+  };
+  for (const [index, ending] of endings) {
     // A matched for matches its argument once its condition is done, even
     // while a body is stuck: what a run then does is not read here.
-    const [stuck] = ending.kind === "K" ? stuckCases(new Map([[kind, ending]])) : [];
+    const [stuck] = ending.kind === "K" ? stuckCases(new Map([[index, ending]])) : [];
     if (stuck !== undefined && request.input !== undefined) {
       return notModelled(
-        `its body is stuck on an item of ${shown} that is ${kindText[kind]} (${stuck.message}), and the for is matched against a value`,
+        `its body is stuck on an item of ${shown} that is ${kindText[roundAt(index).kind]} (${stuck.message}), and the for is matched against a value`,
       );
     }
   }
-  const kindsWhere = (matches: (ending: KindEnding) => boolean): Kind[] =>
-    [...everyKind].filter((kind) => {
-      const ending = endings.get(kind);
-      return ending !== undefined && matches(ending);
-    });
-  /** The world's answer to "every item of x is of one of these kinds", or the split. */
-  const everyIn = (kinds: readonly Kind[]) => everyItem(store, request.tuple, kinds);
+  const cellsWhere = (matches: (ending: KindEnding) => boolean): number[] =>
+    [...endings].flatMap(([index, ending]) => (matches(ending) ? [index] : []));
+  /** The kinds of some cells, in the order everyKind lists them. */
+  const kindsOf = (cells: readonly number[]): Kind[] =>
+    [...everyKind].filter((kind) => cells.some((index) => roundAt(index).kind === kind));
+  /**
+   * The world's answer to "every item of x lies in one of these cells", or
+   * the split: by kind, and for a kind some of whose cells are left out,
+   * whether some item lies in each of those (everyInCells).
+   */
+  const everyIn = (cells: readonly number[]) => {
+    const permitted = new Map<Kind, Cell[]>();
+    for (const kind of kindsOf(cells)) {
+      const excluded = [...endings.keys()].flatMap((index) => {
+        const round = roundAt(index);
+        return round.kind === kind && !cells.includes(index) && round.cell !== null
+          ? [round.cell]
+          : [];
+      });
+      permitted.set(kind, excluded);
+    }
+    return everyInCells(store, request.tuple, permitted);
+  };
   const failure = (
-    holding: readonly Kind[],
+    holding: readonly number[],
   ): Exclude<Transition, { readonly kind: "collect" }> => ({
     kind: "failure",
     message:
       holding.length === 0
         ? `for fails: ${shown} has an item, and the body fails on every item.`
-        : `for fails: some item of ${shown} is not ${kindsText(holding)}, and the body fails on an item of its kind.`,
+        : `for fails: some item of ${shown} is not ${cellsText(holding)}, and the body fails on an item of its kind.`,
   });
+  const cellsText = (cells: readonly number[]): string =>
+    kindsText(kindsOf(cells)) +
+    (cells.some((index) => roundAt(index).cell !== null && roundAt(index).cell !== wholeLine)
+      ? ` in ${cells
+          .flatMap((index) => {
+            const { cell } = roundAt(index);
+            return cell === null || cell === wholeLine ? [] : [cellText(cell)];
+          })
+          .join(", ")}`
+      : "");
   const waitsFor = (why: string): Extract<Transition, { kind: "blocked" }> => ({
     kind: "blocked",
     blocker: { reason: "search", variables: [], message: `for waits: ${why}.` },
   });
   const straddles = (ending: KindEnding): boolean =>
     ending.kind !== "W" && ending.kind !== "F" && ending.straddles;
-  const waiting = kindsWhere((ending) => ending.kind === "W").length > 0;
-  const holdingBack = kindsWhere((ending) => ending.kind !== "F" && ending.holds);
-  const notFailing = kindsWhere((ending) => ending.kind !== "F");
-  const sure = kindsWhere((ending) => ending.kind !== "F" && !straddles(ending));
+  const waiting = cellsWhere((ending) => ending.kind === "W").length > 0;
+  const holdingBack = cellsWhere((ending) => ending.kind !== "F" && ending.holds);
+  const notFailing = cellsWhere((ending) => ending.kind !== "F");
+  const sure = cellsWhere((ending) => ending.kind !== "F" && !straddles(ending));
   if (waiting || holdingBack.length > 0) {
     // An item whose round fails fails the for, wherever another waits or is
     // stuck; but not where a round left stuck may still choose: that work
@@ -705,8 +797,8 @@ export function eachInto(
     if (ending.kind === "W") throw new Error("A waiting round ends nothing: the for waits.");
     return severity[ending.kind];
   };
-  // F: an item of a kind whose round always fails fails the for; then, where
-  // some kind's round fails only in some cases, whether an item lands in one.
+  // F: an item in a cell whose round always fails fails the for; then, where
+  // some cell's round fails only in some cases, whether an item lands in one.
   if (notFailing.length < endings.size) {
     const every = everyIn(notFailing);
     if (every.kind === "ask") return asked(every.transition);
@@ -717,13 +809,13 @@ export function eachInto(
     const answer = ask(holder.current, calls);
     if (answer === "unknown") return { kind: "assume", question: calls };
     if (answer === "false") {
-      // Some item lands in a failing case: one of a kind whose round has one.
+      // Some item lands in a failing case: one in a cell whose round has one.
       const every = everyIn(sure);
       if (every.kind === "ask") return asked(every.transition);
       if (every.value.holds) {
         return {
           kind: "discharge",
-          message: `no item of ${shown} is of a kind whose round has a failing case, so none lands in one.`,
+          message: `no item of ${shown} lies in a cell whose round has a failing case, so none lands in one.`,
         };
       }
       return {
@@ -737,15 +829,15 @@ export function eachInto(
     ["S", "K"],
   ];
   for (const [threshold, next] of above) {
-    if (kindsWhere((ending) => ending.kind === next).length === 0) continue;
-    const within = kindsWhere((ending) => severityOf(ending) <= severity[threshold]);
+    if (cellsWhere((ending) => ending.kind === next).length === 0) continue;
+    const within = cellsWhere((ending) => severityOf(ending) <= severity[threshold]);
     const every = everyIn(within);
     if (every.kind === "ask") return asked(every.transition);
     if (every.value.holds) continue;
     switch (next) {
       case "M":
         return notModelled(
-          `its body gives several results, or a result beside a stuck alternative, on an item of ${shown} that is ${kindsText(kindsWhere((ending) => ending.kind === "M"))}`,
+          `its body gives several results, or a result beside a stuck alternative, on an item of ${shown} that is ${cellsText(cellsWhere((ending) => ending.kind === "M"))}`,
         );
       case "K": {
         // Later choices wait for the for while a stuck round's leftover
@@ -759,7 +851,7 @@ export function eachInto(
         }
         return stuckFor(
           shown,
-          kindsWhere((ending) => ending.kind === "K"),
+          kindsOf(cellsWhere((ending) => ending.kind === "K")),
           stuckCases(endings),
         );
       }
@@ -767,12 +859,15 @@ export function eachInto(
         return unreachable(next);
     }
   }
-  const holding = kindsWhere((ending) => ending.kind === "S");
+  const holdingCells = cellsWhere((ending) => ending.kind === "S");
+  const holding = kindsOf(holdingCells);
   const succeeded = [...endings.values()].flatMap((ending) =>
     ending.kind === "S"
       ? ending.cases.flatMap((found) => (found.kind === "S" ? [found.branch] : []))
       : [],
   );
+  // The rounds are done: their items no longer take places in the solver.
+  for (const round of rounds) holder.current = forgetItem(holder.current, round.item);
   // Every item is of a kind whose round succeeded: the for's tuple.
   let itself = true;
   const resultKindsAll = new Set<Kind>();
@@ -786,14 +881,14 @@ export function eachInto(
         `Verify does not model this for over ${shown}, a tuple of unknown length: its body leaves its item ${unmatched}, where it gives ${formatValue(branch.store, value)}.`,
       );
     }
-    const found = resultKinds(holder.current, value, roundOf(request, branch).item);
+    const found = resultKinds(holder.current, value, roundOf(state, branch).item);
     if (found === null) {
       return unmodelled(
         `Verify does not model this for over ${shown}, a tuple of unknown length: its body gives ${formatValue(branch.store, value)}, which a summary of the for's tuple does not describe.`,
       );
     }
     if (found === "itself") {
-      resultKindsAll.add(roundOf(request, branch).kind);
+      resultKindsAll.add(roundOf(state, branch).kind);
     } else {
       itself = false;
       for (const kind of found) resultKindsAll.add(kind);

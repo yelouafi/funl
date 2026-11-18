@@ -32,6 +32,8 @@ import {
   withItemAt,
 } from "./world.ts";
 import type { Kind, Question, World, WorldHolder } from "./world.ts";
+import { cellFacts, cellIntervals, contains } from "./cells.ts";
+import type { Cell } from "./cells.ts";
 
 function progress(message: string, ...operations: Operation[]): Transition {
   return { kind: "progress", message, operations };
@@ -283,6 +285,103 @@ export function everyItem(store: Store, id: SkolemId, kinds: readonly Kind[]): E
       const every = decide(holder.current, { kind: "every", skolem: id, kinds });
       if (every.kind === "ask") return every;
       return answer(every.value ? { holds: true } : { holds: false, item: null });
+    }
+  }
+}
+
+/**
+ * Whether every item of a skolem known to be a tuple is of a permitted
+ * kind and, for each such kind, outside its excluded cells (src/cells.ts):
+ * the every-item question of a for checked per item kind whose rounds of
+ * one kind end differently on different values. Each item the world knows
+ * is placed first: its kind, then whether it lies in each excluded cell of
+ * that kind, by the cell's comparisons. Then, for a tuple of unknown length,
+ * whether every item is of a permitted kind, and for each excluded cell
+ * whether some item lies in it (the question someInCell, whose "yes" is an
+ * item at an index of its own in the cell): one existential question per
+ * cell, never a disjunctive world.
+ */
+export function everyInCells(
+  store: Store,
+  id: SkolemId,
+  permitted: ReadonlyMap<Kind, readonly Cell[]>,
+): Every {
+  const holder = holderOf(store);
+  const kinds = [...permitted.keys()];
+  /** Whether the item lies in the cell, asking each of its comparisons. */
+  const inCell = (item: SkolemId, cell: Cell): Answer<boolean> => {
+    const value = dereference(store, { kind: "skolem", id: item, offset: 0n });
+    if (value.kind === "integer" || value.kind === "char") {
+      const point =
+        value.kind === "integer" ? value.value : BigInt(value.value.codePointAt(0) ?? 0);
+      return answer(contains(cellIntervals(cell), point));
+    }
+    for (const fact of cellFacts(cell, item)) {
+      const holds = decide(holder.current, { kind: "compare", comparison: fact });
+      if (holds.kind === "ask" || !holds.value) return holds;
+    }
+    return answer(true);
+  };
+  /** Whether the item is of a permitted kind, outside that kind's excluded cells. */
+  const placed = (item: SkolemId): Answer<boolean> => {
+    // Of a kind with no cell left out whatever it is: nothing to ask.
+    const own = kindsOf(holder.current, item);
+    if ([...own].every((kind) => permitted.get(kind)?.length === 0)) return answer(true);
+    for (const kind of kinds) {
+      const is = decide(holder.current, { kind: "is", skolem: item, is: kind });
+      if (is.kind === "ask") return is;
+      if (!is.value) continue;
+      for (const cell of permitted.get(kind) ?? []) {
+        const inside = inCell(item, cell);
+        if (inside.kind === "ask" || inside.value) {
+          return inside.kind === "ask" ? inside : answer(false);
+        }
+      }
+      return answer(true);
+    }
+    return answer(false);
+  };
+  const eachPlaced = (items: readonly SkolemId[]): Every | null => {
+    for (const item of items) {
+      const is = placed(item);
+      if (is.kind === "ask") return is;
+      if (!is.value) return answer({ holds: false, item });
+    }
+    return null;
+  };
+  const model = tupleModel(holder.current, id);
+  switch (model.kind) {
+    case "items":
+      return eachPlaced(model.items) ?? answer({ holds: true });
+    case "segments": {
+      for (const segment of model.segments) {
+        const found = everyInCells(store, segment, permitted);
+        if (found.kind === "ask" || !found.value.holds) return found;
+      }
+      return answer({ holds: true });
+    }
+    case "unknown": {
+      if (model.same !== null) {
+        const empty = decide(holder.current, { kind: "tuple", skolem: id, length: 0, names: [] });
+        if (empty.kind === "ask") return empty;
+        if (empty.value) return answer({ holds: true });
+        return eachPlaced([model.same]) ?? answer({ holds: true });
+      }
+      const settled = settle(holder.current, id);
+      if (settled !== null) return asking(settled);
+      const known = eachPlaced(model.known.map(({ item }) => item));
+      if (known !== null) return known;
+      const every = decide(holder.current, { kind: "every", skolem: id, kinds });
+      if (every.kind === "ask") return every;
+      if (!every.value) return answer({ holds: false, item: null });
+      for (const [kind, cells] of permitted) {
+        for (const cell of cells) {
+          const some = decide(holder.current, { kind: "someInCell", skolem: id, is: kind, cell });
+          if (some.kind === "ask") return some;
+          if (some.value) return answer({ holds: false, item: null });
+        }
+      }
+      return answer({ holds: true });
     }
   }
 }

@@ -26,7 +26,6 @@ import type {
   SkolemId,
   Transition,
   Value,
-  Variable,
   VariableId,
 } from "./runtime.ts";
 import {
@@ -53,13 +52,25 @@ import {
   ARGUMENT,
   ask,
   assume,
+  cellItem,
+  forgetItem,
+  skolemText,
   kindText,
   newWorld,
   partName,
   questionSkolems,
   questionText,
 } from "./world.ts";
-import { ROUND_CALLS, allOver, eachInto, eachMayChoose, eachOver } from "./each.ts";
+import {
+  CELLS_PER_KIND,
+  ROUND_CALLS,
+  allOver,
+  eachInto,
+  eachMayChoose,
+  eachOver,
+  roundCondition,
+} from "./each.ts";
+import { cellText, sameCell, splitCell, wholeLine } from "./cells.ts";
 import type { Question, WorldHolder } from "./world.ts";
 import { reachesUnknown } from "./declaration.ts";
 import { assumedInto, verificationsIn, verifiedInto } from "./verify.worlds.ts";
@@ -322,6 +333,15 @@ function createSearch(
     declaredNames.map((name) => [name, freshVariable(store, name, frame).id] as const),
   );
   for (const [name, id] of declared) environment.set(name, id);
+  // A verification's body runs inside its own function: a call back to it is recursion.
+  const root = {
+    source: null,
+    frame,
+    origin: null,
+    calls: request.kind === "verify" ? { call: { lambda: request.lambda }, outer: null } : calls,
+    rounds: null,
+    operands: null,
+  };
   const state: SearchState = {
     kind: request.kind,
     declared,
@@ -339,18 +359,20 @@ function createSearch(
       request.kind === "verify" ? (checkedBody(request.lambda)?.check.body ?? null) : null,
     matching: request.kind === "verify" || matching,
     eachBase: request.kind === "each" ? request.base : null,
+    each:
+      request.kind === "each"
+        ? {
+            rounds: request.rounds.map((round) => ({
+              ...round,
+              cell: round.kind === "int" || round.kind === "char" ? wholeLine : null,
+              live: true,
+            })),
+            start: { request, store: cloneStore(store), output, environment, declared, root },
+          }
+        : null,
   };
-  // A verification's body runs inside its own function: a call back to it is recursion.
-  const root = {
-    source: null,
-    frame,
-    origin: null,
-    calls: request.kind === "verify" ? { call: { lambda: request.lambda }, outer: null } : calls,
-    rounds: null,
-    operands: null,
-  };
-  if (request.kind === "each") {
-    state.branches.push(...eachRounds(state, request, store, output, environment, declared, root));
+  if (state.each !== null) {
+    state.branches.push(...state.each.rounds.map((_, index) => roundBranch(state, index)));
     return state;
   }
   state.branches.push({
@@ -400,75 +422,78 @@ function createSearch(
 }
 
 /**
- * The branches of an each search (src/each.ts): one round per kind the
- * tuple's items may be, each binding the for's variable to its item, a
- * skolem of exactly that kind, and running the body. They are not
- * alternatives of a choice: each says what the body does on every item of
- * its kind, and runs on its own, as worlds do.
+ * The branch of one round of an each search (src/each.ts), binding the
+ * for's variable to the round's item, a skolem of exactly its kind (and,
+ * for an integer or a character, lying in its cell), and running the body.
+ * Rounds are not alternatives of a choice: each says what the body does
+ * on every item of its kind and cell, and runs on its own, as worlds do.
  */
-function eachRounds(
-  state: SearchState,
-  request: Extract<SearchRequest, { kind: "each" }>,
-  store: Store,
-  output: Variable,
-  environment: Environment,
-  declared: ReadonlyMap<string, VariableId>,
-  root: Pick<Task, "source" | "frame" | "origin" | "calls" | "rounds" | "operands">,
-): Branch[] {
-  const item = declared.get(request.item);
-  if (item === undefined) throw new Error(`An each search declares its item ${request.item}.`);
-  return request.rounds.map((round, position): Branch => {
-    const own = cloneStore(store);
-    // A round starts with no case of its own (Store.round).
-    own.round = new Map(store.round ?? []);
-    return {
-      id: `root.${position}`,
-      choices: [
+function roundBranch(state: SearchState, index: number): Branch {
+  if (state.each === null) throw new Error("A round belongs to an each search.");
+  const { rounds, start } = state.each;
+  const round = rounds[index];
+  const item = start.declared.get(start.request.item);
+  if (round === undefined || item === undefined) {
+    throw new Error("An each search declares its item, and runs its rounds.");
+  }
+  const own = cloneStore(start.store);
+  // A round starts with no case of its own (Store.round).
+  own.round = new Map(start.store.round ?? []);
+  const name = partName(start.request.item) ?? "item";
+  const where =
+    round.cell === null || round.cell === wholeLine ? "" : `, in ${cellText(round.cell)}`;
+  return {
+    id: `root.${index}`,
+    choices: [
+      {
+        step: 0,
+        forkSource: null,
+        alternative: index,
+        count: rounds.length,
+        label: `${name}: ${kindText[round.kind]}${where}`,
+        source: null,
+        within: null,
+      },
+    ],
+    store: own,
+    output: start.output,
+    work: [
+      createTask(
+        state,
+        0,
         {
-          step: 0,
-          forkSource: null,
-          alternative: position,
-          count: request.rounds.length,
-          label: `${partName(request.item) ?? "item"}: ${kindText[round.kind]}`,
-          source: null,
-          within: null,
+          kind: "unify",
+          left: { kind: "variable", id: item },
+          right: { kind: "skolem", id: round.item, offset: 0n },
         },
-      ],
-      store: own,
-      output,
-      work: [
-        createTask(
-          state,
-          0,
-          {
-            kind: "unify",
-            left: { kind: "variable", id: item },
-            right: { kind: "skolem", id: round.item, offset: 0n },
-          },
-          root,
-        ),
-        createTask(
-          state,
-          0,
-          { kind: "evaluate", expression: request.body, environment, destination: output },
-          root,
-        ),
-      ],
-      revision: 0,
-      status: "running",
-      diagnostic: null,
-      searches: new Map(),
-      lastStep: null,
-      lastVisibleStep: null,
-      settled: true,
-      heapAt: 0,
-      successAt: null,
-      dropped: null,
-      abandonedFor: null,
-      dischargedBy: null,
-      rigidWaits: [],
-    };
-  });
+        start.root,
+      ),
+      createTask(
+        state,
+        0,
+        {
+          kind: "evaluate",
+          expression: start.request.body,
+          environment: start.environment,
+          destination: start.output,
+        },
+        start.root,
+      ),
+    ],
+    revision: 0,
+    status: "running",
+    diagnostic: null,
+    searches: new Map(),
+    lastStep: null,
+    lastVisibleStep: null,
+    settled: true,
+    heapAt: 0,
+    successAt: null,
+    dropped: null,
+    abandonedFor: null,
+    dischargedBy: null,
+    rigidWaits: [],
+  };
 }
 
 /**
@@ -591,6 +616,13 @@ function cloneSearch(state: SearchState, world: WorldHolder | null = null): Sear
     obligation: state.obligation,
     matching: state.matching,
     eachBase: state.eachBase,
+    each:
+      state.each === null
+        ? null
+        : {
+            rounds: state.each.rounds.map((round) => ({ ...round })),
+            start: { ...state.each.start, store: cloneStore(state.each.start.store, world) },
+          },
     branches: state.branches.map((branch) => {
       const holder = ownWorld(state, branch) ?? world;
       return {
@@ -1248,6 +1280,22 @@ function requestOfWorld(
   asked: WorldRequest | undefined,
   details: EventDetails,
 ): StepEvent {
+  if (asked?.kind === "assume" && state.each !== null) {
+    // A comparison of a round's item with a constant splits the round's
+    // cell in two (src/each.ts).
+    const condition = roundCondition(state, branch, asked.question);
+    if (condition !== null) {
+      const refined = refineRound(state, condition.round, condition.condition);
+      if (refined === null) {
+        const event = recordEvent(state, branch, {
+          ...details,
+          message: `Whether ${questionText(branch.store.world?.current ?? newWorld("item"), asked.question, true)} splits the round in two cells, each run again on an item that lies in it.`,
+        });
+        return event;
+      }
+      asked = { kind: "abandon", reason: refined };
+    }
+  }
   if (asked?.kind === "assume" && isRoundCase(state, branch, asked.question)) {
     // Whether a call taken by declaration in a round returns is a case of
     // the round, not a question for the world: the round is split, up to
@@ -1266,6 +1314,59 @@ function requestOfWorld(
   const event = recordEvent(state, branch, request ? { ...details, world: request } : details);
   if (request !== undefined && state.kind === "verify") actOnRequest(state, branch, event, request);
   return event;
+}
+
+/**
+ * Split a round of an each search in two cells by a condition on its item
+ * (src/cells.ts): the round is no longer run, its branches are dropped and
+ * its item forgotten by the solver, and a round starts for each part that
+ * holds an integer, on a fresh item lying in it, so that the condition is
+ * settled where the body reaches it again (a round's body is deterministic:
+ * docs/verify.md). Null once done; why not, where a kind would have more
+ * than CELLS_PER_KIND cells.
+ */
+function refineRound(
+  state: SearchState,
+  index: number,
+  condition: Parameters<typeof splitCell>[1],
+): string | null {
+  const each = state.each;
+  const round = each?.rounds[index];
+  const holder = each?.start.store.world;
+  if (
+    each === null ||
+    round === undefined ||
+    round.cell === null ||
+    holder === undefined ||
+    holder === null
+  ) {
+    throw new Error("Only a round on the line is split in cells.");
+  }
+  const parts = splitCell(round.cell, condition).filter((cell) => cell !== null);
+  // A backstop, not a live path: a condition at a fixed distance is settled
+  // by the cells' facts, so it never leaves the cell as it was. If one did,
+  // the round would ask again without end.
+  if (parts.length === 1 && parts[0] !== undefined && sameCell(parts[0], round.cell)) {
+    return "Verify does not model this for over a tuple of unknown length: a condition on its item does not split its cell.";
+  }
+  const cells = each.rounds.filter((other) => other.live && other.kind === round.kind).length;
+  if (cells - 1 + parts.length > CELLS_PER_KIND) {
+    return `Verify does not model this for over a tuple of unknown length: its body splits the ${kindText[round.kind].replace(/^an? /, "")} items in more than ${CELLS_PER_KIND} cells.`;
+  }
+  round.live = false;
+  for (let at = state.branches.length - 1; at >= 0; at--) {
+    if (state.branches[at]?.choices[0]?.alternative === index) state.branches.splice(at, 1);
+  }
+  let world = forgetItem(holder.current, round.item);
+  for (const cell of parts) {
+    const made = cellItem(world, skolemText(world, round.item, 0n), round.kind, cell);
+    if (made === "unsat") continue;
+    world = made[0];
+    each.rounds.push({ kind: round.kind, item: made[1], cell, live: true });
+    state.branches.push(roundBranch(state, each.rounds.length - 1));
+  }
+  holder.current = world;
+  return null;
 }
 
 /**
@@ -1438,6 +1539,12 @@ function requestMessage(branch: Branch, request: WorldRequest): string {
     world.current.roundResults.has(question.skolem)
   ) {
     return `Whether ${questionText(world.current, question, true)} is a case of the round: it splits in two, the call returning in one and failing in the other.`;
+  }
+  if (branch.store.round !== null) {
+    // Inside a round of a for checked per item kind, the round's search
+    // decides what the question becomes: a split of its cell, of the world,
+    // or a world given up (src/each.ts).
+    return `No assumption settles whether ${questionText(world.current, question, true)}: it goes up to the round of the for, which splits its cell, passes it to the world, or gives up.`;
   }
   return `No assumption settles whether ${questionText(world.current, question, true)}: the verification splits on it.`;
 }
