@@ -381,8 +381,9 @@ describe("inference with characters", () => {
 
 /** Verify the function f defined in definitions, holding it to both oracles as verify.machine.test.ts does. */
 function checked(definitions: string) {
-  const { report, mismatches } = replay(definitions, "f");
+  const { report, mismatches, cut } = replay(definitions, "f");
   expect(mismatches).toEqual([]);
+  expect(cut).toEqual([]);
   expect(grid(definitions, "f").violations).toEqual([]);
   return report;
 }

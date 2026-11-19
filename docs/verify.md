@@ -800,11 +800,12 @@ rule):
   all{one{z>0}; g[0]}; for(q=()){one{z>0}}; h:t := 1; z=h }` is proved;
   `f[0]` is stuck (the `one` holds the fork in `t`). The fork runs inside
   the ascription's `assume` without marking the branch.
-- **False proof, references passed as data.** `f(x:tuple)<decides> := {
+- **False proof, a program that mentions references.** `f(x:tuple)<decides> := {
   x[1]=0; for(c:x){if(c=0)then{fail}else{h:any; h[0]}} }` is proved alone;
-  `f[(alloc,0)]` is stuck (`h[0]` may use references and holds the
-  generator). The references rule reads the definition's syntax, not
-  what an argument may carry.
+  `f[(1,0)]` fails in that program, but is stuck in any program that
+  mentions `alloc` anywhere, even unused (`h[0]` may then use references
+  and holds the generator). A run's effect gate depends on the whole
+  program; verify reads only the definition.
 - **Witness, a world's blocker confirmed by another's.**
   `d(n:int)<decides>:int := n; f(x:int)<decides> := {
   if(d[x])then{1}else{ord(0)}; ()+1 }` confirms `0` for a finding naming
@@ -818,6 +819,41 @@ rule):
 - **Precision, an excluded inner cell's fork.** A fork in a cell the world
   excludes, inside a for nested in a round, reaches the outer round through
   `forkedBranch` before the cell is filtered.
+
+Gaps 7 to 9, found by the differential oracle
+(`src/testing/differential.oracle.ts`), each with its repro in `src/testing/approximations.corpus.ts` and the
+entries of `KNOWN` in `src/verify.differential.test.ts` that cover it:
+
+- **False proof, the effect gate behind a for checked per item kind.**
+  `m(n: any) := alloc(n); f(x: tuple)<fails> := { for (c: x) { () + 1 };
+  for (c: x) { one{ () + 1 } }; (fail | fail) }` is proved; `f[(0,)]` is
+  stuck. Verify's own effect gate holds the second for ("waits its turn:
+  earlier work may still use references") behind the first, whose rounds
+  it summarises; a run's rounds are stuck on `() + 1` and hold nothing, so
+  the second for's `one{…}` holds `(fail | fail)`. Without the `alloc`
+  definition verify says stuck. With a `var` in f instead
+  (`f(x: tuple)<succeeds> := { r0 := for (c: x) { () + 1 }; r1 := for (c:
+  x) { c > 0 }; if (1) then { 1 } else { var w := 0; w } }`), the world
+  says stuck where a run on `(0,)` fails, and a stuck run is attributed to
+  "if waits its turn". KNOWN: the `EFFECT_GATE` entries (replay and
+  proved-violated on `(0,)`, unreported and witness-site).
+- **Replay, a witness drawn outside its world.** `witnesses` in
+  `src/world.witnesses.ts` draws a tuple of unknown length the world knows
+  nothing else of from fixed candidates, without `Skolem.allowed` or the
+  length of a for's result: for `f(x: tuple)<decides> := { r0 := for (c: x;
+  { c = 0; () + 1 }) { 1 }; (1 | 2) }`, the world "no item of x is an
+  integer equal to 0" is replayed on `(0, (1, 2))`, where it says 2 and the
+  run is stuck. A replay mismatch of the oracle, not of verify's verdict
+  (findings' witnesses are confirmed by a run). KNOWN: `WITNESS_OUTSIDE`.
+- **Witness, a count broken in a later alternative of the matches.**
+  `t(n:any)<iterates> := 0 | 1; f(x:t)<succeeds> :=
+  if(x=0)then{fail}else{1|2}` finds "may give several results (no example
+  found)", though `f[0]` gives two results from the second alternative.
+  The example search reads a body's count per alternative from the checked
+  form, whose `check<succeeds>` is stuck on the first alternative's count
+  and holds the second; likewise "may succeed" for `f(x:t)<fails> :=
+  if(x=0)then{1}else{ord(0)}`, whose call is stuck after publishing `1`.
+  KNOWN: `COUNT_EXAMPLE`.
 
 What is left is checked by no repro, or costs answers:
 
@@ -1387,6 +1423,80 @@ part, `…` for a name the machine made up.
   only on arguments the caller supplies as keeping the type or the
   declaration (in the table, the row's own arguments); with none, the grid
   does not apply.
+- **The differential oracle** (`src/testing/differential.oracle.ts`, its
+  programs in `src/testing/differential.programs.ts`). The two above run
+  programs someone wrote. This one generates them from a seed: small
+  definitions of `f` built from the fragments that broke verify in review
+  (a for over x, or over `x[1]`, with or without a filter, holders, stuck
+  steps, gated and ungated failures, forks, cell splits, outer unknowns
+  bound later by a step, a choice or an ascription to a type that forks, a
+  pending declared call collected into a tuple a later for holds on, an
+  earlier generator woken by `q = r + (1,)`, declared callees of each
+  effect, a parameter of a user type that may give several alternatives,
+  a callee's parameter whose type interacts with its body, ascriptions in
+  callees and in inlined helpers, a range type that may discharge, guards
+  on x, steps that may use references, and an unused `alloc` definition).
+  The reviewers' repros, the known open gaps and the oracle's own review
+  repros (`src/testing/approximations.corpus.ts`) are run through it too.
+  Each call is observed as the program runs it: stuck, with every piece of
+  work it waits on (its place, the fors and searches it waits inside, its
+  reason and message), or with results, and the body's count in each
+  alternative of the parameter's matches (collected unchecked, so a wrong
+  count in one alternative does not hold the next back). Then:
+  - where the verdict is proved, violated or stuck and every relied-on
+    declaration is proved, f is run over the grid's arguments and every
+    tuple of length 0 to 2 over a pool of items (the program's literals and
+    their neighbours, a character, `()`, a string, the items of verify's
+    witnesses), in every order, of length 3 with every literal the program
+    writes in every position, and of length 4 where it reads index 3. For
+    "proved", every call that ends must keep the count and not be stuck,
+    whatever the findings say. Otherwise, where no world was inconclusive,
+    a stuck call must wait as one world of a stuck finding does, and a
+    wrong count must be one a finding names. A finding said of every call
+    must hold of each, and a finding with no example must have none among
+    the arguments verify searches within the budget its search gives a run
+    (past it, that is a note);
+  - each finding must have an eligible world (finished, nothing of
+    verify's own unresolved) that ends as it says; its witness must end so
+    in the body, and a stuck one must wait as one of those worlds does:
+    each piece of the world's work one of the call's, at its place, inside
+    its for, and for a blocker of the program's own (not a scheduler's
+    gate) with the same reason and message;
+  - replay must find no mismatch. Replay counts only witness runs that
+    ended; a run cut at its budget is run again with a larger one, and one
+    still cut is listed apart (`cut`), which its callers hold empty.
+
+  A run cut short is never agreement: it is run again with a larger budget,
+  and a "proved" with a run still cut fails, in either mode. Verify's claim
+  is relative to its program; a second mode, `alloc-context`, runs a proved
+  function's calls with an unused `alloc` definition added (where the
+  program mentions no reference, by `mentionsReferences`), which changes how
+  a run orders its effects (gap 2 above), and each failure says which mode
+  found it. Every distinct failure of a program is reported; the first few
+  are shrunk, each while it keeps its kind, mode and disputed claim or
+  blocker. `src/verify.differential.test.ts` runs a fixed range of seeds and
+  the corpus, with the failures known at the time listed by program, kind,
+  mode, disputed claim and argument, each run again on its argument; a
+  longer run is `FUNL_FUZZ=3000 npx vp test run
+  src/verify.differential.test.ts` (`FUNL_FUZZ_SEED` moves the range), which
+  also tries longer tuples over the whole pool. Its limits:
+  - a verdict less precise than it could be (gaps 5 and 6) is no failure;
+  - a world of a program with several closures of f (a choice before f's
+    definition) is held to some closure's call, not to its own;
+  - a count the counting run cannot establish (a match that waits on what
+    the body binds) is checked only against a "proved" (`uncounted`);
+  - a stuck run is accounted for by place and the program's own blockers;
+    a gate's wording, and a blocker naming an unknown of the world, are
+    matched by place only;
+  - the argument pool covers tuples up to length 4, of literals the
+    program writes; a value computed otherwise is reached only through
+    verify's witnesses;
+  - a missed example is judged against verify's search order and budget
+    as replicated here (without the `: type` arguments), so near the
+    budget's edge it may be a note where verify would find it, or the
+    reverse;
+  - `KNOWN` is keyed by exact shrunk text: a change to the generator means
+    rebuilding it.
 
 Over the 68 rows of `src/verify.table.test.ts`, replay runs 190 worlds on 710
 witnesses with no mismatch, and leaves 11 worlds, each because its path takes

@@ -29,8 +29,9 @@ function checked(
   unreplayed: readonly string[] = [],
   extra: readonly string[] = [],
 ) {
-  const { report, mismatches, skipped } = replay(definitions, name);
+  const { report, mismatches, skipped, cut } = replay(definitions, name);
   expect(mismatches).toEqual([]);
+  expect(cut).toEqual([]);
   expect(skipped.map((world) => world.reason)).toEqual(unreplayed);
   expect(grid(definitions, name, extra).violations).toEqual([]);
   return report;

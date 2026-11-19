@@ -22,6 +22,12 @@ import { definitionOf, replay } from "./testing/replay.oracle.ts";
 import { verdicts } from "./verdicts.ts";
 import { declaredFunctions, inconclusiveText, verify, verifyingMachine } from "./verify.ts";
 
+/** A replay's mismatches and its cut runs: a cut run is no comparison, so none may be cut. */
+function replayMisses(definitions: string, name: string): string[] {
+  const { mismatches, cut } = replay(definitions, name);
+  return [...mismatches, ...cut.map(({ argument }) => `cut: ${name}[${argument}]`)];
+}
+
 /*
  * Verify as a mode of the machine (docs/verify.md): skolems and
  * worlds, and calls taken by declaration. Each program
@@ -40,8 +46,9 @@ const HELD_UNREAD =
   "its check ended with no result while a match never finishes: no ending is read";
 
 function checked(definitions: string, unreplayed: readonly string[] = []) {
-  const { report, mismatches, skipped } = replay(definitions, "f");
+  const { report, mismatches, skipped, cut } = replay(definitions, "f");
   expect(mismatches).toEqual([]);
+  expect(cut).toEqual([]);
   // A world that forgets an ascription's value has no witness. Since a
   // contract's wrapper made inside the verification is forgotten too
   // (departure (d)), such worlds are listed only by the tests about them,
@@ -664,9 +671,10 @@ describe("verify, machine mode: replay draws witnesses that solve the path condi
       "f(x: int)<succeeds> := { y := x * 2; if (y > 7) then { 1 } else { 2 } }",
       "f(x: int, y: int)<succeeds> := { d := x - y; if (d > 2) then { 1 } else { 2 } }",
     ]) {
-      const { report, replayed, skipped, mismatches } = replay(source, "f");
+      const { report, replayed, skipped, mismatches, cut } = replay(source, "f");
       expect(report.verdict).toBe("proved");
       expect(mismatches).toEqual([]);
+      expect(cut).toEqual([]);
       expect(skipped).toEqual([]);
       // Every world: both sides of the if, and the argument the parameter rejects.
       expect(replayed).toBe(report.worlds.length);
@@ -1264,9 +1272,10 @@ describe("verify, machine mode: recursion is not unfolded", () => {
   it("is proved, vacuously, when no run finishes", () => {
     // Partial correctness: f[n] never ends, so no finished run breaks the effect.
     for (const source of ["f(n: int)<succeeds>: int := f(n)", "f(n: int)<fails>: int := f[n]"]) {
-      const { report, mismatches } = replay(source, "f");
+      const { report, mismatches, cut } = replay(source, "f");
       expect(report.verdict).toBe("proved");
       expect(mismatches).toEqual([]);
+      expect(cut).toEqual([]);
     }
   });
 
@@ -2016,7 +2025,7 @@ g(x: nat)<decides> := ((int[x]; 1) | (tuple[x]; (1 | 2)))`;
     expect(held).toMatchObject({ status: "stuck", matched: false });
     expect(held?.check).toMatchObject({ finished: true, results: 2 });
     expect(g?.worlds.some((world) => world.status === "error")).toBe(false);
-    expect(replay(definitions, "g").mismatches).toEqual([]);
+    expect(replayMisses(definitions, "g")).toEqual([]);
     // A check that breaks inside the body while the match waits: it is
     // stuck, in the world as in the run, whatever the matches do.
     const broken = `nat(n: any)<decides> := { n >= 0; n };
@@ -2030,7 +2039,7 @@ g(x: nat)<decides> := { tuple[x]; pos(0) }`;
     // The world of 0, failed by its check with nat's match unfinished, is not read.
     expect(inner?.inconclusive).toEqual([{ kind: "held-ending" }]);
     expect(inner?.notes).toEqual([]);
-    expect(replay(broken, "g").mismatches).toEqual([]);
+    expect(replayMisses(broken, "g")).toEqual([]);
     expect(runsOver(broken, "g", ["()"]).violations).toEqual([
       "g[()]: stuck in its parameter's matches. >= only accepts integers. pos(0) gave no result, but its results must be exactly one: the check is stuck.",
     ]);
@@ -2046,7 +2055,7 @@ g(x: nat)<decides> := { tuple[x]; pos(0) }`;
     expect(failing?.findings).toEqual([]);
     expect(failing?.inconclusive).toEqual([{ kind: "held-ending" }]);
     expect(failing?.notes).toEqual([]);
-    expect(replay(none, "g").mismatches).toEqual([]);
+    expect(replayMisses(none, "g")).toEqual([]);
     expect(runsOver(none, "g", ["()", "3"]).violations).toEqual([]);
     // Under <decides> the check fails the world at once, the match still
     // unfinished: not read either, so not proved.
@@ -2054,7 +2063,7 @@ g(x: nat)<decides> := { tuple[x]; pos(0) }`;
     const [fine] = reportsNamed(`${allowed}; 0`, "g");
     expect([fine?.verdict, fine?.findings, fine?.notes]).toEqual(["inconclusive", [], []]);
     expect(fine?.inconclusive).toEqual([{ kind: "held-ending" }]);
-    expect(replay(allowed, "g").mismatches).toEqual([]);
+    expect(replayMisses(allowed, "g")).toEqual([]);
     expect(runsOver(allowed, "g", ["()", "3"]).violations).toEqual([]);
     // A match that fails is not a call, as ever: a nat that asks for an
     // integer rejects the tuple before the body's failure counts.
@@ -2189,6 +2198,7 @@ f(x: nat)<decides> := { tuple[x]; (check<succeeds>{ fail } | 1) }`;
     expect(f?.notes).toEqual([]);
     const replayed = replay(definitions, "f");
     expect(replayed.mismatches).toEqual([]);
+    expect(replayed.cut).toEqual([]);
     expect(replayed.skipped.map((world) => world.reason)).toContain(HELD_UNREAD);
     expect(runsOver(definitions, "f", ["()", "3"])).toEqual({
       runs: 2,
@@ -2235,6 +2245,7 @@ f(x: nat)<succeeds> := 1`;
     // not to a count: each stuck world to a run that is stuck.
     const replayed = replay(definitions, "f");
     expect(replayed.mismatches).toEqual([]);
+    expect(replayed.cut).toEqual([]);
     expect(replayed.replayed).toBe(2);
     expect(replayed.skipped.map((skipped) => skipped.reason)).toEqual([
       "the parameter's matches made a choice: a call's count is the sum over its alternatives",
@@ -2248,7 +2259,7 @@ f(x: nat)<decides> := 1`;
     expect(choosing?.findings.map((finding) => [finding.problem.kind, finding.witness])).toEqual([
       ["stuck", "()"],
     ]);
-    expect(replay(stuck, "f").mismatches).toEqual([]);
+    expect(replayMisses(stuck, "f")).toEqual([]);
   });
 
   it("finds its examples by counting steps, never by a clock", () => {
@@ -2449,12 +2460,13 @@ describe("verify, machine mode: the check is verify's, the ending is the run's",
     const type = "t(n: int) := exists y { y >= 0; y }";
     const source = `${type}; f(x: t)<succeeds> := { x = 0; 1 }`;
     for (const argument of ["0", "-1", "3"]) expect(run(source, argument)).toBe("(1,)");
-    const { report, mismatches, skipped } = replay(source, "f");
+    const { report, mismatches, skipped, cut } = replay(source, "f");
     expect(report.verdict).toBe("inconclusive");
     expect(report.findings).toEqual([]);
     expect(report.inconclusive).toEqual([{ kind: "binds-across-check" }]);
     expect(report.worlds.map((world) => world.bindsAcrossCheck)).toEqual([true, false]);
     expect(mismatches).toEqual([]);
+    expect(cut).toEqual([]);
     expect(skipped.map((world) => world.reason)).toEqual([
       "its body waits to bind an unknown the matches made, which a run binds",
     ]);
@@ -2525,6 +2537,7 @@ describe("verify, machine mode: the check is verify's, the ending is the run's",
     for (const argument of ["0", "-1", "()"]) expect(run(decides, argument)).toBe("()");
     const decided = replay(decides, "f");
     expect(decided.mismatches).toEqual([]);
+    expect(decided.cut).toEqual([]);
     expect(decided.report.verdict).toBe("inconclusive");
     expect(decided.report.findings).toEqual([]);
     expect(decided.report.inconclusive.map((reason) => reason.kind)).toEqual(["held-ending"]);
@@ -2532,6 +2545,7 @@ describe("verify, machine mode: the check is verify's, the ending is the run's",
     const succeeds = `${type}; f(x: t)<succeeds> := fail`;
     const failed = replay(succeeds, "f");
     expect(failed.mismatches).toEqual([]);
+    expect(failed.cut).toEqual([]);
     expect(failed.report.verdict).toBe("violated");
     expect(failed.report.findings).toMatchObject([
       {
@@ -2546,6 +2560,7 @@ describe("verify, machine mode: the check is verify's, the ending is the run's",
     expect(run(value, "0")).toBe("stuck");
     const broken = replay(value, "f");
     expect(broken.mismatches).toEqual([]);
+    expect(broken.cut).toEqual([]);
     expect(broken.report.inconclusive).toEqual([]);
     expect(broken.report.findings[1]).toMatchObject({
       problem: { kind: "stuck" },
@@ -2685,8 +2700,9 @@ ${broken}`;
     for (const source of sources) {
       for (const argument of ["0", "-1", "()", "((q: any) => q)"])
         expect(run(source, argument)).toBe("()");
-      const { report, mismatches } = replay(source, "f");
+      const { report, mismatches, cut } = replay(source, "f");
       expect(mismatches).toEqual([]);
+      expect(cut).toEqual([]);
       expect(report.findings).toEqual([]);
     }
     // (On a tuple the first type never finishes, and the world, failed by
@@ -2704,6 +2720,7 @@ ${broken}`;
     expect(run(breaks, "()")).toBe("stuck");
     const broken = replay(breaks, "f");
     expect(broken.mismatches).toEqual([]);
+    expect(broken.cut).toEqual([]);
     expect(broken.report.inconclusive).toEqual([]);
     expect(broken.report.findings).toMatchObject([
       { message: `declared <decides>, but this function may get stuck: ${BROKEN}`, witness: "0" },
@@ -2775,8 +2792,9 @@ f(x: t)<decides> := { x = -1; fail }`;
 f(x: t)<decides> := { x = -1; check<succeeds>{ fail } }`;
     for (const argument of ["0", "-1", "3"]) expect(run(fails, argument)).toBe("()");
     for (const source of [errors, fails]) {
-      const { report, mismatches, skipped } = replay(source, "f");
+      const { report, mismatches, skipped, cut } = replay(source, "f");
       expect(mismatches).toEqual([]);
+      expect(cut).toEqual([]);
       expect(skipped.map((world) => world.reason)).toEqual([UNREPLAYED]);
       expect(report.verdict).toBe("inconclusive");
       expect(report.findings).toEqual([]);
@@ -2842,6 +2860,7 @@ f(x: t)<succeeds> := ((x = 5; 1) | (x = 6; 2))`;
     expect(run(fails, "()")).toBe("stuck");
     const failed = replay(fails, "f");
     expect(failed.mismatches).toEqual([]);
+    expect(failed.cut).toEqual([]);
     expect(failed.report).toMatchObject({
       verdict: "inconclusive",
       findings: [],
@@ -2855,6 +2874,7 @@ f(x: t)<decides> := (check<succeeds>{ fail } | fail)`;
     for (const argument of ["0", "()"]) expect(run(breaks, argument)).toBe("stuck");
     const broken = replay(breaks, "f");
     expect(broken.mismatches).toEqual([]);
+    expect(broken.cut).toEqual([]);
     expect(broken.report).toMatchObject({ verdict: "stuck", inconclusive: [] });
     expect(broken.report.findings).toMatchObject([
       { kind: "stuck", witness: "0", unconfirmed: false },
@@ -2864,6 +2884,7 @@ f(x: t)<decides> := (check<succeeds>{ fail } | fail)`;
     expect(run(waits, "()")).toBe("stuck");
     const stuck = replay(waits, "f");
     expect(stuck.mismatches).toEqual([]);
+    expect(stuck.cut).toEqual([]);
     expect(stuck.report.findings).toMatchObject([
       { kind: "stuck", witness: "()", unconfirmed: false },
     ]);

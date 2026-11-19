@@ -17,8 +17,9 @@ import { verifyingMachine } from "./verify.ts";
  * tested on its own.
  */
 function checked(definitions: string, unreplayed: readonly string[] = []) {
-  const { report, mismatches, skipped } = replay(definitions, "f");
+  const { report, mismatches, skipped, cut } = replay(definitions, "f");
   expect(mismatches).toEqual([]);
+  expect(cut).toEqual([]);
   expect(skipped.map((world) => world.reason)).toEqual(unreplayed);
   expect(grid(definitions, "f").violations).toEqual([]);
   return report;

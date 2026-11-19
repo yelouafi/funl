@@ -1023,6 +1023,8 @@ describe("verdict table", () => {
       if (row.expected === "pass") expect(["pass", "inconclusive"]).toContain(row.machine);
       const replayed = replay(`${prelude}${row.source}`, "f");
       expect(replayed.mismatches).toEqual([]);
+      // A cut witness run is no comparison: none is cut.
+      expect(replayed.cut).toEqual([]);
       // Every finished world is replayed, but those listed, for the reason given.
       expect(replayed.skipped.map((skipped) => skipped.reason)).toEqual(unreplayed[row.id] ?? []);
     },

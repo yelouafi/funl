@@ -636,8 +636,9 @@ describe("verify soundness with a type parameter against the Machine", () => {
         if (alone === null) continue;
         // The machine's verify: its worlds replay on their witnesses, and a
         // proved function keeps its effect on every pair of a type and a value.
-        const { report, mismatches } = replay(definition, "f");
+        const { report, mismatches, cut } = replay(definition, "f");
         missed.push(...mismatches.map((mismatch) => `replay ${mismatch}: ${definition}`));
+        missed.push(...cut.map(({ argument }) => `replay cut f[${argument}]: ${definition}`));
         if (report.verdict === "proved") {
           proved++;
           for (const violation of runsOver(definition, "f", pairs).violations) {
@@ -746,13 +747,14 @@ describe("soundness with characters and strings against the Machine", () => {
         if (alone === null) continue;
         // The machine's verify: each world replays on its witnesses, and a
         // proved function keeps its effect on every argument.
-        const { report, mismatches } = replay(definition, "f");
+        const { report, mismatches, cut } = replay(definition, "f");
         // As in typeBody: verify's worlds take an append of a tuple that is
         // not known as stuck, where a run appends, a mismatch that has
         // nothing to do with characters. Such bodies are held to the grid only.
         if (!definition.includes(" + ")) {
           missed.push(...mismatches.map((mismatch) => `replay ${mismatch}: ${definition}`));
         }
+        missed.push(...cut.map(({ argument }) => `replay cut f[${argument}]: ${definition}`));
         if (report.verdict === "proved") {
           proved++;
           for (const violation of runsOver(definition, "f", arguments_).violations) {

@@ -196,8 +196,11 @@ describe("verify soundness on ascriptions against the Machine", () => {
             // g made by a call (cg(1), mk(2)) is not a definition of its own.
             continue;
           }
-          const { report, mismatches } = checked;
+          const { report, mismatches, cut } = checked;
           missed.push(...mismatches.map((mismatch) => `replay ${mismatch}: ${definitions}`));
+          missed.push(
+            ...cut.map(({ argument }) => `replay cut ${name}[${argument}]: ${definitions}`),
+          );
           if (report.verdict !== "proved") continue;
           proved++;
           if (report.relies.length > 0) relying++;
@@ -262,8 +265,11 @@ describe("verify soundness on ascriptions: every callee shape against every call
             const definitions = `${factory}g${callee.replace("FX", fx)}; f(x: int)<${effect}> := ${caller}`;
             if (!parses(`${definitions}; 0`)) continue;
             for (const name of ["g", "f"]) {
-              const { report, mismatches } = replay(definitions, name);
+              const { report, mismatches, cut } = replay(definitions, name);
               missed.push(...mismatches.map((mismatch) => `replay ${mismatch}: ${definitions}`));
+              missed.push(
+                ...cut.map(({ argument }) => `replay cut ${name}[${argument}]: ${definitions}`),
+              );
               if (report.verdict !== "proved") continue;
               proved++;
               missed.push(...grid(definitions, name).violations.map((v) => `${v}: ${definitions}`));
