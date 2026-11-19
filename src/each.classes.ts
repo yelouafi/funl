@@ -8,7 +8,7 @@
 import { mayChoose } from "./evaluator.ts";
 import type { Branch, Round, SearchState, Task } from "./machine.state.ts";
 import type { SearchRequest, SkolemId } from "./runtime.ts";
-import { waitingWork } from "./verify.worlds.ts";
+import { pendingIn, waitingWork } from "./verify.worlds.ts";
 import type { Waiting } from "./verify.worlds.ts";
 
 export type EachRequest = Extract<SearchRequest, { readonly kind: "each" }>;
@@ -67,7 +67,9 @@ function leftoverMayChoose(round: Branch): boolean {
  * stuck has work that may still choose (a `one{…}` waiting, not `c + 'a'`
  * stuck). In a run that work is the for's branch's own, before the rounds
  * of later items, whose choices then wait behind it, as do the choices
- * after the for.
+ * after the for. A K round also says whether it goes on: whether its
+ * alternative has one of verify's own approximations unresolved (pendingIn
+ * in src/verify.worlds.ts), which a run may fail or get past.
  */
 export type RoundClass =
   | { readonly kind: "S"; readonly branch: Branch }
@@ -77,6 +79,7 @@ export type RoundClass =
       readonly reason: "unsupported" | "broken";
       readonly message: string;
       readonly holds: boolean;
+      readonly goesOn: boolean;
     }
   | { readonly kind: "M" | "W"; readonly holds: boolean }
   | { readonly kind: "F" };
@@ -133,6 +136,11 @@ function classOf(alternatives: readonly Branch[]): RoundClass {
     reason: stuck.reason === "broken" ? "broken" : "unsupported",
     message: stuck.message,
     holds,
+    // An alternative that failed beside such work counts: in a run it may
+    // not have failed, and the round not be stuck.
+    goesOn:
+      pendingIn(only) ||
+      alternatives.some((branch) => branch.status === "failed" && branch.tainted),
   };
 }
 
@@ -223,6 +231,21 @@ export function cellEndings(state: SearchState): Map<number, KindEnding> {
     );
   }
   return endings;
+}
+
+/**
+ * Whether a kind that ends stuck for good (K) is stuck only as a "may": it
+ * has a case that gives a result (S beside K: a call taken by declaration
+ * returns there, and an item may land in that case), or a K case that
+ * waits on verify's own approximation of some work (goesOn). A run on such
+ * an item may get past it: a for stuck so is stuck only as a "may"
+ * (EachState.ended, eachInto).
+ */
+export function goesOn(ending: KindEnding): boolean {
+  return (
+    ending.kind === "K" &&
+    ending.cases.some((found) => found.kind === "S" || (found.kind === "K" && found.goesOn))
+  );
 }
 
 /** The K cases of the cells that end K. */

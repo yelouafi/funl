@@ -10,6 +10,8 @@ import type { CheckEffect, Expression, Pattern } from "./ast.ts";
 import {
   EARLIER_WORK_WAIT,
   executeOperation,
+  expressionMayChoose,
+  expressionMayUseReferences,
   mayChoose,
   mayUseReferences,
   runsBeforeFork,
@@ -17,6 +19,7 @@ import {
 import type {
   Blocker,
   CallChain,
+  RoundChain,
   Environment,
   Lambda,
   OperandChain,
@@ -56,7 +59,13 @@ import { CELLS_PER_KIND, allOver, eachInto, eachOver, roundCondition } from "./e
 import { ROUND_CALLS, eachMayChoose } from "./each.classes.ts";
 import { cellText, sameCell, splitCell, wholeLine } from "./cells.ts";
 import { reachesUnknown } from "./declaration.ts";
-import { assumedInto, verificationsIn, verifiedInto } from "./verify.worlds.ts";
+import {
+  assumedInto,
+  pendingIn,
+  searchTainted,
+  verificationsIn,
+  verifiedInto,
+} from "./verify.worlds.ts";
 import type { Verification } from "./verify.worlds.ts";
 import type {
   AbandonCause,
@@ -135,6 +144,10 @@ export interface BranchSnapshot {
     readonly waiting: Blocker | null;
     readonly source: SourceRange | null;
     readonly frame: string | null;
+    /** The for rounds the work belongs to (Task.rounds), innermost first. */
+    readonly rounds: readonly number[];
+    /** For a for's result: the rounds whose bodies it waits for. */
+    readonly owns: readonly number[];
   }[];
 }
 
@@ -342,6 +355,7 @@ function createSearch(
       request.kind === "verify" ? (checkedBody(request.lambda)?.check.body ?? null) : null,
     matching: request.kind === "verify" || matching,
     eachBase: request.kind === "each" ? request.base : null,
+    forkedBranch: null,
     each:
       request.kind === "each"
         ? {
@@ -351,6 +365,8 @@ function createSearch(
               live: true,
             })),
             start: { request, store: cloneStore(store), output, environment, declared, root },
+            ended: null,
+            taint: false,
           }
         : null,
   };
@@ -400,6 +416,7 @@ function createSearch(
     abandonedFor: null,
     dischargedBy: null,
     rigidWaits: [],
+    tainted: false,
   });
   return state;
 }
@@ -476,6 +493,7 @@ function roundBranch(state: SearchState, index: number): Branch {
     abandonedFor: null,
     dischargedBy: null,
     rigidWaits: [],
+    tainted: false,
   };
 }
 
@@ -549,6 +567,60 @@ function refreshSearch(state: SearchState, outerStore: Store): void {
   }
 }
 
+/**
+ * Whether a step makes a choice in a run's sense: a fork, or a call taken
+ * by declaration (or a call to an unknown type) that decides, standing for
+ * a body that may fork.
+ */
+function choosesInRun(current: Task, transition: Transition): boolean {
+  if (transition.kind === "fork") return true;
+  if (transition.kind === "blocked") return false;
+  const { operation } = current;
+  if (operation.kind === "type-call") return true;
+  return operation.kind === "opaque" && expressionMayChoose(operation.call.lambda.body);
+}
+
+/**
+ * Whether a step that goes on is one a run's effect order might have held
+ * where verify does not (Branch.tainted): a search that may use references
+ * starting while some of verify's own approximations in the branch is
+ * unresolved, whose real work may use them too (the run's own gate holds
+ * the start of such a search, not the expansion of a sequence around it);
+ * or a call taken by declaration that decides while earlier work may use
+ * references, where a run's body that may use them waits its turn.
+ */
+function firesPastOwnApproximation(
+  state: SearchState,
+  branch: Branch,
+  current: Task,
+  transition: Transition,
+  entry: SearchEntry | undefined,
+  effectAllowed: boolean,
+): boolean {
+  if (!state.references || branch.store.world === null || transition.kind === "blocked") {
+    return false;
+  }
+  const { operation } = current;
+  if (operation.kind === "opaque") {
+    return !effectAllowed && expressionMayUseReferences(operation.call.lambda.body);
+  }
+  return (
+    transition.kind === "collect" &&
+    (entry === undefined || !entry.ready) &&
+    mayUseReferences(branch.store, operation) &&
+    pendingIn(branch, current)
+  );
+}
+
+/** The branch of a search whose last step made a choice in a run's sense, read after the step. */
+function forkedIn(search: SearchState): string | null {
+  return search.forkedBranch;
+}
+
+function roundNumbers(chain: RoundChain | null): number[] {
+  return chain === null ? [] : [chain.round, ...roundNumbers(chain.outer)];
+}
+
 function innermostMessage(event: StepEvent): string {
   let inner = event;
   while (inner.searchEvent) inner = inner.searchEvent;
@@ -599,12 +671,15 @@ function cloneSearch(state: SearchState, world: WorldHolder | null = null): Sear
     obligation: state.obligation,
     matching: state.matching,
     eachBase: state.eachBase,
+    forkedBranch: state.forkedBranch,
     each:
       state.each === null
         ? null
         : {
             rounds: state.each.rounds.map((round) => ({ ...round })),
             start: { ...state.each.start, store: cloneStore(state.each.start.store, world) },
+            ended: state.each.ended,
+            taint: state.each.taint,
           },
     branches: state.branches.map((branch) => {
       const holder = ownWorld(state, branch) ?? world;
@@ -792,6 +867,17 @@ function stepBranch(state: SearchState, branch: Branch): StepEvent {
       operandsPending: () => operandsPending(branch, current),
     });
     noteEarlyCall(state, branch.store, current.operation, transition);
+    if (choosesInRun(current, transition)) {
+      // A choice that fires while some of verify's own approximations in
+      // the branch is unresolved: a run's choice gate might have held it,
+      // and what it binds may then resolve the approximation (Branch.tainted).
+      state.forkedBranch = branch.id;
+      if (pendingIn(branch, current)) branch.tainted = true;
+    }
+    if (firesPastOwnApproximation(state, branch, current, transition, entry, effectAllowed)) {
+      // A run's effect order might have held this step (Branch.tainted).
+      branch.tainted = true;
+    }
     if (
       transition.kind === "collect" &&
       (entry === undefined || !entry.ready) &&
@@ -829,8 +915,8 @@ function stepBranch(state: SearchState, branch: Branch): StepEvent {
       // Inside a verification, a for over a tuple of unknown length is
       // checked once per item kind (src/each.ts).
       transition =
-        eachOver(branch.store, current.operation, transition) ??
-        allOver(branch.store, current.operation) ??
+        eachOver(branch.store, current.operation, transition, state.references) ??
+        allOver(branch.store, current.operation, state.references) ??
         transition;
     } else if (transition.kind === "collect" && entry?.request.kind === "each") {
       transition = { ...transition, search: entry.request };
@@ -899,7 +985,21 @@ function stepBranch(state: SearchState, branch: Branch): StepEvent {
       refreshSearch(search, branch.store);
       if (search.kind === "verify") enforceLimits(search);
       // A broken search can give no result, so the rest of it is not run.
+      search.forkedBranch = null;
       const event = brokenBranch(search) === undefined ? stepSearch(search) : null;
+      const forked = entry.request.kind === "each" ? forkedIn(search) : null;
+      if (forked !== null) {
+        // A round's choice, or one of a for of its own, is a choice of the
+        // for's own branch in a run, which the work verify approximates
+        // here might have held: the round is marked, and passes it on
+        // unless no item lies in its cell (EachState.taint).
+        state.forkedBranch = branch.id;
+        if (pendingIn(branch, current)) {
+          for (const round of search.branches) {
+            if (round.id === forked || round.id.startsWith(`${forked}.`)) round.tainted = true;
+          }
+        }
+      }
       if (event) {
         current.waiting = null;
         branch.revision++;
@@ -975,6 +1075,26 @@ function stepBranch(state: SearchState, branch: Branch): StepEvent {
           default:
             unreachable(request);
         }
+      }
+      // A search that ends (gives its result, fails, or discharges) on a
+      // branch that ended with one of verify's own approximations unresolved
+      // passes that on (Branch.tainted). One that waits passes nothing yet:
+      // its task is unresolved work itself (pendingIn); nor does a for's
+      // condition giving one success of several, whose other alternatives
+      // may still resolve. A for checked per item kind says which of its
+      // rounds count (EachState.taint: none of a cell no item lies in).
+      const ends =
+        transition.kind === "failure" ||
+        transition.kind === "discharge" ||
+        transition.kind === "error" ||
+        (transition.kind === "progress" &&
+          !transition.operations.some((operation) => operation.kind === "for-next"));
+      if (
+        request.kind !== "verify" &&
+        ends &&
+        (request.kind === "each" ? search.each?.taint === true : searchTainted(search))
+      ) {
+        branch.tainted = true;
       }
       if (
         transition.kind === "error" &&
@@ -1068,6 +1188,10 @@ function stepBranch(state: SearchState, branch: Branch): StepEvent {
     }
 
     if (transition.kind === "failure") {
+      // Failing while some of verify's own approximations in the branch is
+      // unresolved says nothing: in a run that work goes on, and the
+      // failure may never come (WorldOutcome.unresolved).
+      branch.tainted ||= pendingIn(branch, current);
       branch.status = "failed";
       branch.diagnostic = transition.message;
       return recordEvent(state, branch, {
@@ -1100,6 +1224,7 @@ function stepBranch(state: SearchState, branch: Branch): StepEvent {
     if (transition.kind === "fork") {
       const doomed = failureAhead(branch, index, transition.alternatives);
       if (doomed) {
+        branch.tainted ||= pendingIn(branch, current);
         branch.status = "failed";
         branch.diagnostic = doomed.message;
         return recordEvent(state, branch, {
@@ -1166,6 +1291,7 @@ function stepBranch(state: SearchState, branch: Branch): StepEvent {
           abandonedFor: null,
           dischargedBy: null,
           rigidWaits: branch.rigidWaits,
+          tainted: branch.tainted,
         };
       });
       state.branches.splice(branchIndex, 1, ...children);
@@ -1294,6 +1420,26 @@ function requestOfWorld(
     };
   }
   const request = asked === undefined ? undefined : roundRequest(state, branch, asked);
+  if (request?.kind === "discharge") {
+    // A discharge says the world stands for no run: not where it rests on
+    // verify's own approximation, here or in the search that asks it.
+    // Work beside the step that asks counts, as does the search whose
+    // ending it is (an assume search's branches decide its range). Asked
+    // from a branch of a search below, that branch has said so of its own
+    // (Branch.tainted), and the search's other alternatives are other runs.
+    const current = branch.work.find((task) => task.id === details.taskId);
+    const entry = current === undefined ? undefined : branch.searches.get(current.id);
+    const asking = details.searchEvent?.branchId;
+    const below =
+      entry === undefined || entry.request.kind === "verify"
+        ? false
+        : asking !== undefined
+          ? entry.state.branches.some((child) => child.id === asking && child.tainted)
+          : entry.request.kind === "each"
+            ? entry.state.each?.taint === true
+            : searchTainted(entry.state);
+    branch.tainted ||= pendingIn(branch, current) || below;
+  }
   const event = recordEvent(state, branch, request ? { ...details, world: request } : details);
   if (request !== undefined && state.kind === "verify") actOnRequest(state, branch, event, request);
   return event;
@@ -1605,6 +1751,7 @@ function actOnRequest(
       abandonedFor: null,
       dischargedBy: null,
       rigidWaits: branch.rigidWaits,
+      tainted: branch.tainted,
     };
     if (assumed === "unsat") {
       // The authors' VUnsat: no argument takes this copy. Asking first leaves
@@ -1944,6 +2091,8 @@ function snapshotSearch(state: SearchState): MachineSnapshot {
         waiting: pending.waiting?.blocker ?? null,
         source: pending.source,
         frame: pending.frame,
+        rounds: roundNumbers(pending.rounds),
+        owns: pending.operation.kind === "for-result" ? pending.operation.rounds : [],
       })),
     })),
   };

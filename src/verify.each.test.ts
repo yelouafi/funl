@@ -729,10 +729,11 @@ describe("verify of a for over a tuple of unknown length: a body stuck on some k
     ).toBe("proved");
   });
 
-  // The finding says where the rounds are stuck, in their own words, as a
-  // run on such an item is stuck in the for's body.
-  const stuck =
-    "declared <decides>, but this function may get stuck: + only accepts integers, not characters. + only accepts integers.";
+  // The rounds are stuck in different words, and which one a run reaches
+  // first is the items' order: the finding names the for, inside which a
+  // run on such an item is stuck.
+  const stuckOn = (kinds: string) =>
+    `declared <decides>, but this function may get stuck: for is stuck: some item of x is ${kinds}, on which its body is stuck.`;
 
   it("is stuck where some item is of a kind its body is stuck on, as a run is", () => {
     const report = checked("f(x: tuple)<decides> := { r := for (c: x) { c + 1 }; r }");
@@ -743,7 +744,11 @@ describe("verify of a for over a tuple of unknown length: a body stuck on some k
       [["x is not a tuple"], "failed"],
     ]);
     expect(shown(report)).toEqual([
-      [stuck, ["x is a tuple", "some item of x is not an integer"], "((),)"],
+      [
+        stuckOn("a character, a tuple, a function or a reference"),
+        ["x is a tuple", "some item of x is not an integer"],
+        "((),)",
+      ],
     ]);
     // Every item an integer first: the same for is proved.
     expect(
@@ -775,7 +780,9 @@ describe("verify of a for over a tuple of unknown length: a body stuck on some k
       [["some item of x is neither an integer, a character, a function nor a reference"], "failed"],
       [[], "failed"],
     ]);
-    expect(shown(report).map(([message]) => message)).toEqual([stuck]);
+    expect(shown(report).map(([message]) => message)).toEqual([
+      stuckOn("a character, a function or a reference"),
+    ]);
   });
 
   it("reads the items read before the for, of a kind that fails or is stuck", () => {
@@ -995,16 +1002,20 @@ describe("verify of a for over a tuple of unknown length: what it does not model
     ]);
   });
 
-  it("reads a check broken on a call taken by declaration as stuck", () => {
+  it("says nothing of a check broken on a call taken by declaration, stuck only as a may", () => {
     // g(c) is stuck where g fails: on any item that is no integer, and,
-    // relative to g's <decides>, on some integer (g[0] fails).
+    // relative to g's <decides>, on some integer (g[0] fails). But on an
+    // integer g may return, and the for go on: stuck only as a "may", one
+    // of verify's own approximations, so the world says nothing, though a
+    // run on (0,) is stuck (docs/verify.md, "Verify's own approximations").
+    const source =
+      "g(n: int)<decides>: int := { n > 0; n }; f(x: tuple)<decides> := { r := for (c: x) { all{ g(c) } }; r }";
     const report = checked(
-      "g(n: int)<decides>: int := { n > 0; n }; f(x: tuple)<decides> := { r := for (c: x) { all{ g(c) } }; r }",
+      source,
       Array.from({ length: 2 }, () => "its path takes a call by its declaration"),
     );
-    expect(shown(report).map(([, condition, example]) => [condition, example])).toEqual([
-      [["x is a tuple", "x is not empty"], "(0,)"],
-    ]);
+    expect([report.verdict, reasons(report)]).toEqual(["inconclusive", ["unresolved"]]);
+    expect(new Machine(parse(`${source}; f[(0,)]`)).run(20_000).status).toBe("stuck");
   });
 
   it("runs a body that may choose as before", () => {

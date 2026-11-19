@@ -23,7 +23,7 @@ import type { CheckEffect, Expression, Pattern } from "./ast.ts";
 import { holdsContract } from "./declaration.ts";
 import { DEFAULT_VERIFY_LIMITS, Machine } from "./machine.ts";
 import type { AbandonCause, VerifyLimits } from "./machine.state.ts";
-import type { Verification, WorldOutcome } from "./verify.worlds.ts";
+import type { Verification, Waiting, WorldOutcome } from "./verify.worlds.ts";
 import type { Lambda } from "./runtime.ts";
 import type { SourceRange } from "./source.ts";
 import { EXAMPLE_STEPS, exampleSearch, noExamples } from "./verify.examples.ts";
@@ -152,6 +152,11 @@ export type InconclusiveReason =
   /** The check ended with no result while a parameter's match never finishes (heldEnding). */
   | { readonly kind: "held-ending" }
   /**
+   * A world ended while some of verify's own approximations in it was
+   * unresolved (WorldOutcome.unresolved): a run may go on there.
+   */
+  | { readonly kind: "unresolved" }
+  /**
    * A finding rests only on worlds that summarise a tuple of unknown length
    * (WorldOutcome.summarised), and no concrete run shows it: such a world
    * may describe no argument.
@@ -184,6 +189,8 @@ export function inconclusiveText(reason: InconclusiveReason): string {
       return "Its parameter's match never finishes on some argument, and how such a call then ends cannot be read from the verification.";
     case "binds-across-check":
       return "Its body binds an unknown that its parameter's type made. Verify runs the body inside a check, which cannot bind it, so it cannot follow such a call.";
+    case "unresolved":
+      return "A world ended while work verify stands in for was unresolved (a for over a tuple of unknown length, a call taken by its declaration, or an ascription it skolemises): a run carries that work on, and may end otherwise.";
     case "summarised":
       return `A world where it ${claimText(reason.problem)} summarises a tuple of unknown length, and may describe no argument: no concrete run shows it.`;
   }
@@ -607,6 +614,15 @@ function readWorlds(made: Made, worlds: readonly WorldOutcome[], standing: Stand
       continue;
     }
     if (world.trustsOpenResult) inconclusiveFor({ kind: "open-argument-result" });
+    // Verify's own approximations are never evidence: a world that ended
+    // while one was unresolved says nothing, whatever it ended in. A stuck
+    // one that waits on a call taken by declaration, or on a for, says so.
+    const waitsOnOwn =
+      world.status === "stuck" && (stuckBy(world) === "declaration" || stuckBy(world) === "for");
+    if (world.unresolved && !waitsOnOwn && world.dropped !== "abandoned") {
+      inconclusiveFor({ kind: "unresolved" });
+      continue;
+    }
     switch (world.status) {
       case "pruned":
         // A discharged world stands for no argument; an abandoned one for unknown ones.
@@ -775,12 +791,24 @@ function evidenceIn(
       shown,
       culprits: shown.flatMap((world) => world.waiting.map((work) => work.source)),
       // A call is an example of where it is stuck, not of any other place
-      // the function may get stuck in: the run waits where a world does.
-      shows: (run) =>
-        run.kind === "stuck" &&
-        run.at.some((at) =>
-          shown.some((world) => world.waiting.some((work) => sameRange(work.source, at))),
-        ),
+      // the function may get stuck in: the run waits where a world does,
+      // at one of the places its work may wait (Waiting.sites). Work that
+      // stands for a for (Waiting.inside) must be waited on inside that
+      // for, whatever else the run waits on.
+      shows: (run) => {
+        if (run.kind !== "stuck") return false;
+        const reached = (work: Waiting): boolean =>
+          run.at.some(
+            (at) =>
+              work.sites.some((site) => sameRange(site, at.source)) &&
+              (work.inside === null || at.inside.some((range) => sameRange(range, work.inside))),
+          );
+        return shown.some(
+          (world) =>
+            world.waiting.some(reached) &&
+            world.waiting.every((work) => work.inside === null || reached(work)),
+        );
+      },
     });
   }
   return found;

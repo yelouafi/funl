@@ -107,6 +107,8 @@ function claim(world: WorldOutcome): Claim {
   return claimAlone(world);
 }
 
+const UNRESOLVED = "it ends with an approximation of verify's own unresolved";
+
 const HELD = "its check ended with no result while a match never finishes: no ending is read";
 
 /** The claim of a world whose argument has no other world. */
@@ -131,19 +133,23 @@ function claimAlone(world: WorldOutcome): Claim {
       if (stuckBy(world) === "for") {
         return { kind: "none", reason: "it waits on a for checked per item kind" };
       }
+      if (world.unresolved) return { kind: "none", reason: UNRESOLVED };
       // A held check is verify's: only results that wait on the matches
       // are read from such a world (heldEnding).
       if (heldEnding(world) === "inconclusive") return { kind: "none", reason: HELD };
       return ending("stuck");
     case "failed":
+      if (world.unresolved) return { kind: "none", reason: UNRESOLVED };
       if (heldEnding(world) === "inconclusive") return { kind: "none", reason: HELD };
       // In the parameter's matches, or as a check<decides> or <fails> with no result.
       return ending(0);
     case "succeeded":
+      if (world.unresolved) return { kind: "none", reason: UNRESOLVED };
       return world.check === null
         ? { kind: "none", reason: "it has no check to count" }
         : ending(world.check.results);
     case "error":
+      if (world.unresolved) return { kind: "none", reason: UNRESOLVED };
       // Only the function's own check ends a world with an error: its count,
       // which breaks no check at run time.
       return world.check === null

@@ -24,7 +24,7 @@
  * tuple as one optimistic round (VSkolApply on x[i]); recorded in
  * docs/departures.md.
  */
-import { expressionMayChoose } from "./evaluator.ts";
+import { expressionMayChoose, expressionMayUseReferences } from "./evaluator.ts";
 import { freeVariables, unreachable } from "./ast.ts";
 import type { Expression } from "./ast.ts";
 import type { Branch, Round, SearchState } from "./machine.state.ts";
@@ -48,7 +48,8 @@ import type { Kind, Question, World } from "./world.state.ts";
 import { forgetItem } from "./world.cells.ts";
 import { kindItem, sameValueTuple, tupleModel } from "./world.tuples.ts";
 import { ask } from "./world.ts";
-import { cellEndings, roundOf, severity, stuckCases } from "./each.classes.ts";
+import { pendingIn } from "./verify.worlds.ts";
+import { cellEndings, goesOn, roundOf, severity, stuckCases } from "./each.classes.ts";
 import type { EachRequest, Ending, KindEnding, RoundClass } from "./each.classes.ts";
 import { forTuple, kindsText, unmodelled } from "./each.results.ts";
 
@@ -126,6 +127,7 @@ export function eachOver(
   store: Store,
   operation: Operation,
   collect: Extract<Transition, { readonly kind: "collect" }>,
+  references: boolean,
 ): Transition | null {
   if (operation.kind !== "evaluate") return null;
   const { expression, environment, destination } = operation;
@@ -141,6 +143,7 @@ export function eachOver(
       ? expression.body
       : { kind: "for", condition: names.rest, body: expression.body };
   return eachSearch(store, names, {
+    references,
     body: round,
     filtered: names.rest !== null,
     chooses: expressionMayChoose(expression.body),
@@ -159,6 +162,8 @@ function eachSearch(
   store: Store,
   names: { readonly item: string; readonly tuple: string },
   run: {
+    /** Whether the program has references (SearchState.references). */
+    readonly references: boolean;
     readonly body: Expression;
     readonly filtered: boolean;
     readonly chooses: boolean;
@@ -180,6 +185,15 @@ function eachSearch(
   if (isTuple === "false") return null;
   const model = tupleModel(holder.current, tuple.id);
   if (model.kind !== "unknown") return null;
+  if (run.references && expressionMayUseReferences(run.body)) {
+    // A run's rounds run in the for's own branch, where one that may still
+    // use references (an unknown call, a var) holds a later one's reference
+    // operations back, as a choice holds later choices: rounds checked
+    // apart do not keep that order.
+    return unmodelled(
+      `Verify does not model this for over ${formatValue(store, tuple)}, a tuple of unknown length: its body may use references, which a run orders across its rounds.`,
+    );
+  }
   const base = holder.current.next;
   let world = holder.current;
   const rounds: { kind: Kind; item: number }[] = [];
@@ -239,7 +253,11 @@ function allItemsOf(
  * The world first splits on whether x is a tuple; not one, or anything
  * else, the all runs as it does elsewhere (null).
  */
-export function allOver(store: Store, operation: Operation): Transition | null {
+export function allOver(
+  store: Store,
+  operation: Operation,
+  references: boolean,
+): Transition | null {
   const holder = store.world;
   if (holder === null || operation.kind !== "evaluate") return null;
   const { expression, environment, destination } = operation;
@@ -252,6 +270,7 @@ export function allOver(store: Store, operation: Operation): Transition | null {
     const filtered = generatorOf(expression.body);
     if (filtered === null || filtered.rest === null) return null;
     return eachSearch(store, filtered, {
+      references,
       body: { kind: "all", body: filtered.rest },
       filtered: true,
       chooses: false,
@@ -445,6 +464,8 @@ export function eachInto(
   }
   const endings = cellEndings(state);
   const rounds = state.each?.rounds ?? [];
+  const each = state.each;
+  if (each !== null) each.ended = null;
   const roundAt = (index: number): Round => {
     const round = rounds[index];
     if (round === undefined) throw new Error("A cell is a round of the search.");
@@ -502,6 +523,44 @@ export function eachInto(
           })
           .join(", ")}`
       : "");
+  const others = (cells: readonly number[]): number[] =>
+    [...endings.keys()].filter((cell) => !cells.includes(cell));
+  // What the for's ending passes on: a round that ended with, or waits on,
+  // one of verify's own approximations, in a cell the world does not say,
+  // without asking, that no item lies in (EachState.taint).
+  if (each !== null) {
+    each.taint = [...endings.keys()].some((cell) => {
+      const tainted = state.branches.some(
+        (branch) =>
+          branch.choices[0]?.alternative === cell &&
+          (branch.tainted ||
+            ((branch.status === "stuck" || branch.status === "running") && pendingIn(branch))),
+      );
+      if (!tainted) return false;
+      const elsewhere = everyIn(others([cell]));
+      return elsewhere.kind === "ask" || !elsewhere.value.holds;
+    });
+  }
+  /**
+   * Whether a run may get past this for, stuck for good (K) here: whether
+   * an item may be of a kind a run gets past (goesOn: a case that gives a
+   * result, or one stuck beside work of verify's own, which may fail or go
+   * on in a run). Not where the world says, without asking, that no item is
+   * of such a kind. Nor where it says that some item is of a kind stuck in
+   * every case, and the kinds a run gets past only give a result there:
+   * every other item then gives a result or is stuck, so no run gets past.
+   */
+  const mayGetPast = (): boolean => {
+    const passable = cellsWhere(goesOn);
+    if (passable.length === 0) return false;
+    const elsewhere = everyIn(others(passable));
+    if (elsewhere.kind !== "ask" && elsewhere.value.holds) return false;
+    if (stuckCases(endings).some((found) => found.goesOn)) return true;
+    const stuckForGood = cellsWhere((ending) => ending.kind === "K" && !goesOn(ending));
+    if (stuckForGood.length === 0) return true;
+    const outside = everyIn(others(stuckForGood));
+    return outside.kind === "ask" || outside.value.holds;
+  };
   const waitsFor = (why: string): Extract<Transition, { kind: "blocked" }> => ({
     kind: "blocked",
     blocker: { reason: "search", variables: [], message: `for waits: ${why}.` },
@@ -509,13 +568,15 @@ export function eachInto(
   const straddles = (ending: KindEnding): boolean =>
     ending.kind !== "W" && ending.kind !== "F" && ending.straddles;
   const waiting = cellsWhere((ending) => ending.kind === "W").length > 0;
-  // In a filtering for, a round stuck or waiting is unknown beside one that
-  // may fail, as one that holds is: its filter may be what is stuck, which
-  // holds back the items after it (conservative where the body is).
+  // In a filtering for, a round stuck, waiting or with several alternatives
+  // is unknown beside one that may fail, as one that holds is: its filter
+  // may be what is stuck, in its only alternative or in one beside others
+  // (`1 | (c = 1; () + 1)` gives a result and is stuck), which holds back
+  // the items after it (conservative where the body is).
   const holdingBack = cellsWhere(
     (ending) =>
       (ending.kind !== "F" && ending.holds) ||
-      (request.filtered && (ending.kind === "K" || ending.kind === "W")),
+      (request.filtered && (ending.kind === "K" || ending.kind === "W" || ending.kind === "M")),
   );
   const notFailing = cellsWhere((ending) => ending.kind !== "F");
   const sure = cellsWhere((ending) => ending.kind !== "F" && !straddles(ending));
@@ -605,6 +666,7 @@ export function eachInto(
             `its body is stuck on some items of ${shown}, where it may still choose on some kinds and not on others`,
           );
         }
+        if (each !== null) each.ended = mayGetPast() ? "may" : "stuck";
         return stuckFor(
           shown,
           kindsOf(cellsWhere((ending) => ending.kind === "K")),

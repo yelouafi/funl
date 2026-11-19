@@ -103,6 +103,57 @@ describe("verify of a for with a filter over a tuple of unknown length", () => {
     expect([failing.status, failing.answers]).toEqual(["complete", []]);
   });
 
+  it("says nothing where a filter stuck beside a result is beside a failing item", () => {
+    // On 1 the filter gives a result and is stuck in its other alternative,
+    // which holds back the item after it: (1, 0) is stuck, (0, 1) fails.
+    const source =
+      "f(x: tuple)<decides> := { x[1] = 0; r := for (c: x; 1 | (c = 1; () + 1)) { c = 1; (1 | 2) }; r }";
+    expect(kinds(checked(source, [waits]))).toEqual(["for-waits"]);
+    const loop = "for (c: X; 1 | (c = 1; () + 1)) { c = 1; (1 | 2) }";
+    const run = (items: string) => new Machine(parse(loop.replace("X", items))).run(5_000);
+    expect([run("(1, 0)").status, run("(1, 0)").answers]).toEqual(["stuck", []]);
+    expect([run("(0, 1)").status, run("(0, 1)").answers]).toEqual(["complete", []]);
+  });
+
+  it("names the for, not a round's blocker, where the stuck rounds differ", () => {
+    // On (1,) the filter is stuck on () + 1 and no body starts: the broken
+    // check in the body is not what the run waits on.
+    const report = checked(
+      "f(x: tuple)<decides> := { x[0] = 1; r := for (c: x; if (c = 1) then { () + 1 } else { 1 }) { check<succeeds>{fail} }; r }",
+    );
+    expect(shown(report)).toEqual([
+      [
+        "declared <decides>, but this function may get stuck: for is stuck: some item of x is an integer, a character, a tuple, a function or a reference, on which its body is stuck.",
+        ["x is a tuple", "0 < length(x)", "x.0 is an integer", "x.0 = 1"],
+        "(1,)",
+      ],
+    ]);
+  });
+
+  it("names the for where the stuck rounds differ in any of their blockers", () => {
+    // The rounds agree in their first blocker, an addition, but the body's
+    // round also breaks a check, which a run on (1,) never reaches.
+    const report = checked(
+      "f(x: tuple)<decides> := { x[0] = 1; r := for (c: x; if (c = 1) then { () + 1 } else { 1 }) { () + 1; check<succeeds>{fail} }; r }",
+    );
+    expect(shown(report).map(([message, , example]) => [message, example])).toEqual([
+      [
+        "declared <decides>, but this function may get stuck: for is stuck: some item of x is an integer, a character, a tuple, a function or a reference, on which its body is stuck.",
+        "(1,)",
+      ],
+    ]);
+  });
+
+  it("finds an example stuck in a helper the filter calls", () => {
+    const report = checked(
+      "g(n: any) := n + 1; f(x: tuple)<decides> := { r := for (c: x; g[c]) { 1 }; r }",
+    );
+    expect(shown(report).map(([, , example]) => example)).toEqual(["((),)"]);
+    expect(
+      new Machine(parse("g(n: any) := n + 1; for (c: ((),); g[c]) { 1 }")).run(5_000).status,
+    ).toBe("stuck");
+  });
+
   it("is stuck where a filter is stuck on an item and nothing fails", () => {
     const report = checked("f(x: tuple)<decides> := { r := for (c: x; c + 1 > 0) { c }; r }");
     expect(shown(report).map(([, , example]) => example)).toEqual(["((),)"]);

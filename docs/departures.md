@@ -277,7 +277,12 @@ function, where the authors' `VSkolApply` gives one fresh result); references; a
 before its captures are bound (`early-call`); a body that binds an unknown
 the parameter's type made (`binds-across-check`); a call taken by
 declaration that waits behind earlier choices (`declaration-waits`), or
-falls outside its hypotheses; an `<iterates>` callee, a call holding an
+falls outside its hypotheses; a world that ends, in any way, while a call
+taken by declaration, a Skolemise step or a for over a tuple of unknown
+length that verify stands in for is unresolved, or after a choice or a
+reference step fired beside one (`unresolved`: a run carries that work on,
+and the authors' rewriter would conclude from such a world); a for over a
+tuple of unknown length whose rounds may use references; an `<iterates>` callee, a call holding an
 unknown, a caller of an inconclusive callee, and a finding that only a
 world summarising a tuple of unknown length shows, with no example
 (`summarised`). Each is described in [verify.md](verify.md#approved).
@@ -511,7 +516,12 @@ violated with that example, and proves `<decides>`. The body may choose (an `if`
 `one`, `|`, an inlined call): each round keeps its alternatives, and the
 for ends as its most severe item (fails, gives several results, is stuck,
 or succeeds). Such a for waits as a choice does, and holds later choices
-back until it ends; a world where it waits is inconclusive. A kind on which
+back until it ends; a world where it waits is inconclusive. Where verify
+ends such a for where a run would go on (it waits, or is stuck only as a
+"may"), the for is one of verify's own approximations, as a call waiting
+to be taken by its declaration or a Skolemise step is, and a world that
+ends in any way while one is unresolved is inconclusive
+([verify.md](verify.md#verifys-own-approximations-are-never-evidence)). A kind on which
 the body gives several results (or a result beside a stuck alternative) is
 not modelled. A for in a function's
 tail (MFor) is checked the same way, each round's input an unknown of its
@@ -544,8 +554,8 @@ rounds (a round runs the filter and the body as a for of its own, and
 gives its item's segment, the results kept for it); the result of a
 filtering for as a bounded-length summary (a length of its own, at most
 the tuple's, which no argument fixes); and a stuck filter beside a failing
-item read as unknown (a round stuck or waiting beside one that may fail
-makes the for wait, since in a run a stuck filter holds back the items
+item read as unknown (a round stuck, waiting or with several alternatives
+beside one that may fail makes the for wait, since in a run a stuck filter holds back the items
 after it). Pre-approved as going beyond Verse's limitations.
 
 ## Extensions beyond the authors' implementation

@@ -121,6 +121,14 @@ export interface Branch {
    * (WorldOutcome.bindsAcrossCheck), whatever the branch did next.
    */
   rigidWaits: readonly VariableId[];
+  /**
+   * Inside a verification: the branch, or a search it ran, ended (failed,
+   * finished, or asked for a discharge) while some of verify's own
+   * approximations in it was unresolved (pendingIn in src/verify.worlds.ts).
+   * Kept, and by the branches forked from this one: a world with such a
+   * branch in it says nothing (WorldOutcome.unresolved).
+   */
+  tainted: boolean;
 }
 
 /** Why verify gave up on a world: one of its budgets ran out, or it does not model a step. */
@@ -287,6 +295,13 @@ export interface SearchState {
   readonly eachBase: SkolemId | null;
   /** For an each search: its rounds, and what a new round starts from; null for any other. */
   readonly each: EachState | null;
+  /**
+   * The branch whose last step made a choice in a run's sense (a fork, or
+   * a call taken by declaration standing for a body that may fork), or
+   * null. Read and reset by the step of an each search's task: a round's
+   * choice is one of the for's own branch in a run (stepBranch).
+   */
+  forkedBranch: string | null;
 }
 
 /**
@@ -306,6 +321,18 @@ export interface Round {
 /** An each search's rounds, by the number its branches carry (their first choice). */
 export interface EachState {
   readonly rounds: Round[];
+  /**
+   * How the for last ended stuck for good (eachInto): "stuck" where no run
+   * gets past it, "may" where one may (an approximation of verify's own);
+   * null where it has not ended so.
+   */
+  ended: "stuck" | "may" | null;
+  /**
+   * Whether, at its last ending, a round of a cell some item may lie in
+   * ended with, or waits on, one of verify's own approximations (eachInto):
+   * what the for's ending passes on (Branch.tainted).
+   */
+  taint: boolean;
   /** What a new round's branch starts from: the search's first store and its names. */
   readonly start: {
     readonly request: Extract<Request, { readonly kind: "each" }>;

@@ -1748,7 +1748,7 @@ export function expressionMayChoose(expression: Expression): boolean {
 }
 
 /** Searches count: one and if commit their winner's heap into this branch. */
-function expressionMayUseReferences(expression: Expression): boolean {
+export function expressionMayUseReferences(expression: Expression): boolean {
   const visit = expressionMayUseReferences;
   // Reading a var, as in `x + 1`, is a reference operation too.
   if (immediateReads(expression).length > 0) return true;

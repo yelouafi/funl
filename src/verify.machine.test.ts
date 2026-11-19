@@ -1821,11 +1821,19 @@ describe("verify, machine mode: a declaration is used only with its hypotheses e
 
   it("lets later work fail a world where a call taken by declaration waits (R2)", () => {
     // On a tuple g's parameter match waits for good, and `(10, 20)[x]` fails
-    // at each position: the world fails, as the run does whatever g's body is.
+    // at each position, as the run does whatever g's body is. But g[x]
+    // waits to be taken by its declaration, one of verify's own
+    // approximations, unresolved when the world fails: the world says
+    // nothing (docs/verify.md, "Verify's own approximations"). The run fails.
     const source =
       "nat(n: any) := { n >= 0; n }; g(n: nat)<succeeds>: int := (1 | fail); f(x: any)<decides> := { g[x]; (10, 20)[x] }";
-    const report = checked(source, [BY_DECLARATION, BY_DECLARATION, BY_DECLARATION]);
-    expect(report.verdict).toBe("proved");
+    const report = checked(source, [
+      BY_DECLARATION,
+      BY_DECLARATION,
+      BY_DECLARATION,
+      "it ends with an approximation of verify's own unresolved",
+    ]);
+    expect(report.verdict).toBe("inconclusive");
     expect(report.worlds.at(-1)?.status).toBe("failed");
     expect(ending(`${source}; f[()]`)).toBe("complete");
   });
@@ -3194,9 +3202,15 @@ describe("verify, machine mode: Skolemise of the ascriptions a verification reac
   });
 
   it("holds no choice back once nothing the step drops is unknown (I1)", () => {
+    // The choice fires, as in a run. But it fires while the ascription's
+    // step waits, one of verify's own approximations, which marks the world:
+    // it says nothing (docs/verify.md, "Verify's own approximations"). A
+    // run of f gives exactly one result.
     const source =
       "g(x: int) := (a: any; a > 0; (r: int := x) where a = (1 | 0)); f(y: int)<succeeds> := g(y)";
-    expect(checked(source, [BY_DECLARATION]).verdict).toBe("proved");
+    const report = checked(source, [BY_DECLARATION]);
+    expect(report.verdict).toBe("inconclusive");
+    expect(ending(`${source}; f[3]`)).toBe("complete");
   });
 
   it("runs a statement before an ascription, which is no range (D2)", () => {
