@@ -135,8 +135,7 @@ and the guide relies on it.
 #### The check ahead of a fork
 
 Before a fork, funl tries the later work that cannot fork (unifications,
-arithmetic, comparisons, type checks, `ord[c]`, taking expressions apart) on
-a scratch copy of the
+arithmetic, comparisons, taking expressions apart) on a scratch copy of the
 branch. If it fails there, it would fail in every alternative, so the branch
 fails at once. Essential Verse's rewriter takes the leftmost redex first and
 has no such check. VC's rules may apply in any order, so the check is an
@@ -272,20 +271,14 @@ reason, where the rewriter unfolds a recursion without end, times out, or
 assumes a result. This covers: recursion with no declared range, and one
 through an ascription in a branch; a budget that ends a verification, and a
 program run cut by its step budget; a call to an unknown function that is
-neither typed nor a type (`f(t: any, x: any)<decides> := t[x]` where t is a
-function, where the authors' `VSkolApply` gives one fresh result); references; a function called
+neither typed nor a type (`f(t: any, x: any)<decides> := t[x]`, where the
+authors' `VSkolApply` gives one fresh result); references; a function called
 before its captures are bound (`early-call`); a body that binds an unknown
 the parameter's type made (`binds-across-check`); a call taken by
 declaration that waits behind earlier choices (`declaration-waits`), or
-falls outside its hypotheses; a world that ends, in any way, while a call
-taken by declaration, a Skolemise step or a for over a tuple of unknown
-length that verify stands in for is unresolved, or after a choice or a
-reference step fired beside one (`unresolved`: a run carries that work on,
-and the authors' rewriter would conclude from such a world); a for over a
-tuple of unknown length whose rounds may use references; an `<iterates>` callee, a call holding an
-unknown, a caller of an inconclusive callee, and a finding that only a
-world summarising a tuple of unknown length shows, with no example
-(`summarised`). Each is described in [verify.md](verify.md#approved).
+falls outside its hypotheses; an `<iterates>` callee, a call holding an
+unknown, and a caller of an inconclusive callee. Each is described in
+[verify.md](verify.md#approved).
 
 #### A sharper solver
 
@@ -342,26 +335,6 @@ runs it before forgetting its value, where the rewriter skolemises. (f), (g)
 and (h) close soundness holes, where Verse's own rule proves callers whose
 runs fail.
 
-#### Skolemise inside a round of a for checked per item kind
-
-Approved by the user. Inside a round of a for over a skolem tuple of
-unknown length ("A for over a skolem tuple is checked once per item kind"),
-a call taken by its declaration is skolemised differently. The rewriter's
-Skolemise makes two copies of the whole `verify` for a `<decides>` call,
-one where it returns and one where it fails, and runs the declared range
-on the result skolem (`z = t[sk]`), dropping the copy it rejects. In a
-round, funl makes the two copies cases of the round, not of the world:
-the round stands for every item of its kind at once, and the call may
-return on some items and fail on others, so the world cannot take one
-answer for all of them. And a range that is a built-in type (`int`,
-`char`, `tuple`, `string`, `any`) is not run: the result skolem is given
-the kind it accepts, which is all running it concludes, since running it
-would ask the world about a value the round made. Both reach the same
-conclusion about each item as the rewriter's rule would about that item
-alone; a range of a user's type, or one that reads the argument, is run
-as before and asks about the result, which is not modelled
-([verify.md](verify.md#a-for-over-a-tuple-of-unknown-length)).
-
 #### A held check is not read
 
 Where a verified function's check ends with no result while a parameter's
@@ -414,149 +387,24 @@ which is an integer.`, and while an item is unknown it waits for it, as
 `char[y]` does. Inference gives it the shape `[]char`.
 
 Inside a verification an item that is a skolem is asked whether it is a
-character, as `char` asks. A skolem tuple of unknown length is asked whether
-every item is a character (the every-item question, "Tuples of unknown
-length" below), so a parameter `x: string`, a callee declared `: string`,
-and an ascription `s: string = "ab"` are verified:
-`f(x: string)<succeeds> := x` is proved.
+character, as `char` asks. A skolem tuple of no assumed length could have
+any number of items, which the world cannot say are all characters, so
+`string` of one gives up the world (unmodelled). A function is then
+inconclusive, unless a match first fixes the tuple's length, if it has a
+parameter `x: string`, calls a function declared `: string`, or ascribes
+`: string` in its body, even `s: string = "ab"`: the ascribed value is
+skolemised (verify.md, "Skolemise"), so the check meets a skolem tuple.
 
 `string` is a reserved built-in name, as `int` and `char` are. The
 rewriter has no `string`, so a program that binds the name, `string := 1`,
 is valid there and a parse error in funl.
 
-#### An `ord` built-in
-
-The rewriter has no way to read a character's code point, and its
-relational operators reduce only on integers (`reduceRelOp` in `Red.hs`),
-so a character can be compared only for equality. funl adds a built-in
-`ord`: `ord[c]` (or `ord(c)`) is the code point of the character c, an
-integer from 0 to 1114111. It is stuck on any value that is not a
-character ("ord only accepts characters"), as `+` is on what is not an
-integer; it waits on an unknown and wakes when it is bound; it does not run
-backwards (`ord[c] = 97` does not bind c), and makes no choice. There is no
-`chr`. `ord` is a reserved built-in name, as `int` and `string` are, so a
-program that binds it is a parse error in funl. Inference gives it
-`(char)<succeeds> => int`. Inside a verification it is an integer skolem
-equal to the character's code point in the facts, which already hold
-characters as code points, bounded to the code-point range
-([verify.md](verify.md#the-solver)). Approved by the user.
-
 #### Grid and boundary arguments include characters and strings
 
 Verify's search for examples, and the test grid, run each function on
-`'a'`, `"ab"` and `"abc"`, and on tuples that mix strings with other kinds
-(`('a', 1)`, `("ab", "c")`), beside the integers and tuples, and on each
-character the program writes. This is tooling, not semantics: it changes
-which arguments are tried.
-
-### Tuples of unknown length
-
-A skolem known to be a tuple (`tuple[x]`, `x: string`) has a length the
-world may not know. The authors' verify keeps such a skolem opaque: indexing
-it is `VSkolApply` (one fresh result), and `+` on it is stuck. funl models
-its length and items ([verify.md](verify.md#tuples-of-unknown-length)). These
-go beyond what Verse's verify models; each is named here.
-
-#### An index into a skolem tuple splits on its bounds
-
-`x[i]` on a skolem first splits it on "is a tuple" (any skolem that may
-be one, so `f(g: any)<succeeds> := g[3]` is violated with `f[()]`, where it
-was inconclusive). On a tuple it asks `0 <= i < length(x)`: out of
-bounds it fails, as on any tuple; in bounds it is the item at i (the one
-already read there, or a fresh one). So `f(x: any)<succeeds> := { tuple[x];
-x[0] }` is violated, with the example `f[()]`, where `VSkolApply` gives the
-call one result and the authors accept it. Their reading is wrong on `()`:
-the run fails. Approved by the user. A skolem that is not a tuple is called
-as a function, which stays inconclusive ("Inconclusive where verify cannot
-be sure"), or, neither a tuple nor a function, is stuck (below).
-
-#### A call to a skolem that is neither a function nor a tuple is stuck
-
-`t[x]` on a skolem that is not a type splits on "is a tuple" (above), then
-on "is a function". Neither, it is an integer, a character or a reference,
-and the call is blocked for good, as applying one is in a run: so
-`f(t: any, x: any)<decides> := t[x]` and `f(g: any)<succeeds> := g[3]` may
-get stuck, with the example `0`. The authors' `VSkolApply` gives such a
-call one fresh result and accepts. A function stays inconclusive. The
-world is not split further among the three kinds: the step is the same for
-each. Pre-approved as going beyond Verse's limitations.
-
-#### `+` on skolem tuples appends
-
-`f(p: any, q: any)<decides> := (tuple[p]; tuple[q]; p + q)` is proved: two
-skolem tuples append, as two tuples do in a run. The rewriter's `+` on a
-skolem takes integers only, so it is stuck there (and funl was stuck too,
-"may get stuck (no example found)"). The result keeps its two parts, and
-reading or matching it splits on the first part's length; their sum is
-never a fact.
-
-#### Lengths, every-item questions and summarised worlds
-
-A tuple of unknown length gets a length skolem in the solver when an
-operation needs one, and the every-item question (`string` asks whether
-every item is a character; its "no" is an item at an index of its own) has
-no counterpart in the rewriter, whose `string` does not exist. Two steps
-summarise the tuple (items read at two unknown indices, which the solver does
-not count; an append's second part read at a computed index), so such a
-world may describe no argument: a finding only such worlds show, with no
-concrete run confirming it, is inconclusive rather than violated or stuck
-(`summarised`).
-
-#### A for over a skolem tuple is checked once per item kind
-
-Inside verify, `for (c: x) { e }` over a skolem tuple of unknown length,
-with a body that makes no choice, runs `e` once on an item of each kind the
-items may be, then asks the world whether every item is of a kind whose
-round succeeded ([verify.md](verify.md#a-for-over-a-tuple-of-unknown-length)).
-The rewriter instead runs one optimistic round: its `x[i]` on the skolem is
-`VSkolApply`, one fresh result, so it reads a for over any tuple as one item
-of whatever the body needs. That accepts `for (c: x) { int[c] }` declared
-`<succeeds>` on `x: tuple`, whose run fails on `((),)`; funl reports it
-violated with that example, and proves `<decides>`. The body may choose (an `if`, a
-`one`, `|`, an inlined call): each round keeps its alternatives, and the
-for ends as its most severe item (fails, gives several results, is stuck,
-or succeeds). Such a for waits as a choice does, and holds later choices
-back until it ends; a world where it waits is inconclusive. Where verify
-ends such a for where a run would go on (it waits, or is stuck only as a
-"may"), the for is one of verify's own approximations, as a call waiting
-to be taken by its declaration or a Skolemise step is, and a world that
-ends in any way while one is unresolved is inconclusive
-([verify.md](verify.md#verifys-own-approximations-are-never-evidence)). A kind on which
-the body gives several results (or a result beside a stuck alternative) is
-not modelled. A for in a function's
-tail (MFor) is checked the same way, each round's input an unknown of its
-own that must end as the body's value. A round that asks
-about a value made inside the for (its item beyond its kind, say), binds a variable outside the for or takes a
-call by declaration makes the world inconclusive; one stuck for good on its
-item's kind makes the for stuck on such an item, unless an item of a kind
-whose round fails fails it (in a function's tail it is inconclusive); and a
-world stuck with the for waiting is inconclusive (`for-waits`). A round may take
-a call by its declared range and count: a `<decides>` call splits the
-round in two cases (it returns, it fails), and where a kind's round fails
-in some cases and not others, the world is asked whether the calls fail
-the body on no item ("the calls d[c] fail the body on no item of x"; no:
-the for fails, on some item of such a kind).
-Where every
-round gives the same value known before the for, the for's tuple is that
-value at each of `x`'s positions, exactly; where the rounds compute values
-from their items, it is a summary as long as `x` (`summarised`). A tail `for
-(c: x) { c }` (MAll), or `all{ c: x; c }`, gives `x` itself, and one of a
-known name that value at each position. Three more, named: rounds per
-value cell (a round that compares its item, or `ord` of it, with a constant
-is split in two rounds, one per side, each on an item lying in its cell);
-the per-cell question "some item of x is … in a..b" (one existential
-question per cell some rounds of whose kind end otherwise, never a
-disjunctive world); and the interval summary of a tuple's items (per kind,
-the values they may still be, kept on the tuple, honoured by items read
-later and by witnesses). A comparison against a value from outside the for
-stays not modelled. And three for a for with a filter, named: segment
-rounds (a round runs the filter and the body as a for of its own, and
-gives its item's segment, the results kept for it); the result of a
-filtering for as a bounded-length summary (a length of its own, at most
-the tuple's, which no argument fixes); and a stuck filter beside a failing
-item read as unknown (a round stuck, waiting or with several alternatives
-beside one that may fail makes the for wait, since in a run a stuck filter holds back the items
-after it). Pre-approved as going beyond Verse's limitations.
+`'a'` and `"ab"` beside the integers and tuples, and on each character the
+program writes. This is tooling, not semantics: it changes which arguments
+are tried.
 
 ## Extensions beyond the authors' implementation
 

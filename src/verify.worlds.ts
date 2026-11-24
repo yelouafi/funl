@@ -9,21 +9,12 @@ import { checkedBody } from "./ast.ts";
 import { reachesUnknown } from "./declaration.ts";
 import { codeSnippet } from "./describe.ts";
 import type { AbandonCause, Branch, BranchStatus, SearchState, Task } from "./machine.state.ts";
-import type {
-  Blocker,
-  Call,
-  CallChain,
-  Lambda,
-  SearchRequest,
-  Transition,
-  Value,
-} from "./runtime.ts";
+import type { Blocker, Lambda, SearchRequest, Transition, Value } from "./runtime.ts";
 import type { SourceRange } from "./source.ts";
 import { answerImporter, dereference, formatValue } from "./store.ts";
 import type { Store } from "./store.ts";
-import type { World } from "./world.state.ts";
-import { witness } from "./world.witnesses.ts";
-import { trustsOpenResult } from "./world.ts";
+import { trustsOpenResult, witness } from "./world.ts";
+import type { World } from "./world.ts";
 
 /** One world of a verification, as it stands. */
 export interface WorldOutcome {
@@ -53,12 +44,6 @@ export interface WorldOutcome {
    * function, which may hold unknowns (see trustsOpenResult).
    */
   readonly trustsOpenResult: boolean;
-  /**
-   * Whether the world summarises a tuple of unknown length (World.summarised):
-   * it may describe no argument, so a finding from it stands only with a
-   * concrete example (src/verify.ts).
-   */
-  readonly summarised: boolean;
   /**
    * Whether the world took a call to an unknown function of the argument
    * that `type` holds of as <decides> (World.typeResults): its path speaks
@@ -117,13 +102,6 @@ export interface WorldOutcome {
    * of a call (readWorlds in src/verify.ts).
    */
   readonly bindsAcrossCheck: boolean;
-  /**
-   * Whether the world ended (in any way: failed, discharged, stuck, or with
-   * results) while some of verify's own approximations in it was
-   * unresolved (pendingIn): what a run does past that work is not known,
-   * so the world says nothing (readWorlds in src/verify.ts).
-   */
-  readonly unresolved: boolean;
   /** For a stuck world: the work that waits, and why. */
   readonly waiting: readonly Waiting[];
 }
@@ -140,24 +118,6 @@ export interface Waiting {
   readonly declared: boolean;
   /** Of those, a call to an unknown type (callToType in src/declaration.ts). */
   readonly typeCall: boolean;
-  /**
-   * The work is, or waits inside, a for checked per item kind (src/each.ts)
-   * whose body waits: verify's own waiting, since a run over () does not.
-   */
-  readonly each: boolean;
-  /**
-   * Where a run that waits as this work says may wait: its own source, or,
-   * for a for stuck for good on items of kinds whose rounds wait on
-   * different things (alike), the places its rounds wait at.
-   */
-  readonly sites: readonly (SourceRange | null)[];
-  /**
-   * For work that stands for a for checked per item kind (its own generic
-   * wait, or its rounds' work): the for's source, inside whose run a run's
-   * wait at one of the sites must be (a helper the rounds call may also be
-   * called from elsewhere). Null for any other work.
-   */
-  readonly inside: SourceRange | null;
 }
 
 /** One verification a run started: the function term, and its worlds so far. */
@@ -265,17 +225,12 @@ function worldOutcome(lambda: Lambda, world: Branch): WorldOutcome {
     inner.length > 0 &&
     // Every alternative has ended (a check broken inside one leaves it stuck).
     inner.every((branch) => branch.status !== "running" && branch.status !== "stuck");
-  // A world that ran on a fact the solver could not hold (World.lost) is
-  // abandoned, wherever it stopped: the machine abandons it as it splits, and
-  // this reads any that was not.
-  const lost =
-    world.dropped === null && world.store.world !== null ? world.store.world.current.lost : null;
   return {
     id: world.id,
-    status: lost === null ? world.status : "pruned",
-    dropped: lost === null ? world.dropped : "abandoned",
-    abandonedFor: lost === null ? world.abandonedFor : "unmodelled",
-    diagnostic: lost ?? world.diagnostic,
+    status: world.status,
+    dropped: world.dropped,
+    abandonedFor: world.abandonedFor,
+    diagnostic: world.diagnostic,
     assumptions: world.store.world?.current.assumed ?? [],
     witness: world.store.world === null ? null : witness(world.store.world.current),
     world: world.store.world?.current ?? null,
@@ -286,7 +241,6 @@ function worldOutcome(lambda: Lambda, world: Branch): WorldOutcome {
       world.dropped !== "discharged" &&
       trustsOpenResult(world.store.world.current),
     callsType: (world.store.world?.current.typeResults.size ?? 0) > 0,
-    summarised: world.store.world?.current.summarised ?? false,
     check:
       check === undefined
         ? null
@@ -315,10 +269,6 @@ function worldOutcome(lambda: Lambda, world: Branch): WorldOutcome {
     matched: beside.length === 0,
     checkHeld,
     bindsAcrossCheck: inner.some((branch) => bindsMadeByMatches(world, branch)),
-    // A world that failed or was discharged says at that moment
-    // (Branch.tainted); one left stuck or with results, now.
-    unresolved:
-      world.status === "failed" || world.status === "pruned" ? world.tainted : pendingIn(world),
     // What a held check waits on is the matches: its own wait says nothing more.
     waiting: world.status === "stuck" ? waitingWork(world, checkHeld ? beside : world.work) : [],
   };
@@ -345,122 +295,8 @@ function bindsMadeByMatches(world: Branch, inCheck: Branch): boolean {
   });
 }
 
-/**
- * Whether a piece of work is one of verify's own approximations, still
- * unresolved: work verify stands in for where a run would carry on, which
- * has not finished or been decided (docs/verify.md, "Verify's own
- * approximations are never evidence"). Read from the work's own state,
- * never from how it was last scheduled:
- *
- * - a call taken by its declaration, its declared range, or a call to an
- *   unknown type (its `opaque`, `assume`, `type-call` or late call work):
- *   a run runs the body, which may fail, return or hold where verify
- *   waits, on the parameter's matches or as its body may fork;
- * - Skolemise of an ascription: the step of one inside a function verify
- *   runs (`opaque`), or an ascription or `:t` of the function's own code
- *   that waits to be skolemised: a run runs it as written;
- * - a for checked per item kind (src/each.ts) not yet decided, unless it
- *   ended stuck for good where no run gets past it (EachState.ended): one
- *   that waits on its rounds (for-waits), or stuck only as a "may";
- * - any other search but a verification, a branch of which ended with
- *   such work unresolved, or waits on some: a run's search goes on there.
- *
- * A call's own matches run for real, before its body: where they end the
- * branch (`ending`, a task inside the call) before its `opaque` step was
- * ever reached (never attempted, so no work before it ever waited), a
- * run's body, which starts only once the work before it waits, never ran
- * either, and the call stands for nothing a run carries on.
- */
-function approximationPending(branch: Branch, task: Task, ending?: Task): boolean {
-  const { operation } = task;
-  if (
-    operation.kind === "opaque" &&
-    task.waiting === null &&
-    ending !== undefined &&
-    within(ending.calls, operation.call)
-  ) {
-    return false;
-  }
-  if (
-    operation.kind === "opaque" ||
-    operation.kind === "assume" ||
-    operation.kind === "type-call" ||
-    (operation.kind === "apply" && operation.late === true)
-  ) {
-    return true;
-  }
-  if (
-    operation.kind === "evaluate" &&
-    (operation.expression.kind === "ofType" || operation.expression.kind === "ascription") &&
-    branch.store.world !== null &&
-    task.waiting !== null
-  ) {
-    return true;
-  }
-  const entry = branch.searches.get(task.id);
-  if (entry === undefined || entry.request.kind === "verify") return false;
-  if (entry.request.kind === "each") {
-    // Stuck for good, it still counts while a round of a cell some item may
-    // lie in ended with, or waits on, such work (EachState.taint).
-    const each = entry.state.each;
-    return entry.decidedAt === null && (each?.ended !== "stuck" || each.taint);
-  }
-  return searchTainted(entry.state);
-}
-
-/**
- * Whether a branch has one of verify's own approximations unresolved
- * (approximationPending), but the work that ends it, or ended with one
- * (Branch.tainted).
- */
-export function pendingIn(branch: Branch, ending?: Task): boolean {
-  return (
-    branch.tainted ||
-    branch.work.some((task) => task !== ending && approximationPending(branch, task, ending))
-  );
-}
-
-/** Whether work in these calls runs inside this one. */
-function within(calls: CallChain | null, call: Call): boolean {
-  return calls !== null && (calls.call === call || within(calls.outer, call));
-}
-
-/** Whether some branch of a search ended with, or waits on, one of verify's own approximations. */
-export function searchTainted(state: SearchState): boolean {
-  return state.branches.some(
-    (branch) =>
-      branch.tainted ||
-      ((branch.status === "stuck" || branch.status === "running") && pendingIn(branch)),
-  );
-}
-
-/**
- * Whether stuck branches wait on the same work, in the same places and
- * words: a for stuck for good on an item's kind waits where its stuck
- * rounds do only then. Where they differ, which of them a run reaches first
- * is the items' order, which verify does not know, so the for's own words
- * stand (stuckFor in src/each.ts).
- */
-function alike(branches: readonly Branch[]): boolean {
-  const waits = new Set(
-    branches.map((branch) =>
-      [
-        ...new Set(
-          waitingWork(branch).map(
-            (work) =>
-              `${work.sites.map((site) => `${site?.start}:${site?.end}`).join(",")} ${work.reason}: ${work.message}`,
-          ),
-        ),
-      ]
-        .sort()
-        .join("\n"),
-    ),
-  );
-  return waits.size === 1;
-}
-
 /** The work a stuck branch waits on, down through the searches that wait with it. */
-export function waitingWork(branch: Branch, tasks: readonly Task[] = branch.work): Waiting[] {
+function waitingWork(branch: Branch, tasks: readonly Task[] = branch.work): Waiting[] {
   const found: Waiting[] = [];
   for (const task of tasks) {
     if (task.waiting === null) continue;
@@ -477,44 +313,18 @@ export function waitingWork(branch: Branch, tasks: readonly Task[] = branch.work
       operation.kind === "assume" ||
       (operation.kind === "apply" && operation.late === true);
     const entry = branch.searches.get(task.id);
-    const { reason, message } = task.waiting.blocker;
-    // Only a for that waits on its rounds is verify's own waiting; one
-    // stuck for good on an item's kind is stuck as a run is (eachInto).
-    const each = entry?.request.kind === "each" && reason === "search";
-    const stuck = entry?.state.branches.filter((child) => child.status === "stuck") ?? [];
     const inner =
-      reason === "search" || entry?.request.kind === "each"
-        ? stuck.flatMap((child) => waitingWork(child))
+      task.waiting.blocker.reason === "search" && entry !== undefined
+        ? entry.state.branches
+            .filter((child) => child.status === "stuck")
+            .flatMap((child) => waitingWork(child))
         : [];
-    // A for stuck for good on an item's kind waits where its stuck rounds
-    // do, as a run's for waits in those rounds' bodies, where they agree.
-    if (inner.length > 0 && (reason === "search" || alike(stuck))) {
-      // Work a for's rounds wait on stands for that for: a run waits there
-      // inside it (Waiting.inside), as a call is an example only then.
-      const forSource = entry?.request.kind === "each" ? task.source : null;
-      found.push(
-        ...inner.map((work) => ({
-          ...work,
-          ...(declared ? { declared, typeCall } : {}),
-          each: work.each || each,
-          inside: work.inside ?? forSource,
-        })),
-      );
-      continue;
+    if (inner.length > 0) {
+      found.push(...inner.map((work) => (declared ? { ...work, declared, typeCall } : work)));
+    } else {
+      const { message, reason } = task.waiting.blocker;
+      found.push({ message, source: task.source, reason, declared, typeCall });
     }
-    // Otherwise its own words; a run on such an item waits at one of the
-    // places its rounds wait at, inside the for.
-    const rounds = inner.length > 0;
-    found.push({
-      message,
-      source: task.source,
-      sites: rounds ? inner.flatMap((work) => work.sites) : [task.source],
-      inside: rounds ? task.source : null,
-      reason,
-      declared,
-      typeCall,
-      each,
-    });
   }
   return found;
 }

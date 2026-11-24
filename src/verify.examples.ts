@@ -43,9 +43,8 @@ const few = ["-2", "0", "1", "3"];
 const far = ["-1000000000000", "-1000", "-100", "-17", "17", "100", "1000", "1000000000000"];
 /**
  * Integers from -4 to 9, some far from zero, and small tuples of them, one
- * nested, then a character, strings (tuples of characters), and tuples
- * that mix strings with other kinds. The program's own boundaries are added
- * to these (boundaryValues).
+ * nested, then a character and a string (a tuple of characters). The
+ * program's own boundaries are added to these (boundaryValues).
  */
 export const GRID_ARGUMENTS: readonly string[] = [
   ...integers,
@@ -59,12 +58,6 @@ export const GRID_ARGUMENTS: readonly string[] = [
   "(100, -100)",
   "'a'",
   '"ab"',
-  // Strings and tuples mixing kinds, for parameters of unknown length.
-  '"abc"',
-  "('a', 1)",
-  '("a", "")',
-  '("ab", "c")',
-  '("ab", 1)',
 ];
 
 /**
@@ -288,59 +281,6 @@ function waitingWorkIn(
 }
 
 /**
- * Where the stuck branches wait, each piece of work with what it waits
- * inside (`StuckAt`): the work a branch waits on directly, and the work the
- * searches it runs wait on, each.
- */
-function stuckAtIn(
-  branches: readonly BranchSnapshot[],
-  around: readonly (SourceRange | null)[] = [],
-): StuckAt[] {
-  return branches
-    .filter((branch) => branch.status === "stuck")
-    .flatMap((branch) => {
-      // A for's result waits for its rounds' bodies: work of those rounds
-      // runs inside that for. Work beside it does not.
-      const fors = branch.work.filter((work) => work.waiting !== null && work.owns.length > 0);
-      const inside = (work: BranchSnapshot["work"][number]): (SourceRange | null)[] => [
-        ...around,
-        ...fors
-          .filter((owner) => owner.owns.some((round) => work.rounds.includes(round)))
-          .map((owner) => owner.source),
-      ];
-      // A search that waits where its own branches do is read through them.
-      const inner = (branch.searches ?? []).map((search) => {
-        const task = branch.work.find((work) => work.id === search.taskId);
-        const base = task === undefined ? [...around] : inside(task);
-        return {
-          taskId: search.taskId,
-          at: stuckAtIn(search.snapshot.branches, [...base, search.source]),
-        };
-      });
-      const direct = branch.work.filter(
-        (work) =>
-          work.waiting !== null &&
-          !inner.some((search) => search.taskId === work.id && search.at.length > 0),
-      );
-      return [
-        ...direct.map((work) => ({ source: work.source, inside: inside(work) })),
-        ...inner.flatMap((search) => search.at),
-      ];
-    });
-}
-
-/**
- * Where a run waits: the work's source, and the sources of what it runs
- * inside (the searches around it, and the fors whose rounds it belongs
- * to), so a finding about a for confirms only a run that waits inside that
- * for, not in a helper it calls that is also called elsewhere.
- */
-export interface StuckAt {
-  readonly source: SourceRange | null;
-  readonly inside: readonly (SourceRange | null)[];
-}
-
-/**
  * What a run of a call shows of the function, as a finding would say it: it
  * is stuck, in the body or in the parameter's matches (a check with the
  * wrong count there among the reasons), or the body gave this many results. Null when the run shows nothing: it was cut short, the
@@ -355,7 +295,7 @@ export type Shown =
        * run says (`shownOn`): a function may get stuck in several places,
        * and a call is an example of the one it is stuck in.
        */
-      readonly at: readonly StuckAt[];
+      readonly at: readonly (SourceRange | null)[];
     }
   | { readonly kind: "count"; readonly results: number };
 
@@ -371,7 +311,7 @@ export type Ending =
       readonly kind: "stuck";
       readonly waits: string;
       /** Where each piece of work it waits on is written. */
-      readonly at: readonly StuckAt[];
+      readonly at: readonly (SourceRange | null)[];
     }
   | { readonly kind: "results"; readonly total: number };
 
@@ -381,12 +321,11 @@ export function endingOf(result: RunResult): Ending | null {
   // The only error is the machine's nesting limit, which cut the run short.
   if (calls.some((call) => call.status === "error")) return null;
   if (calls.some((call) => call.status === "stuck")) {
+    const waiting = waitingWorkIn(calls);
     return {
       kind: "stuck",
-      waits: waitingWorkIn(calls)
-        .map((work) => work.message)
-        .join(" "),
-      at: stuckAtIn(calls),
+      waits: waiting.map((work) => work.message).join(" "),
+      at: waiting.map((work) => work.source),
     };
   }
   if (calls.length === 0) return null;

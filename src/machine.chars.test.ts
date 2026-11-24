@@ -3,6 +3,7 @@ import * as ast from "./ast.ts";
 import type { Expression } from "./ast.ts";
 import { printCore } from "./coreView.ts";
 import { infer } from "./infer.ts";
+import { inconclusiveText } from "./verify.ts";
 import { charText, stringText } from "./lexer.ts";
 import { Machine } from "./machine.ts";
 import { parse } from "./parser.ts";
@@ -10,9 +11,7 @@ import { shapeText as shapeTextOf } from "./shape.ts";
 import { ParseError } from "./source.ts";
 import { grid } from "./testing/grid.oracle.ts";
 import { replay } from "./testing/replay.oracle.ts";
-import { ARGUMENT, characterTerm, newWorld } from "./world.state.ts";
-import { witnesses } from "./world.witnesses.ts";
-import { assume, readerText } from "./world.ts";
+import { ARGUMENT, assume, characterTerm, newWorld, readerText, witnesses } from "./world.ts";
 
 /*
  * Characters and strings, as the reference rewriter has them: a character
@@ -381,9 +380,8 @@ describe("inference with characters", () => {
 
 /** Verify the function f defined in definitions, holding it to both oracles as verify.machine.test.ts does. */
 function checked(definitions: string) {
-  const { report, mismatches, cut } = replay(definitions, "f");
+  const { report, mismatches } = replay(definitions, "f");
   expect(mismatches).toEqual([]);
-  expect(cut).toEqual([]);
   expect(grid(definitions, "f").violations).toEqual([]);
   return report;
 }
@@ -638,22 +636,24 @@ describe("verify with the string type", () => {
     ]);
   });
 
-  it("asks whether every item of a skolem tuple of unknown length is a character", () => {
-    for (const definition of [
-      "f(x: string)<decides> := x",
-      "f(x: any)<decides> := string[x]",
+  it("gives up on a skolem tuple of unknown length, which may hold anything", () => {
+    for (const [definition, shown] of [
+      ["f(x: string)<decides> := x", "x"],
+      ["f(x: any)<decides> := string[x]", "x"],
       // A callee's declared range is skolemised: its result is such a tuple.
-      'g(x: int): string := "hi"; f(x: int)<succeeds> := g(x)',
-      // The function's own ascription forgets its value for a skolem too.
-      'f(x: int)<succeeds> := { s: string = "ab"; s }',
-    ]) {
-      expect(checked(definition).verdict).toBe("proved");
+      ['g(x: int): string := "hi"; f(x: int)<succeeds> := g(x)', "g[x]"],
+    ] as const) {
+      const report = checked(definition);
+      expect(report.verdict).toBe("inconclusive");
+      expect(report.inconclusive.map(inconclusiveText)).toEqual([
+        `Verify does not model string of a tuple of unknown length (${shown}).`,
+      ]);
     }
-    // What is not a tuple fails the check, as in a run; so does a tuple
-    // with an item that is not a character, an item at an index of its own.
+    // The function's own ascription forgets its value for a skolem too.
+    expect(checked('f(x: int)<succeeds> := { s: string = "ab"; s }').verdict).toBe("inconclusive");
+    // What is not a tuple fails the check, as in a run.
     expect(checked("f(x: string)<decides> := x").worlds.map((world) => world.assumptions)).toEqual([
-      ["x is a tuple", "every item of x is a character"],
-      ["x is a tuple", "some item of x is not a character"],
+      ["x is a tuple"],
       ["x is not a tuple"],
     ]);
   });

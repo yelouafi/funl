@@ -14,15 +14,12 @@ import type {
   Operation,
   SearchKind,
   SearchRequest,
-  SkolemId,
   Variable,
   VariableId,
 } from "./runtime.ts";
 import type { SourceRange } from "./source.ts";
 import type { Store } from "./store.ts";
-import type { Kind, Question } from "./world.state.ts";
-import type { Cell } from "./cells.ts";
-import type { Environment, SearchRequest as Request } from "./runtime.ts";
+import type { Question } from "./world.ts";
 
 /** An error, such as a broken check, stops a branch without being a failure. */
 export type BranchStatus = "running" | "succeeded" | "failed" | "stuck" | "error" | "pruned";
@@ -68,12 +65,6 @@ export interface ChoiceStep {
   readonly within: number | null;
   /** Set on a world's split: the copies differ by an assumption, not by a choice the program made. */
   readonly assumption?: true;
-  /**
-   * Set on a case split of a round of a for checked per item kind: the
-   * copies differ by whether a call taken by declaration returned, a case
-   * of the round, in the one shared world (src/each.ts).
-   */
-  readonly roundCase?: true;
 }
 
 /** One alternative of a search, with all its state. Exported for reading only. */
@@ -121,14 +112,6 @@ export interface Branch {
    * (WorldOutcome.bindsAcrossCheck), whatever the branch did next.
    */
   rigidWaits: readonly VariableId[];
-  /**
-   * Inside a verification: the branch, or a search it ran, ended (failed,
-   * finished, or asked for a discharge) while some of verify's own
-   * approximations in it was unresolved (pendingIn in src/verify.worlds.ts).
-   * Kept, and by the branches forked from this one: a world with such a
-   * branch in it says nothing (WorldOutcome.unresolved).
-   */
-  tainted: boolean;
 }
 
 /** Why verify gave up on a world: one of its budgets ran out, or it does not model a step. */
@@ -287,59 +270,4 @@ export interface SearchState {
    * every search under it but the one of its obligation.
    */
   readonly matching: boolean;
-  /**
-   * For an each search (src/each.ts): the world's first skolem it made, its
-   * items and what its bodies make. A question about one asks more of an
-   * item than its kind, and abandons the world. Null for any other search.
-   */
-  readonly eachBase: SkolemId | null;
-  /** For an each search: its rounds, and what a new round starts from; null for any other. */
-  readonly each: EachState | null;
-  /**
-   * The branch whose last step made a choice in a run's sense (a fork, or
-   * a call taken by declaration standing for a body that may fork), or
-   * null. Read and reset by the step of an each search's task: a round's
-   * choice is one of the for's own branch in a run (stepBranch).
-   */
-  forkedBranch: string | null;
-}
-
-/**
- * One round of an each search (src/each.ts): its item, a skolem of one
- * kind and, for an integer or a character, lying in a cell of the line.
- * A round that asks its item a comparison with a constant is split in two
- * rounds, one per side, and is then no longer run (`live` false).
- */
-export interface Round {
-  readonly kind: Kind;
-  readonly item: SkolemId;
-  /** For an integer or a character: the values the item may be. */
-  readonly cell: Cell | null;
-  live: boolean;
-}
-
-/** An each search's rounds, by the number its branches carry (their first choice). */
-export interface EachState {
-  readonly rounds: Round[];
-  /**
-   * How the for last ended stuck for good (eachInto): "stuck" where no run
-   * gets past it, "may" where one may (an approximation of verify's own);
-   * null where it has not ended so.
-   */
-  ended: "stuck" | "may" | null;
-  /**
-   * Whether, at its last ending, a round of a cell some item may lie in
-   * ended with, or waits on, one of verify's own approximations (eachInto):
-   * what the for's ending passes on (Branch.tainted).
-   */
-  taint: boolean;
-  /** What a new round's branch starts from: the search's first store and its names. */
-  readonly start: {
-    readonly request: Extract<Request, { readonly kind: "each" }>;
-    readonly store: Store;
-    readonly output: Variable;
-    readonly environment: Environment;
-    readonly declared: ReadonlyMap<string, VariableId>;
-    readonly root: Pick<Task, "source" | "frame" | "origin" | "calls" | "rounds" | "operands">;
-  };
 }

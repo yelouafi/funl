@@ -1333,21 +1333,6 @@ button.treeRow:hover,
 .treeFork[data-split="true"] {
   color: var(--skolem);
 }
-/*
- * A case of a round of a for checked per item kind: how a call taken by
- * declaration went, in the one world the round shares. Outlined, not
- * filled: no assumption of the world.
- */
-.treeEdge[data-round-case="true"] {
-  padding: 0 4px;
-  border: 1px dashed var(--skolem);
-  border-radius: var(--radius);
-  color: var(--skolem);
-  font-family: var(--mono);
-}
-.treeRow[data-status] .treeEdge[data-round-case="true"] {
-  text-decoration: none;
-}
 .badge[data-world="returns"] {
   color: var(--green);
 }

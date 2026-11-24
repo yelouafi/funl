@@ -7,15 +7,14 @@ import type {
   Pattern,
   BuiltinName,
 } from "./ast.ts";
-import type { Kind, Question } from "./world.state.ts";
+import type { Question } from "./world.ts";
 
 /**
- * verify, assume and each exist only in verify mode (docs/verify.md): each
- * branch of a verify is a world, an assume runs a callee's declared range
- * on the unknown result of a call, and an each runs a for's body once per
- * kind of item of a tuple of unknown length (src/each.ts).
+ * verify and assume exist only in verify mode (docs/verify.md): each
+ * branch of a verify is a world, and an assume runs a callee's declared range
+ * on the unknown result of a call.
  */
-export type SearchKind = "all" | "one" | "if" | "for" | "check" | "verify" | "assume" | "each";
+export type SearchKind = "all" | "one" | "if" | "for" | "check" | "verify" | "assume";
 
 /**
  * What a for is matched against (MFor), resolved where the for starts, like
@@ -88,58 +87,6 @@ export type SearchRequest =
       readonly callee: string;
       /** What rules a world out when the range rejects: by default `g's declared range`. */
       readonly ruledOutBy?: string;
-    }
-  | {
-      /**
-       * `for (c: x) { body }` over a skolem tuple x of unknown length,
-       * inside a verification: the body runs once on an item of each kind
-       * x's items may be, in a branch of its own, and the for then asks the
-       * world whether every item is of a kind whose round succeeded
-       * (eachInto in src/each.ts).
-       */
-      readonly kind: "each";
-      /** The for's body, run once per round. */
-      readonly body: Expression;
-      /** The for's variable, bound to the round's item: `c`. */
-      readonly item: string;
-      /**
-       * A for matched against a value (MFor, a function's tail): each
-       * round's own input, a local unknown its body matches, named as
-       * SearchInput.item; the for's tuple must equal the argument.
-       */
-      readonly input?: SearchInput;
-      /** The tuple the for runs over, and how the source names it: `x`. */
-      readonly tuple: SkolemId;
-      readonly shown: string;
-      /** One round per kind: the item, a skolem of exactly that kind. */
-      readonly rounds: readonly { readonly kind: Kind; readonly item: SkolemId }[];
-      /**
-       * The world's first skolem made for this search: its items and
-       * whatever its bodies make. A question about one asks about a value
-       * made inside the for (its item beyond its kind, say), and abandons
-       * the world.
-       */
-      readonly base: SkolemId;
-      /**
-       * How many skolems the world kept, when the search started, of each
-       * sort that a call taken by declaration or an ascription adds. More at
-       * the end means a body made one, which this search does not follow.
-       */
-      readonly before: number;
-      /**
-       * Whether the body may choose (expressionMayChoose). Its rounds then
-       * fork where a run's rounds fork the for's branch, so the search
-       * waits as a choice does, and holds later choices back until it ends
-       * (stepBranch in src/machine.ts).
-       */
-      readonly chooses: boolean;
-      /**
-       * Whether the for filters its items (`for (c: x; c > 0) { c }`): each
-       * round then runs the filter and the body as a for of its own, and
-       * gives its item's segment of the result, a tuple of the results it
-       * keeps for the item (forTuple in src/each.results.ts).
-       */
-      readonly filtered: boolean;
     };
 
 /**

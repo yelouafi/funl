@@ -3,12 +3,9 @@ import type { Transition, Value, VariableId } from "./runtime.ts";
 import { bindVariable, dereference, formatValue, occursIn } from "./store.ts";
 import type { Store } from "./store.ts";
 import { showDestination } from "./describe.ts";
-import { characterTerm, integerTerm, partName } from "./world.state.ts";
-import type { Kind, Question } from "./world.state.ts";
-import { tupleModel } from "./world.tuples.ts";
-import { ask } from "./world.ts";
+import { ask, characterTerm, integerTerm, partName } from "./world.ts";
 import type { Term } from "./solver.ts";
-import { matchAppend, settleBeforeMatch } from "./tuples.ts";
+import type { Kind, Question } from "./world.ts";
 
 export function unify(store: Store, left: Value, right: Value): Transition {
   const first = dereference(store, left);
@@ -219,7 +216,7 @@ function unifySkolem(
   /**
    * The equation between two integers, or two characters, once both are
    * known to be such: the facts hold a character as its code point
-   * (isCharacter in src/world.state.ts).
+   * (isCharacter in src/world.ts).
    */
   const equalFacts = (right: Term, what: "integers" | "characters"): Transition => {
     const question: Question = {
@@ -292,15 +289,6 @@ function unifySkolem(
       };
     }
     case "tuple": {
-      const model = tupleModel(world, skolem.id);
-      if (model.kind === "segments") {
-        return matchAppend(store, model.segments, other.items, {
-          skolem: skolemShown,
-          other: otherShown,
-        });
-      }
-      const settled = settleBeforeMatch(store, skolem.id);
-      if (settled !== null) return settled;
       const question: Question = {
         kind: "tuple",
         skolem: skolem.id,
@@ -315,14 +303,8 @@ function unifySkolem(
       };
       const answer = ask(world, question);
       if (answer === "unknown") return { kind: "assume", question };
-      // A tuple of that length is resolved to its items before it gets here,
-      // unless it is longer than the world makes items for.
-      if (answer === "true") {
-        return {
-          kind: "unmodelled",
-          message: `Verify does not model a tuple of ${other.items.length} items read at unknown indices.`,
-        };
-      }
+      // A tuple of that length is resolved to its items before it gets here.
+      if (answer === "true") throw new Error("A skolem with items resolves to a tuple.");
       return differs(`it is not a tuple of ${other.items.length}`);
     }
     case "closure":

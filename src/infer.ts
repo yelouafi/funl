@@ -221,7 +221,6 @@ const builtinSignatures: Readonly<Record<BuiltinName, string>> = {
   alloc: "(any)<succeeds> => ref",
   read: "(ref)<succeeds> => any",
   write: "(ref, any)<succeeds> => ()",
-  ord: "(char)<succeeds> => int",
 };
 
 interface SignatureContext {
@@ -2009,22 +2008,6 @@ class Analysis {
           }
         }
         return { term: unit, count: once };
-      }
-      case "ord": {
-        // A character's code point: stuck on anything else, waiting on an
-        // unknown, which a later binding to a non-character leaves stuck.
-        const target = this.deref(argument);
-        const free = target.kind === "cell" && this.isFree(target.id);
-        const characters = free || within(this.shapeOf(argument), charShape);
-        const narrowed = this.narrow(argument, charShape);
-        if (narrowed === undefined || isEmpty(narrowed)) {
-          return { term: known(none), count: never, notes: ["stuck: ord needs a character"] };
-        }
-        if (this.mayHoldUnknowns(argument)) {
-          const result = this.newCell("free", intShape, null, true);
-          return { term: { kind: "cell", id: result }, count: characters ? once : maybe };
-        }
-        return { term: known(intShape), count: characters ? once : maybe };
       }
       default:
         return unreachable(callee.name);

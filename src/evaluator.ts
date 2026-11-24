@@ -1,6 +1,5 @@
 import {
   checkedBody,
-  isEffectName,
   isTypeName,
   patternNames,
   patternText,
@@ -11,7 +10,6 @@ import type {
   ArithmeticOperator,
   Atom,
   ComparisonOperator,
-  BuiltinName,
   Expression,
   EffectName,
   TypeName,
@@ -39,16 +37,13 @@ import {
   outsideVerify,
 } from "./declaration.ts";
 import type { VerifyContext } from "./declaration.ts";
-import { computedInteger, integerTerm, kindText, kindsOf } from "./world.state.ts";
-import type { Kind, Question } from "./world.state.ts";
-import { readAtComputed } from "./world.tuples.ts";
-import { ask, codePointOf } from "./world.ts";
+import { ask, computedInteger, integerTerm, kindText } from "./world.ts";
+import type { Kind, Question } from "./world.ts";
 import type { Comparison } from "./solver.ts";
 import { callLabel, codeSnippet, showDestination } from "./describe.ts";
 import { dereference, formatValue, freshVariable, instantiatePattern, refName } from "./store.ts";
 import type { Store } from "./store.ts";
 import { unify } from "./unification.ts";
-import { appendOnSkolems, everyItem, indexUnknownLength, notEveryText } from "./tuples.ts";
 
 function progress(message: string, ...operations: Operation[]): Transition {
   return { kind: "progress", message, operations };
@@ -644,11 +639,6 @@ function executeOnSkolems(
 ): Transition {
   if (store.world === null) throw new Error("A skolem exists only inside a verification.");
   const holder = store.world;
-  if (operation.kind === "arithmetic" && operation.operator === "+") {
-    // Two tuples append, a skolem known to be one included (src/tuples.ts).
-    const appended = appendOnSkolems(store, operation, left, right);
-    if (appended !== null) return appended;
-  }
   // Worded as the machine's own message for known values: a skolem known
   // to be a character is a character there.
   const character = (operand: Value): boolean =>
@@ -784,11 +774,9 @@ function apply(
         },
       };
     case "builtin":
-      if (isTypeName(callee.name)) return checkType(store, callee.name, operation);
-      if (isEffectName(callee.name)) {
-        return useReference(store, callee.name, operation, effectWait);
-      }
-      return codePoint(store, operation);
+      return isTypeName(callee.name)
+        ? checkType(store, callee.name, operation)
+        : useReference(store, callee.name, operation, effectWait);
     case "ref":
       return {
         kind: "blocked",
@@ -845,27 +833,13 @@ function apply(
       if (ask(world, { kind: "type", skolem: callee.id }) === "true") {
         return callToType(store, world, operation, callee);
       }
-      // A tuple, of a length the world does not know: indexed (src/tuples.ts).
-      const tuple: Question = { kind: "is", skolem: callee.id, is: "tuple" };
-      const isTuple = ask(world, tuple);
-      if (isTuple === "unknown") return { kind: "assume", question: tuple };
-      if (isTuple === "true") return indexUnknownLength(store, operation, callee);
       const question: Question = { kind: "is", skolem: callee.id, is: "function" };
-      const isFunction = ask(world, question);
-      if (isFunction === "unknown") return { kind: "assume", question };
-      if (isFunction === "true") {
-        return {
-          kind: "unmodelled",
-          message:
-            "Verify does not model a call to an unknown function with no function type: it may have any effect.",
-        };
-      }
-      // Neither a function nor a tuple: an integer, a character or a
-      // reference, each stuck when applied, as in a run (the cases above).
-      // The world need not say which: the transition is the same.
+      const known = ask(world, question) === "true";
       return {
-        kind: "blocked",
-        blocker: { reason: "unsupported", message: notApplicable(store, callee), variables: [] },
+        kind: "unmodelled",
+        message: known
+          ? "Verify does not model a call to an unknown function with no function type: it may have any effect."
+          : "Verify does not model a call to an unknown value with no function type: it may be a function of any effect, a tuple, or neither.",
       };
     }
     case "tuple": {
@@ -921,13 +895,11 @@ function selectBySkolem(
   index: Extract<Value, { kind: "skolem" }>,
 ): Transition | null {
   if (store.world === null) throw new Error("A skolem exists only inside a verification.");
+  const world = store.world.current;
   const integer: Question = { kind: "is", skolem: index.id, is: "int" };
-  const known = ask(store.world.current, integer);
+  const known = ask(world, integer);
   if (known === "unknown") return { kind: "assume", question: integer };
   if (known === "false") return null;
-  // A computed index splits on positions its operands may rule out (World.summarised).
-  const world = readAtComputed(store.world.current, integerTerm(index));
-  store.world.current = world;
   for (const [position, item] of items.entries()) {
     const question: Question = {
       kind: "compare",
@@ -1069,13 +1041,12 @@ function checkType(
     }
     if (type === "string") {
       // A skolem assumed to be a tuple of some length resolves to its items
-      // and is checked as a known tuple (checkString). One of unknown length
-      // is asked whether every item is a character (src/tuples.ts).
-      const every = everyItem(store, argument.id, ["char"]);
-      if (every.kind === "ask") return every.transition;
-      if (!every.value.holds) {
-        return { kind: "failure", message: notEveryText(store, shown, every.value.item, "char") };
-      }
+      // and is checked as a known tuple. One of no assumed length could have
+      // any number of items, which the world has no question for.
+      return {
+        kind: "unmodelled",
+        message: `Verify does not model string of a tuple of unknown length (${formatValue(store, argument)}).`,
+      };
     }
     if (type === "type") {
       // A function, and then a type, or a function declared <iterates>.
@@ -1108,20 +1079,6 @@ function checkType(
     left: operation.destination,
     right: argument,
   });
-}
-
-/**
- * Why a skolem known to be neither a function nor a tuple cannot be
- * applied: as the concrete case words it where the world knows its kind.
- */
-function notApplicable(store: Store, callee: Extract<Value, { kind: "skolem" }>): string {
-  if (store.world === null) throw new Error("A skolem exists only inside a verification.");
-  const kinds = kindsOf(store.world.current, callee.id);
-  const only = (kind: Kind): boolean => kinds.size === 1 && kinds.has(kind);
-  if (only("int")) return "An integer cannot be applied as a function.";
-  if (only("char")) return "A character cannot be applied as a function.";
-  if (only("reference")) return "A reference cannot be applied as a function; read it first.";
-  return `${formatValue(store, callee)} is neither a function nor a tuple, and cannot be applied.`;
 }
 
 /**
@@ -1207,85 +1164,6 @@ function waitFor(variable: Variable, message: string): Transition {
 
 function unsupported(message: string): Transition {
   return { kind: "blocked", blocker: { reason: "unsupported", message, variables: [] } };
-}
-
-/**
- * `ord[c]`: the code point of a character, an integer (funl's own built-in,
- * docs/departures.md). It waits for an unknown argument and is stuck on
- * any other value, as `+` is on what is not an integer, and it does not run
- * backwards: `ord[c] = 97` does not bind c. Inside a verification, a skolem
- * argument splits on "is a character"; one is given an integer skolem
- * equal to it in the facts, which hold characters as code points
- * (codePointOf in src/world.ts).
- */
-function codePoint(store: Store, operation: Extract<Operation, { kind: "apply" }>): Transition {
-  const argument = dereference(store, operation.argument);
-  const stuck = (what: string): Transition => ({
-    kind: "blocked",
-    blocker: {
-      reason: "unsupported",
-      message: `ord only accepts characters, not ${what}.`,
-      variables: [],
-    },
-  });
-  const gives = (value: Value, text: string): Transition =>
-    progress(`ord[${formatValue(store, argument)}] is ${text}.`, {
-      kind: "unify",
-      left: operation.destination,
-      right: value,
-    });
-  switch (argument.kind) {
-    case "variable":
-      return {
-        kind: "blocked",
-        blocker: {
-          reason: "unknown",
-          message: "ord waits until its argument is known.",
-          variables: [argument.id],
-        },
-      };
-    case "char": {
-      const point = BigInt(argument.value.codePointAt(0) ?? 0);
-      return gives({ kind: "integer", value: point }, String(point));
-    }
-    case "skolem": {
-      if (store.world === null) throw new Error("A skolem exists only inside a verification.");
-      const holder = store.world;
-      const isChar = ask(holder.current, { kind: "is", skolem: argument.id, is: "char" });
-      if (isChar === "unknown") {
-        return { kind: "assume", question: { kind: "is", skolem: argument.id, is: "char" } };
-      }
-      if (isChar === "false") {
-        return {
-          kind: "blocked",
-          blocker: {
-            reason: "unsupported",
-            message: `ord only accepts characters, and ${formatValue(store, argument)} is not one.`,
-            variables: [],
-          },
-        };
-      }
-      const made = codePointOf(holder.current, argument.id);
-      if (made === "unsat") {
-        return { kind: "discharge", message: "No character has a code point the facts allow." };
-      }
-      const [world, point] = made;
-      holder.current = world;
-      if (world.lost !== null) return { kind: "unmodelled", message: world.lost };
-      return gives({ kind: "skolem", id: point, offset: 0n }, "its code point, an integer");
-    }
-    case "integer":
-      return stuck("integers");
-    case "tuple":
-      return stuck("tuples");
-    case "closure":
-    case "builtin":
-      return stuck("functions");
-    case "ref":
-      return stuck("references");
-    default:
-      return unreachable(argument);
-  }
 }
 
 /**
@@ -1546,7 +1424,7 @@ export function executeOperation(
 function calledBuiltin(
   store: Store,
   operation: Extract<Operation, { kind: "apply" }>,
-): BuiltinName | null {
+): EffectName | TypeName | null {
   const callee = dereference(store, operation.callee);
   return callee.kind === "builtin" ? callee.name : null;
 }
@@ -1624,7 +1502,7 @@ export function mayUseReferences(store: Store, operation: Operation): boolean {
       );
     case "apply": {
       const builtin = calledBuiltin(store, operation);
-      if (builtin !== null) return isEffectName(builtin);
+      if (builtin !== null) return !isTypeName(builtin);
       // A tuple lookup or an integer never runs code; a function might, and
       // so might the unknown value of a verification.
       const callee = dereference(store, operation.callee);
@@ -1673,7 +1551,7 @@ export function runsBeforeFork(store: Store, operation: Operation): boolean {
     case "apply": {
       // A type check is as simple as a comparison.
       const builtin = calledBuiltin(store, operation);
-      return builtin !== null && !isEffectName(builtin);
+      return builtin !== null && isTypeName(builtin);
     }
     case "evaluate":
       switch (operation.expression.kind) {
@@ -1748,7 +1626,7 @@ export function expressionMayChoose(expression: Expression): boolean {
 }
 
 /** Searches count: one and if commit their winner's heap into this branch. */
-export function expressionMayUseReferences(expression: Expression): boolean {
+function expressionMayUseReferences(expression: Expression): boolean {
   const visit = expressionMayUseReferences;
   // Reading a var, as in `x + 1`, is a reference operation too.
   if (immediateReads(expression).length > 0) return true;
@@ -1759,7 +1637,7 @@ export function expressionMayUseReferences(expression: Expression): boolean {
     case "apply":
       switch (expression.callee.kind) {
         case "builtin":
-          return isEffectName(expression.callee.name);
+          return !isTypeName(expression.callee.name);
         case "integer":
         case "char":
         case "tuple":

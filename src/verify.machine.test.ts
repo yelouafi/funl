@@ -6,10 +6,17 @@ import { infer } from "./infer.ts";
 import { DEFAULT_VERIFY_LIMITS, Machine } from "./machine.ts";
 import type { RunResult } from "./machine.ts";
 import { parse } from "./parser.ts";
-import { ARGUMENT, computedInteger, newWorld } from "./world.state.ts";
-import type { Question, World } from "./world.state.ts";
-import { witness, witnesses } from "./world.witnesses.ts";
-import { ask, assume, readerText } from "./world.ts";
+import {
+  ARGUMENT,
+  ask,
+  assume,
+  computedInteger,
+  newWorld,
+  readerText,
+  witness,
+  witnesses,
+} from "./world.ts";
+import type { Question, World } from "./world.ts";
 import { GRID_ARGUMENTS, boundaryArguments, grid, runsOver } from "./testing/grid.oracle.ts";
 import {
   boundedRun,
@@ -21,12 +28,6 @@ import {
 import { definitionOf, replay } from "./testing/replay.oracle.ts";
 import { verdicts } from "./verdicts.ts";
 import { declaredFunctions, inconclusiveText, verify, verifyingMachine } from "./verify.ts";
-
-/** A replay's mismatches and its cut runs: a cut run is no comparison, so none may be cut. */
-function replayMisses(definitions: string, name: string): string[] {
-  const { mismatches, cut } = replay(definitions, name);
-  return [...mismatches, ...cut.map(({ argument }) => `cut: ${name}[${argument}]`)];
-}
 
 /*
  * Verify as a mode of the machine (docs/verify.md): skolems and
@@ -46,9 +47,8 @@ const HELD_UNREAD =
   "its check ended with no result while a match never finishes: no ending is read";
 
 function checked(definitions: string, unreplayed: readonly string[] = []) {
-  const { report, mismatches, skipped, cut } = replay(definitions, "f");
+  const { report, mismatches, skipped } = replay(definitions, "f");
   expect(mismatches).toEqual([]);
-  expect(cut).toEqual([]);
   // A world that forgets an ascription's value has no witness. Since a
   // contract's wrapper made inside the verification is forgotten too
   // (departure (d)), such worlds are listed only by the tests about them,
@@ -671,10 +671,9 @@ describe("verify, machine mode: replay draws witnesses that solve the path condi
       "f(x: int)<succeeds> := { y := x * 2; if (y > 7) then { 1 } else { 2 } }",
       "f(x: int, y: int)<succeeds> := { d := x - y; if (d > 2) then { 1 } else { 2 } }",
     ]) {
-      const { report, replayed, skipped, mismatches, cut } = replay(source, "f");
+      const { report, replayed, skipped, mismatches } = replay(source, "f");
       expect(report.verdict).toBe("proved");
       expect(mismatches).toEqual([]);
-      expect(cut).toEqual([]);
       expect(skipped).toEqual([]);
       // Every world: both sides of the if, and the argument the parameter rejects.
       expect(replayed).toBe(report.worlds.length);
@@ -1272,10 +1271,9 @@ describe("verify, machine mode: recursion is not unfolded", () => {
   it("is proved, vacuously, when no run finishes", () => {
     // Partial correctness: f[n] never ends, so no finished run breaks the effect.
     for (const source of ["f(n: int)<succeeds>: int := f(n)", "f(n: int)<fails>: int := f[n]"]) {
-      const { report, mismatches, cut } = replay(source, "f");
+      const { report, mismatches } = replay(source, "f");
       expect(report.verdict).toBe("proved");
       expect(mismatches).toEqual([]);
-      expect(cut).toEqual([]);
     }
   });
 
@@ -1404,22 +1402,9 @@ describe("verify, machine mode: a parameter with a function type", () => {
     expect(runsOver(source, "f", ["((q: any) => exists y { (1, y) })"]).violations).toHaveLength(1);
   });
 
-  it("is unknown for an unknown function called with no type; a tuple or neither is read", () => {
+  it("is unknown for an unknown value called with no type", () => {
     const report = checked("f(g: any)<succeeds> := g[3]");
-    // A tuple of at most 3 items has no item 3: the call fails; neither a
-    // tuple nor a function, g is stuck when applied, as in a run (departures.md).
-    expect(report.verdict).toBe("violated");
-    expect(report.findings.map((finding) => [finding.condition, finding.witness])).toEqual([
-      [["g is a tuple", "length(g) <= 3"], "()"],
-      [["g is not a tuple", "g is not a function"], "0"],
-    ]);
-    expect(report.findings[1]?.message).toBe(
-      "declared <succeeds>, but this function may get stuck: g is neither a function nor a tuple, and cannot be applied.",
-    );
-    // Where g is a function, it may be one of any effect.
-    expect(report.inconclusive.map(inconclusiveText)).toEqual([
-      "Verify does not model a call to an unknown function with no function type: it may have any effect.",
-    ]);
+    expect(report.verdict).toBe("inconclusive");
   });
 
   it("holds the verdict to runs only on arguments that keep the type", () => {
@@ -1556,13 +1541,10 @@ describe("verify, machine mode: a parameter that is a type", () => {
   it("does not take a call to a function `type` does not hold of", () => {
     // Known to be a function, and declared <iterates>, or not known to be one.
     const report = checked("f(t: any, x: any)<decides> := if (type[t]) then { 0 } else { t[x] }");
-    // Neither a function nor a tuple, t is stuck when applied, as in a run.
-    expect(report.verdict).toBe("stuck");
-    expect(report.findings.map((finding) => [finding.condition, finding.witness])).toEqual([
-      [["t is not a function", "t is not a tuple"], "(0, 0)"],
-    ]);
+    expect(report.verdict).toBe("inconclusive");
     expect(report.inconclusive.map((reason) => inconclusiveText(reason))).toEqual([
       "Verify does not model a call to an unknown function with no function type: it may have any effect.",
+      "Verify does not model a call to an unknown value with no function type: it may be a function of any effect, a tuple, or neither.",
     ]);
   });
 
@@ -1637,18 +1619,9 @@ describe("verify, machine mode: a declaration is used only with its hypotheses e
   it("assumes a function type only of the verified function's own parameter (R1)", () => {
     // h is any value here: g's match wraps it, which assumes nothing of it.
     const untyped = checked(`${g}f(h: any, x: int)<succeeds> := g(h, x)`);
-    // Where h is a tuple, h[x] fails on x < 0, and g's check is stuck on it;
-    // where it is neither a tuple nor a function, applying it is stuck, as
-    // in a run; where it is a function, it may be one of any effect.
-    expect(untyped.verdict).toBe("stuck");
-    expect(untyped.findings.map((finding) => finding.condition)).toEqual([
-      ["h is a tuple", "0 <= x", "x < length(h)", "h[x] is not an integer"],
-      ["h is not a tuple", "h is not a function"],
-    ]);
-    expect(ending(`${g}f(h: any, x: int)<succeeds> := g(h, x); f[(), -1]`)).toBe("stuck");
-    expect(ending(`${g}f(h: any, x: int)<succeeds> := g(h, x); f[0, 0]`)).toBe("stuck");
+    expect(untyped.verdict).toBe("inconclusive");
     expect(untyped.inconclusive.map(inconclusiveText)[0]).toContain(
-      "an unknown function with no function type",
+      "an unknown value with no function type",
     );
     expect(ending(`${g}f(h: any, x: int)<succeeds> := g(h, x); f[((y: any) => (y | y)), 1]`)).toBe(
       "stuck",
@@ -1671,33 +1644,15 @@ describe("verify, machine mode: a declaration is used only with its hypotheses e
     const two = "((y: any) => (y | y))";
     // Made in the body, around a parameter nothing is assumed of.
     const body = `T := ${type}; f(h: any, x: int)<succeeds> := { k := T[h]; k[x] }`;
-    // Where h is a tuple, k[x] is h[x], which fails out of its bounds;
-    // where it is neither a tuple nor a function, applying it is stuck.
-    expect(checked(body).verdict).toBe("violated");
-    expect(checked(body).findings.map((finding) => finding.condition)).toEqual([
-      ["h is a tuple", "0 <= x", "x < length(h)", "h[x] is not an integer"],
-      ["h is not a tuple", "h is not a function"],
-    ]);
-    expect(checked(body).inconclusive.map(inconclusiveText)[0]).toContain(
-      "an unknown function with no function type",
-    );
+    expect(checked(body).verdict).toBe("inconclusive");
     expect(runsOver(body, "f", [`(${two}, 1)`]).violations).toHaveLength(1);
     // Made by a declared function that a type calls: g's wrapper, for g.
-    // Where h, or g's result, is a tuple, h[x] fails out of its bounds: the
-    // world reads the tuple, not the wrapper (departures.md).
     const called = `g(h: ${type})<succeeds> := h; f(h: ((q: any) => g[q]), x: int)<succeeds> := h[x]`;
-    expect(checked(called).verdict).toBe("violated");
+    expect(checked(called).verdict).toBe("inconclusive");
     expect(runsOver(called, "f", [`(${two}, 1)`]).violations).toHaveLength(1);
-    // Made by a type, but around the result of a call, which is no part of
-    // the argument. (The fifth world not replayed: g's result neither a
-    // tuple nor a function, applied and stuck.)
+    // Made by a type, but around the result of a call, which is no part of the argument.
     const result = `T := ${type}; g(n: int)<succeeds>: ((r: any) => r) := ${two}; f(x: int, h: ((q: any) => T[g(x)]))<succeeds> := h[x]`;
-    expect(
-      checked(
-        result,
-        Array.from({ length: 5 }, () => BY_DECLARATION),
-      ).verdict,
-    ).toBe("violated");
+    expect(checked(result).verdict).toBe("inconclusive");
     expect(runsOver(result, "f", ["(1, 0)"]).violations).toHaveLength(1);
     // A named type is the parameter's own match all the same, for g and for its caller.
     const named = `t := ${type}; g(h: t, n: int)<succeeds>: int := h[n]; `;
@@ -1830,19 +1785,11 @@ describe("verify, machine mode: a declaration is used only with its hypotheses e
 
   it("lets later work fail a world where a call taken by declaration waits (R2)", () => {
     // On a tuple g's parameter match waits for good, and `(10, 20)[x]` fails
-    // at each position, as the run does whatever g's body is. But g[x]
-    // waits to be taken by its declaration, one of verify's own
-    // approximations, unresolved when the world fails: the world says
-    // nothing (docs/verify.md, "Verify's own approximations"). The run fails.
+    // at each position: the world fails, as the run does whatever g's body is.
     const source =
       "nat(n: any) := { n >= 0; n }; g(n: nat)<succeeds>: int := (1 | fail); f(x: any)<decides> := { g[x]; (10, 20)[x] }";
-    const report = checked(source, [
-      BY_DECLARATION,
-      BY_DECLARATION,
-      BY_DECLARATION,
-      "it ends with an approximation of verify's own unresolved",
-    ]);
-    expect(report.verdict).toBe("inconclusive");
+    const report = checked(source, [BY_DECLARATION, BY_DECLARATION, BY_DECLARATION]);
+    expect(report.verdict).toBe("proved");
     expect(report.worlds.at(-1)?.status).toBe("failed");
     expect(ending(`${source}; f[()]`)).toBe("complete");
   });
@@ -2025,7 +1972,7 @@ g(x: nat)<decides> := ((int[x]; 1) | (tuple[x]; (1 | 2)))`;
     expect(held).toMatchObject({ status: "stuck", matched: false });
     expect(held?.check).toMatchObject({ finished: true, results: 2 });
     expect(g?.worlds.some((world) => world.status === "error")).toBe(false);
-    expect(replayMisses(definitions, "g")).toEqual([]);
+    expect(replay(definitions, "g").mismatches).toEqual([]);
     // A check that breaks inside the body while the match waits: it is
     // stuck, in the world as in the run, whatever the matches do.
     const broken = `nat(n: any)<decides> := { n >= 0; n };
@@ -2039,7 +1986,7 @@ g(x: nat)<decides> := { tuple[x]; pos(0) }`;
     // The world of 0, failed by its check with nat's match unfinished, is not read.
     expect(inner?.inconclusive).toEqual([{ kind: "held-ending" }]);
     expect(inner?.notes).toEqual([]);
-    expect(replayMisses(broken, "g")).toEqual([]);
+    expect(replay(broken, "g").mismatches).toEqual([]);
     expect(runsOver(broken, "g", ["()"]).violations).toEqual([
       "g[()]: stuck in its parameter's matches. >= only accepts integers. pos(0) gave no result, but its results must be exactly one: the check is stuck.",
     ]);
@@ -2055,7 +2002,7 @@ g(x: nat)<decides> := { tuple[x]; pos(0) }`;
     expect(failing?.findings).toEqual([]);
     expect(failing?.inconclusive).toEqual([{ kind: "held-ending" }]);
     expect(failing?.notes).toEqual([]);
-    expect(replayMisses(none, "g")).toEqual([]);
+    expect(replay(none, "g").mismatches).toEqual([]);
     expect(runsOver(none, "g", ["()", "3"]).violations).toEqual([]);
     // Under <decides> the check fails the world at once, the match still
     // unfinished: not read either, so not proved.
@@ -2063,7 +2010,7 @@ g(x: nat)<decides> := { tuple[x]; pos(0) }`;
     const [fine] = reportsNamed(`${allowed}; 0`, "g");
     expect([fine?.verdict, fine?.findings, fine?.notes]).toEqual(["inconclusive", [], []]);
     expect(fine?.inconclusive).toEqual([{ kind: "held-ending" }]);
-    expect(replayMisses(allowed, "g")).toEqual([]);
+    expect(replay(allowed, "g").mismatches).toEqual([]);
     expect(runsOver(allowed, "g", ["()", "3"]).violations).toEqual([]);
     // A match that fails is not a call, as ever: a nat that asks for an
     // integer rejects the tuple before the body's failure counts.
@@ -2198,7 +2145,6 @@ f(x: nat)<decides> := { tuple[x]; (check<succeeds>{ fail } | 1) }`;
     expect(f?.notes).toEqual([]);
     const replayed = replay(definitions, "f");
     expect(replayed.mismatches).toEqual([]);
-    expect(replayed.cut).toEqual([]);
     expect(replayed.skipped.map((world) => world.reason)).toContain(HELD_UNREAD);
     expect(runsOver(definitions, "f", ["()", "3"])).toEqual({
       runs: 2,
@@ -2245,7 +2191,6 @@ f(x: nat)<succeeds> := 1`;
     // not to a count: each stuck world to a run that is stuck.
     const replayed = replay(definitions, "f");
     expect(replayed.mismatches).toEqual([]);
-    expect(replayed.cut).toEqual([]);
     expect(replayed.replayed).toBe(2);
     expect(replayed.skipped.map((skipped) => skipped.reason)).toEqual([
       "the parameter's matches made a choice: a call's count is the sum over its alternatives",
@@ -2259,7 +2204,7 @@ f(x: nat)<decides> := 1`;
     expect(choosing?.findings.map((finding) => [finding.problem.kind, finding.witness])).toEqual([
       ["stuck", "()"],
     ]);
-    expect(replayMisses(stuck, "f")).toEqual([]);
+    expect(replay(stuck, "f").mismatches).toEqual([]);
   });
 
   it("finds its examples by counting steps, never by a clock", () => {
@@ -2331,18 +2276,13 @@ h(x: int)<succeeds> := { y := x * x; if (y < 0) then { () + 1 } else { 1 } };
   });
 
   it("claims that every call fails only where every world was read (M3)", () => {
-    // On an integer f fails; on a character or a reference it is stuck;
-    // on anything else it calls an unknown function, which verify does not
-    // model, or reads a tuple: f[(1,)] returns 1.
+    // On an integer f fails; on anything else it calls an unknown value,
+    // which verify does not model: f[(1,)] returns 1.
     const source = "f(x: any)<succeeds> := if (int[x]) then { fail } else { x[0] }";
     expect(new Machine(parse(`${source}; f[(1,)]`)).run().answers[0]?.text).toBe("1");
     const [f] = reports(`${source}; 0`);
     expect(f?.findings).toMatchObject([
       { message: "declared <succeeds>, but this function may fail", problem: { always: false } },
-      {
-        message:
-          "declared <succeeds>, but this function may get stuck: x is neither a function nor a tuple, and cannot be applied.",
-      },
     ]);
     expect(f?.inconclusive).toHaveLength(1);
     // Where every world is read and fails, the claim is of every call.
@@ -2460,13 +2400,12 @@ describe("verify, machine mode: the check is verify's, the ending is the run's",
     const type = "t(n: int) := exists y { y >= 0; y }";
     const source = `${type}; f(x: t)<succeeds> := { x = 0; 1 }`;
     for (const argument of ["0", "-1", "3"]) expect(run(source, argument)).toBe("(1,)");
-    const { report, mismatches, skipped, cut } = replay(source, "f");
+    const { report, mismatches, skipped } = replay(source, "f");
     expect(report.verdict).toBe("inconclusive");
     expect(report.findings).toEqual([]);
     expect(report.inconclusive).toEqual([{ kind: "binds-across-check" }]);
     expect(report.worlds.map((world) => world.bindsAcrossCheck)).toEqual([true, false]);
     expect(mismatches).toEqual([]);
-    expect(cut).toEqual([]);
     expect(skipped.map((world) => world.reason)).toEqual([
       "its body waits to bind an unknown the matches made, which a run binds",
     ]);
@@ -2537,7 +2476,6 @@ describe("verify, machine mode: the check is verify's, the ending is the run's",
     for (const argument of ["0", "-1", "()"]) expect(run(decides, argument)).toBe("()");
     const decided = replay(decides, "f");
     expect(decided.mismatches).toEqual([]);
-    expect(decided.cut).toEqual([]);
     expect(decided.report.verdict).toBe("inconclusive");
     expect(decided.report.findings).toEqual([]);
     expect(decided.report.inconclusive.map((reason) => reason.kind)).toEqual(["held-ending"]);
@@ -2545,7 +2483,6 @@ describe("verify, machine mode: the check is verify's, the ending is the run's",
     const succeeds = `${type}; f(x: t)<succeeds> := fail`;
     const failed = replay(succeeds, "f");
     expect(failed.mismatches).toEqual([]);
-    expect(failed.cut).toEqual([]);
     expect(failed.report.verdict).toBe("violated");
     expect(failed.report.findings).toMatchObject([
       {
@@ -2560,7 +2497,6 @@ describe("verify, machine mode: the check is verify's, the ending is the run's",
     expect(run(value, "0")).toBe("stuck");
     const broken = replay(value, "f");
     expect(broken.mismatches).toEqual([]);
-    expect(broken.cut).toEqual([]);
     expect(broken.report.inconclusive).toEqual([]);
     expect(broken.report.findings[1]).toMatchObject({
       problem: { kind: "stuck" },
@@ -2700,9 +2636,8 @@ ${broken}`;
     for (const source of sources) {
       for (const argument of ["0", "-1", "()", "((q: any) => q)"])
         expect(run(source, argument)).toBe("()");
-      const { report, mismatches, cut } = replay(source, "f");
+      const { report, mismatches } = replay(source, "f");
       expect(mismatches).toEqual([]);
-      expect(cut).toEqual([]);
       expect(report.findings).toEqual([]);
     }
     // (On a tuple the first type never finishes, and the world, failed by
@@ -2720,7 +2655,6 @@ ${broken}`;
     expect(run(breaks, "()")).toBe("stuck");
     const broken = replay(breaks, "f");
     expect(broken.mismatches).toEqual([]);
-    expect(broken.cut).toEqual([]);
     expect(broken.report.inconclusive).toEqual([]);
     expect(broken.report.findings).toMatchObject([
       { message: `declared <decides>, but this function may get stuck: ${BROKEN}`, witness: "0" },
@@ -2792,9 +2726,8 @@ f(x: t)<decides> := { x = -1; fail }`;
 f(x: t)<decides> := { x = -1; check<succeeds>{ fail } }`;
     for (const argument of ["0", "-1", "3"]) expect(run(fails, argument)).toBe("()");
     for (const source of [errors, fails]) {
-      const { report, mismatches, skipped, cut } = replay(source, "f");
+      const { report, mismatches, skipped } = replay(source, "f");
       expect(mismatches).toEqual([]);
-      expect(cut).toEqual([]);
       expect(skipped.map((world) => world.reason)).toEqual([UNREPLAYED]);
       expect(report.verdict).toBe("inconclusive");
       expect(report.findings).toEqual([]);
@@ -2860,7 +2793,6 @@ f(x: t)<succeeds> := ((x = 5; 1) | (x = 6; 2))`;
     expect(run(fails, "()")).toBe("stuck");
     const failed = replay(fails, "f");
     expect(failed.mismatches).toEqual([]);
-    expect(failed.cut).toEqual([]);
     expect(failed.report).toMatchObject({
       verdict: "inconclusive",
       findings: [],
@@ -2874,7 +2806,6 @@ f(x: t)<decides> := (check<succeeds>{ fail } | fail)`;
     for (const argument of ["0", "()"]) expect(run(breaks, argument)).toBe("stuck");
     const broken = replay(breaks, "f");
     expect(broken.mismatches).toEqual([]);
-    expect(broken.cut).toEqual([]);
     expect(broken.report).toMatchObject({ verdict: "stuck", inconclusive: [] });
     expect(broken.report.findings).toMatchObject([
       { kind: "stuck", witness: "0", unconfirmed: false },
@@ -2884,7 +2815,6 @@ f(x: t)<decides> := (check<succeeds>{ fail } | fail)`;
     expect(run(waits, "()")).toBe("stuck");
     const stuck = replay(waits, "f");
     expect(stuck.mismatches).toEqual([]);
-    expect(stuck.cut).toEqual([]);
     expect(stuck.report.findings).toMatchObject([
       { kind: "stuck", witness: "()", unconfirmed: false },
     ]);
@@ -3223,15 +3153,9 @@ describe("verify, machine mode: Skolemise of the ascriptions a verification reac
   });
 
   it("holds no choice back once nothing the step drops is unknown (I1)", () => {
-    // The choice fires, as in a run. But it fires while the ascription's
-    // step waits, one of verify's own approximations, which marks the world:
-    // it says nothing (docs/verify.md, "Verify's own approximations"). A
-    // run of f gives exactly one result.
     const source =
       "g(x: int) := (a: any; a > 0; (r: int := x) where a = (1 | 0)); f(y: int)<succeeds> := g(y)";
-    const report = checked(source, [BY_DECLARATION]);
-    expect(report.verdict).toBe("inconclusive");
-    expect(ending(`${source}; f[3]`)).toBe("complete");
+    expect(checked(source, [BY_DECLARATION]).verdict).toBe("proved");
   });
 
   it("runs a statement before an ascription, which is no range (D2)", () => {

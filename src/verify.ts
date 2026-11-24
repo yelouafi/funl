@@ -23,13 +23,12 @@ import type { CheckEffect, Expression, Pattern } from "./ast.ts";
 import { holdsContract } from "./declaration.ts";
 import { DEFAULT_VERIFY_LIMITS, Machine } from "./machine.ts";
 import type { AbandonCause, VerifyLimits } from "./machine.state.ts";
-import type { Verification, Waiting, WorldOutcome } from "./verify.worlds.ts";
+import type { Verification, WorldOutcome } from "./verify.worlds.ts";
 import type { Lambda } from "./runtime.ts";
 import type { SourceRange } from "./source.ts";
 import { EXAMPLE_STEPS, exampleSearch, noExamples } from "./verify.examples.ts";
 import type { ExampleSearch, Shown } from "./verify.examples.ts";
-import { partName } from "./world.state.ts";
-import { minimalCondition, readerText } from "./world.ts";
+import { minimalCondition, partName, readerText } from "./world.ts";
 import type { ParameterFacts } from "./world.ts";
 
 /**
@@ -142,26 +141,10 @@ export type InconclusiveReason =
       /** Every call that waits is a call to an unknown type, not one taken by declaration. */
       readonly typeCall: boolean;
     }
-  /**
-   * A for over a tuple of unknown length, checked per item kind, waits on
-   * its body (stuckBy): a run over () does not.
-   */
-  | { readonly kind: "for-waits"; readonly message: string }
   /** The body waits to bind an unknown the parameter's type made, which only verify's check forbids (WorldOutcome.bindsAcrossCheck). */
   | { readonly kind: "binds-across-check" }
   /** The check ended with no result while a parameter's match never finishes (heldEnding). */
-  | { readonly kind: "held-ending" }
-  /**
-   * A world ended while some of verify's own approximations in it was
-   * unresolved (WorldOutcome.unresolved): a run may go on there.
-   */
-  | { readonly kind: "unresolved" }
-  /**
-   * A finding rests only on worlds that summarise a tuple of unknown length
-   * (WorldOutcome.summarised), and no concrete run shows it: such a world
-   * may describe no argument.
-   */
-  | { readonly kind: "summarised"; readonly problem: Problem };
+  | { readonly kind: "held-ending" };
 
 export function inconclusiveText(reason: InconclusiveReason): string {
   switch (reason.kind) {
@@ -183,16 +166,10 @@ export function inconclusiveText(reason: InconclusiveReason): string {
       return reason.typeCall
         ? `A call to an unknown type, which verify does not run, waits: ${reason.message}`
         : `A call taken by its declaration waits: ${reason.message}`;
-    case "for-waits":
-      return `A for over a tuple of unknown length waits on its body, which a run over () never starts: ${reason.message}`;
     case "held-ending":
       return "Its parameter's match never finishes on some argument, and how such a call then ends cannot be read from the verification.";
     case "binds-across-check":
       return "Its body binds an unknown that its parameter's type made. Verify runs the body inside a check, which cannot bind it, so it cannot follow such a call.";
-    case "unresolved":
-      return "A world ended while work verify stands in for was unresolved (a for over a tuple of unknown length, a call taken by its declaration, or an ascription it skolemises): a run carries that work on, and may end otherwise.";
-    case "summarised":
-      return `A world where it ${claimText(reason.problem)} summarises a tuple of unknown length, and may describe no argument: no concrete run shows it.`;
   }
 }
 
@@ -419,17 +396,13 @@ function relative(made: readonly Made[], run: Run): FunctionReport[] {
  * once and may fail the run or not wait at all. So the run may be stuck,
  * fail or go on, and the world says nothing. It is asked first: a world
  * that says nothing is neither a finding nor a note, whatever else waits.
- * "for": a for over a tuple of unknown length, checked per item kind,
- * waits on its body (src/each.ts). A run over () gives () at once, and one
- * over items may never reach the wait, so the world says nothing either.
  * "matches": a parameter's match still waits, and all that waits is the
  * run's own work (a type with no declaration to take it by is run inline).
  * "run": the matches are done, and the body is stuck as a run on such an
  * argument would be.
  */
-export function stuckBy(world: WorldOutcome): "matches" | "declaration" | "for" | "run" {
+export function stuckBy(world: WorldOutcome): "matches" | "declaration" | "run" {
   if (world.waiting.some((work) => work.declared)) return "declaration";
-  if (world.waiting.some((work) => work.each)) return "for";
   return world.matched ? "run" : "matches";
 }
 
@@ -512,22 +485,10 @@ function report(made: Made, run: Run, standing: Standing): FunctionReport {
     const verdict = standing.verdictOf(callee);
     return verdict !== "proved" && verdict !== "assumed";
   });
-  const summarised: InconclusiveReason[] = [];
   const findings = evidenceIn(effect, reading, mayClaimEvery(reading, conditional)).flatMap(
-    (evidence) => {
-      const found = finding(evidence, subject, run.examples);
-      if (found === null || !found.unconfirmed) return found ?? [];
-      // With no example, a world that summarises a tuple of unknown length
-      // may stand for no argument: only the others show the finding.
-      const exact = evidence.shown.filter((world) => !world.summarised);
-      if (exact.length === evidence.shown.length) return found;
-      if (exact.length > 0)
-        return finding({ ...evidence, shown: exact }, subject, run.examples) ?? [];
-      summarised.push({ kind: "summarised", problem: found.problem });
-      return [];
-    },
+    (evidence) => finding(evidence, subject, run.examples) ?? [],
   );
-  const inconclusive = [...reading.inconclusive, ...summarised];
+  const inconclusive = reading.inconclusive;
   return {
     lambda,
     verdict: verdictOf(findings, inconclusive),
@@ -614,15 +575,6 @@ function readWorlds(made: Made, worlds: readonly WorldOutcome[], standing: Stand
       continue;
     }
     if (world.trustsOpenResult) inconclusiveFor({ kind: "open-argument-result" });
-    // Verify's own approximations are never evidence: a world that ended
-    // while one was unresolved says nothing, whatever it ended in. A stuck
-    // one that waits on a call taken by declaration, or on a for, says so.
-    const waitsOnOwn =
-      world.status === "stuck" && (stuckBy(world) === "declaration" || stuckBy(world) === "for");
-    if (world.unresolved && !waitsOnOwn && world.dropped !== "abandoned") {
-      inconclusiveFor({ kind: "unresolved" });
-      continue;
-    }
     switch (world.status) {
       case "pruned":
         // A discharged world stands for no argument; an abandoned one for unknown ones.
@@ -649,9 +601,6 @@ function readWorlds(made: Made, worlds: readonly WorldOutcome[], standing: Stand
               message: waits(world),
               typeCall: world.waiting.every((work) => !work.declared || work.typeCall),
             });
-            break;
-          case "for":
-            inconclusiveFor({ kind: "for-waits", message: waits(world) });
             break;
           case "run":
             stuck.push(world);
@@ -791,24 +740,12 @@ function evidenceIn(
       shown,
       culprits: shown.flatMap((world) => world.waiting.map((work) => work.source)),
       // A call is an example of where it is stuck, not of any other place
-      // the function may get stuck in: the run waits where a world does,
-      // at one of the places its work may wait (Waiting.sites). Work that
-      // stands for a for (Waiting.inside) must be waited on inside that
-      // for, whatever else the run waits on.
-      shows: (run) => {
-        if (run.kind !== "stuck") return false;
-        const reached = (work: Waiting): boolean =>
-          run.at.some(
-            (at) =>
-              work.sites.some((site) => sameRange(site, at.source)) &&
-              (work.inside === null || at.inside.some((range) => sameRange(range, work.inside))),
-          );
-        return shown.some(
-          (world) =>
-            world.waiting.some(reached) &&
-            world.waiting.every((work) => work.inside === null || reached(work)),
-        );
-      },
+      // the function may get stuck in: the run waits where a world does.
+      shows: (run) =>
+        run.kind === "stuck" &&
+        run.at.some((at) =>
+          shown.some((world) => world.waiting.some((work) => sameRange(work.source, at))),
+        ),
     });
   }
   return found;
@@ -938,7 +875,6 @@ function parameterFacts(lambda: Lambda): ParameterFacts {
   const integers = new Set<string>();
   const chars = new Set<string>();
   const types = new Set<string>();
-  const strings = new Set<string>();
   const { matches } = bodySpine(lambda.body, lambda.declared?.domain ?? 0);
   for (const match of matches) {
     const check = match.kind === "equal" ? match.right : match;
@@ -948,26 +884,18 @@ function parameterFacts(lambda: Lambda): ParameterFacts {
       check.callee.kind === "builtin" &&
       (check.callee.name === "int" ||
         check.callee.name === "char" ||
-        check.callee.name === "string" ||
         check.callee.name === "type") &&
       check.argument.kind === "variable"
     ) {
       const name = shown.get(check.argument.name);
       const annotated =
-        check.callee.name === "int"
-          ? integers
-          : check.callee.name === "char"
-            ? chars
-            : check.callee.name === "string"
-              ? strings
-              : types;
+        check.callee.name === "int" ? integers : check.callee.name === "char" ? chars : types;
       if (name !== undefined) annotated.add(name);
     }
   }
   return {
     integers,
     chars,
-    strings,
     types,
     length: parameter.kind === "tuple" ? parameter.items.length : null,
   };
@@ -977,8 +905,7 @@ function parameterFacts(lambda: Lambda): ParameterFacts {
 function waits(world: WorldOutcome): string {
   // A diagnostic names skolems plainly, as the path condition beside it does.
   return readerText(
-    // Each round of a for checked per item kind may wait the same way: said once.
-    [...new Set(world.waiting.map((work) => work.message))].join(" ") || (world.diagnostic ?? ""),
+    world.waiting.map((work) => work.message).join(" ") || (world.diagnostic ?? ""),
   );
 }
 

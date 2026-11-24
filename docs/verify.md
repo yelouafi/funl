@@ -19,13 +19,7 @@ verify is skolemised (`reduceOfType`, 1771-1791, "Skolemise" below).
 
 Code: `src/verify.ts` (the run, and how worlds are read),
 `src/verify.worlds.ts` (a verification read from the machine's state),
-`src/world.ts` (asking and assuming, path conditions), `src/world.state.ts`
-(what a world holds), `src/world.tuples.ts` and `src/world.cells.ts`
-(tuples of unknown length and value cells, as a world keeps them),
-`src/world.witnesses.ts` (witnesses), `src/solver.ts` (facts about integers),
-`src/tuples.ts` and `src/each.ts` (tuples of unknown length, and a `for`
-over one, with `src/each.classes.ts`, how its rounds end, and
-`src/each.results.ts`, its tuple),
+`src/world.ts` (worlds), `src/solver.ts` (facts about integers),
 `src/declaration.ts` (calls taken by declaration), `src/skolemise.ts`
 (ascriptions), `src/machine.ts` (the `verify` search, world splits),
 `src/verify.examples.ts` (examples of findings), `src/verdicts.ts` (what the
@@ -175,14 +169,12 @@ ground: it binds a logic variable like any value, crosses search boundaries
 without a proxy, and nothing binds it. What is known of it is in the world.
 
 **A world** is one copy of a verification: a path condition and the machine
-state under it (`World` in `src/world.state.ts`). The path condition is the facts
+state under it (`World` in `src/world.ts`). The path condition is the facts
 about integer skolems ("The solver"); per skolem, the kinds it may still be
 (int, tuple, function, reference), its items once assumed a tuple of known
 length, and the lengths it is assumed not to have; for a function, whether
 it is a type (`type` holds of it) or declared `<iterates>`; and, for the
-result of a call taken by declaration, whether the call returned; and, for a
-tuple of unknown length, its length skolem, the items read at an index and
-the kinds every other item may be ("Tuples of unknown length"). Assumptions are about
+result of a call taken by declaration, whether the call returned. Assumptions are about
 constants, so they hold in every branch and nested search of the world. The
 world's stores share one holder (`Store.world`), through which `dereference`
 resolves a skolem to its items, or to the integer the facts fix it to.
@@ -202,27 +194,23 @@ Each step on a skolem, beside the same step on a concrete value. "Split"
 means asking the world, as above; "not modelled" abandons the world, and the
 verdict is inconclusive.
 
-| Step                                             | Concrete                                                                           | On a skolem                                                                                                                                                                                                                                                                                                                                                                     |
-| ------------------------------------------------ | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| comparison, `-`, `*`                             | blocked on an operand that is not an integer; else progress or failure             | a split on "is an int"; not one: blocked. Then a comparison splits on itself; `sk ± k` is the skolem with a new offset; other arithmetic a fresh int skolem bounded by its operands                                                                                                                                                                                             |
-| `+`                                              | adds two integers, appends two tuples; anything else is blocked                    | a skolem operand is split on "is an int": two integers add, as for `-`; where an operand may be a tuple, on "is a tuple": two tuples append (a skolem the facts equate with a tuple is that tuple; one of unknown length gives an append, "Tuples of unknown length"); otherwise blocked                                                                                        |
-| `int[v]`, `tuple[v]`                             | progress or failure                                                                | the same, after a split on the kind                                                                                                                                                                                                                                                                                                                                             |
-| `string[v]`                                      | `tuple[v]`, then `char` of each item                                               | a split on "is a tuple"; of known items, each item's kind; of unknown length, each known item's, then the every-item question                                                                                                                                                                                                                                                   |
-| `type[v]`                                        | progress, or failure on a value that is not a function or is declared `<iterates>` | a split on "is a function", then on "is a type"; only this step makes a skolem a type                                                                                                                                                                                                                                                                                           |
-| `ord[v]`                                         | a character: its code point; an unknown: waits; anything else: blocked for good    | a split on "is a character"; not one: blocked, as concrete; one: an integer skolem equal to it in the facts, between 0 and 1114111, the same for the same character (`codePointOf`)                                                                                                                                                                                             |
-| `t[i]`, t a tuple                                | i an integer: progress, or failure out of bounds; else a choice over positions     | a split on "is an int" (else the same choice), then on `i = 0`, `i = 1`, …; none holds: failure                                                                                                                                                                                                                                                                                 |
-| `t[i]`, t a skolem tuple of unknown length       | (as above)                                                                         | a split on "is an int" (else a choice with no alternatives), then on `0 <= i < length(t)` (outside: failure), then on `i = j` for each index j read before: that item, or a fresh one; an unknown i: not modelled                                                                                                                                                               |
-| `for (c: t)`, t a skolem tuple of unknown length | a round of the body per item, in this branch; a failing round fails the for        | one round per kind the items may be, on an item of exactly that kind, its alternatives kept where the body chooses ("A for over a tuple of unknown length"), then every-item questions by how each kind's round ended; with a filter, each round gives its item's segment of the result ("A for with a filter")                                                                 |
-| `v = k`, `v = w`                                 | integers compared; an integer against another kind fails                           | a split on the kinds, then on `=`; two different skolems that are not integers: not modelled                                                                                                                                                                                                                                                                                    |
-| `v = v`                                          | holds, whatever v is (EqVal)                                                       | the same: a skolem matches itself, whatever it is                                                                                                                                                                                                                                                                                                                               |
-| `v = (a, b)`                                     | by items, or failure                                                               | a split on "is a tuple of 2": fresh skolems as items, or failure; an append splits on its first part's length, 0 to 2                                                                                                                                                                                                                                                           |
-| `v = f`, f a known function                      | failure unless v is a function; two functions: stuck                               | a split on "is a function"; then stuck, as concrete                                                                                                                                                                                                                                                                                                                             |
-| `v = r`, r a reference                           | failure unless v is a reference                                                    | not modelled                                                                                                                                                                                                                                                                                                                                                                    |
-| `v[x]`                                           | a call, an index, or blocked                                                       | through a contract around the verified function's own parameter, taken by the function type's declaration; v a type in the argument, taken as `<decides>` with no range ("Calls"); else a split on "is a tuple": an index; then on "is a function": a function is not modelled, anything else is blocked for good (stuck), as an integer, a character or a reference applied is |
-| a `<decides>` call taken by declaration          | (the body runs)                                                                    | a split on "it returns": yes gives a result skolem, no fails                                                                                                                                                                                                                                                                                                                    |
-| barriers (`mayChoose`, `mayUseReferences`)       | a waiting call is choice-free, and may use references                              | the same for a skolem callee                                                                                                                                                                                                                                                                                                                                                    |
-| the check ahead of a fork (`failureAhead`)       | a failure found ahead fails the branch                                             | a question for the world is no conclusion; it runs on a scratch world                                                                                                                                                                                                                                                                                                           |
-| any reference operation                          | runs                                                                               | not modelled                                                                                                                                                                                                                                                                                                                                                                    |
+| Step                                       | Concrete                                                                           | On a skolem                                                                                                                                                                                                                             |
+| ------------------------------------------ | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| comparison, `-`, `*`                       | blocked on an operand that is not an integer; else progress or failure             | a split on "is an int"; not one: blocked. Then a comparison splits on itself; `sk ± k` is the skolem with a new offset; other arithmetic a fresh int skolem bounded by its operands                                                     |
+| `+`                                        | adds two integers, appends two tuples; anything else is blocked                    | a skolem operand is split on "is an int": two integers add, as for `-`; otherwise blocked ("+ only accepts integers"), whatever the skolem is, a tuple included, unless the facts equate it with a tuple, which it then is, and appends |
+| `int[v]`, `tuple[v]`                       | progress or failure                                                                | the same, after a split on the kind                                                                                                                                                                                                     |
+| `type[v]`                                  | progress, or failure on a value that is not a function or is declared `<iterates>` | a split on "is a function", then on "is a type"; only this step makes a skolem a type                                                                                                                                                   |
+| `t[i]`, t a tuple                          | i an integer: progress, or failure out of bounds; else a choice over positions     | a split on "is an int" (else the same choice), then on `i = 0`, `i = 1`, …; none holds: failure                                                                                                                                         |
+| `v = k`, `v = w`                           | integers compared; an integer against another kind fails                           | a split on the kinds, then on `=`; two different skolems that are not integers: not modelled                                                                                                                                            |
+| `v = v`                                    | holds, whatever v is (EqVal)                                                       | the same: a skolem matches itself, whatever it is                                                                                                                                                                                       |
+| `v = (a, b)`                               | by items, or failure                                                               | a split on "is a tuple of 2": fresh skolems as items, or failure                                                                                                                                                                        |
+| `v = f`, f a known function                | failure unless v is a function; two functions: stuck                               | a split on "is a function"; then stuck, as concrete                                                                                                                                                                                     |
+| `v = r`, r a reference                     | failure unless v is a reference                                                    | not modelled                                                                                                                                                                                                                            |
+| `v[x]`                                     | a call, an index, or blocked                                                       | through a contract around the verified function's own parameter, taken by the function type's declaration; v a type in the argument, taken as `<decides>` with no range ("Calls"); otherwise not modelled                               |
+| a `<decides>` call taken by declaration    | (the body runs)                                                                    | a split on "it returns": yes gives a result skolem, no fails                                                                                                                                                                            |
+| barriers (`mayChoose`, `mayUseReferences`) | a waiting call is choice-free, and may use references                              | the same for a skolem callee                                                                                                                                                                                                            |
+| the check ahead of a fork (`failureAhead`) | a failure found ahead fails the branch                                             | a question for the world is no conclusion; it runs on a scratch world                                                                                                                                                                   |
+| any reference operation                    | runs                                                                               | not modelled                                                                                                                                                                                                                            |
 
 A comparison on an unbound variable waits, as in a run; binding it to a
 skolem wakes it.
@@ -239,634 +227,6 @@ work is verifications succeeds as it would without them, and a verification
 the nesting limit would not let start is skipped. A test runs the example
 catalog with and without the mode and compares status, answers and branches.
 
-## Tuples of unknown length
-
-A skolem known to be a tuple may have no length the world knows: `x:
-string`, `tuple[x]`, a callee's `: string` result. The authors' verify keeps
-it opaque (indexing is `VSkolApply`, `+` is stuck); funl models it, and each
-step is listed in departures.md ("Tuples of unknown length"). Code:
-`src/tuples.ts` (the steps), `TupleModel` in `src/world.tuples.ts` (the state).
-
-**Lazy length.** Such a skolem has, besides its kinds and `notLengths`, a
-length skolem n, made only when an operation needs it: an index, the "no"
-of an every-item question, a read of an append's first part. Until then the question
-"tuple of k" and `notLengths` say all there is, so a skolem that only meets
-`x = (a, b)` splits as before. Made, n gets `n >= 0` and `n ≠ k` for each
-excluded k, and "tuple of k" is then the fact `n = k`. A fact the world adds
-for itself (`n >= 0`, `k < n`) that the solver cannot hold (its variable
-cap) abandons the world (`World.lost`), as an assumption does.
-
-**Known items.** `x[i]` (after "is a tuple", and `i` an integer, a constant
-or a skolem plus a constant) splits on `0 <= i`, then `i < n`: outside, it
-fails. Inside, on `i = j` for the index j of each item already read: equal,
-it is that item; different from all, a fresh item at index i, of the kinds
-every item may be. So two reads at one index give one item, and items at
-indices that differ are kept apart by the facts. An unknown index chooses
-among positions, which such a tuple does not list: not modelled.
-
-**The every-item question.** `string[x]` asks each known item whether it is
-a character, as `char` does, then whether every item is (`every item of x
-is a character`). Yes narrows the kinds of every item read later; no is an
-item at an index of its own, a fresh `index(x)` with `0 <= index(x) < n`
-and different from each known index, of the other kinds. So `f(x: any)
-<succeeds> := string[x]` is violated with `(0,)`. If no kind is left, every
-item is a known one: `n` is their number.
-
-**Fixed lengths.** The zone keeps no count of distinct indices: three
-different indices below 2 are not found unsat. Where the facts fix n, the
-tuple's next use splits each known index that is not fixed on its position
-(`positionQuestion`), discharging the world where one fits nowhere; once
-each is fixed, the tuple is made one of known items (`materialiseFixed`),
-which then reads as a tuple. A "tuple of k" with fewer than its known items
-is false at once.
-
-**Appends.** `p + q` on tuples where one has an unknown length is a skolem
-with parts `[p, q]` (an append's parts are flattened). Its length, a sum,
-is never a fact. `(p + q)[i]` splits on `i < length(p)` and reads p at i, or
-q at `i - length(p)`, a computed integer with the zone's bounds on the
-difference (`indexPast`). A match against `(a, b)` splits on p being a tuple
-of 0, 1, 2: then p and q are matched against the items they hold, and a
-longer p fails. `string[p + q]` is `string` of each part. A known tuple
-operand of `+` becomes a skolem with items, each an integer or character
-that reads as itself, with no solver variable; one that holds an unknown or a
-function is not modelled.
-
-**Summarised worlds.** Most of this is exact: a length, constant indices,
-one unknown index (a disequality with a constant sharpens a bound), the
-every-item question. Two steps are not, and mark the world
-(`World.summarised`): reading items at two indices that are not constants,
-which the facts keep apart by a disequality of two unknowns, and the solver
-counts no such indices (three different ones below an unfixed length of at
-most 2 are not found unsat); and reading an append's second part at a
-computed index, related to the first part's length only by bounds, as is
-any index computed by the program (`x[i * 2]`: `(i * 2) = 1` is a split no
-integer takes). A for's summarised tuple is the third ("A for over a tuple
-of unknown length"). Such a world may describe no argument. Where it has
-witnesses they are still real: replay runs them, and none satisfying the
-facts is found for a world no argument takes. A path that asked about an
-item of a for's summarised tuple has none, since the argument does not
-determine those items.
-A finding that only such worlds show, and no concrete run confirms, is
-inconclusive (`summarised`), not violated or stuck. A world whose witness
-would be longer than 1,000 items (`x[1000000000000]`) has none, and replay
-skips it; its finding is a "may … (no example found)", or inconclusive if
-the world is summarised.
-
-**Witnesses.** A length is drawn from the facts, the shortest first, then up
-to three longer (so a world that allows `()` is also replayed on longer
-tuples); known items sit at the positions their indices take, and each other
-position holds a value of a kind every item may be. A tuple of characters,
-or an empty one whose items must be characters, is written as a string.
-Where a for has found that no item lies in some cells (below), each other
-position holds a value its items may still be: the ends of the intervals
-left, or the usual values where they lie there; a known item is drawn
-among them too.
-
-## A for over a tuple of unknown length
-
-`for (c: x) { e }` runs `e` once per item of `x`, in the for's own branch,
-and fails as soon as one round fails. On a skolem `x` of unknown length
-there is no item to start a round with. So verify runs `e` once per kind
-`x`'s items may be, each round in a branch of its own of an `each` search, its item
-`c` a fresh skolem of exactly that kind; then it asks the world one
-every-item question. Code: `src/each.ts` (the shapes, and the combine),
-`src/each.classes.ts` (how rounds end), `src/each.results.ts` (the for's
-tuple); the search is created and its requests routed in `src/machine.ts`.
-
-```
-f(x: tuple)<decides> := { for (c: x) { int[c] }; x }
-```
-
-The integer round succeeds and the four others fail, so the for asks
-"every item of x is an integer". Yes: the for holds, and every item read
-later is an integer. No: some item, at an index of its own, is of another
-kind, and the for fails (example `((),)`). `f` is proved. With every round
-failing (`for (c: x) { fail }`) the question has no kinds: "x is empty".
-
-**What a round may do.** A round reads the world: a question about a
-skolem outside the search (`y > 0` on an outer `y`) goes up and splits the
-world, which copies the search with it. It may not:
-
-- ask anything of its item beyond its kind and value cell (below), or of
-  what it computed from it (`c > n` on an outer `n`, `c * c > 9`, `c = ()`
-  on a tuple item, the value of an ascription): a question about a skolem
-  the search made abandons the world
-  ("its body asks about a value made inside the for"; this also catches a
-  value a round makes that has nothing to do with its item, as `all{ g(1)
-  }` or `z: int = 1`, which only costs a verdict);
-- bind a variable from outside the for (`y = c`): the round runs in a search,
-  where outer variables are rigid, while a run's rounds run in the for's
-  branch and bind it; a round that waited to bind one (`Branch.rigidWaits`)
-  is not modelled;
-- discharge the world or end with an error: not modelled;
-- forget an ascription's value or call an unknown type (the world's
-  `ascribed` or `typeResults` grew while the search ran, which also catches
-  the program's other work doing so meanwhile: not modelled,
-  conservatively). A call taken by its declaration is followed (below).
-
-A round that waits on what the program may still bind (`y > 0` before `y =
-1`) makes the for wait, and it tries again when the program binds it. A
-world left stuck with such a for waiting is inconclusive (`for-waits`): a
-run over `()` never starts the body.
-
-**Why it is sound.** Take a world that reaches the for, and a ground `x` it
-allows. Each item of `x` is of exactly one kind K, and K is one of the
-kinds the rounds ran for (the kinds every item may be). The round of K ran
-the body on an item of kind K and asked nothing more of it than its cell
-(below), else the world was abandoned. The body binds nothing outside the for and uses no heap (verify
-models no reference), so the rounds of the real for do not depend on each
-other: each round on an item of kind K does what the round of K did, the
-world's own questions answered as in this world, and its choices are the
-round's alternatives (below). So the real for fails exactly when some item's kind is one
-whose round failed, and otherwise gives the tuple of the rounds' results.
-The every-item question asks exactly that, of the known items first, kind
-by kind, then of the rest; its "no" is an item at an index of its own, of a
-kind whose round failed, as for `string`.
-
-**Value cells.** An integer or a character item is a point on the line (a
-character as its code point). A round may compare its item with a
-constant, where the term compared is tied to the item at a fixed distance
-by the facts: the item itself, `ord(c)`, `c + 1` (`roundCondition` in
-`src/each.ts`). Such a question does not abandon the world, nor split it:
-the round is split in two cells, one per side (`src/cells.ts`). Its
-branches are dropped, its item is forgotten by the solver, and a round
-starts on each part that holds an integer, on a fresh item lying in it
-from the start (`refineRound` in `src/machine.ts`): the cell's comparisons
-are facts, so the body, which is deterministic, finds the question settled
-when it reaches it again. A cell is an interval with some points left out
-(`c ≠ 'a'`); the cells of a kind partition the line, so `ord(c) >=
-ord('0'); ord(c) <= ord('9')` gives three character cells, below 48, 48 to
-57, above 57. An empty cell runs no round. More than 16 cells of one kind
-are not modelled. Rounds index cells, not kinds: what is said of kinds
-below holds of cells, each with its own class. A condition against a value
-from outside the for (`c > n`) is not one: its cells would depend on `n`,
-and so would the every-item questions, which would then compare unknowns of
-two different sources; nor is one not at a fixed distance (`c * c > 9`),
-whose cells the zone cannot hold. Both abandon the world.
-
-**Every item in its cells.** The for's every-item question is then about
-cells (`everyInCells` in `src/tuples.ts`), never a disjunctive world. Each
-item the world knows is placed first: its kind, then whether it lies in
-each cell left out, by the cell's comparisons. Then, for a tuple of unknown
-length, whether every item is of a kind kept, and, for a kind some of whose
-cells are left out, one question per such cell: "some item of x is a
-character with code point in ..47" (`someInCell`). Yes is an item at an
-index of its own in the cell, with the cell's comparisons as facts (a
-concrete witness); the for ends as that cell does. No records on x that
-none of its items lies there (`Skolem.allowed`, intervals per kind), and
-the next cell is asked. So the continuing world's tuple keeps, per kind,
-the values its items may be: an item read later lies within their hull,
-its own copy of the intervals kept for witnesses, and a world whose facts
-leave it only values in a hole between them is discharged (`ord(s[0]) <
-48` after a for that kept only digits).
-
-**How the rounds add up.** A round's body may choose (`|`, `if`, `one`,
-an inlined call): its alternatives are the branches of its round, which
-run as an `all`'s do, and the failed ones are gone, as in a run. Each
-kind's round has a class (`classOf` in `src/each.classes.ts`):
-
-- F: no alternative left, the body fails on such an item;
-- S: exactly one, with its result;
-- K: exactly one, stuck for good (`c + 1` on a character, a check broken),
-  whatever else it waits on: it gives no result whatever comes, and what
-  comes can only fail it (`y > 0; c + 'a'`, y unbound, is stuck with `(0,)`;
-  the round runs again when the program binds y, and fails where y ≤ 0);
-- M: several left, whatever they are: several results, or a result beside a
-  stuck alternative (`((char[c]; c + 1) | 0)`), where a `one{…}` or an `if`
-  around the for takes the result;
-- W: an alternative waits only on what the program may still bind.
-
-A run's for ends as its most severe item, along S < K < M < F: a round
-that fails fails the for's branch whatever else waits or is stuck; one with
-several results multiplies the for's, which verify does not count, so M is
-not modelled; one stuck for good leaves the branch stuck. So the for asks
-the world, from the top down, whether every item is of a kind no more
-severe than M, then K, then S, skipping a question that no kind just above
-it would answer no to: "no" ends the for as that kind's class does (F
-fails it, M abandons the world, K blocks it for good: a check broken in
-each stuck round, alike, is that broken check; otherwise it is stuck for
-good), and "yes" to the last gives the for's tuple, as above. Where a round
-waits (W), the for waits, unless an item's round fails, which fails it all
-the same. A failure does not beat a round left waiting or stuck whose
-leftover work may still choose (a `one{…}` waiting): in a run that work
-comes before a later item's round, whose own choices wait behind it, so
-the failure may never come; such a world, where some item's round fails,
-says nothing (`for-waits`). So K, M and W each carry a bit, whether the
-round holds (an alternative left stuck has work that may still choose), and
-the for ends as this table says (`severity` in `src/each.classes.ts`):
-
-| the other items' rounds | no item's round fails | some item's round fails     |
-| ----------------------- | --------------------- | --------------------------- |
-| one waits (W)           | the for waits         | fails; unknown if one holds |
-| none waits              | the max of S, K and M | fails; unknown if one holds |
-
-Once it ends stuck (K), later choices wait for it only if its K kinds hold,
-and where they disagree the ending is unknown (`for-waits`).
-
-An M kind abandons only the worlds where some item is of it:
-`r := for (c: x) { (c | 0) }` keeps the world `x is empty`, with its
-witness.
-
-**Calls taken by declaration in a round.** A round may call a function
-with a declared range and count, which is taken by its declaration as
-anywhere ("Calls"): the parameter's and domain's matches run for real on
-the round's item (`d(c: char)` on an integer round fails there), then the
-declared count says what the call may do: `<succeeds>` one result,
-`<fails>` none, `<decides>` either. A `<decides>` call does not split the
-world on whether it returns: the call may return on some items of the
-round's kind and fail on others. It splits the round instead: the branch that
-took the call is copied in two cases (`splitRound` in `src/machine.ts`;
-each copy's answer is kept in its stores, `Store.round`), one going on with
-the result, the other failing there. Only that branch is split; the
-round's other alternatives make their own calls, or none. The round's
-cases are then every way its calls may go, each holding the alternatives
-whose own answers do not contradict it (`casesOf` in `src/each.classes.ts`); a
-round of more than 6 such calls is not modelled, each doubling its cases.
-In the debugger such a split reads `cases @n · the call returns / fails`.
-Each case is classed as above, and the
-kind's round ends as its most severe case but F (`KindEnding` in
-`src/each.classes.ts`); it waits where a case waits and holds where a case holds.
-Where some case is F and another is not, the kind straddles: whether its
-round fails on an item depends on which case the item lands in, that is,
-on how the calls go on it. So after "every item is of a kind that does not
-always fail", the world is asked "the calls d[c] fail the body on no item
-of x" (the question `noFailingCase`, known by the for's tuple and its
-search's first skolem): yes, every item lands in a case that does not
-fail, and the straddling kinds end as those cases do; no, some item lands
-in a failing case, and the for fails (the world where no item is of a
-straddling kind is discharged, so the empty tuple is never said to fail).
-This partition is exact, relative to the callees' declarations: on `"0a"`
-with `{ one{ d[c] | 0 } }` the call `d['a']` fails, and the item lands in a
-case that does not fail. A range of a
-built-in type (`int`, `char`, `tuple`, `string`, `any`) is not run on the
-result: the result skolem is given its kind (`narrowedResult`), all that
-running it would conclude; a range of a user's type is run, and asks about
-the result, which abandons the world. Both are approved departures
-([departures.md](departures.md#skolemise-inside-a-round-of-a-for-checked-per-item-kind)).
-A kind whose cases mix S with K or M ends as K or M: a "may" relative to
-the callee's declaration, since some item may land in the K or M case. A
-for stuck so may go on in a run, where no item does: it is stuck only as
-a "may", one of verify's own approximations
-([below](#verifys-own-approximations-are-never-evidence); `EachState.ended`).
-So is one whose stuck round waits beside such work of its own (`goesOn`
-in `src/each.classes.ts`), which a run may fail or get past. Not where the
-world says, without asking, that no item is of a kind a run may get past;
-nor where it says that some item is of a kind stuck in every case and the
-kinds a run may get past only give a result beside the stuck case
-(`x[0] = 'a'` before `for (n: x) { d(n) }`): every item then gives a
-result or is stuck, and no run gets past.
-
-**A body that may choose waits as a choice does.** A run's rounds fork the
-for's own branch, so an each search whose body may choose starts its
-rounds only where a choice would be allowed (no earlier work may still
-choose), and while it has not ended it holds later choices back, as work
-that may still choose does (`eachMayChoose` in `src/each.classes.ts`). Once it is
-stuck for good (K) it holds them back only while a stuck round's leftover
-work may still choose, as that work would in a run: `c + 'a'` stuck lets a
-later `(1 | 2)` fire, a waiting `one{ c + 1 }` does not. Where the stuck
-kinds differ there, the order is the items', and the world says nothing
-(`for-waits`). Where it
-waits so, its world says nothing (`for-waits`): with `exists y { if (y >
-0) then {1} else {2}; r := for (c: x) { (c | c) }; y = r[0]; r }` the for
-waits behind the `if`, which waits for `y`, and the world is inconclusive,
-not stuck, as a run over `()` is not. Such a world waits where its stuck rounds
-do (`waitingWork`), as a run's for waits in those rounds' bodies, so the
-finding names their steps and their words, and a run confirms it, where
-they agree: every stuck round waits on the same work, at the same places,
-in the same words (`alike`). Where they differ in any of it, which one a
-run reaches first is the items' order, so the finding names the for ("for
-is stuck: some item of x is …"), and an example is a run stuck at any of
-the places the rounds wait at (`Waiting.sites`), a helper a round calls
-included, inside a run of that for (`Waiting.inside`: a helper may also be
-called from outside the for, at the same place in the source). Work a for's
-rounds wait on stands for that for whether they agree or not: a run is an
-example only where it waits at such a place inside that for, in a search
-the for runs or in a round of its body (`StuckAt.inside`, from the rounds
-a for's result waits for; work beside the for is not inside it), whatever
-else it waits on. With `x[0] = 1`, the filter `if (c = 1) then { () + 1 } else { 1
-}` and the body `() + 1; check<succeeds>{fail}`, a run on `(1,)` is stuck
-in the filter and never reaches the body's check. So `{ r :=
-for (c: x) { c + 1 }; r }` on `x: tuple` may get stuck, with `((),)`, and is
-proved after `for (c: x) { int[c] }`. Such a for's wait is the run's, so the
-world is stuck as a run is: only a for that waits on its rounds is
-verify's own waiting (`for-waits`). In the matched form below a body stuck
-for good stays not modelled: a matched for matches its argument once its
-condition is done, even while a body is stuck.
-
-**The for's tuple.** Where every succeeding round gives its own item, the
-tuple is `x` itself, exact. Where every succeeding round gives the same
-known value, made before the for (a constant, an outer skolem with or
-without an offset, `y + 1`, or a tuple of those, `(y, 1)`), the tuple is as
-long as `x`, sharing its length skolem, and every item is that value
-(`Skolem.same`, `sameValueTuple`), also exact: an item read in bounds is it,
-the tuple made one of known items has it at each position, and whether
-every item is of a kind asks "tuple of 0", then that value's kind. So `r :=
-for (c: x) { 1 }; r[0] > y` gives a finding with an example, and `r[0] = 2`
-never holds. Otherwise, where a round gives an integer or character
-computed from its item (`c + 1`, `c * 2`), different values on different
-kinds, a tuple holding the item (`(c, 1)`) or any other skolem, the for
-gives a fresh tuple skolem as
-long as `x` (`for(x)`: the two share one length skolem, so a fact about
-either length is about both, and both are made tuples of known items once
-the facts fix it), its items of the kinds the rounds' results may be. That
-is a summary (`World.summarised`): a finding only such worlds show needs a
-concrete example. Its length is `x`'s, so a path that asks only about its
-length keeps its witnesses; a path that asks about one of its items, or
-whether every item is of a kind, speaks of values the argument does not
-determine (`r := for (c: x) { c + 1 }; r[0] = 2` splits on `for(x).0 =
-2`, which no run takes), so it has no witness (`World.forResults`), and replay
-skips it. So has a path that asks about what was derived from an item: a
-sum or product of items, an item's own length, a skolem the facts tie to an
-item at a fixed distance, an append holding one, or the tuple of a for
-over an item, whose length is that item's, summarised or one value per
-item (`World.forResults` keeps each summarised tuple's source: its length
-is exact only where the source is not derived). A round that gives an unknown, a tuple holding one, a function
-value or a reference is not modelled.
-
-**Matched against a value.** A for in a function's tail is matched against
-its result (MFor, `forMatch` in `src/parser.ts`): each round has an input of
-its own, an unknown its body matches. In an each search that input is an
-unknown of the round, declared beside its item, which the round may bind.
-Each succeeding round must leave it the same value as the body gives (it
-does for `int[c]`, whose match binds it to `c`); anything else, an input
-left unbound included, is not modelled. The for's tuple is then also the
-argument's, matched in the for's own branch as a run matches it once the
-condition is done. A body whose match waits (`:int` on an unknown) makes
-the for wait (`for-waits`).
-
-**A tail `for (c: x) { n }` of a name** is MAll, `all{ c = x[c']; n }`, as
-is `all{ c: x; n }` written by hand. On a skolem `x`, after a split on "is
-a tuple", it gives its result at once, with no search (`allOver` in
-`src/each.ts`): with `n` the item, `x` itself (the items in order), an
-append included; with `n` a name whose value is known before the all and
-holds no unknown, a tuple as long as `x` every item of which is that
-value. A name still unknown runs as before (an unknown index, not
-modelled), and so does `x` that is no tuple (a call to it, stuck where it
-is neither a tuple nor a function).
-
-**A for with a filter.** funl writes a filter as further statements of
-the condition, `for (c: x; c > 0) { c }`. As in a run (the rewriter's iter
-FOR does the same): a filter that fails drops the item, its names scope
-over the body, the body runs once per success of the filter, a filter may
-not bind a variable from outside the for, and a filter stuck on an item
-holds back the items after it (`for (c: ((), 1); c > 0) { fail }` is
-stuck, `(1, ())` fails). A round then evaluates `for (filter) { body }`,
-the Machine's own for, with `c` bound to its item: it gives the item's
-SEGMENT of the result, a tuple of the results kept for it, 0 or 1 of them
-(more is not modelled). The classes are unchanged: a dropped item is an S
-round with an empty segment, so a for that only drops asks nothing.
-Comparisons in the filter split cells as the body's do, and a call taken
-by declaration in it gives call cases (`isD[c]`: returns, a segment of
-one; fails, an empty one; neither is F). One rule is added: in a filtering
-for, a round stuck, waiting or with several alternatives beside a round
-that may fail is unknown (`for-waits`), as a round that holds is, since the
-filter may be what is stuck, in its only alternative or in one beside
-others, and a stuck filter holds back the items after it: with the filter
-`1 | (c = 1; () + 1)` the round of `1` gives a result and is stuck, so on
-`(1, 0)` the round of `0` never runs and the for is stuck, while on `(0, 1)`
-it fails (conservative where it is the body that is stuck, after its filter
-finished). The scheduling
-rules are those of the body alone. The for's tuple, by the segments of its
-S rounds:
-
-| Segments                 | The for's tuple                                                                 |
-| ------------------------ | ------------------------------------------------------------------------------- |
-| every one has one result | as without a filter: x itself, one value per item, or a summary as long as x    |
-| every one is empty       | `()`, exactly                                                                   |
-| some empty, some not     | a tuple with a length of its own, between 0 and x's (`boundedTuple`), a summary |
-| one with several results | not modelled                                                                    |
-
-In the third case the items are the one value kept where each kept round
-gives the same one made before the for, else of the kinds the kept results
-may be, and among the kept cells where the kept rounds give their item
-(`' '` dropped leaves a tuple with no space in it). Its length is no fact
-of the argument (`World.boundedLengths`), so a path that asks about it, or
-about its items, has no witness. In a function's tail the for is matched
-against the result, each round's input then its kept result, or left
-unbound where its item is dropped; `all{ c: x; filter; e }` runs `all{
-filter; e }` per round, the same segment.
-
-**Not covered.** A nested `for (d: c)` over an item asks about the item,
-and is abandoned.
-
-## Verify's own approximations are never evidence
-
-Some of verify's steps stand in for what a run does: they end, or hold
-back, work a run carries on. Such work is one of verify's own
-approximations, all listed in one place (`approximationPending` in
-`src/verify.worlds.ts`):
-
-- **a call taken by its declaration**, its declared range, or a call to an
-  unknown type, until it is decided (its `opaque`, `assume`, `type-call`
-  or late call work): a run runs the callee's body, beside its
-  parameter's matches, and it may fail, return or hold where verify
-  waits, on the matches or as the body may fork;
-- **Skolemise of an ascription**: the step of one inside a function verify
-  runs (`opaque`), and an ascription or `:t` of the function's own code
-  that waits to be skolemised (`checkedAscription`): a run runs them as
-  written;
-- **a for over a tuple of unknown length**, checked per item kind, until it
-  is decided, unless it ended stuck for good where no run gets past it: one
-  that waits (`for-waits`: on its rounds, beside a failing round, as a
-  choice does, or on what a run over `()` never waits on), or that is stuck
-  only as a "may" ("How the rounds add up"; a round stuck beside an
-  alternative that failed while such work was unresolved counts: in a run
-  it may not have failed);
-- **any other search but a verification** (an `all`, a `check`, a for's
-  condition, an `if`, a `one`) a branch of which ended with such work
-  unresolved, or still waits on some: a run's search goes on there.
-
-The rule is one: **a world that ends, in any way, while some approximation
-in it is unresolved, or after a step that a run might have scheduled
-otherwise because of one, says nothing** (`unresolved`). What a run does
-past that work is not known: it may fail where verify waits, hold a choice
-that verify lets fire, or release work verify keeps waiting. A branch is
-marked (`Branch.tainted`, sticky, and passed on by forks) at these points:
-
-- **it fails** while some of its work is an unresolved approximation (read
-  before its work is dropped);
-- **a choice fires** in it while some of its work is an unresolved
-  approximation: a run's choice gate might have held the choice, and what
-  the choice binds may then resolve the approximation and hide it (`b`
-  below). A choice is a fork; a call taken by declaration (or a call to
-  an unknown type) that decides, standing for a body that may fork; or a
-  choice of a round of a for checked per item kind, or of a for of its
-  own, at any depth, which a run makes in the for's own branch
-  (`SearchState.forkedBranch`). Such a round is marked, and the for passes
-  it on unless no item lies in its cell;
-- **a search that may use references starts** while some of its work is
-  an unresolved approximation, whose real work may use them too (a run's
-  effect order holds the start of such a search, not the expansion of a
-  sequence around it); or a call taken by declaration decides while
-  earlier work may use references and the callee's body may too, which a
-  run's effect order would hold;
-- **a world is discharged** (by a range that rejects or never finishes on
-  a result, or by a for): the work beside the step that discharges it, and
-  the branches of the search it ends, count;
-- **a search ends** (gives its result, fails, discharges), not on a for's
-  condition giving one success of several, with a branch so marked, or
-  one still waiting on an approximation. A for checked per item kind counts
-  only the rounds of cells the world does not say, without asking, that no
-  item lies in (`EachState.taint`), at its ending and at a discharge it
-  asks for; and while such a round is marked, the for counts as unresolved
-  even once stuck for good.
-
-A world left stuck or with results also says nothing if some approximation
-in it is unresolved at its end. Such a world reads `unresolved`, except one
-left stuck on a call taken by declaration or on a for that waits, which
-keeps its words (`declaration-waits`, `for-waits`). The rule is read from
-the work's own state, never from the scheduler's gates: what is pending,
-what is decided, how a for ended. The scheduler is the Machine's own: no
-choice or effect waits longer for an approximation; one that goes on past
-it marks the branch instead.
-
-One exemption: a call's own matches run for real, before its body, and a
-run's body starts only once the work before it waits. So where a call's
-matches fail the branch before its `opaque` step was ever reached (never
-attempted, so no work before it ever waited), the run's body never ran
-either, and the call stands for nothing a run carries on. Once the step
-has been reached, the body may have run beside the matches in a run and
-bound what they wait on, and the step counts.
-
-A for over a tuple of unknown length whose rounds may use references, in a
-program that has them, is not modelled: a run's rounds run in the for's
-own branch, where one that may still use references (an unknown call, a
-`var`) holds a later one's reference operations back, as a choice holds
-later choices, and rounds checked apart do not keep that order.
-
-So, with
-
-```
-f(x: tuple)<decides> := {
-  x[1] = 0;
-  q := all{ (for (c: x) { if (c = 1) then { 1 | one{ () + 1 } } else { fail | fail } }) | 1 };
-  for (v: q) { one{ () + 1 } };
-  (fail | fail)
-}
-```
-
-the inner for waits (a failing item beside one that holds), the `all`
-with it, and the last `(fail | fail)` fires and fails: the world failed
-with the `all` unresolved, and says nothing. A run on `(0, 0)` is stuck
-(the for fails, `q` is `(1,)`, and the later for's `one{…}` holds the
-choice back), and one on `(1, 0)` fails. Likewise for a for waiting on a
-`y` never bound (a run over `()` ends it at once), a for stuck only where
-`d(n: int)<decides>: int := n` fails, `g[x]` with `g(n: any)<fails>: int
-:= fail` waiting behind a `one{…}`, an ascription `a: t := 1` waiting to
-be skolemised, and a declared range whose check waits on such a for
-beside an unsupported step (`t` accepts `(0,)` in a run: no discharge).
-And with
-
-```
-b(x: tuple) := {
-  z: any;
-  r := for (c: x) { z > 0; c };
-  for (v: (1,); r = ()) { one{ z > 0 } };
-  ({ z = 1; 1 } | { z = 1; fail }); 1
-}
-```
-
-the last choice fires while the first for waits, and binds `z`, which
-resolves it: the world ends with nothing unresolved, but the fork marked it.
-A run over `()` gives `r = ()` at once, the second for's `one{…}` holds the
-choice, and the run is stuck.
-
-What it costs, as the Machine runs those programs:
-
-- a for stuck only as a "may" is no evidence of a stuck run either:
-  `r := for (c: x) { all{ g(c) } }` with `g(n: int)<decides>` says
-  nothing, though a run on `(0,)` is stuck (relative to g's declaration,
-  one item may land where g fails, but the world does not follow the
-  other case);
-- a world that fails by work that waits on nothing of the approximation
-  says nothing too: `{ g[x]; (10, 20)[x] }` on a non-integer `x`, with g
-  waiting on its matches for good, fails in a run;
-- a choice that fires beside an approximation marks the world even where
-  nothing of it waits on the approximation's value: `for (exists z { r :=
-  for (c: x) { z > 0; c }; ({ z = 1; 1 } | { z = 2; 2 }) }) { 1 }` gives
-  `(1, 1)` in a run, and says nothing; as does an inlined `(a: any; a > 0;
-  (r: int := x) where a = (1 | 0))`, whose choice fires beside the
-  ascription's waiting step (review I1's program, which a run gives one
-  result).
-
-### Known open gaps
-
-The last review round's repros are open, each checked against the Machine
-(replay and the grid; the first two also hold on the code before the taint
-rule):
-
-- **False proof, a Skolemise step that forks.** `g(n:any)<fails>:int :=
-  fail; t(n:any) := 1 | fail; f(x:int)<succeeds> := { z:any; q :=
-  all{one{z>0}; g[0]}; for(q=()){one{z>0}}; h:t := 1; z=h }` is proved;
-  `f[0]` is stuck (the `one` holds the fork in `t`). The fork runs inside
-  the ascription's `assume` without marking the branch.
-- **False proof, a program that mentions references.** `f(x:tuple)<decides> := {
-  x[1]=0; for(c:x){if(c=0)then{fail}else{h:any; h[0]}} }` is proved alone;
-  `f[(1,0)]` fails in that program, but is stuck in any program that
-  mentions `alloc` anywhere, even unused (`h[0]` may then use references
-  and holds the generator). A run's effect gate depends on the whole
-  program; verify reads only the definition.
-- **Witness, a world's blocker confirmed by another's.**
-  `d(n:int)<decides>:int := n; f(x:int)<decides> := {
-  if(d[x])then{1}else{ord(0)}; ()+1 }` confirms `0` for a finding naming
-  `ord(0)`, which `f[0]` never reaches.
-- **Witness lost while a generator runs.** `f(x:tuple)<decides> := {
-  for(c:x; 1 | (()+1)){ord(0)}; 1 }` finds no example, though `(0,)` is
-  stuck at both sites (the snapshot has no `for-result` task yet).
-- **Precision, a mark before the effect gate.** `f(x:int)<succeeds> := {
-  z:any; all{one{z>0}; g[0]}; if(1)then{1}else{var a:=0; a}; z=1 }` (with
-  the `g` above) says nothing; the search is marked before the gate holds it.
-- **Precision, an excluded inner cell's fork.** A fork in a cell the world
-  excludes, inside a for nested in a round, reaches the outer round through
-  `forkedBranch` before the cell is filtered.
-
-Gaps 7 to 9, found by the differential oracle
-(`src/testing/differential.oracle.ts`), each with its repro in `src/testing/approximations.corpus.ts` and the
-entries of `KNOWN` in `src/verify.differential.test.ts` that cover it:
-
-- **False proof, the effect gate behind a for checked per item kind.**
-  `m(n: any) := alloc(n); f(x: tuple)<fails> := { for (c: x) { () + 1 };
-  for (c: x) { one{ () + 1 } }; (fail | fail) }` is proved; `f[(0,)]` is
-  stuck. Verify's own effect gate holds the second for ("waits its turn:
-  earlier work may still use references") behind the first, whose rounds
-  it summarises; a run's rounds are stuck on `() + 1` and hold nothing, so
-  the second for's `one{…}` holds `(fail | fail)`. Without the `alloc`
-  definition verify says stuck. With a `var` in f instead
-  (`f(x: tuple)<succeeds> := { r0 := for (c: x) { () + 1 }; r1 := for (c:
-  x) { c > 0 }; if (1) then { 1 } else { var w := 0; w } }`), the world
-  says stuck where a run on `(0,)` fails, and a stuck run is attributed to
-  "if waits its turn". KNOWN: the `EFFECT_GATE` entries (replay and
-  proved-violated on `(0,)`, unreported and witness-site).
-- **Replay, a witness drawn outside its world.** `witnesses` in
-  `src/world.witnesses.ts` draws a tuple of unknown length the world knows
-  nothing else of from fixed candidates, without `Skolem.allowed` or the
-  length of a for's result: for `f(x: tuple)<decides> := { r0 := for (c: x;
-  { c = 0; () + 1 }) { 1 }; (1 | 2) }`, the world "no item of x is an
-  integer equal to 0" is replayed on `(0, (1, 2))`, where it says 2 and the
-  run is stuck. A replay mismatch of the oracle, not of verify's verdict
-  (findings' witnesses are confirmed by a run). KNOWN: `WITNESS_OUTSIDE`.
-- **Witness, a count broken in a later alternative of the matches.**
-  `t(n:any)<iterates> := 0 | 1; f(x:t)<succeeds> :=
-  if(x=0)then{fail}else{1|2}` finds "may give several results (no example
-  found)", though `f[0]` gives two results from the second alternative.
-  The example search reads a body's count per alternative from the checked
-  form, whose `check<succeeds>` is stuck on the first alternative's count
-  and holds the second; likewise "may succeed" for `f(x:t)<fails> :=
-  if(x=0)then{1}else{ord(0)}`, whose call is stuck after publishing `1`.
-  KNOWN: `COUNT_EXAMPLE`.
-
-What is left is checked by no repro, or costs answers:
-
-- one approximation, the declared range (`assume`), has no program where
-  leaving it out changes a verdict: it is kept as the run's order says,
-  untested;
-- a search's ending counts every branch of it, also an `if` or a `one`
-  whose alternatives after the one taken still wait on an approximation,
-  which a run never reaches: such a world says nothing;
-- `Waiting.inside` names the outermost for of rounds that differ; a for
-  nested in one of its rounds is not asked of the run;
-- the costs above.
-
 ## The solver
 
 `src/solver.ts` keeps facts `x + k ≤ y + k'`, `<`, `=` and `≠` over integer
@@ -879,27 +239,6 @@ wrongly. Facts are capped at 32 variables; a fact past the cap is dropped,
 which can keep a world no argument takes (a possible false finding, never a
 missed one). `src/solver.test.ts` checks it against brute force over a box of
 integers.
-
-**Characters are code points.** A skolem known to be a character is held
-in the facts as its code point (`characterTerm`): `x = 'a'` is `x = 97`,
-and `x ≠ y` on two characters is a disequality. `ord(c)` is then an integer
-skolem with the fact `ord(c) = c`, and `0 ≤ ord(c) ≤ 1114111`; comparisons
-on it bound the character itself (`isDigit(c: char)<decides>: char := {
-ord(c) >= ord('0'); ord(c) <= ord('9'); c }` is proved). A witness's
-character is the one the facts pin it to, or a printable ASCII one at an
-end of its bounds (`ord(c) < 48` gives `'/'`), or a letter or digit inside
-them; one that a literal would not read back as (a surrogate, past the
-range) is never written: the world then has no witness, rather than a
-wrong one. A world whose characters can only be unprintable (`ord(c) <
-32`) has none either, nor one whose only character is a control character,
-which no literal holds; past ASCII the low end of the bounds is tried
-first, then `é`, `λ`, `€`, `😀` and the high end (`ord(c) > 200` gives
-`'É'`).
-
-A known imprecision: the facts are a zone, convex, so they cannot leave out
-the surrogates U+D800 to U+DFFF, which are no characters. A world such as
-`ord(c) = 55296` describes no argument, yet is not discharged: its finding
-is a "may … (no example found)", as no witness is written for it.
 
 **Bounds on arithmetic.** A computed skolem keeps its defining equation
 (`World.computed`) and gets the bounds its operands' bounds imply, when it is
@@ -941,8 +280,6 @@ violate" (rows T4, T44, Rec2). A stuck world is one of three things
   inconclusive (`declaration-waits`). That step waits longer than a body
   might ("The audit of skolem steps"), so the run may be stuck, fail or go
   on;
-- a for over a tuple of unknown length waits on its body: inconclusive
-  (`for-waits`, "A for over a tuple of unknown length");
 - a parameter's match still waits: the run is stuck in the call ("What is a
   call");
 - otherwise the body is stuck as a run on such an argument would be.
@@ -999,16 +336,16 @@ is checked for each alternative".
 
 ## Calls
 
-| Callee                                                       | Inside a verification                                                                                                                          |
-| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| a contract's wrapper around a skolem function                | taken by declaration: the function type's count and range (`contractAroundSkolem`)                                                             |
-| declared range and a count other than `<iterates>`           | taken by declaration, as the authors' Skolemise (`declaredRange`)                                                                              |
-| inlined, its body reaching an ascription of its value        | from the ascription on, taken by declaration ("Skolemise")                                                                                     |
-| anything else, not already running on this work's call chain | inlined, as the authors'                                                                                                                       |
-| already running (re-entrant), with a declared range          | taken by declaration: the declared count by induction, the result a skolem the range accepts                                                   |
-| re-entrant with no declared range, or `<iterates>`           | not modelled: inconclusive                                                                                                                     |
-| a skolem in the argument that `type` holds of                | taken as `<decides>` with no range: no result, or a fresh skolem (`callToType`)                                                                |
-| any other skolem called with no function type                | a split on "is a tuple", then on "is a function": a tuple is indexed; a function is not modelled (inconclusive); neither is stuck, as in a run |
+| Callee                                                       | Inside a verification                                                                        |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| a contract's wrapper around a skolem function                | taken by declaration: the function type's count and range (`contractAroundSkolem`)           |
+| declared range and a count other than `<iterates>`           | taken by declaration, as the authors' Skolemise (`declaredRange`)                            |
+| inlined, its body reaching an ascription of its value        | from the ascription on, taken by declaration ("Skolemise")                                   |
+| anything else, not already running on this work's call chain | inlined, as the authors'                                                                     |
+| already running (re-entrant), with a declared range          | taken by declaration: the declared count by induction, the result a skolem the range accepts |
+| re-entrant with no declared range, or `<iterates>`           | not modelled: inconclusive                                                                   |
+| a skolem in the argument that `type` holds of                | taken as `<decides>` with no range: no result, or a fresh skolem (`callToType`)              |
+| any other skolem called with no function type                | not modelled: inconclusive, also where it is known only to be a function                     |
 
 A call is taken by declaration only with the hypotheses of the declaration
 established at the call ("The hypotheses of a declaration"). Where one is
@@ -1281,10 +618,8 @@ runs fail.
 Also conservative (approved with the other inconclusive cases, "Departures
 from the authors"): a recursion through an ascription in a branch has no range (its
 body is not one ascription), so it is inconclusive (E1); a statement `z: any
-:= (x, 1)` forgets a tuple, which may then be no tuple, and a call to it is
-not modelled where it is a function, is stuck where it is neither a function
-nor a tuple, and where it is a tuple is read as one (E15: its findings have
-no example, the value being forgotten). And a `<fails>` ascription fails, where `<fails>`
+:= (x, 1)` forgets a tuple, and indexing an unknown tuple is not modelled
+(E15). And a `<fails>` ascription fails, where `<fails>`
 intersected with `<succeeds>` is an error in the rewriter.
 
 Measured with the rewriter's verify at `d0eabab` ("rejects" is its verdict on
@@ -1315,7 +650,7 @@ are not pinned.
 | F1      | `g := ((x:int) => (:int = (x > 0; x)) \| (:int = (x <= 0; 0))); f(y:int)<succeeds> := (t := all{g[y]}; t[1])`    | accepts f; runs fail | violated (g)            |
 | F2      | `g := ((x:int) => (w:any; (:int = (w = 5; x), w))); f(y:int)<succeeds> := (g(y)[1] = 7)`                         | accepts f; runs fail | violated (h)            |
 | E1      | `g(n:int)<succeeds> := if (n < 1) then {0} else {:int = g(n-1)}`                                                 | accepts g            | inconclusive            |
-| E15     | a statement `z: any := (x, 1)`, then `z` indexed                                                                 | rejects f            | violated (no example)   |
+| E15     | a statement `z: any := (x, 1)`, then `z` indexed                                                                 | rejects f            | inconclusive            |
 | VD1-VD6 | declared ranges, `:t = e` bodies                                                                                 | as pinned            | agree                   |
 
 The fuzz `src/verify.ascription.soundness.test.ts` generates callees with
@@ -1396,26 +731,23 @@ part, `…` for a name the machine made up.
 
 - **Replay** (`src/testing/replay.oracle.ts`). Every finished world yields
   witnesses: integers solving the facts (nearest zero, at the ends of the
-  bounds and inside), computed skolems computed from their operands, tuples
-  of unknown length as long as their length skolem says ("Tuples of unknown
-  length"), and, for a value the assumptions leave open, each kind (an
-  integer, `()`, a function, a tuple holding a function). The Machine run on each must end as
+  bounds and inside), computed skolems computed from their operands, and, for
+  a value the assumptions leave open, each kind (an integer, `()`, a
+  function, a tuple holding a function). The Machine run on each must end as
   the world says. A function the world knows is declared `<iterates>` is
   `(q: any)<iterates> => q`. A world is not replayed, and listed with the
   reason, where its path takes a call by its declaration; where it takes a
   call to an unknown type as `<decides>`; where it forgets an ascription's
-  value; where it asks about an item of a for's summarised tuple; where no
-  integers satisfying its facts are found; where it waits on a call taken
-  by its declaration, or on a for checked per item kind; where its body waits to bind an unknown
+  value; where no integers satisfying its facts are found; where it waits on
+  a call taken by its declaration; where its body waits to bind an unknown
   the matches made; where its check ended with no result while a match never
   finishes; where it has no check to count; or where the parameter's matches
   made a choice (a call's count is the sum over the alternatives, though a
   stuck world is still held to a stuck run).
 - **The grid** (`src/testing/grid.oracle.ts`). A proved function whose
   relied-on declarations are proved too, transitively, is run over a grid:
-  integers from -4 to 9, eight far from zero (to ±10^12), small tuples, a
-  character, strings and tuples mixing them with integers, and the program's
-  own boundaries (each integer it writes, with the one below
+  integers from -4 to 9, eight far from zero (to ±10^12), small tuples, and
+  the program's own boundaries (each integer it writes, with the one below
   and above). A stuck call is a violation; where the call ends with results,
   the checked form's count per alternative must be one the effect allows. A
   run the step budget cuts is passed over. A function whose own parameter
@@ -1423,85 +755,11 @@ part, `…` for a name the machine made up.
   only on arguments the caller supplies as keeping the type or the
   declaration (in the table, the row's own arguments); with none, the grid
   does not apply.
-- **The differential oracle** (`src/testing/differential.oracle.ts`, its
-  programs in `src/testing/differential.programs.ts`). The two above run
-  programs someone wrote. This one generates them from a seed: small
-  definitions of `f` built from the fragments that broke verify in review
-  (a for over x, or over `x[1]`, with or without a filter, holders, stuck
-  steps, gated and ungated failures, forks, cell splits, outer unknowns
-  bound later by a step, a choice or an ascription to a type that forks, a
-  pending declared call collected into a tuple a later for holds on, an
-  earlier generator woken by `q = r + (1,)`, declared callees of each
-  effect, a parameter of a user type that may give several alternatives,
-  a callee's parameter whose type interacts with its body, ascriptions in
-  callees and in inlined helpers, a range type that may discharge, guards
-  on x, steps that may use references, and an unused `alloc` definition).
-  The reviewers' repros, the known open gaps and the oracle's own review
-  repros (`src/testing/approximations.corpus.ts`) are run through it too.
-  Each call is observed as the program runs it: stuck, with every piece of
-  work it waits on (its place, the fors and searches it waits inside, its
-  reason and message), or with results, and the body's count in each
-  alternative of the parameter's matches (collected unchecked, so a wrong
-  count in one alternative does not hold the next back). Then:
-  - where the verdict is proved, violated or stuck and every relied-on
-    declaration is proved, f is run over the grid's arguments and every
-    tuple of length 0 to 2 over a pool of items (the program's literals and
-    their neighbours, a character, `()`, a string, the items of verify's
-    witnesses), in every order, of length 3 with every literal the program
-    writes in every position, and of length 4 where it reads index 3. For
-    "proved", every call that ends must keep the count and not be stuck,
-    whatever the findings say. Otherwise, where no world was inconclusive,
-    a stuck call must wait as one world of a stuck finding does, and a
-    wrong count must be one a finding names. A finding said of every call
-    must hold of each, and a finding with no example must have none among
-    the arguments verify searches within the budget its search gives a run
-    (past it, that is a note);
-  - each finding must have an eligible world (finished, nothing of
-    verify's own unresolved) that ends as it says; its witness must end so
-    in the body, and a stuck one must wait as one of those worlds does:
-    each piece of the world's work one of the call's, at its place, inside
-    its for, and for a blocker of the program's own (not a scheduler's
-    gate) with the same reason and message;
-  - replay must find no mismatch. Replay counts only witness runs that
-    ended; a run cut at its budget is run again with a larger one, and one
-    still cut is listed apart (`cut`), which its callers hold empty.
-
-  A run cut short is never agreement: it is run again with a larger budget,
-  and a "proved" with a run still cut fails, in either mode. Verify's claim
-  is relative to its program; a second mode, `alloc-context`, runs a proved
-  function's calls with an unused `alloc` definition added (where the
-  program mentions no reference, by `mentionsReferences`), which changes how
-  a run orders its effects (gap 2 above), and each failure says which mode
-  found it. Every distinct failure of a program is reported; the first few
-  are shrunk, each while it keeps its kind, mode and disputed claim or
-  blocker. `src/verify.differential.test.ts` runs a fixed range of seeds and
-  the corpus, with the failures known at the time listed by program, kind,
-  mode, disputed claim and argument, each run again on its argument; a
-  longer run is `FUNL_FUZZ=3000 npx vp test run
-  src/verify.differential.test.ts` (`FUNL_FUZZ_SEED` moves the range), which
-  also tries longer tuples over the whole pool. Its limits:
-  - a verdict less precise than it could be (gaps 5 and 6) is no failure;
-  - a world of a program with several closures of f (a choice before f's
-    definition) is held to some closure's call, not to its own;
-  - a count the counting run cannot establish (a match that waits on what
-    the body binds) is checked only against a "proved" (`uncounted`);
-  - a stuck run is accounted for by place and the program's own blockers;
-    a gate's wording, and a blocker naming an unknown of the world, are
-    matched by place only;
-  - the argument pool covers tuples up to length 4, of literals the
-    program writes; a value computed otherwise is reached only through
-    verify's witnesses;
-  - a missed example is judged against verify's search order and budget
-    as replicated here (without the `: type` arguments), so near the
-    budget's edge it may be a note where verify would find it, or the
-    reverse;
-  - `KNOWN` is keyed by exact shrunk text: a change to the generator means
-    rebuilding it.
 
 Over the 68 rows of `src/verify.table.test.ts`, replay runs 190 worlds on 710
 witnesses with no mismatch, and leaves 11 worlds, each because its path takes
 a call by declaration. The grid holds 186 functions (the shared `nat` and
-`three` once per row among them) to 9,472 runs, of which 9,463 finish, with
+`three` once per row among them) to 8,184 runs, of which 8,175 finish, with
 no violation and no stuck run; the rest are recursion from far arguments, cut
 by a smaller step budget.
 
@@ -1721,22 +979,18 @@ verify claims proved only for every argument. Approved as one principle:
   make no contract ("The hypotheses of a declaration"); theirs fires where
   the rewriter reaches it.
 - **Skolemise, beyond (a)-(h)**: held to the same hypotheses, and waiting as a
-  call taken by declaration does (c).
+  call taken by declaration does (c); E15 inconclusive.
 - **`binds-across-check`.** A world whose body waits to bind an unknown the
   parameter's type made is inconclusive. The rewriter's answer on such
   programs is not measured.
 - **References** make a verification inconclusive. They have none.
-- **A finding only summarised worlds show** ("Tuples of unknown length"),
-  with no example, is inconclusive (`summarised`), as `{ s: string = "ab";
-  … }` read at two unknown indices can be.
-- **`for` over a tuple of unknown length** is checked once per item kind
-  ("A for over a tuple of unknown length"); a kind on which its body gives
-  several results, a filter keeping an item more than once, and an unknown
-  index are not modelled:
-  inconclusive. A world stuck with such a for waiting, on its rounds or as
-  a choice does, is inconclusive (`for-waits`), and so is any world that
-  ends while such a for, a call taken by declaration or a Skolemise step
-  is unresolved ("Verify's own approximations are never evidence").
+- **`string` of a skolem tuple of unknown length** makes a verification
+  inconclusive ("Verify does not model string of a tuple of unknown
+  length"), so a parameter `x: string`, a callee declared `: string`, or a
+  `: string` ascription in the body (`s: string = "ab"`, whose value is
+  skolemised) does.
+  The rewriter has no `string` type (an approved departure,
+  [departures.md](departures.md#a-string-type)).
 - **An `<iterates>` callee is inlined**, not taken by its declaration, and a
   recursive one is inconclusive.
 - **A call holding an unknown** in its argument or captures is inlined, or,
@@ -1746,21 +1000,9 @@ verify claims proved only for every argument. Approved as one principle:
 - **A recursion through an ascription in a branch** (E1) has no declared
   range, so it is inconclusive, where the rewriter unfolds it and accepts it.
 - **A skolem applied as a function that is not a type** (`VSkolApply`): the
-  authors give its result a fresh skolem; funl splits on "is a tuple", then
-  on "is a function". A function is inconclusive ("Verify does not model a
-  call to an unknown function with no function type"); neither a function
-  nor a tuple, the call is stuck, as a run applying an integer, a character
-  or a reference is, so `f(t: any, x: any)<decides> := t[x]` may get stuck,
-  with `f[0, 0]` ([departures.md](departures.md#a-call-to-a-skolem-that-is-neither-a-function-nor-a-tuple-is-stuck)).
-- **Tuples of unknown length** ("Tuples of unknown length"): `x[i]` on a
-  skolem tuple splits on its bounds, so `f(x: any)<succeeds> := { tuple[x];
-  x[0] }` is violated with `f[()]`, where `VSkolApply` accepts it; `+` on
-  skolem tuples appends, where the rewriter is stuck; `string` asks whether
-  every item is a character (the rewriter has no `string`,
-  [departures.md](departures.md#a-string-type)); a `for` over a skolem tuple
-  is checked once per item kind, where the rewriter runs one optimistic round
-  (`VSkolApply` on `x[i]`), so `for (c: x) { int[c] }` declared
-  `<succeeds>` on `x: tuple` is violated with `((),)`.
+  authors give its result a fresh skolem; funl is inconclusive, as for
+  `f(t: any, x: any)<decides> := t[x]` ("Verify does not model a call to an
+  unknown value with no function type").
 - **The solver** sharpens a bound with a disequality (row range-down), and a
   computed integer keeps the bounds its operands give, for sums, differences
   and products (rows range-sum, mult), where theirs is a fresh unknown. On
@@ -1814,20 +1056,29 @@ count is stuck, all as theirs.
 - **Discharged copies in the debugger.** Should a comparison the world
   already decides show as a pruned branch in the tree, for teaching, although
   no state is copied for it?
-- **Not modelled**, inconclusive: a `for` over a tuple of unknown length
-  whose filter keeps an item more than once, or whose body gives several
-  results on an item, an unknown
-  index into one, appending a tuple that holds an unknown or
-  a function to one, skolem references, two different skolems that are not
-  integers.
+- **Not modelled**, inconclusive: tuples of unknown length, skolem
+  references, two different skolems that are not integers.
 - **`x = (x,)` on a skolem** splits "tuple of 1" again and again: each world
   where the skolem is not such a tuple fails, and the deepest is abandoned
   by the assumption budget. `f(x: any)<succeeds> := { x = (x,); 1 }` is
   violated ("may fail", with a deeply nested tuple as the example), and its
   report also lists the budget reason. The verdict is right: no ground value
   equals a tuple of itself.
+- **`+` on two skolems known to be tuples** of unknown length is stuck
+  ("+ only accepts integers"), where every run appends:
+  `f(p: any, q: any)<decides> := (tuple[p]; tuple[q]; p + q)` reads "may get
+  stuck (no example found)". A false finding, never a false "proved".
 - **Not attempted**: SMT, invariant inference. A declared range is the only
   invariant a recursive call is taken by.
+- **Proved follows the authors, not a soundness proof.** This is the verifier
+  as the authors' rewriter has it. Work beyond it lives on the branch
+  `verify-unknown-length`: tuples of unknown length, a taint rule that keeps
+  verify's approximations from counting as evidence, and an oracle that
+  checks verify against the Machine on generated programs. That oracle found
+  programs where verify proves a function and the Machine's run of it is
+  stuck, some of them through the order in which equations wait (whether a
+  branch fails or is stuck depends on it, in the authors' rewriter too). A
+  principled design is left open.
 
 ## The analysis (`src/infer.ts`)
 

@@ -51,16 +51,8 @@ export type TypeName = "int" | "char" | "string" | "tuple" | "any" | "type";
  */
 export type EffectName = "alloc" | "read" | "write";
 
-/**
- * Pure built-in functions that compute a value: `ord` gives a character's
- * code point, an integer (funl's own; the rewriter has none, an approved
- * departure in docs/departures.md). Neither a type nor a reference
- * operation.
- */
-export type ComputeName = "ord";
-
 /** Built-in functions, reserved names whose values are applied like any function. */
-export type BuiltinName = TypeName | EffectName | ComputeName;
+export type BuiltinName = TypeName | EffectName;
 
 export const builtinNames: readonly BuiltinName[] = [
   "int",
@@ -72,7 +64,6 @@ export const builtinNames: readonly BuiltinName[] = [
   "alloc",
   "read",
   "write",
-  "ord",
 ];
 
 export function isTypeName(name: BuiltinName): name is TypeName {
@@ -87,25 +78,6 @@ export function isTypeName(name: BuiltinName): name is TypeName {
     case "alloc":
     case "read":
     case "write":
-    case "ord":
-      return false;
-  }
-}
-
-/** Whether a built-in is a reference operation: alloc, read or write. */
-export function isEffectName(name: BuiltinName): name is EffectName {
-  switch (name) {
-    case "alloc":
-    case "read":
-    case "write":
-      return true;
-    case "int":
-    case "char":
-    case "string":
-    case "tuple":
-    case "any":
-    case "type":
-    case "ord":
       return false;
   }
 }
@@ -863,7 +835,7 @@ export function mentionsReferences(expression: Expression): boolean {
     case "current":
       return true;
     case "builtin":
-      return isEffectName(expression.name);
+      return !isTypeName(expression.name);
     case "integer":
     case "char":
     case "variable":

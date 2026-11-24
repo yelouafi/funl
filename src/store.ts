@@ -1,10 +1,9 @@
 import { parameterSource, unreachable } from "./ast.ts";
 import type { Pattern } from "./ast.ts";
 import { charText, stringText } from "./lexer.ts";
-import type { Environment, RefId, SkolemId, Value, Variable, VariableId } from "./runtime.ts";
-import { markedSkolemText } from "./world.state.ts";
-import type { WorldHolder } from "./world.state.ts";
-import { resolveSkolem } from "./world.ts";
+import type { Environment, RefId, Value, Variable, VariableId } from "./runtime.ts";
+import { markedSkolemText, resolveSkolem } from "./world.ts";
+import type { WorldHolder } from "./world.ts";
 
 interface Cell {
   readonly name: string;
@@ -41,14 +40,6 @@ export interface Store {
    * world, in any nested search, shares the holder.
    */
   readonly world: WorldHolder | null;
-  /**
-   * Inside a round of a for checked per item kind (src/each.ts), in any
-   * search nested in it: the round's case, how each call taken by its
-   * <decides> declaration there went (returned or not). Null outside a
-   * round. A round's case is not the world's: another round, or another
-   * case of this one, may take the call the other way.
-   */
-  round: ReadonlyMap<SkolemId, boolean> | null;
 }
 
 export function createStore(
@@ -63,7 +54,6 @@ export function createStore(
     refs,
     written: new Set(),
     world,
-    round: null,
   };
 }
 

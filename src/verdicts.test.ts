@@ -354,18 +354,14 @@ apply[gg, 2]`;
 
   it("never says proved where running has no verdict: it is inconclusive (F2)", () => {
     // Running decides none of them, and each has a call that does not keep
-    // the effect: the first is stuck on f[((), ()), 0, 1] in a world that
-    // reads h at two unknown indices, which summarises it, and no example
-    // confirms; the second uses a reference; the third calls a type, whose
-    // result may be anything, and is stuck on one that is stuck itself.
-    // (An h that is neither a tuple nor a function is a stuck finding, as a
-    // run on such an h is stuck: hence tuple[h] and type[h].)
+    // the effect: the first is stuck on f[(y => (y | y)), 1], the others
+    // wait for good.
     const sources = [
       `g(h: type{(:int)<succeeds> => :int}, n: int)<succeeds>: int := h[n];
-f(h: any, i: int, j: int)<decides> := { tuple[h]; a := h[i]; b := h[j]; if (i = j) then { 1 } else { g(h, j) } };
+f(h: any, x: int)<succeeds> := g(h, x);
 0`,
       "f(x: any)<decides> := { var c := 0; x > 0; 1 }; 0",
-      "f(h: any)<decides> := { type[h]; one{ h[1] } }; 0",
+      "f(h: any)<decides> := { one{ h[1] } }; 0",
     ];
     for (const source of sources) {
       const result = found(source);
@@ -378,13 +374,12 @@ f(h: any, i: int, j: int)<decides> := { tuple[h]; a := h[i]; b := h[j]; if (i = 
       expect(result.complete).toBe(true);
     }
     expect(
-      new Machine(parse(`${sources[0]?.replace(/0$/, "")}f[((), ()), 0, 1]`)).run().status,
+      new Machine(parse(`${sources[0]?.replace(/0$/, "")}f[((y: any) => (y | y)), 1]`)).run()
+        .status,
     ).toBe("stuck");
-    expect(
-      new Machine(
-        parse("f(h: any)<decides> := { type[h]; one{ h[1] } }; f[(y: any) => (1, 2) + 1]"),
-      ).run().status,
-    ).toBe("stuck");
+    expect(new Machine(parse("f(h: any)<decides> := { one{ h[1] } }; f[5]")).run().status).toBe(
+      "stuck",
+    );
   });
 
   it("checks no heap effect: a function whose count is proved stays proved (F4)", () => {
