@@ -9,7 +9,7 @@ import {
 import type { Atom, Expression } from "./ast.ts";
 import { atomStringText, charText } from "./lexer.ts";
 import type { Operation, Value } from "./runtime.ts";
-import { dereference, formatValue, knownString } from "./store.ts";
+import { inspect, formatValue, knownString } from "./store.ts";
 import type { Store } from "./store.ts";
 import type { SourceRange } from "./source.ts";
 
@@ -131,7 +131,7 @@ export function showDestination(store: Store, destination: Value): string {
   if (destination.kind !== "variable") return shown;
   const name = store.cells.get(destination.id)?.name;
   if (name === undefined || name.startsWith("$")) return shown;
-  return dereference(store, destination).kind === "variable" ? shown : `${name} (is ${shown})`;
+  return inspect(store, destination).kind === "variable" ? shown : `${name} (is ${shown})`;
 }
 
 /**
@@ -142,7 +142,7 @@ export function isMultiTuple(store: Store, value: Value): boolean {
   return (
     value.kind === "tuple" &&
     value.items.length !== 1 &&
-    knownString(value.items.map((item) => dereference(store, item))) === null
+    knownString(value.items.map((item) => inspect(store, item))) === null
   );
 }
 
@@ -156,8 +156,8 @@ export function describeOperation(store: Store, operation: Operation): string {
       // the value, never overwritten.
       return `${expressionText(operation.expression)} → ${to(operation.destination)}`;
     case "unify": {
-      const left = dereference(store, operation.left);
-      const right = dereference(store, operation.right);
+      const left = inspect(store, operation.left);
+      const right = inspect(store, operation.right);
       // Only describe a fresh internal wire as recording a result. If already bound,
       // its remaining unification is a real constraint and must still read as one.
       for (const [destination, value] of [
@@ -177,8 +177,8 @@ export function describeOperation(store: Store, operation: Operation): string {
       return `${show(operation.left)} ${operation.operator} ${show(operation.right)} → ${to(operation.destination)}`;
     case "apply": {
       // A core application is Verse's f[x]: `f[a, b]`, `f[]`, `t[0]`.
-      const callee = dereference(store, operation.callee);
-      const argument = dereference(store, operation.argument);
+      const callee = inspect(store, operation.callee);
+      const argument = inspect(store, operation.argument);
       const inside =
         argument.kind === "tuple" && isMultiTuple(store, argument)
           ? argument.items.map(show).join(", ")
@@ -233,7 +233,7 @@ export function callLabel(
   operation: Pick<Extract<Operation, { kind: "apply" }>, "name" | "argument">,
 ): string {
   const show = (value: Value): string => formatValue(store, value, { showInternalNames: false });
-  const argument = dereference(store, operation.argument);
+  const argument = inspect(store, operation.argument);
   const inside =
     argument.kind === "tuple" && isMultiTuple(store, argument)
       ? argument.items.map(show).join(", ")

@@ -279,13 +279,40 @@ the parameter's type made (`binds-across-check`); a call taken by
 declaration that waits behind earlier choices (`declaration-waits`), or
 falls outside its hypotheses; a world that ends, in any way, while a call
 taken by declaration, a Skolemise step or a for over a tuple of unknown
-length that verify stands in for is unresolved, or after a choice or a
-reference step fired beside one (`unresolved`: a run carries that work on,
-and the authors' rewriter would conclude from such a world); a for over a
+length that verify stands in for is unresolved, or after a step that
+changed something while one was reached and unresolved, in its branch or
+one around it (`unresolved`, rule D: a run carries that work on, and the
+authors' rewriter would conclude from such a world); a verification whose
+world read something its function captures that was still unbound, once
+the branch that made it could step no more (`open-capture`); a for over a
 tuple of unknown length whose rounds may use references; an `<iterates>` callee, a call holding an
 unknown, a caller of an inconclusive callee, and a finding that only a
 world summarising a tuple of unknown length shows, with no example
 (`summarised`). Each is described in [verify.md](verify.md#approved).
+
+**Awaiting the user's confirmation.** The rule for verify's own
+approximations was approved as marks at a choice, a failure or a reference
+step fired beside an unresolved approximation (the taint rule). Rule D
+([verify.md](verify.md#verifys-own-approximations-are-never-evidence))
+replaces it with a stricter one: any step that changes something while an
+approximation is reached and unresolved, in the branch or one around it,
+marks the branch, and a for that delivers a success of its condition takes
+its marks. It closes false proofs the taint rule left (a Skolemise fork, a
+child search's fork while the for around it waits, a delivered success),
+and costs proofs a run confirms (a binding that releases a waiting for).
+Two changes beside it are verify's own reading too, and await the same
+confirmation: a for checked per item kind that ended stuck answers the
+effect gate from what it left ("no", "yes" or doubtful), and a
+verification runs once the branch that made its function can step no
+more (before a step that would end that branch), so that what the function
+captures is bound as far as the branch binds it; a world that reads a
+captured cell still unbound then says nothing (`open-capture`). The
+rewriter verifies where it reaches the definition, and so did funl: on
+`y: any; f(a: int) := 8 - (3 * y; a)`, where y is never bound, the rewriter
+says stuck and funl now says nothing (`machine.verse.test.ts`, OV4).
+Verse has neither verify's approximations nor its captures' refresh, so
+none of these changes a behaviour Verse defines; they change verdicts the
+approved rule gave, and OV4's against the rewriter.
 
 #### A sharper solver
 

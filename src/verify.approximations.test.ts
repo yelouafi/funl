@@ -160,19 +160,23 @@ describe("verify's own approximations are never evidence", () => {
     expect(run(source, "(0,)")).toEqual(["stuck", []]);
   });
 
-  it("marks no reference step before it is reached", () => {
-    // z = 1 ends the for before the if, the step with references, starts.
+  it("says nothing past a binding that releases a for verify stands in for (rule D)", () => {
+    // z = 1 ends the for before the if, the step with references, starts;
+    // but z = 1 is itself a step taken while the for waits, which is in
+    // doubt: a cost of rule D.
     const source =
       "f(x: tuple)<succeeds> := { z: any; r := for (c: x) { z > 0; c }; z = 1; if (1) then { r } else { var h := 0; h } }";
-    expect(verified(source).verdict).toBe("proved");
+    expect(reasons(verified(source))).toEqual(["unresolved"]);
     expect(run(source, "()")).toEqual(["complete", ["()"]]);
     expect(run(source, "(0,)")).toEqual(["complete", ["(0,)"]]);
   });
 
-  it("takes no mark from a fork in a round of a cell no item lies in", () => {
+  it("says nothing past a for that waits, even where its forks lie in no item's cell", () => {
+    // The second for steps while the first waits on z (rule D), whatever
+    // cell its fork is in.
     const source =
       "f(x: tuple)<decides> := { for (a: x) { a = 0 }; z: any; r := for (c: x) { z > 0; c }; q := for (c: x) { if (c = 0) then { 1 } else { 1 | fail } }; z = 1; r }";
-    expect(verified(source).verdict).toBe("proved");
+    expect(reasons(verified(source))).toEqual(["unresolved"]);
     expect(run(source, "(0,)")).toEqual(["complete", ["(0,)"]]);
     expect(run(source, "(1,)")).toEqual(["complete", []]);
   });
@@ -196,10 +200,10 @@ describe("verify's own approximations are never evidence", () => {
     expect(run(source, "()")).toEqual(["complete", []]);
   });
 
-  it("lets two fors waiting on the same unknown go on once it is bound", () => {
+  it("says nothing of two fors waiting on the same unknown once it is bound (rule D)", () => {
     const source =
       "f(x: tuple)<succeeds> := { y: any; r := for (a: x) { one{ y > 0 }; a }; for (b: x) { one{ y > 0 }; b }; y = 1; r }";
-    expect(verified(source).verdict).toBe("proved");
+    expect(reasons(verified(source))).toEqual(["unresolved"]);
     expect(run(source, "(1, 0)")).toEqual(["complete", ["(1, 0)"]]);
   });
 });

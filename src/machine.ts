@@ -56,7 +56,8 @@ import type { Question, WorldHolder } from "./world.state.ts";
 import { cellItem, forgetItem } from "./world.cells.ts";
 import { ask, assume, questionSkolems, questionText } from "./world.ts";
 import { CELLS_PER_KIND, allOver, eachInto, eachOver, roundCondition } from "./each.ts";
-import { ROUND_CALLS, eachMayChoose } from "./each.classes.ts";
+import { ROUND_CALLS, eachMayChoose, eachMayUseReferences } from "./each.classes.ts";
+import { inDoubt } from "./verify.doubt.ts";
 import { cellText, sameCell, splitCell, wholeLine } from "./cells.ts";
 import { reachesUnknown } from "./declaration.ts";
 import {
@@ -223,7 +224,8 @@ export class Machine {
 
   /** Perform one observable transition, including at most one inner transition. */
   step(): StepEvent | null {
-    return stepSearch(this.state);
+    // The program's own search is in no world: nothing is in doubt around it.
+    return stepSearch(this.state, PROGRAM_CONTEXT);
   }
 
   /**
@@ -238,7 +240,7 @@ export class Machine {
     // So does it share the set of early calls: a call only peeked at was not made.
     const early = this.early === null ? null : [...this.early];
     try {
-      return stepSearch(cloneSearch(this.state));
+      return stepSearch(cloneSearch(this.state), PROGRAM_CONTEXT);
     } finally {
       if (refs && next !== undefined) refs.next = next;
       if (this.early !== null && early !== null) {
@@ -311,7 +313,7 @@ function createSearch(
   // A verification starts a world of its own; any other search is in its branch's world.
   const world: WorldHolder | null =
     request.kind === "verify"
-      ? { current: newWorld(argumentName(request.lambda.parameter)) }
+      ? { current: newWorld(argumentName(request.lambda.parameter)), readsOpen: false }
       : (outerStore?.world ?? null);
   const store = createStore(outerStore?.refs, world);
   if (outerStore) captureHeap(outerStore, store);
@@ -582,34 +584,82 @@ function choosesInRun(current: Task, transition: Transition): boolean {
 
 /**
  * Whether a step that goes on is one a run's effect order might have held
- * where verify does not (Branch.tainted): a search that may use references
- * starting while some of verify's own approximations in the branch is
- * unresolved, whose real work may use them too (the run's own gate holds
- * the start of such a search, not the expansion of a sequence around it);
- * or a call taken by declaration that decides while earlier work may use
- * references, where a run's body that may use them waits its turn.
+ * where verify does not (Branch.tainted): a call taken by declaration that
+ * decides while earlier work may use references, where a run's body that
+ * may use them waits its turn. Rule D does not see it: the call's own
+ * decision is not in doubt of itself, and the earlier work need not be an
+ * approximation (`h[0]` beside `g[x]`). A search that starts while an
+ * approximation is pending is a step rule D marks.
  */
 function firesPastOwnApproximation(
   state: SearchState,
   branch: Branch,
   current: Task,
   transition: Transition,
-  entry: SearchEntry | undefined,
   effectAllowed: boolean,
 ): boolean {
   if (!state.references || branch.store.world === null || transition.kind === "blocked") {
     return false;
   }
   const { operation } = current;
-  if (operation.kind === "opaque") {
-    return !effectAllowed && expressionMayUseReferences(operation.call.lambda.body);
-  }
   return (
-    transition.kind === "collect" &&
-    (entry === undefined || !entry.ready) &&
-    mayUseReferences(branch.store, operation) &&
-    pendingIn(branch, current)
+    operation.kind === "opaque" &&
+    !effectAllowed &&
+    expressionMayUseReferences(operation.call.lambda.body)
   );
+}
+
+/**
+ * Whether waiting work holds later reference operations back (the effect
+ * gate): by its operation, but a for checked per item kind that ended
+ * stuck for good by what it left (eachMayUseReferences). One whose answer
+ * is doubtful lets work through, and counts as unresolved instead
+ * (liveApproximation in src/verify.doubt.ts).
+ */
+function holdsReferences(branch: Branch, task: Task): boolean {
+  const answer = eachMayUseReferences(branch, task);
+  return answer === null ? mayUseReferences(branch.store, task.operation) : answer === "yes";
+}
+
+/**
+ * Whether new work stands at its place for the same computation as the
+ * approximation that made it (Task.attempted): a call taken by declaration
+ * that becomes another step of it or its range's assume, a call that
+ * becomes a late one, an ascription that becomes its skolemised step.
+ */
+function replacesApproximation(previous: Operation, next: Operation): boolean {
+  const approximation = (operation: Operation): boolean =>
+    operation.kind === "opaque" ||
+    operation.kind === "assume" ||
+    operation.kind === "type-call" ||
+    (operation.kind === "apply" && operation.late === true);
+  const ascription =
+    previous.kind === "evaluate" &&
+    (previous.expression.kind === "ofType" || previous.expression.kind === "ascription");
+  // A call becoming late is held at its place; one taken by declaration
+  // emits its matches before its opaque step, which is not reached yet.
+  const late = previous.kind === "apply" && next.kind === "apply" && next.late === true;
+  return late || ((approximation(previous) || ascription) && approximation(next));
+}
+
+/**
+ * What a step inside a search reads of the branches around it, up to its
+ * world. Outside any verification, PROGRAM_CONTEXT: nothing.
+ */
+interface StepContext {
+  /**
+   * Rule D (src/verify.doubt.ts): a branch around this search has one of
+   * verify's own approximations reached and unresolved, so whatever
+   * changes in this search is in doubt too.
+   */
+  readonly doubt: boolean;
+}
+
+const PROGRAM_CONTEXT: StepContext = { doubt: false };
+
+/** Whether a task runs, or is to start, a verification. */
+function isVerification(task: Task): boolean {
+  return task.operation.kind === "verify";
 }
 
 /** The branch of a search whose last step made a choice in a run's sense, read after the step. */
@@ -700,7 +750,7 @@ function cloneSearch(state: SearchState, world: WorldHolder | null = null): Sear
  */
 function ownWorld(state: SearchState, branch: Branch): WorldHolder | null {
   if (state.kind !== "verify" || branch.store.world === null) return null;
-  return { current: branch.store.world.current };
+  return { current: branch.store.world.current, readsOpen: branch.store.world.readsOpen };
 }
 
 function outerBindingInfo(store: Store, id: number): { readonly outerId?: number } {
@@ -708,10 +758,10 @@ function outerBindingInfo(store: Store, id: number): { readonly outerId?: number
   return outerId === undefined ? {} : { outerId };
 }
 
-function stepSearch(state: SearchState): StepEvent | null {
+function stepSearch(state: SearchState, context: StepContext): StepEvent | null {
   const branch = nextBranch(state);
   if (branch === undefined) return null;
-  const event = stepBranch(state, branch);
+  const event = stepBranch(state, branch, context);
   if (branch.status === "succeeded" && branch.settled) branch.successAt = ++state.successes;
   return event;
 }
@@ -797,7 +847,16 @@ function resumeAfterBody(state: SearchState, outerStore: Store): void {
   }
 }
 
-function stepBranch(state: SearchState, branch: Branch): StepEvent {
+/**
+ * `ending`: a step that ends the branch may go on although a verification
+ * here could still step (see `endingHeld`); set once every one is blocked.
+ */
+function stepBranch(
+  state: SearchState,
+  branch: Branch,
+  context: StepContext,
+  ending = false,
+): StepEvent {
   const branchIndex = state.branches.indexOf(branch);
   // A branch takes the heap when it first steps after the alternatives
   // before it. Worlds are separate hypothetical calls, not alternatives in
@@ -812,6 +871,8 @@ function stepBranch(state: SearchState, branch: Branch): StepEvent {
   if (ownTurn && !branch.settled) takeTurn(state, branch);
 
   if (branch.work.length === 0) {
+    // A result is a change: one reached while work around is in doubt is too (rule D).
+    branch.tainted ||= context.doubt;
     branch.status = "succeeded";
     return recordEvent(state, branch, {
       kind: "succeeded",
@@ -833,16 +894,40 @@ function stepBranch(state: SearchState, branch: Branch): StepEvent {
     const operation = task.operation;
     choiceAllowed =
       choiceAllowed && !mayChoose(operation, branch.store) && !eachMayChoose(branch, task);
-    effectAllowed =
-      effectAllowed && !(state.references && mayUseReferences(branch.store, operation));
+    effectAllowed = effectAllowed && !(state.references && holdsReferences(branch, task));
   };
-  for (const [index, current] of branch.work.entries()) {
+  // A verification runs once nothing else here can step (deferred), so
+  // that what its function captures is bound as far as this branch binds
+  // it (proviso 2 of docs/verify.md). Verifications neither choose nor use
+  // references, so trying them last moves no gate.
+  // Only a run that verifies has verification work.
+  const order =
+    state.limits !== null && branch.work.some(isVerification)
+      ? [...branch.work.entries()].sort(
+          ([, left], [, right]) => Number(isVerification(left)) - Number(isVerification(right)),
+        )
+      : branch.work.entries();
+  // A step that would end the branch (a failure, an error) while a
+  // verification here can still step waits for it first: the branch binds
+  // nothing more, and the verification would not run otherwise.
+  let endingHeld = false;
+  for (const [index, current] of order) {
     const previousWait = current.waiting;
     if (!needsAttempt(current, branch.revision)) {
       passWaiting(current);
       continue;
     }
 
+    // Reached: the run's real work stands here from now on (Task.attempted).
+    current.attempted = true;
+    // Rule D (src/verify.doubt.ts): taken before the step, and marked only
+    // where it changes something.
+    const doubtful =
+      branch.store.world !== null && (context.doubt || inDoubt(branch, current, state.references));
+    /** Rule D's mark, at a step that changes something. */
+    const changes = (): void => {
+      branch.tainted ||= doubtful;
+    };
     const internal = isBookkeeping(branch.store, current.operation);
     const entry = branch.searches.get(current.id);
     let committed = false;
@@ -871,10 +956,14 @@ function stepBranch(state: SearchState, branch: Branch): StepEvent {
       // A choice that fires while some of verify's own approximations in
       // the branch is unresolved: a run's choice gate might have held it,
       // and what it binds may then resolve the approximation (Branch.tainted).
+      // Rule D marks the same step once the approximation is reached; this
+      // mark, older, counts one not reached yet too, and is kept: a test
+      // (review I1's program) reads differently without it and the
+      // failure mark below.
       state.forkedBranch = branch.id;
       if (pendingIn(branch, current)) branch.tainted = true;
     }
-    if (firesPastOwnApproximation(state, branch, current, transition, entry, effectAllowed)) {
+    if (firesPastOwnApproximation(state, branch, current, transition, effectAllowed)) {
       // A run's effect order might have held this step (Branch.tainted).
       branch.tainted = true;
     }
@@ -963,6 +1052,7 @@ function stepBranch(state: SearchState, branch: Branch): StepEvent {
           rounds: [],
           ready: true,
         });
+        changes();
         branch.revision++;
         return recordEvent(state, branch, {
           kind: "progress",
@@ -986,24 +1076,25 @@ function stepBranch(state: SearchState, branch: Branch): StepEvent {
       if (search.kind === "verify") enforceLimits(search);
       // A broken search can give no result, so the rest of it is not run.
       search.forkedBranch = null;
-      const event = brokenBranch(search) === undefined ? stepSearch(search) : null;
+      // What this branch has in doubt is in doubt inside the search too,
+      // but for a verification, whose worlds start a world of their own.
+      // A verification starts a world of its own, with no doubt around it.
+      const inner: StepContext = { doubt: search.kind !== "verify" && doubtful };
+      const event = brokenBranch(search) === undefined ? stepSearch(search, inner) : null;
       const forked = entry.request.kind === "each" ? forkedIn(search) : null;
       if (forked !== null) {
         // A round's choice, or one of a for of its own, is a choice of the
-        // for's own branch in a run, which the work verify approximates
-        // here might have held: the round is marked, and passes it on
-        // unless no item lies in its cell (EachState.taint).
+        // for's own branch in a run: the for's enclosing search hears of
+        // it (SearchState.forkedBranch). Where work around the for is in
+        // doubt, the round's step was marked by rule D (`inner.doubt`), and
+        // the for passes that on unless no item lies in its cell
+        // (EachState.taint).
         state.forkedBranch = branch.id;
-        if (pendingIn(branch, current)) {
-          for (const round of search.branches) {
-            if (round.id === forked || round.id.startsWith(`${forked}.`)) round.tainted = true;
-          }
-        }
       }
       if (event) {
         current.waiting = null;
         branch.revision++;
-        return requestOfWorld(state, branch, event.world, {
+        return requestOfWorld(state, branch, event.world, changes, {
           kind: "search",
           operation: current.operation.kind,
           resumed: previousWait !== null || event.resumed,
@@ -1047,6 +1138,16 @@ function stepBranch(state: SearchState, branch: Branch): StepEvent {
               expression: forExpression(current.operation),
               round: state.nextRound++,
             });
+            if (
+              transition.kind === "progress" &&
+              search.branches.slice(0, search.taken).some((consumed) => consumed.tainted)
+            ) {
+              // A delivered success hands this branch what led to it: the
+              // success and the alternatives that failed before it. Its
+              // body may fail at once, and the for never asks again, so
+              // this cannot wait for the search to end (Branch.tainted).
+              branch.tainted = true;
+            }
             break;
           case "one":
             transition = commitInto(search, branch.store, destination);
@@ -1153,7 +1254,7 @@ function stepBranch(state: SearchState, branch: Branch): StepEvent {
                   ? {}
                   : { declaration: transition.declaration }),
               };
-      return requestOfWorld(state, branch, request, {
+      return requestOfWorld(state, branch, request, changes, {
         kind: "assume",
         operation: current.operation.kind,
         resumed: previousWait !== null,
@@ -1187,11 +1288,24 @@ function stepBranch(state: SearchState, branch: Branch): StepEvent {
       continue;
     }
 
+    if (
+      (transition.kind === "failure" || transition.kind === "error") &&
+      !ending &&
+      state.limits !== null &&
+      branch.store.world === null &&
+      !isVerification(current) &&
+      branch.work.some(isVerification)
+    ) {
+      // Ends the branch: the verifications here run first (`order`).
+      endingHeld = true;
+      continue;
+    }
+
     if (transition.kind === "failure") {
-      // Failing while some of verify's own approximations in the branch is
+      // Failing while some of verify's own approximations is reached and
       // unresolved says nothing: in a run that work goes on, and the
-      // failure may never come (WorldOutcome.unresolved).
-      branch.tainted ||= pendingIn(branch, current);
+      // failure may never come (rule D, WorldOutcome.unresolved).
+      changes();
       branch.status = "failed";
       branch.diagnostic = transition.message;
       return recordEvent(state, branch, {
@@ -1207,6 +1321,7 @@ function stepBranch(state: SearchState, branch: Branch): StepEvent {
     }
 
     if (transition.kind === "error") {
+      changes();
       branch.status = "error";
       branch.diagnostic = transition.message;
       return recordEvent(state, branch, {
@@ -1224,7 +1339,7 @@ function stepBranch(state: SearchState, branch: Branch): StepEvent {
     if (transition.kind === "fork") {
       const doomed = failureAhead(branch, index, transition.alternatives);
       if (doomed) {
-        branch.tainted ||= pendingIn(branch, current);
+        changes();
         branch.status = "failed";
         branch.diagnostic = doomed.message;
         return recordEvent(state, branch, {
@@ -1238,6 +1353,8 @@ function stepBranch(state: SearchState, branch: Branch): StepEvent {
           frame: current.frame,
         });
       }
+      // Before the copies are made: each alternative keeps the mark.
+      changes();
       const event = recordEvent(state, branch, {
         kind: "fork",
         operation: current.operation.kind,
@@ -1298,6 +1415,7 @@ function stepBranch(state: SearchState, branch: Branch): StepEvent {
       return event;
     }
 
+    changes();
     branch.work.splice(
       index,
       1,
@@ -1310,8 +1428,13 @@ function stepBranch(state: SearchState, branch: Branch): StepEvent {
           current,
           selectsBody && operation.kind === "evaluate",
         );
-        // A for's continuation is the same for, still running its search.
-        return operation.kind === "for-next" ? { ...task, id: current.id } : task;
+        // A for's continuation is the same for, still running its search,
+        // and reached as it was.
+        if (operation.kind === "for-next") return { ...task, id: current.id, attempted: true };
+        // So is an approximation that becomes another at its place.
+        return replacesApproximation(current.operation, operation)
+          ? { ...task, attempted: true }
+          : task;
       }),
     );
     branch.revision++;
@@ -1331,10 +1454,14 @@ function stepBranch(state: SearchState, branch: Branch): StepEvent {
     return event;
   }
 
+  // Every verification here is blocked: the step that ends the branch goes on.
+  if (endingHeld) return stepBranch(state, branch, context, true);
+
   // A verification is hypothetical, and holds nothing of the program back:
   // one that cannot end, a world of it waiting on what the program never
   // supplies, leaves its branch as an ordinary run would.
   if (branch.work.every((task) => task.operation.kind === "verify")) {
+    branch.tainted ||= context.doubt;
     branch.status = "succeeded";
     return recordEvent(state, branch, {
       kind: "succeeded",
@@ -1387,6 +1514,8 @@ function requestOfWorld(
   state: SearchState,
   branch: Branch,
   asked: WorldRequest | undefined,
+  /** Marks a step that changes something (rule D): a discharge does. */
+  changes: () => void,
   details: EventDetails,
 ): StepEvent {
   if (asked?.kind === "assume" && state.each !== null) {
@@ -1439,6 +1568,7 @@ function requestOfWorld(
             ? entry.state.each?.taint === true
             : searchTainted(entry.state);
     branch.tainted ||= pendingIn(branch, current) || below;
+    changes();
   }
   const event = recordEvent(state, branch, request ? { ...details, world: request } : details);
   if (request !== undefined && state.kind === "verify") actOnRequest(state, branch, event, request);
@@ -1719,7 +1849,10 @@ function actOnRequest(
   const children = [true, false].map((answer, position): Branch => {
     const label = questionText(world, question, answer);
     const assumed = assume(world, question, answer);
-    const next: WorldHolder = { current: assumed === "unsat" ? world : assumed };
+    const next: WorldHolder = {
+      current: assumed === "unsat" ? world : assumed,
+      readsOpen: holder.readsOpen,
+    };
     const child: Branch = {
       id: `${branch.id}.${position}`,
       choices: [
@@ -1812,10 +1945,21 @@ function failureAhead(
   alternatives: readonly (readonly Operation[])[],
 ): { readonly message: string; readonly source: SourceRange | null } | null {
   // On a world of its own too: arithmetic on skolems may name a new one.
-  const store = cloneStore(
-    branch.store,
-    branch.store.world === null ? null : { current: branch.store.world.current },
-  );
+  const outer = branch.store.world;
+  const holder = outer === null ? null : { current: outer.current, readsOpen: false };
+  const found = failureAheadOn(branch, cloneStore(branch.store, holder), forkIndex, alternatives);
+  // What the check read decides the step as much as the step's own reads.
+  if (outer !== null && holder?.readsOpen === true) outer.readsOpen = true;
+  return found;
+}
+
+/** failureAhead on a scratch copy of the branch's store. */
+function failureAheadOn(
+  branch: Branch,
+  store: Store,
+  forkIndex: number,
+  alternatives: readonly (readonly Operation[])[],
+): { readonly message: string; readonly source: SourceRange | null } | null {
   const scratch = store;
   type Item = {
     readonly operation: Operation;
@@ -2636,6 +2780,7 @@ function createTask(
         : parent.operands,
     opensBody,
     waiting: null,
+    attempted: false,
   };
 }
 

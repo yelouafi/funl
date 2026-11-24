@@ -188,12 +188,16 @@ describe("verify of a for with a filter over a tuple of unknown length", () => {
         ]),
       ),
     ).toEqual(["for-waits"]);
-    // One the program binds later wakes it.
+    // One the program binds later wakes it, but binding it is a step taken
+    // while the for waits on it: the world says nothing (rule D).
     expect(
-      checked(
-        `f(x: tuple)<decides> := { exists y { ${ints}r := for (c: x; c > y) { c }; y = 0; r } }`,
-      ).verdict,
-    ).toBe("proved");
+      kinds(
+        checked(
+          `f(x: tuple)<decides> := { exists y { ${ints}r := for (c: x; c > y) { c }; y = 0; r } }`,
+          ["it ends with an approximation of verify's own unresolved"],
+        ),
+      ),
+    ).toEqual(["unresolved"]);
   });
 
   it("splits cells on the filter's and the body's conditions alike, and runs a for in the filter", () => {

@@ -2126,18 +2126,16 @@ g(x: nat)<decides> := { tuple[x]; pos(0) }`;
         ],
       ],
     ]);
+    // The verification runs once the program can step no more, t bound:
+    // every call whose match succeeds succeeds.
     expect(late("f(x: t)<fails> := 1; t := int; 0")).toEqual([
-      ["violated", [["declared <fails>, but this function may succeed", "f[0]"]]],
+      ["violated", [["declared <fails>, but this function succeeds", "f[0]"]]],
     ]);
-    // Never bound, the type leaves every world in its match, and every run
-    // with it: the count the check saw meanwhile is no call's, and the
-    // function is stuck, not violated.
+    // Never bound, the type is read unbound by every world: a call made
+    // once it is bound may go otherwise, and nothing is said (open-capture).
     const never = "exists t { f(x: t)<fails> := 1; 0 }";
-    expect(reports(never).map((report) => [report.verdict, report.notes])).toEqual([["stuck", []]]);
-    expect(messagesOf(never)).toEqual([
-      [
-        "declared <fails>, but this function may get stuck: Application waits for its function or tuple.",
-      ],
+    expect(reports(never).map((report) => [report.verdict, report.inconclusive])).toEqual([
+      ["inconclusive", [{ kind: "open-capture" }]],
     ]);
     expect(ending("exists t { f(x: t)<fails> := 1; f[0] }")).toBe("stuck");
   });
@@ -2390,12 +2388,12 @@ f(x: int)<succeeds> := g[x];
   f(x: int)<succeeds> := g[x];
   0
 }`;
+    // Both read c unbound when they are verified: nothing is said of them
+    // (open-capture), and f does not rest on g's declaration either.
     const [g, f] = reports(source);
-    expect([g?.verdict, f?.verdict]).toEqual(["stuck", "stuck"]);
+    expect([g?.verdict, f?.verdict]).toEqual(["inconclusive", "inconclusive"]);
     expect(f?.relies).toEqual([]);
-    expect(f?.findings[0]?.message).toBe(
-      "declared <succeeds>, but this function may get stuck: > needs two known integer operands.",
-    );
+    expect(f?.inconclusive).toEqual([{ kind: "open-capture" }]);
   });
 
   it("discharges a result its range waits on only where every wait is for good (M7)", () => {

@@ -127,6 +127,12 @@ export type InconclusiveReason =
   | { readonly kind: "no-closure" }
   /** The run calls it before its captures are known values (proviso 2: noteEarlyCall in src/machine.ts). */
   | { readonly kind: "early-call" }
+  /**
+   * A world read a cell the function captures while it was unbound, when
+   * the branch that made the function could step no more
+   * (WorldOutcome.readsOpenCapture, proviso 2).
+   */
+  | { readonly kind: "open-capture" }
   /** A world took a call by a declaration that no verification establishes. */
   | { readonly kind: "unverified-callee" }
   /** A world took a call by the declaration of a function whose results may hold unknowns. */
@@ -169,6 +175,8 @@ export function inconclusiveText(reason: InconclusiveReason): string {
       return "The run's step budget ended it: a run that is cut proves nothing.";
     case "no-closure":
       return "The run created no closure of this function.";
+    case "open-capture":
+      return "Its verification read something it captures that the program had not bound: a call that reads it bound may go otherwise.";
     case "early-call":
       return "It captures an unknown that is bound later, if at all: the run calls it before then, and that call may bind the unknown itself.";
     case "unverified-callee":
@@ -611,6 +619,12 @@ function readWorlds(made: Made, worlds: readonly WorldOutcome[], standing: Stand
     // worlds say what they say all the same.
     if (world.bindsAcrossCheck && world.status !== "pruned") {
       inconclusiveFor({ kind: "binds-across-check" });
+      continue;
+    }
+    // The world read a capture unbound: a call made once it is bound need
+    // not go as the world did, whatever it ended in.
+    if (world.readsOpenCapture) {
+      inconclusiveFor({ kind: "open-capture" });
       continue;
     }
     if (world.trustsOpenResult) inconclusiveFor({ kind: "open-argument-result" });

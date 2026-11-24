@@ -120,9 +120,18 @@ provided
 Proviso 4 makes this partial correctness. `f(n: int)<succeeds>: int := f(n)`
 is proved, as the authors' Rec0a: no run of it ends.
 
+**Relative to the program.** A verdict holds of the program it was
+verified in: a run's effect order reads the whole program (whether it
+mentions references at all), and so does verify's. A function proved
+alone may be inconclusive in a program that adds an unused `alloc`
+definition ("Known open gaps").
+
 **Proviso 2.** A verification reads the function's captures as rigid
 proxies, refreshed as the program binds them, so its worlds speak of their
-final values. A call made before they are bound may bind them itself,
+final values. A verification runs once the branch that made the function
+can step no more, so what it captures is bound as far as that branch binds
+it; a world that reads a capture still unbound says nothing ("Captures the
+program binds later"). A call made before they are bound may bind them itself,
 differently on each alternative: in
 
 ```
@@ -654,7 +663,8 @@ and is abandoned.
 Some of verify's steps stand in for what a run does: they end, or hold
 back, work a run carries on. Such work is one of verify's own
 approximations, all listed in one place (`approximationPending` in
-`src/verify.worlds.ts`):
+`src/verify.worlds.ts`, and its live reading `liveApproximation` in
+`src/verify.doubt.ts`):
 
 - **a call taken by its declaration**, its declared range, or a call to an
   unknown type, until it is decided (its `opaque`, `assume`, `type-call`
@@ -669,64 +679,92 @@ approximations, all listed in one place (`approximationPending` in
   is decided, unless it ended stuck for good where no run gets past it: one
   that waits (`for-waits`: on its rounds, beside a failing round, as a
   choice does, or on what a run over `()` never waits on), or that is stuck
-  only as a "may" ("How the rounds add up"; a round stuck beside an
-  alternative that failed while such work was unresolved counts: in a run
-  it may not have failed);
+  only as a "may" ("How the rounds add up"); and one stuck for good whose
+  runs disagree on whether it holds later reference operations (below,
+  "The effect gate past a for that ended");
 - **any other search but a verification** (an `all`, a `check`, a for's
-  condition, an `if`, a `one`) a branch of which ended with such work
-  unresolved, or still waits on some: a run's search goes on there.
+  condition, an `if`, a `one`) a branch of which still runs, or waits, on
+  such work: a run's search goes on there.
 
-The rule is one: **a world that ends, in any way, while some approximation
-in it is unresolved, or after a step that a run might have scheduled
-otherwise because of one, says nothing** (`unresolved`). What a run does
-past that work is not known: it may fail where verify waits, hold a choice
-that verify lets fire, or release work verify keeps waiting. A branch is
-marked (`Branch.tainted`, sticky, and passed on by forks) at these points:
+Whether a branch fails, gets stuck or gives a result depends on the order
+of its steps, not only on its choices and reference operations. The
+authors' rewriter has the same dependence: inside a search, `w := outer;
+w = 1; w = 2` is stuck (w is an alias of the rigid `outer`) and `w = 1;
+w = 2; w := outer` fails. An approximation stands for work a run carries
+on at its place, which may bind, fork, fail or hold before verify's next
+step. So the rule is one, **rule D**:
 
-- **it fails** while some of its work is an unresolved approximation (read
-  before its work is dropped);
-- **a choice fires** in it while some of its work is an unresolved
-  approximation: a run's choice gate might have held the choice, and what
-  the choice binds may then resolve the approximation and hide it (`b`
-  below). A choice is a fork; a call taken by declaration (or a call to
-  an unknown type) that decides, standing for a body that may fork; or a
-  choice of a round of a for checked per item kind, or of a for of its
-  own, at any depth, which a run makes in the for's own branch
-  (`SearchState.forkedBranch`). Such a round is marked, and the for passes
-  it on unless no item lies in its cell;
-- **a search that may use references starts** while some of its work is
-  an unresolved approximation, whose real work may use them too (a run's
-  effect order holds the start of such a search, not the expansion of a
-  sequence around it); or a call taken by declaration decides while
-  earlier work may use references and the callee's body may too, which a
-  run's effect order would hold;
-- **a world is discharged** (by a range that rejects or never finishes on
-  a result, or by a for): the work beside the step that discharges it, and
-  the branches of the search it ends, count;
-- **a search ends** (gives its result, fails, discharges), not on a for's
-  condition giving one success of several, with a branch so marked, or
-  one still waiting on an approximation. A for checked per item kind counts
-  only the rounds of cells the world does not say, without asking, that no
-  item lies in (`EachState.taint`), at its ending and at a discharge it
-  asks for; and while such a round is marked, the for counts as unresolved
-  even once stuck for good.
+> Inside a verification, a step that changes something while one of
+> verify's own approximations is _reached_ and unresolved, in the
+> stepping branch or in any branch around it up to its world, marks the
+> branch (`Branch.tainted`, sticky, passed on by forks). A world with such
+> a branch in it says nothing (`unresolved`).
+
+- **Changes something**: binds, forks, fails, breaks a check, starts a
+  search, delivers a search's result or a for's next success, commits,
+  discharges, or gives the branch's result. A step that only waits marks
+  nothing. The mark is set before a fork copies the branch, so each
+  alternative keeps it.
+- **Reached**: the approximation's work has been attempted at least once
+  (`Task.attempted`, kept by copies, and by work that replaces it at its
+  place as the same computation: a call taken by declaration that becomes
+  its range's `assume`, a call made late, a for's continuation). Until
+  then every step came from earlier work, and the run, which takes the
+  first work it can in list order, has not reached the real work either.
+- **Around it**: the branch passes its own doubt down into every search it
+  steps (`StepContext.doubt` in `src/machine.ts`), so a step inside an
+  `all`, a `one`, an `if`, a for's condition, a range's `assume` or the
+  Skolemise chain counts the approximations of every branch above it.
+  A verification nested in a world starts a world of its own, and its
+  worlds start with no doubt.
+- **Not its own work**: a step of the approximation's own machinery is not
+  in doubt of it: its own decision, the steps of a search it runs (a
+  range's alternatives; a for checked per item kind's rounds and
+  condition; an ascription's Skolemise chain), and a call's matches beside
+  its `opaque` step, which run for real (known by the call's identity).
+  A second approximation inside them still counts.
+- **Unresolved**: read from the work's live state (`liveApproximation`),
+  never from the marks. The marks travel by themselves: a search that ends
+  (gives its result, fails, discharges) with a marked branch, or one still
+  on such work, marks the branch that ran it; a for checked per item kind
+  counts only the rounds of cells the world does not say, without asking,
+  that no item lies in (`EachState.taint`); and **a for that delivers a
+  success of its condition** gives its branch the marks of what led to it,
+  the success and the alternatives that failed before it, before its body
+  runs: the body may fail at once, and the for never asks again. A search
+  also counts as unresolved while a branch of it that has not ended is
+  marked: it may be where a run's is not (stuck, where a run's alternative
+  failed and the `one` gave 7), and a step of the branch around it, a
+  failure say, may end the world before the search passes its mark on.
 
 A world left stuck or with results also says nothing if some approximation
 in it is unresolved at its end. Such a world reads `unresolved`, except one
 left stuck on a call taken by declaration or on a for that waits, which
 keeps its words (`declaration-waits`, `for-waits`). The rule is read from
-the work's own state, never from the scheduler's gates: what is pending,
-what is decided, how a for ended. The scheduler is the Machine's own: no
-choice or effect waits longer for an approximation; one that goes on past
-it marks the branch instead.
+the work's own state, never from the scheduler's gates. The scheduler is
+the Machine's own: no choice or effect waits longer for an approximation;
+one that goes on past it is in doubt instead.
 
-One exemption: a call's own matches run for real, before its body, and a
-run's body starts only once the work before it waits. So where a call's
-matches fail the branch before its `opaque` step was ever reached (never
-attempted, so no work before it ever waited), the run's body never ran
-either, and the call stands for nothing a run carries on. Once the step
-has been reached, the body may have run beside the matches in a run and
-bound what they wait on, and the step counts.
+Rule D subsumes the marks it grew from: a choice that fires, a search that
+may use references that starts, a branch that fails (or a fork whose
+look-ahead fails it), or a round that forks, while an approximation is
+unresolved. Those marks also read a search's branches that had ended with a
+mark; rule D reads them through the marked branch that has not ended
+(above). Two are kept: the choice mark (`choosesInRun`), which also counts
+an approximation not reached yet, and without which a test reads
+differently (review I1's program, below), and which a fork's look-ahead
+failure goes through first; and the effect-order mark of a call taken by
+declaration that decides while earlier work may use references, which
+rule D does not see: the call's decision is its own work, and the work
+before it need not be an approximation. With
+
+```
+g(n: any)<fails>: int := if (1) then { fail } else { var z := 0; z };
+f(x: int)<fails> := { h: any; h[0]; g[x] }
+```
+
+g is proved, and `f[0]` is stuck: `h[0]` holds the start of g's
+effectful `if`. The other marks were removed.
 
 A for over a tuple of unknown length whose rounds may use references, in a
 program that has them, is not modelled: a run's rounds run in the for's
@@ -746,66 +784,152 @@ f(x: tuple)<decides> := {
 ```
 
 the inner for waits (a failing item beside one that holds), the `all`
-with it, and the last `(fail | fail)` fires and fails: the world failed
-with the `all` unresolved, and says nothing. A run on `(0, 0)` is stuck
-(the for fails, `q` is `(1,)`, and the later for's `one{…}` holds the
-choice back), and one on `(1, 0)` fails. Likewise for a for waiting on a
-`y` never bound (a run over `()` ends it at once), a for stuck only where
-`d(n: int)<decides>: int := n` fails, `g[x]` with `g(n: any)<fails>: int
-:= fail` waiting behind a `one{…}`, an ascription `a: t := 1` waiting to
-be skolemised, and a declared range whose check waits on such a for
-beside an unsupported step (`t` accepts `(0,)` in a run: no discharge).
-And with
+with it, and the last `(fail | fail)` fires and fails while the `all` is
+unresolved: the world says nothing. A run on `(0, 0)` is stuck (the for
+fails, `q` is `(1,)`, and the later for's `one{…}` holds the choice
+back), and one on `(1, 0)` fails. And with
 
 ```
-b(x: tuple) := {
-  z: any;
-  r := for (c: x) { z > 0; c };
-  for (v: (1,); r = ()) { one{ z > 0 } };
-  ({ z = 1; 1 } | { z = 1; fail }); 1
+f(x: tuple)<succeeds> := {
+  y: any;
+  r := for (c: x) { y > 0; c };
+  s := r + (1,);
+  q := one{ { for (s = (1,)) { one{ () + 1 } }; (fail | fail) } | 7 };
+  y = 1; q
 }
 ```
 
-the last choice fires while the first for waits, and binds `z`, which
-resolves it: the world ends with nothing unresolved, but the fork marked it.
-A run over `()` gives `r = ()` at once, the second for's `one{…}` holds the
-choice, and the run is stuck.
+the `one`'s first alternative sees s unbound, and its fork fires and fails
+while the first for waits: a step in doubt of the for around it, and the
+world says nothing (before rule D, verify proved it). On `()` a run has
+r, then s, at once, the inner `one{…}` holds the fork, and the run is
+stuck; on `(1,)` it gives 7. Likewise a binding in an `if`'s condition, a
+`one` that commits or a for that delivers its fallback round, where a run
+first aliases a local to a rigid outer unknown (review 2's variants), a
+fork in the Skolemise chain of `h: t := 1` beside an `all{ one{ z > 0 };
+g[0] }` waiting on z, and a for whose condition's success, marked so,
+it delivers to a body that fails at once. These are the programs of
+`doubtRepros` in `src/testing/approximations.corpus.ts`, each held to its
+verdict and the Machine's runs in `src/verify.doubt.test.ts`.
 
-What it costs, as the Machine runs those programs:
+### The effect gate past a for that ended
 
+A for checked per item kind that ended stuck for good answers the effect
+gate from what it left, not from its syntax (`eachMayUseReferences` in
+`src/each.classes.ts`). In a run, the for's own work waits by effect order
+while its generator is open, and so does a stuck round's leftover work
+that may still use references; leftover arithmetic stuck on `() + 1`
+holds nothing, and once every item is delivered the generator is done.
+Verify's rounds do not say which item a run reaches, nor, in a filtering
+for, whether an item's filter or its body is what is stuck. So the answer
+is:
+
+- "no" where no stuck round's leftover may use references, and no stuck
+  round's filter is still open (a filtering for's round runs the filter
+  and the body as a for of its own, decided once the filter is done; a
+  round speaks for every item of its cell): with `m(n: any) := alloc(n)`
+  in the program, `f(x: tuple)<fails> := { for (c: x) { () + 1 }; for (c:
+  x) { one{ () + 1 } }; (fail | fail) }` is stuck, with example `(0,)`, as
+  a run is (it was proved, gap 7 of an earlier list), and `for (c: x; 1) {
+  () + 2 }` before an effectful `if` is proved;
+- "yes" where every stuck round's leftover may use references;
+- "doubtful" otherwise: the gate lets work through, and the for counts as
+  unresolved, so a world that goes on past it says nothing. With `for (c:
+  x; if (c = 0) then { () + 1 } else { 1 }) { () + 2 }` first, a run on
+  `(0,)` has its filter stuck with the generator open, and one on `(1,)`
+  only its body: a later `for (c: x) { one{ () + 3 } }; (fail | fail)`
+  fails on `(0,)` and is stuck on `(1,)`, and a later effectful `if` the
+  other way round. Both are inconclusive.
+
+### Captures the program binds later
+
+A verification reads its function's captures as rigid proxies, refreshed
+as the program binds them (proviso 2). Work that needs a capture's value
+waits, where a call the program makes once it is bound goes on; a step
+taken past that wait may be one the call takes in another order, or never:
+
+```
+f(x: int)<succeeds> := {
+  outer: any;
+  if ({ w: any; for (t = 1) { w = outer }; w = 1; w = 2 }) then { 8 } else { 7 }
+};
+t := 1
+```
+
+Run with t open, `t = 1` waits, `w = 1; w = 2` fails the condition and f
+gives 7; called once t is bound, the for aliases w to `outer`, `w = 1`
+waits, and the call is stuck. Nor is a wait the only way to read one: a
+lookup `(outer,)[t]` with t open chooses among the positions where a known
+t picks one, and closures whose captures the program later makes the same
+cell are unequal before and equal after.
+
+So a verification runs once the branch that made the function can step no
+more: its verify work is tried after every other piece of work of the
+branch, and a step that would end the branch (a failure, a broken check)
+first lets the branch's verifications run. By then what the branch binds
+is bound, f above is stuck with example 0, and mutually recursive
+functions, or a function calling one defined after it, see each other. A
+world that still reads a captured cell unbound, through any dereference a
+step makes (a unification, a lookup, a comparison of closures), says
+nothing (`open-capture`): the cell is marked when the world's proxy of it
+is made (`Store.opens`), and a read marks the world
+(`WorldHolder.readsOpen`). Whether the program binds the cell later is not
+asked: a function and its capture may leave the branch together, in a
+search's answer, and be bound where the branch's store no longer sees.
+An unbound cell a capture only reaches, as one a closure it holds
+captures and never reads, costs nothing. Copies of a verification that a
+fork made before it ran run apart, and are still known as one (one
+request per verify work, `verifyRequest` in `src/evaluator.ts`).
+
+### What it costs
+
+As the Machine runs these programs:
+
+- a binding that releases an approximation is a step in doubt of it:
+  `f(x: tuple)<succeeds> := { z: any; r := for (c: x) { z > 0; c }; z = 1;
+  if (1) then { r } else { var h := 0; h } }` says nothing, though a run
+  over `()` gives `()` and one over `(0,)` gives `(0,)`; as do two fors
+  waiting on the same unknown before it is bound, and `for (c: x) { y > 0
+  }; y = 1` in a function that binds its own y;
+- so does a step beside one, whatever the step: a for whose fork lies in a
+  cell no item lies in, beside a for that waits;
 - a for stuck only as a "may" is no evidence of a stuck run either:
   `r := for (c: x) { all{ g(c) } }` with `g(n: int)<decides>` says
-  nothing, though a run on `(0,)` is stuck (relative to g's declaration,
-  one item may land where g fails, but the world does not follow the
-  other case);
+  nothing, though a run on `(0,)` is stuck;
 - a world that fails by work that waits on nothing of the approximation
   says nothing too: `{ g[x]; (10, 20)[x] }` on a non-integer `x`, with g
   waiting on its matches for good, fails in a run;
-- a choice that fires beside an approximation marks the world even where
-  nothing of it waits on the approximation's value: `for (exists z { r :=
-  for (c: x) { z > 0; c }; ({ z = 1; 1 } | { z = 2; 2 }) }) { 1 }` gives
-  `(1, 1)` in a run, and says nothing; as does an inlined `(a: any; a > 0;
-  (r: int := x) where a = (1 | 0))`, whose choice fires beside the
-  ascription's waiting step (review I1's program, which a run gives one
-  result).
+- a witness rule D gives up: `f(x: tuple)<succeeds> := { y: any; outer:
+  any; r := for (c: x) { y > 0; c }; q := all{ w: any; for (r = 0) {
+  one{ () + 1 } }; ({ w = outer } | fail); w = 1; w = r }; y = 1; q }` was
+  stuck with example `()`, and is inconclusive;
+- a choice beside an approximation not reached yet still marks the world
+  (the kept choice mark): an inlined `(a: any; a > 0; (r: int := x) where
+  a = (1 | 0))`, whose choice fires beside the ascription's waiting step
+  (review I1's program, which a run gives one result);
+- a capture the program never binds, read by a world, makes the function
+  inconclusive where a world stuck on it once gave a stuck finding:
+  `y: any; f(a: int) := 8 - (3 * y; a)`, stuck in the authors' rewriter,
+  and `exists c { g(u: int)<succeeds>: int := { c > 0; u }; … }`.
+
+Over the differential oracle's seeds 0 to 149, rule D and the changes
+beside it took the proved verdicts from 33 to 28 and the findings with an
+example from 80 to 77, and made 11 more functions inconclusive; some of
+those proofs were false.
 
 ### Known open gaps
 
-The last review round's repros are open, each checked against the Machine
-(replay and the grid; the first two also hold on the code before the taint
-rule):
+Each checked against the Machine (replay and the grid):
 
-- **False proof, a Skolemise step that forks.** `g(n:any)<fails>:int :=
-  fail; t(n:any) := 1 | fail; f(x:int)<succeeds> := { z:any; q :=
-  all{one{z>0}; g[0]}; for(q=()){one{z>0}}; h:t := 1; z=h }` is proved;
-  `f[0]` is stuck (the `one` holds the fork in `t`). The fork runs inside
-  the ascription's `assume` without marking the branch.
-- **False proof, a program that mentions references.** `f(x:tuple)<decides> := {
-  x[1]=0; for(c:x){if(c=0)then{fail}else{h:any; h[0]}} }` is proved alone;
-  `f[(1,0)]` fails in that program, but is stuck in any program that
-  mentions `alloc` anywhere, even unused (`h[0]` may then use references
-  and holds the generator). A run's effect gate depends on the whole
-  program; verify reads only the definition.
+- **Relative to the program, a program that mentions references.**
+  `f(x:tuple)<decides> := { x[1]=0; for(c:x){if(c=0)then{fail}else{h:any;
+  h[0]}} }` is proved alone, and `f[(1,0)]` fails in that program. In any
+  program that mentions `alloc`, even unused, `h[0]` may use references
+  and holds the generator, and the run is stuck; verified in such a
+  program, f is inconclusive (its rounds may use references). A verdict
+  holds of the program it was verified in ("What proved claims"), which
+  the differential oracle's `alloc-context` mode checks by verifying the
+  larger program again.
 - **Witness, a world's blocker confirmed by another's.**
   `d(n:int)<decides>:int := n; f(x:int)<decides> := {
   if(d[x])then{1}else{ord(0)}; ()+1 }` confirms `0` for a finding naming
@@ -813,30 +937,19 @@ rule):
 - **Witness lost while a generator runs.** `f(x:tuple)<decides> := {
   for(c:x; 1 | (()+1)){ord(0)}; 1 }` finds no example, though `(0,)` is
   stuck at both sites (the snapshot has no `for-result` task yet).
-- **Precision, a mark before the effect gate.** `f(x:int)<succeeds> := {
-  z:any; all{one{z>0}; g[0]}; if(1)then{1}else{var a:=0; a}; z=1 }` (with
-  the `g` above) says nothing; the search is marked before the gate holds it.
+- **Precision, a step past an unresolved search.** `f(x:int)<succeeds> :=
+  { z:any; all{one{z>0}; g[0]}; if(1)then{1}else{var a:=0; a}; z=1 }`
+  (with `g(n:any)<fails>:int := fail`) says nothing: the `all` waits,
+  with the call `g[0]` taken by declaration inside, and the steps after
+  it, `z = 1` among them, are in doubt of it; `f[0]` gives 1.
 - **Precision, an excluded inner cell's fork.** A fork in a cell the world
   excludes, inside a for nested in a round, reaches the outer round through
   `forkedBranch` before the cell is filtered.
 
-Gaps 7 to 9, found by the differential oracle
-(`src/testing/differential.oracle.ts`), each with its repro in `src/testing/approximations.corpus.ts` and the
+Found by the differential oracle (`src/testing/differential.oracle.ts`),
+each with its repro in `src/testing/approximations.corpus.ts` and the
 entries of `KNOWN` in `src/verify.differential.test.ts` that cover it:
 
-- **False proof, the effect gate behind a for checked per item kind.**
-  `m(n: any) := alloc(n); f(x: tuple)<fails> := { for (c: x) { () + 1 };
-  for (c: x) { one{ () + 1 } }; (fail | fail) }` is proved; `f[(0,)]` is
-  stuck. Verify's own effect gate holds the second for ("waits its turn:
-  earlier work may still use references") behind the first, whose rounds
-  it summarises; a run's rounds are stuck on `() + 1` and hold nothing, so
-  the second for's `one{…}` holds `(fail | fail)`. Without the `alloc`
-  definition verify says stuck. With a `var` in f instead
-  (`f(x: tuple)<succeeds> := { r0 := for (c: x) { () + 1 }; r1 := for (c:
-  x) { c > 0 }; if (1) then { 1 } else { var w := 0; w } }`), the world
-  says stuck where a run on `(0,)` fails, and a stuck run is attributed to
-  "if waits its turn". KNOWN: the `EFFECT_GATE` entries (replay and
-  proved-violated on `(0,)`, unreported and witness-site).
 - **Replay, a witness drawn outside its world.** `witnesses` in
   `src/world.witnesses.ts` draws a tuple of unknown length the world knows
   nothing else of from fixed candidates, without `Skolem.allowed` or the
@@ -865,6 +978,13 @@ What is left is checked by no repro, or costs answers:
   which a run never reaches: such a world says nothing;
 - `Waiting.inside` names the outermost for of rounds that differ; a for
   nested in one of its rounds is not asked of the run;
+- passing doubt down into searches (`StepContext.doubt`) changes no
+  verdict of the tests, the corpus or seeds 0 to 149: every way found for
+  an approximation around a search to resolve is a step of that branch,
+  itself in doubt, or a capture the program binds in stages, which the
+  verification, run once the branch can step no more, no longer sees (the
+  program of implementation review 1, §7, is now a stuck finding a run
+  confirms). It is kept as the rule states it;
 - the costs above.
 
 ## The solver
@@ -1468,11 +1588,12 @@ part, `…` for a name the machine made up.
 
   A run cut short is never agreement: it is run again with a larger budget,
   and a "proved" with a run still cut fails, in either mode. Verify's claim
-  is relative to its program; a second mode, `alloc-context`, runs a proved
-  function's calls with an unused `alloc` definition added (where the
-  program mentions no reference, by `mentionsReferences`), which changes how
-  a run orders its effects (gap 2 above), and each failure says which mode
-  found it. Every distinct failure of a program is reported; the first few
+  is relative to its program; a second mode, `alloc-context`, adds an unused
+  `alloc` definition to a proved function's program (where it mentions no
+  reference, by `mentionsReferences`), which changes how a run orders its
+  effects (the first of the known open gaps), verifies that program again,
+  and, where the function is proved there too, runs its calls in it; each
+  failure says which mode found it. Every distinct failure of a program is reported; the first few
   are shrunk, each while it keeps its kind, mode and disputed claim or
   blocker. `src/verify.differential.test.ts` runs a fixed range of seeds and
   the corpus, with the failures known at the time listed by program, kind,
@@ -1480,7 +1601,7 @@ part, `…` for a name the machine made up.
   longer run is `FUNL_FUZZ=3000 npx vp test run
   src/verify.differential.test.ts` (`FUNL_FUZZ_SEED` moves the range), which
   also tries longer tuples over the whole pool. Its limits:
-  - a verdict less precise than it could be (gaps 5 and 6) is no failure;
+  - a verdict less precise than it could be (the precision gaps) is no failure;
   - a world of a program with several closures of f (a choice before f's
     definition) is held to some closure's call, not to its own;
   - a count the counting run cannot establish (a match that waits on what
@@ -1736,7 +1857,10 @@ verify claims proved only for every argument. Approved as one principle:
   inconclusive. A world stuck with such a for waiting, on its rounds or as
   a choice does, is inconclusive (`for-waits`), and so is any world that
   ends while such a for, a call taken by declaration or a Skolemise step
-  is unresolved ("Verify's own approximations are never evidence").
+  is unresolved ("Verify's own approximations are never evidence"). Rule
+  D, which extends this to any step taken while one is reached and
+  unresolved, awaits the user's confirmation
+  ([departures.md](departures.md#inconclusive-where-verify-cannot-be-sure)).
 - **An `<iterates>` callee is inlined**, not taken by its declaration, and a
   recursive one is inconclusive.
 - **A call holding an unknown** in its argument or captures is inlined, or,

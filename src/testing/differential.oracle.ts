@@ -40,10 +40,11 @@
  * and where it is still cut, it is a failure of its own for a "proved".
  *
  * Verify's claim is relative to its program. A second mode, "alloc-context",
- * runs a proved function's calls in its program with an unused definition
- * that mentions `alloc` added: a run's effect order depends on the whole
- * program, so this checks how the claim carries over (docs/verify.md, Known
- * open gaps). Every failure says which mode found it.
+ * adds an unused definition that mentions `alloc` to a proved function's
+ * program, verifies that program again, and, where the function is proved
+ * there too, runs its calls in it: a run's effect order depends on the
+ * whole program, and so does verify's (docs/verify.md, "What proved
+ * claims"). Every failure says which mode found it.
  *
  * Each failure keeps the program, the argument, verify's claim, the
  * Machine's result and a key, the disputed claim or blocker, which the
@@ -56,6 +57,7 @@ import type { RunResult } from "../machine.ts";
 import { parse } from "../parser.ts";
 import type { SourceRange } from "../source.ts";
 import { EXAMPLE_STEPS, checkedCallOf, farInteger, plainCallOf } from "../verify.examples.ts";
+import { verify } from "../verify.ts";
 import type { Finding, FunctionReport, Problem } from "../verify.ts";
 import type { WorldOutcome } from "../verify.worlds.ts";
 import { readerText } from "../world.ts";
@@ -308,9 +310,13 @@ function checkParsed(source: string, options: CheckOptions): Checked {
       }
     }
   }
-  if (proved && !mentionsReferences(own.program)) {
-    // The same calls, in a program that mentions references: how the claim carries over.
-    const inContext = observing(runnable(`${allocContext(source)}; ${source}`));
+  // The same calls, in a program that mentions references. A verdict holds
+  // relative to its program (docs/verify.md, "What proved claims"): the
+  // larger program is verified again, and its calls are held to its own
+  // verdict where that is still proved.
+  const context = proved && !mentionsReferences(own.program) ? withAlloc(source) : null;
+  if (context !== null) {
+    const inContext = observing(context);
     for (const argument of candidates) {
       const observed = inContext(argument);
       if (observed.kind === "cut") {
@@ -342,6 +348,12 @@ function checkParsed(source: string, options: CheckOptions): Checked {
     runs: candidates.length,
     cut,
   };
+}
+
+/** The program with an unused `alloc` beside it, where f is proved there too; null otherwise. */
+function withAlloc(source: string): Runnable | null {
+  const context = runnable(`${allocContext(source)}; ${source}`);
+  return verify(context.program).of(context.lambda)?.verdict === "proved" ? context : null;
 }
 
 /** An unused definition that mentions `alloc`, by a name the program does not use. */
@@ -510,7 +522,8 @@ function shows(report: FunctionReport, found: Finding, observed: Observed): bool
 function eligibleWorlds(report: FunctionReport, found: Finding): WorldOutcome[] {
   const { problem } = found;
   return report.worlds.filter((world) => {
-    if (world.unresolved || world.bindsAcrossCheck || world.dropped !== null) return false;
+    if (world.unresolved || world.bindsAcrossCheck || world.readsOpenCapture) return false;
+    if (world.dropped !== null) return false;
     const results = world.check?.finished === true ? world.check.results : null;
     switch (problem.kind) {
       case "stuck":

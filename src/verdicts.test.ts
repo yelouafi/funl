@@ -653,9 +653,8 @@ f(h: t, n: int)<succeeds> := { h = ((q: int) => q); 1 };
       "declared <decides>, but this function may get stuck: f(…) gave no result, but its results must be exactly one: the check is stuck.",
     );
     expect(shown).toContain("…[n] fails");
-    expect(shown).toContain(
-      "declared <succeeds>, but this function may get stuck: Outer variable c can be checked but not bound inside this search; waiting for the enclosing branch to supply it.",
-    );
+    // m reads c, which the program never binds: it is inconclusive
+    // (open-capture), and names nothing.
     // The machine's own trace keeps its names: an ordinary run is as it was.
     const run = new Machine(parse("f(x: int) := { x > 0; x }; all{ f((0 | 0)) }")).run();
     expect(run.snapshot.branches[0]?.diagnostic).toContain("f($1) gave no result");

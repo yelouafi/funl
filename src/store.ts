@@ -42,6 +42,12 @@ export interface Store {
    */
   readonly world: WorldHolder | null;
   /**
+   * Inside a verification: the proxies of this store that stand for a cell
+   * the verified function captures, unbound when the proxy was made. A
+   * dereference that ends on one unbound reads it open (WorldHolder.readsOpen).
+   */
+  readonly opens: Set<VariableId>;
+  /**
    * Inside a round of a for checked per item kind (src/each.ts), in any
    * search nested in it: the round's case, how each call taken by its
    * <decides> declaration there went (returned or not). Null outside a
@@ -63,6 +69,7 @@ export function createStore(
     refs,
     written: new Set(),
     world,
+    opens: new Set(),
     round: null,
   };
 }
@@ -76,6 +83,7 @@ export function cloneStore(store: Store, world: WorldHolder | null = null): Stor
     heap: new Map(store.heap),
     written: new Set(store.written),
     world: world ?? store.world,
+    opens: new Set(store.opens),
   };
 }
 
@@ -152,6 +160,7 @@ function outerImporter(source: Store, destination: Store) {
     const variable = freshVariable(destination, outer.name, outer.frame);
     localIds.set(outerId, variable.id);
     destination.outerVariables.set(variable.id, outerId);
+    if (opensFrom(source, destination, outerId)) destination.opens.add(variable.id);
     update(variable.id, outerId);
     return variable;
   }
@@ -172,6 +181,23 @@ function outerImporter(source: Store, destination: Store) {
       return changed;
     },
   };
+}
+
+/**
+ * Whether a proxy of this outer cell stands for an open capture: entering
+ * a verification's world from outside it, an unbound cell is one (what the
+ * function captures, not bound when the verification runs); within one
+ * world, a proxy of such a proxy, still unbound.
+ */
+function opensFrom(source: Store, destination: Store, outerId: VariableId): boolean {
+  if (destination.world === null) return false;
+  let id = outerId;
+  for (let binding = cellAt(source, id).binding; binding !== null;) {
+    if (binding.kind !== "variable") return false;
+    id = binding.id;
+    binding = cellAt(source, id).binding;
+  }
+  return destination.world !== source.world || source.opens.has(id);
 }
 
 export function captureEnvironment(
@@ -397,11 +423,33 @@ function cellAt(store: Store, id: VariableId): Cell {
   return cell;
 }
 
-export function dereference(store: Store, value: Value): Value {
+/**
+ * A value as it reads through the store, for showing or reporting it: the
+ * same as dereference, but no read of an open capture (Store.opens), which
+ * only the steps of a world make.
+ */
+export function inspect(store: Store, value: Value): Value {
   let current = value;
   while (current.kind === "variable") {
     const binding = cellAt(store, current.id).binding;
     if (binding === null) return current;
+    current = binding;
+  }
+  if (current.kind === "skolem" && store.world !== null) {
+    return resolveSkolem(store.world.current, current);
+  }
+  return current;
+}
+
+export function dereference(store: Store, value: Value): Value {
+  let current = value;
+  while (current.kind === "variable") {
+    const binding = cellAt(store, current.id).binding;
+    if (binding === null) {
+      // An open capture read (Store.opens): the world now rests on its being unbound.
+      if (store.world !== null && store.opens.has(current.id)) store.world.readsOpen = true;
+      return current;
+    }
     current = binding;
   }
   // A skolem reads as what its world assumes it to be: a tuple, or a fixed integer.
@@ -444,7 +492,7 @@ export function formatValue(
   value: Value,
   { showInternalNames = true }: { readonly showInternalNames?: boolean } = {},
 ): string {
-  const resolved = dereference(store, value);
+  const resolved = inspect(store, value);
   switch (resolved.kind) {
     case "integer":
       return String(resolved.value);
@@ -467,7 +515,7 @@ export function formatValue(
     case "tuple": {
       // A string is a tuple of characters (see the char atom), shown as one
       // once every item is known to be a character. () stays ().
-      const characters = resolved.items.map((item) => dereference(store, item));
+      const characters = resolved.items.map((item) => inspect(store, item));
       const text = knownString(characters);
       if (text !== null) return text;
       const contents = resolved.items
@@ -506,7 +554,7 @@ export function knownString(items: readonly Value[]): string | null {
 
 /** Copy data results out of the store while preserving IDs of residual unknowns. */
 export function resolveValue(store: Store, value: Value): Value {
-  const resolved = dereference(store, value);
+  const resolved = inspect(store, value);
   if (resolved.kind === "tuple") {
     return { kind: "tuple", items: resolved.items.map((item) => resolveValue(store, item)) };
   }

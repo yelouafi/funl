@@ -47,6 +47,15 @@ export interface Task {
   /** The operand steps this work belongs to, innermost first; null outside any. */
   readonly operands: OperandChain | null;
   waiting: { readonly revision: number; readonly blocker: Blocker } | null;
+  /**
+   * Whether the scheduler has attempted this work, or the work it replaced
+   * as the same computation (a call taken by declaration that becomes its
+   * range's assume, a for's continuation). Inside a verification, one of
+   * verify's own approximations counts against later steps only once
+   * reached (inDoubt in src/verify.doubt.ts): before that, every step came
+   * from earlier work, as a run's would. Kept by copies.
+   */
+  attempted: boolean;
 }
 
 /** One fork on the path from the search root to a branch. */
@@ -122,11 +131,13 @@ export interface Branch {
    */
   rigidWaits: readonly VariableId[];
   /**
-   * Inside a verification: the branch, or a search it ran, ended (failed,
-   * finished, or asked for a discharge) while some of verify's own
-   * approximations in it was unresolved (pendingIn in src/verify.worlds.ts).
-   * Kept, and by the branches forked from this one: a world with such a
-   * branch in it says nothing (WorldOutcome.unresolved).
+   * Inside a verification: the branch took a step that changed something
+   * while one of verify's own approximations was reached and unresolved,
+   * in it or in a branch around it up to its world (rule D: inDoubt in
+   * src/verify.doubt.ts), or a search it ran ended, or delivered a success
+   * to a for, with such a branch in it. Kept, and by the branches forked
+   * from this one: a world with such a branch in it says nothing
+   * (WorldOutcome.unresolved).
    */
   tainted: boolean;
 }

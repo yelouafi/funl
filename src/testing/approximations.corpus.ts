@@ -236,18 +236,99 @@ const g = "g(n:any)<fails>:int := fail; ";
 
 /** The repros of docs/verify.md, "Known open gaps", in order. */
 export const knownGaps: readonly string[] = [
-  `${g}t(n:any) := 1 | fail; f(x:int)<succeeds> := { z:any; q := all{one{z>0}; g[0]}; for(q=()){one{z>0}}; h:t := 1; z=h }`,
   "f(x:tuple)<decides> := { x[1]=0; for(c:x){if(c=0)then{fail}else{h:any; h[0]}} }",
   "d(n:int)<decides>:int := n; f(x:int)<decides> := { if(d[x])then{1}else{ord(0)}; ()+1 }",
   "f(x:tuple)<decides> := { for(c:x; 1 | (()+1)){ord(0)}; 1 }",
   `${g}f(x:int)<succeeds> := { z:any; all{one{z>0}; g[0]}; if(1)then{1}else{var a:=0; a}; z=1 }`,
-  // Gap 1 behind guards that a grid argument does not meet, and behind a guard
-  // that makes the verdict violated (a correct finding beside a false world).
-  `${g}t(n:any) := 1 | fail; f(x:tuple)<decides> := { x[3]=0; x[0]=7; z:any; q := all{one{z>0}; g[0]}; for(q=()){one{z>0}}; h:t := 1; z=h }`,
-  `${g}t(n:any) := 1 | fail; f(x:int)<succeeds> := { x >= 0; z:any; q := all{one{z>0}; g[0]}; for(q=()){one{z>0}}; h:t := 1; z=h }`,
   // A stuck witness that reaches the right site on another blocker.
   "d(n:int)<decides>:int := n; f(x:int)<decides> := { y := if(d[x])then{1}else{()}; ord(y) }",
 ];
+
+// The second for's one{…} holds (fail | fail) where a run's first for has
+// ended; an unused alloc puts the program's effect order in play.
+const endedFor =
+  "m(n:any) := alloc(n); f(x:tuple)<fails> := { for(c:x; if(c=0)then{()+1}else{1}){()+2}; ";
+
+/**
+ * The repros of the reviews of rule D (docs/verify.md, "Verify's own
+ * approximations are never evidence"), by name; src/verify.doubt.test.ts
+ * holds each to its verdict and the Machine's runs.
+ */
+export const doubtRepros = {
+  // Gap 1 of an earlier list: a fork in the Skolemise chain of `h:t` while
+  // the all{…g[0]} beside it is unresolved; f[0] is stuck.
+  skolemiseFork: `${g}t(n:any) := 1 | fail; f(x:int)<succeeds> := { z:any; q := all{one{z>0}; g[0]}; for(q=()){one{z>0}}; h:t := 1; z=h }`,
+  // The same behind guards a grid argument does not meet, and behind a
+  // guard that makes the verdict violated.
+  skolemiseForkGuarded: `${g}t(n:any) := 1 | fail; f(x:tuple)<decides> := { x[3]=0; x[0]=7; z:any; q := all{one{z>0}; g[0]}; for(q=()){one{z>0}}; h:t := 1; z=h }`,
+  skolemiseForkViolated: `${g}t(n:any) := 1 | fail; f(x:int)<succeeds> := { x >= 0; z:any; q := all{one{z>0}; g[0]}; for(q=()){one{z>0}}; h:t := 1; z=h }`,
+  // Gap 10: a fork inside one{…} while the for around it is unresolved.
+  childFork:
+    "f(x:tuple)<succeeds> := { y:any; r := for(c:x){ y>0; c }; s := r+(1,); q := one{ { for(s=(1,)){ one{()+1} }; (fail|fail) } | 7 }; y=1; q }",
+  // Review 2's variants: a binding in a child search where a run aliases w
+  // to the rigid outer first; an if, a one that commits, a for that
+  // delivers its fallback round.
+  childIf:
+    "f(x:tuple)<succeeds> := { outer:any; y:any; v:any; r := for(c:x){ y>0; c }; q := if({ w:any; for(r=()){w=outer}; w=1; w=v }) then{8}else{7}; y=1; v=2; q }",
+  childIfAtOnce:
+    "f(x:tuple)<succeeds> := { outer:any; y:any; r := for(c:x){ y>0; c }; q := if({ w:any; for(r=()){w=outer}; w=1; w=2 }) then{8}else{7}; y=1; q }",
+  childOne:
+    "f(x:tuple)<succeeds> := { outer:any; y:any; r := for(c:x){ y>0; c }; q := one{ { w:any; for(r=()){w=outer}; w=1; w=2; 8 } | 7 }; y=1; q }",
+  childFor:
+    "f(x:tuple)<succeeds> := { outer:any; y:any; r := for(c:x){ y>0; c }; q := for({ w:any; for(r=()){w=outer}; w=1; w=2 } | 1){8}; y=1; q }",
+  // Review 1: a failure by a binding a run makes after aliasing w to the rigid outer.
+  rigidAlias:
+    "f(x:tuple)<fails> := { outer:any; one{ y:any; w:any; r := for(c:x){ y>0; c }; for(r=()){ w=outer }; w=1; w=2 } }",
+  rigidAliasFirstSuccess:
+    "f(x:tuple)<succeeds> := { outer:any; one{ { y:any; w:any; r := for(c:x){ y>0; c }; for(r=()){ w=outer }; w=1; w=2 } | 7 } }",
+  // Review 1: a for whose continuation, not its body, holds the if by effect order.
+  forNextHolder:
+    "m(n:any) := alloc(n); f(x:tuple)<fails> := { y:any; for(c:x; (1 | {y>0; 2})){1}; if(1)then{fail}else{var w:=0; w} }",
+  // Review 3: a for's condition delivers a success marked by rule D; its body fails at once.
+  delivery:
+    "f(x:tuple)<fails> := { for(exists y { r := for(c:x){y>0; c}; all{ for(r=()){one{()+1}}; (fail|fail) }; y=1 }) { fail }; 1 }",
+  // Review 3: a capture the program binds after the verification reached it
+  // (the review's program called f[0] last, which is stuck).
+  capture:
+    "f(x:int)<succeeds> := { outer:any; if({w:any; for(t=1){w=outer}; w=1; w=2}) then{8}else{7} }; t:=1",
+  // Review 3: h[0] holds the start of g's effectful if; g is proved.
+  opaqueEffect:
+    "g(n:any)<fails>:int := if(1)then{fail}else{var z:=0; z}; f(x:int)<fails> := {h:any; h[0]; g[x]}",
+  // Review 3: an ended for whose filter or body is stuck, by the item; a
+  // later for's one{…}, or an effectful if.
+  endedForThenFor: `${endedFor}for(c:x){one{()+3}}; (fail|fail) }`,
+  endedForThenIf: `${endedFor}if(1)then{fail}else{var w:=0; w} }`,
+  // Review 2: the same cells, items in either order (a run holds the fork on (1, 0) only).
+  itemOrder:
+    "f(x:tuple)<fails> := { y:any; for(c:x; if(c=0)then{y>0}else{1}){ one{()+1} }; (fail|fail) }",
+  // Implementation review 1, §1: a child left stuck with a mark, after its
+  // for resolved, and a parent that fails past it without ending the
+  // search; as a search start, and as a round's fork.
+  markedChildFails:
+    "f(x:tuple)<succeeds> := { outer:any; if({ p:any; q:=one{ { y:any; w:any; r:=for(c:x){y>0;c}; for(c:x){1|fail}; for(r=()){w=1}; w=outer; w=2; y=1 } | 7 }; for(q=7){p=outer}; p=1; p=2 })then{8}else{9} }",
+  markedChildSearchStart:
+    "f(x:tuple)<succeeds> := { outer:any; if({ p:any; q:=one{ { y:any; w:any; r:=for(c:x){y>0;c}; for(r=()){w=1}; w=outer; w=2; y=1 } | 7 }; for(q=7){if(1)then{p=outer}else{var a:=0;a}}; p=1; p=2 })then{8}else{9} }",
+  markedChildRoundFork:
+    "f(x:tuple,a:tuple)<succeeds> := { outer:any; if({ p:any; q:=one{ all{ { y:any; w:any; r:=for(c:x){y>0;c}; for(r=()){w=1}; w=outer; w=2; y=1 } | 7 } }; for(c:a){1|fail}; for(q=(7,)){p=outer}; p=1; p=2 })then{8}else{9} }",
+  // §3: an index the program binds later, read by a lookup that never waits.
+  openIndex: "f(x:int)<fails> := { outer:any; one{one{()+1}; w:=(outer,)[t]; w=1; w=2} }; t:=0",
+  // §4: closures equal once the program aliases what they capture.
+  openClosures:
+    "t:any; v:any; make(a:any):=all{()=>a}; p:=make[t]; q:=make[v]; f(x:int)<fails> := { outer:any; one{w:any; for(p=q){w=outer}; w=1; w=2} }; t=v; v=1",
+  // §5: an unbound cell reachable from a capture, never read.
+  unreadCell: "unused:any; carrier(n:any):=1; f(x:int)<fails> := {h:any; h[carrier]; fail}",
+  // §6: a filter done on every item, before an effectful if.
+  doneFilter: "f(x:tuple)<fails> := { for(c:x; 1){()+2}; if(1)then{fail}else{var w:=0; w} }",
+  // §7: closures equal in stages, beside a for that waits.
+  stagedEquality:
+    "t:any; v:any; make(a:any):=all{()=>a}; p:=make[t]; q:=make[v]; f(x:tuple)<succeeds> := {all{p=q; ()+1}; for(c:x){z>0;c}}; t=v; v=1; z:=1",
+  // §7: a delivery that needs the mark of the alternative that failed before it.
+  skippedAlternative:
+    "f(x:tuple)<fails> := { outer:any; for({y:any; w:any; r:=for(c:x){y>0;c}; for(r=()){w=outer}; w=1; w=2} | 1){fail}; 1 }",
+  // Review 2: a stuck finding whose witness () rule D gives up.
+  lostWitness:
+    "f(x:tuple)<succeeds> := { y:any; outer:any; r := for(c:x){y>0;c}; q := all{ w:any; for(r=0){one{()+1}}; ({w=outer}|fail); w=1; w=r }; y=1; q }",
+} as const;
 
 /**
  * Programs the oracle's own reviews found it mishandling, and ones the fuzz

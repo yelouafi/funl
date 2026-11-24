@@ -22,6 +22,7 @@ import type {
   Operation,
   RefId,
   SearchInput,
+  SearchRequest,
   Transition,
   Value,
   Variable,
@@ -1526,12 +1527,7 @@ export function executeOperation(
       if (checked === null) return progress("No count effect is declared: nothing to verify.");
       return {
         kind: "collect",
-        search: {
-          kind: "verify",
-          lambda: operation.lambda,
-          body: checked.body,
-          declared: patternNames(operation.lambda.parameter),
-        },
+        search: verifyRequest(operation, checked.body),
         environment: operation.environment,
         // A verification gives the program no value.
         destination: { kind: "tuple", items: [] },
@@ -1647,6 +1643,30 @@ export function mayUseReferences(store: Store, operation: Operation): boolean {
     default:
       return unreachable(operation);
   }
+}
+
+/**
+ * One request per verify work, kept by every copy of it: a verification
+ * runs once nothing else of its branch steps, so copies forked before it
+ * starts run it apart, and are still known as one (verificationsIn in
+ * src/verify.worlds.ts reports copies that found the same once).
+ */
+const verifyRequests = new WeakMap<Operation, Extract<SearchRequest, { kind: "verify" }>>();
+
+function verifyRequest(
+  operation: Extract<Operation, { kind: "verify" }>,
+  body: Expression,
+): Extract<SearchRequest, { kind: "verify" }> {
+  const known = verifyRequests.get(operation);
+  if (known !== undefined) return known;
+  const made = {
+    kind: "verify" as const,
+    lambda: operation.lambda,
+    body,
+    declared: patternNames(operation.lambda.parameter),
+  };
+  verifyRequests.set(operation, made);
+  return made;
 }
 
 /**

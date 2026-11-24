@@ -144,6 +144,9 @@ function claimAlone(world: WorldOutcome): Claim {
   if (world.callsType) {
     return { kind: "none", reason: "its path takes a call to an unknown type as <decides>" };
   }
+  if (world.readsOpenCapture) {
+    return { kind: "none", reason: "it read a capture the program had not bound" };
+  }
   switch (world.status) {
     case "stuck":
       if (stuckBy(world) === "declaration") {

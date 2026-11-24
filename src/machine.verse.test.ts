@@ -2064,7 +2064,10 @@ describe("Essential Verse's verify on tuple + and operand blocks", () => {
     ["TV9", "f(a: any) := (a + (1,); 1)", "stuck"],
     ["OV1", "f(a: int) := 8 - (3 * a; 3)", "proved"],
     ["OV2", "f(a: any) := 8 - (3 * a; 3)", "stuck"],
-    ["OV4", "y: any; f(a: int) := 8 - (3 * y; a)", "stuck"],
+    // The rewriter says stuck. funl's verification reads y, which the
+    // program never binds, so it says nothing (open-capture, proviso 2 of
+    // docs/verify.md): this awaits the user's confirmation.
+    ["OV4", "y: any; f(a: int) := 8 - (3 * y; a)", "inconclusive"],
   ])("%s: %s", (_, source, verdict) => {
     expect(verify(parse(`${source}; 0`)).functions.at(-1)?.verdict).toBe(verdict);
   });

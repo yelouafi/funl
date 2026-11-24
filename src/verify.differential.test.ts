@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  doubtRepros,
   knownGaps,
   oracleRepros,
   otherRepros,
@@ -38,22 +39,9 @@ interface Known {
   readonly reason: string;
 }
 
-/** Gap 1 of docs/verify.md, "Known open gaps": a Skolemise step whose type forks, not marked. */
-const SKOLEMISE_FORK = "known gap 1: a fork inside an ascription's assume does not mark the branch";
-/** Gap 2: a run's effect order depends on the whole program, verify reads the definition. */
-const REFERENCES =
-  "known gap 2: a program that mentions alloc holds what the definition alone does not";
 /** Gap 3: a world's blocker confirmed by a run stuck at another of its blockers only. */
 const OTHER_BLOCKER =
   "known gap 3: a witness confirms a stuck finding by a run stuck at another blocker";
-/**
- * Not yet in docs/verify.md: verify's own effect gate holds work behind a
- * for over a tuple of unknown length (its rounds may still use references,
- * in a program that has them), where a run's rounds have ended and hold
- * nothing: a world then waits or fails where the run does not.
- */
-const EFFECT_GATE =
-  "new: a for checked per item kind holds later work by the effect gate, which a run's ended rounds do not";
 /**
  * Not yet in docs/verify.md: replay's witnesses of a tuple of unknown
  * length ignore what the world says of its items (Skolem.allowed) or of a
@@ -74,24 +62,6 @@ const COUNT_EXAMPLE =
 const KNOWN: readonly Known[] = [
   {
     source:
-      "g(n: any)<fails>: int := fail; t(n: any) := 1 | fail; f(x: tuple)<fails> := { z: any; q0 := all{ { one{ z > 0 }; g[0] } }; for (v: (1,); q0 = ()) { one{ z > 0 } }; kz1: t := 1; z = kz1 }",
-    kind: "unreported",
-    mode: "program",
-    key: "stuck: > needs two known integer operands. An earlier computation may still introduce a choice. for waits: round 1's body is unfinished, so its tuple is not complete yet. one waits: an earlier alternative is unresolved.",
-    argument: "()",
-    reason: SKOLEMISE_FORK,
-  },
-  {
-    source:
-      "pt(n: any) := n; g(n: any)<fails>: int := fail; t(n: any) := 1 | fail; f(x: pt)<fails> := { z: any; q0 := all{ { one{ z > 0 }; g[x] } }; for (v: (1,); q0 = ()) { one{ z > 0 } }; kz2: t := 1; z = kz2 }",
-    kind: "unreported",
-    mode: "program",
-    key: "stuck: > needs two known integer operands. An earlier computation may still introduce a choice. for waits: round 1's body is unfinished, so its tuple is not complete yet. one waits: an earlier alternative is unresolved.",
-    argument: "0",
-    reason: SKOLEMISE_FORK,
-  },
-  {
-    source:
       "pt(n: int)<iterates> := n | (n + 1); d(n: int)<decides>: int := n; f(x: pt)<succeeds> := { q0 := d(x); q3 := all{ 1 }; k6 := { h7: any; h7[0] }; for (v: q3) { one{ () + 1 } }; (fail | fail) }",
     kind: "witness-site",
     mode: "program",
@@ -100,48 +70,12 @@ const KNOWN: readonly Known[] = [
     reason: OTHER_BLOCKER,
   },
   {
-    source:
-      "pt(n: any) := n; g(n: any)<fails>: int := fail; t(n: any) := 1 | fail; f(x: pt)<succeeds> := { z: any; q0 := all{ { one{ z > 0 }; g[0] } }; for (v: (1,); q0 = ()) { one{ z > 0 } }; kz1: t := 1; z = kz1 }",
-    kind: "proved-violated",
-    mode: "program",
-    key: "stuck: > needs two known integer operands. An earlier computation may still introduce a choice. for waits: round 1's body is unfinished, so its tuple is not complete yet. one waits: an earlier alternative is unresolved.",
-    argument: "0",
-    reason: SKOLEMISE_FORK,
-  },
-  {
-    source:
-      "pt(n: any) := n; g(n: any)<fails>: int := fail; t(n: any) := 1 | fail; f(x: pt)<succeeds> := { z: any; q0 := all{ { one{ z > 0 }; g[0] } }; for (v: (1,); q0 = ()) { one{ z > 0 } }; kz1: t := 1; z = kz1 }",
-    kind: "proved-violated",
-    mode: "alloc-context",
-    key: "stuck: > needs two known integer operands. An earlier computation may still introduce a choice. for waits: round 1's body is unfinished, so its tuple is not complete yet. one waits: an earlier alternative is unresolved.",
-    argument: "0",
-    reason: SKOLEMISE_FORK,
-  },
-  {
     source: "f(x: tuple)<decides> := { q2 := all{ for (c: x; 1) { () + 1 } } }",
     kind: "unreported",
     mode: "program",
     key: "stuck: + adds two integers or appends two tuples, not one of each.",
     argument: "(0,)",
     reason: LOST_WITNESS,
-  },
-  {
-    source:
-      "g(n: any)<fails>: int := fail; t(n: any) := 1 | fail; f(x: int)<decides> := { z: any; q0 := all{ { one{ z > 0 }; g[0] } }; for (q0 = ()) { one{ z > 0 } }; kz2: t := 1; z = kz2 }",
-    kind: "proved-violated",
-    mode: "program",
-    key: "stuck: > needs two known integer operands. An earlier computation may still introduce a choice. for waits: round 1's body is unfinished, so its tuple is not complete yet. one waits: an earlier alternative is unresolved.",
-    argument: "0",
-    reason: SKOLEMISE_FORK,
-  },
-  {
-    source:
-      "g(n: any)<fails>: int := fail; t(n: any) := 1 | fail; f(x: int)<decides> := { z: any; q0 := all{ { one{ z > 0 }; g[0] } }; for (q0 = ()) { one{ z > 0 } }; kz2: t := 1; z = kz2 }",
-    kind: "proved-violated",
-    mode: "alloc-context",
-    key: "stuck: > needs two known integer operands. An earlier computation may still introduce a choice. for waits: round 1's body is unfinished, so its tuple is not complete yet. one waits: an earlier alternative is unresolved.",
-    argument: "0",
-    reason: SKOLEMISE_FORK,
   },
   {
     source: "d(n: int)<decides>: int := n; f(x: int)<decides> := { d(x); () + 1 }",
@@ -162,32 +96,6 @@ const KNOWN: readonly Known[] = [
   },
   {
     source:
-      "g(n:any)<fails>:int := fail; t(n:any) := 1 | fail; f(x:int)<succeeds> := { z:any; q := all{one{z>0}; g[0]}; for(q=()){one{z>0}}; h:t := 1; z=h }",
-    kind: "proved-violated",
-    mode: "program",
-    key: "stuck: > needs two known integer operands. An earlier computation may still introduce a choice. for waits: round 1's body is unfinished, so its tuple is not complete yet. one waits: an earlier alternative is unresolved.",
-    argument: "0",
-    reason: SKOLEMISE_FORK,
-  },
-  {
-    source:
-      "g(n:any)<fails>:int := fail; t(n:any) := 1 | fail; f(x:int)<succeeds> := { z:any; q := all{one{z>0}; g[0]}; for(q=()){one{z>0}}; h:t := 1; z=h }",
-    kind: "proved-violated",
-    mode: "alloc-context",
-    key: "stuck: > needs two known integer operands. An earlier computation may still introduce a choice. for waits: round 1's body is unfinished, so its tuple is not complete yet. one waits: an earlier alternative is unresolved.",
-    argument: "0",
-    reason: SKOLEMISE_FORK,
-  },
-  {
-    source: "f(x:tuple)<decides> := { x[1]=0; for(c:x){if(c=0)then{fail}else{h:any; h[0]}} }",
-    kind: "proved-violated",
-    mode: "alloc-context",
-    key: "stuck: Application waits for its function or tuple. for waits its turn: earlier work may still use references.",
-    argument: "(-2, 0)",
-    reason: REFERENCES,
-  },
-  {
-    source:
       "d(n:int)<decides>:int := n; f(x:int)<decides> := { if(d[x])then{1}else{ord(0)}; ()+1 }",
     kind: "witness-site",
     mode: "program",
@@ -202,33 +110,6 @@ const KNOWN: readonly Known[] = [
     key: "declared <decides>, but this function may get stuck (no example found): ord only accepts characters, not integers. + adds two integers or appends two tuples, not one of each.",
     argument: "(0,)",
     reason: LOST_WITNESS,
-  },
-  {
-    source:
-      "g(n:any)<fails>:int := fail; t(n:any) := 1 | fail; f(x:tuple)<decides> := { x[3]=0; x[0]=7; z:any; q := all{one{z>0}; g[0]}; for(q=()){one{z>0}}; h:t := 1; z=h }",
-    kind: "proved-violated",
-    mode: "program",
-    key: "stuck: > needs two known integer operands. An earlier computation may still introduce a choice. for waits: round 1's body is unfinished, so its tuple is not complete yet. one waits: an earlier alternative is unresolved.",
-    argument: "(7, 0, 0, 0)",
-    reason: SKOLEMISE_FORK,
-  },
-  {
-    source:
-      "g(n:any)<fails>:int := fail; t(n:any) := 1 | fail; f(x:tuple)<decides> := { x[3]=0; x[0]=7; z:any; q := all{one{z>0}; g[0]}; for(q=()){one{z>0}}; h:t := 1; z=h }",
-    kind: "proved-violated",
-    mode: "alloc-context",
-    key: "stuck: > needs two known integer operands. An earlier computation may still introduce a choice. for waits: round 1's body is unfinished, so its tuple is not complete yet. one waits: an earlier alternative is unresolved.",
-    argument: "(7, 0, 0, 0)",
-    reason: SKOLEMISE_FORK,
-  },
-  {
-    source:
-      "g(n:any)<fails>:int := fail; t(n:any) := 1 | fail; f(x:int)<succeeds> := { x >= 0; z:any; q := all{one{z>0}; g[0]}; for(q=()){one{z>0}}; h:t := 1; z=h }",
-    kind: "unreported",
-    mode: "program",
-    key: "stuck: > needs two known integer operands. An earlier computation may still introduce a choice. for waits: round 1's body is unfinished, so its tuple is not complete yet. one waits: an earlier alternative is unresolved.",
-    argument: "0",
-    reason: SKOLEMISE_FORK,
   },
   {
     source:
@@ -258,114 +139,6 @@ const KNOWN: readonly Known[] = [
   },
   {
     source:
-      "g(n:any)<fails>:int := fail; t(n:any) := 1 | fail; f(x:int)<decides> := if(x=0)then{ord(0)}else{ z:any; q := all{one{z>0}; g[0]}; for(q=()){one{z>0}}; h:t := 1; z=h }",
-    kind: "unreported",
-    mode: "program",
-    key: "stuck: > needs two known integer operands. An earlier computation may still introduce a choice. for waits: round 1's body is unfinished, so its tuple is not complete yet. one waits: an earlier alternative is unresolved.",
-    argument: "1",
-    reason: SKOLEMISE_FORK,
-  },
-  {
-    source:
-      "g(n:any)<fails>:int := fail; t(n:any) := 1 | fail; f(x:int)<fails> := if(x=0)then{ z:any; q := all{one{z>0}; g[0]}; for(q=()){one{z>0}}; h:t := 1; z=h }else{1}",
-    kind: "unreported",
-    mode: "program",
-    key: "stuck: > needs two known integer operands. An earlier computation may still introduce a choice. for waits: round 1's body is unfinished, so its tuple is not complete yet. one waits: an earlier alternative is unresolved.",
-    argument: "0",
-    reason: SKOLEMISE_FORK,
-  },
-  {
-    source:
-      "g(n:any)<fails>:int := fail; t(n:any) := 1 | fail; f(x:int)<fails> := if(x=0)then{ z:any; q := all{one{z>0}; g[0]}; for(q=()){one{z>0}}; h:t := 1; z=h }else{1}",
-    kind: "always",
-    mode: "program",
-    key: "declared <fails>, but this function succeeds",
-    argument: "0",
-    reason: SKOLEMISE_FORK,
-  },
-  {
-    source:
-      "g(n:any)<fails>:int := fail; t(n:any) := 1 | fail; f(x:tuple)<decides> := { x[3]=0; x[0]=1; z:any; q := all{one{z>0}; g[0]}; for(q=()){one{z>0}}; h:t := 1; z=h }",
-    kind: "proved-violated",
-    mode: "program",
-    key: "stuck: > needs two known integer operands. An earlier computation may still introduce a choice. for waits: round 1's body is unfinished, so its tuple is not complete yet. one waits: an earlier alternative is unresolved.",
-    argument: "(1, 0, 0, 0)",
-    reason: SKOLEMISE_FORK,
-  },
-  {
-    source:
-      "g(n:any)<fails>:int := fail; t(n:any) := 1 | fail; f(x:tuple)<decides> := { x[3]=0; x[0]=1; z:any; q := all{one{z>0}; g[0]}; for(q=()){one{z>0}}; h:t := 1; z=h }",
-    kind: "proved-violated",
-    mode: "alloc-context",
-    key: "stuck: > needs two known integer operands. An earlier computation may still introduce a choice. for waits: round 1's body is unfinished, so its tuple is not complete yet. one waits: an earlier alternative is unresolved.",
-    argument: "(1, 0, 0, 0)",
-    reason: SKOLEMISE_FORK,
-  },
-  {
-    source:
-      "g(n:any)<fails>:int := fail; t(n:any) := 1 | fail; f(x:tuple)<decides> := { x[3]=7; x[0]=8; x[1]=9; z:any; q := all{one{z>0}; g[0]}; for(q=()){one{z>0}}; h:t := 1; z=h }",
-    kind: "proved-violated",
-    mode: "program",
-    key: "stuck: > needs two known integer operands. An earlier computation may still introduce a choice. for waits: round 1's body is unfinished, so its tuple is not complete yet. one waits: an earlier alternative is unresolved.",
-    argument: "(8, 9, 0, 7)",
-    reason: SKOLEMISE_FORK,
-  },
-  {
-    source:
-      "g(n:any)<fails>:int := fail; t(n:any) := 1 | fail; f(x:tuple)<decides> := { x[3]=7; x[0]=8; x[1]=9; z:any; q := all{one{z>0}; g[0]}; for(q=()){one{z>0}}; h:t := 1; z=h }",
-    kind: "proved-violated",
-    mode: "alloc-context",
-    key: "stuck: > needs two known integer operands. An earlier computation may still introduce a choice. for waits: round 1's body is unfinished, so its tuple is not complete yet. one waits: an earlier alternative is unresolved.",
-    argument: "(8, 9, 0, 7)",
-    reason: SKOLEMISE_FORK,
-  },
-  {
-    source:
-      'label(n:any) := "alloc"; f(x:tuple)<decides> := { x[1]=0; for(c:x){if(c=0)then{fail}else{h:any; h[0]}} }',
-    kind: "proved-violated",
-    mode: "alloc-context",
-    key: "stuck: Application waits for its function or tuple. for waits its turn: earlier work may still use references.",
-    argument: "(-2, 0)",
-    reason: REFERENCES,
-  },
-  {
-    source:
-      "g(n: any)<fails>: int := fail; t(n: any) := 1 | fail; f(x: tuple)<decides> := { z: any; q0 := all{ { one{ z > 0 }; g[x] } }; for (v: (1,); q0 = ()) { one{ z > 0 } }; kz1: t := 1; z = kz1 }",
-    kind: "proved-violated",
-    mode: "program",
-    key: "stuck: > needs two known integer operands. An earlier computation may still introduce a choice. for waits: round 1's body is unfinished, so its tuple is not complete yet. one waits: an earlier alternative is unresolved.",
-    argument: "()",
-    reason: SKOLEMISE_FORK,
-  },
-  {
-    source:
-      "g(n: any)<fails>: int := fail; t(n: any) := 1 | fail; f(x: tuple)<decides> := { z: any; q0 := all{ { one{ z > 0 }; g[x] } }; for (v: (1,); q0 = ()) { one{ z > 0 } }; kz1: t := 1; z = kz1 }",
-    kind: "proved-violated",
-    mode: "alloc-context",
-    key: "stuck: > needs two known integer operands. An earlier computation may still introduce a choice. for waits: round 1's body is unfinished, so its tuple is not complete yet. one waits: an earlier alternative is unresolved.",
-    argument: "()",
-    reason: SKOLEMISE_FORK,
-  },
-  {
-    source:
-      "m(n: any) := alloc(n); f(x: tuple)<fails> := { for (c: x) { () + 1 }; for (c: x) { one{ () + 1 } }; (fail | fail) }",
-    kind: "replay",
-    mode: "program",
-    key: "the world says 0, the run stuck",
-    argument: "(0,)",
-    reason: EFFECT_GATE,
-  },
-  {
-    source:
-      "m(n: any) := alloc(n); f(x: tuple)<fails> := { for (c: x) { () + 1 }; for (c: x) { one{ () + 1 } }; (fail | fail) }",
-    kind: "proved-violated",
-    mode: "program",
-    key: "stuck: + adds two integers or appends two tuples, not one of each.",
-    argument: "(0,)",
-    reason: EFFECT_GATE,
-  },
-  {
-    source:
       "d(n:int)<decides>:int := n; f(x:int)<decides> := check<succeeds>{if(d[x])then{1|2}else{fail}}",
     kind: "witness-site",
     mode: "program",
@@ -391,111 +164,12 @@ const KNOWN: readonly Known[] = [
     reason: COUNT_EXAMPLE,
   },
   {
-    source:
-      "g(n:any)<fails>:int := fail; t(n:any) := 1 | fail; id(n:int) := n; f(x:tuple)<decides> := { x[3]=0; x[0]=id[7]; z:any; q := all{one{z>0}; g[0]}; for(q=()){one{z>0}}; h:t := 1; z=h }",
-    kind: "proved-violated",
-    mode: "program",
-    key: "stuck: > needs two known integer operands. An earlier computation may still introduce a choice. for waits: round 1's body is unfinished, so its tuple is not complete yet. one waits: an earlier alternative is unresolved.",
-    argument: "(7, 0, 0, 0)",
-    reason: SKOLEMISE_FORK,
-  },
-  {
-    source:
-      "g(n:any)<fails>:int := fail; t(n:any) := 1 | fail; id(n:int) := n; f(x:tuple)<decides> := { x[3]=0; x[0]=id[7]; z:any; q := all{one{z>0}; g[0]}; for(q=()){one{z>0}}; h:t := 1; z=h }",
-    kind: "proved-violated",
-    mode: "alloc-context",
-    key: "stuck: > needs two known integer operands. An earlier computation may still introduce a choice. for waits: round 1's body is unfinished, so its tuple is not complete yet. one waits: an earlier alternative is unresolved.",
-    argument: "(7, 0, 0, 0)",
-    reason: SKOLEMISE_FORK,
-  },
-  {
-    source:
-      "g(n:any)<fails>:int := fail; t(n:any) := 1 | fail; mark(n:int) := 7; f(x:tuple)<decides> := { x[3]=0; x[0]=mark[0]; z:any; q := all{one{z>0}; g[0]}; for(q=()){one{z>0}}; h:t := 1; z=h }",
-    kind: "proved-violated",
-    mode: "program",
-    key: "stuck: > needs two known integer operands. An earlier computation may still introduce a choice. for waits: round 1's body is unfinished, so its tuple is not complete yet. one waits: an earlier alternative is unresolved.",
-    argument: "(7, 0, 0, 0)",
-    reason: SKOLEMISE_FORK,
-  },
-  {
-    source:
-      "g(n:any)<fails>:int := fail; t(n:any) := 1 | fail; mark(n:int) := 7; f(x:tuple)<decides> := { x[3]=0; x[0]=mark[0]; z:any; q := all{one{z>0}; g[0]}; for(q=()){one{z>0}}; h:t := 1; z=h }",
-    kind: "proved-violated",
-    mode: "alloc-context",
-    key: "stuck: > needs two known integer operands. An earlier computation may still introduce a choice. for waits: round 1's body is unfinished, so its tuple is not complete yet. one waits: an earlier alternative is unresolved.",
-    argument: "(7, 0, 0, 0)",
-    reason: SKOLEMISE_FORK,
-  },
-  {
     source: "f(x: tuple)<decides> := { r0 := for (c: x; { c = 0; () + 1 }) { 1 }; (1 | 2) }",
     kind: "replay",
     mode: "program",
     key: "the world says 2, the run stuck",
     argument: "(0, (1, 2))",
     reason: WITNESS_OUTSIDE,
-  },
-  {
-    source:
-      "f(x: tuple)<succeeds> := { r0 := for (c: x) { () + 1 }; r1 := for (c: x) { c > 0 }; if (1) then { 1 } else { var w := 0; w } }",
-    kind: "replay",
-    mode: "program",
-    key: "the world says stuck, the run 0",
-    argument: "(0,)",
-    reason: EFFECT_GATE,
-  },
-  {
-    source:
-      "f(x: tuple)<succeeds> := { r0 := for (c: x) { () + 1 }; r1 := for (c: x) { c > 0 }; if (1) then { 1 } else { var w := 0; w } }",
-    kind: "witness-site",
-    mode: "program",
-    key: "declared <succeeds>, but this function may get stuck: + adds two integers or appends two tuples, not one of each. for waits its turn: earlier work may still use references. if waits its turn: earlier work may still use references.",
-    argument: "(1, 1)",
-    reason: EFFECT_GATE,
-  },
-  {
-    source:
-      "f(x: tuple)<succeeds> := { r0 := for (c: x) { () + 1 }; r1 := for (c: x) { c > 0 }; if (1) then { 1 } else { var w := 0; w } }",
-    kind: "unreported",
-    mode: "program",
-    key: "fails",
-    argument: "(0,)",
-    reason: EFFECT_GATE,
-  },
-  {
-    source:
-      "f(x: tuple)<succeeds> := { r0 := for (c: x) { () + 1 }; r1 := for (c: x) { c > 0 }; if (1) then { 1 } else { var w := 0; w } }",
-    kind: "unreported",
-    mode: "program",
-    key: "stuck: + adds two integers or appends two tuples, not one of each.",
-    argument: "(1, 1)",
-    reason: EFFECT_GATE,
-  },
-  {
-    source:
-      "f(x: tuple)<succeeds> := { r0 := for (c: x) { () + 1 }; r1 := for (c: x) { c > 0 }; if (1) then { 1 } else { var w := 0; w } }",
-    kind: "unreported",
-    mode: "program",
-    key: "stuck: + adds two integers or appends two tuples, not one of each. > only accepts integers.",
-    argument: "((1, 2), 3)",
-    reason: EFFECT_GATE,
-  },
-  {
-    source:
-      "f(x: tuple)<succeeds> := { r0 := for (c: x) { () + 1 }; r1 := for (c: x) { c > 0 }; if (1) then { 1 } else { var w := 0; w } }",
-    kind: "unreported",
-    mode: "program",
-    key: "stuck: + adds two integers or appends two tuples, not one of each. > only accepts integers, not characters.",
-    argument: '"ab"',
-    reason: EFFECT_GATE,
-  },
-  {
-    source:
-      "f(x: tuple)<succeeds> := { r0 := for (c: x) { () + 1 }; r1 := for (c: x) { c > 0 }; if (1) then { 1 } else { var w := 0; w } }",
-    kind: "unreported",
-    mode: "program",
-    key: "stuck: + adds two integers or appends two tuples, not one of each. > only accepts integers, not characters. > only accepts integers.",
-    argument: "('a', ())",
-    reason: EFFECT_GATE,
   },
 ];
 
@@ -519,6 +193,7 @@ const corpus = [
   ...otherRepros,
   ...knownGaps,
   ...oracleRepros,
+  ...Object.values(doubtRepros),
 ];
 
 describe("the differential oracle", () => {

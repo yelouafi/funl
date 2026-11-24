@@ -275,6 +275,13 @@ export interface World {
  */
 export interface WorldHolder {
   current: World;
+  /**
+   * Whether a step of the world read a cell the verified function captures
+   * while it was unbound (Store.opens): the world ran on what a call made
+   * once it is bound does not see, and says nothing (open-capture in
+   * src/verify.ts). Kept by every copy of the world.
+   */
+  readsOpen: boolean;
 }
 
 /** The skolem a verify matches its function's parameter against. */

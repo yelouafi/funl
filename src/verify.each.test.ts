@@ -25,6 +25,9 @@ function checked(definitions: string, unreplayed: readonly string[] = []) {
   return report;
 }
 
+/** Replay's reason for a world that ends with verify's own approximation unresolved. */
+const UNRESOLVED = "it ends with an approximation of verify's own unresolved";
+
 /** The finding's condition and example, for each finding. */
 function shown(report: ReturnType<typeof checked>) {
   return report.findings.map((finding) => [finding.message, finding.condition, finding.witness]);
@@ -183,9 +186,13 @@ describe("verify of a for over a tuple of unknown length", () => {
   });
 
   it("waits for an outer variable the program binds later", () => {
-    expect(
-      checked("f(x: tuple)<decides> := { exists y { for (c: x) { y > 0 }; y = 1; 1 } }").verdict,
-    ).toBe("proved");
+    // Binding y is a step taken while the for waits on it, which verify
+    // stands in for: the world says nothing (rule D, docs/verify.md). A
+    // run over () and one over (1,) both give 1.
+    const bound = "f(x: tuple)<decides> := { exists y { for (c: x) { y > 0 }; y = 1; 1 } }";
+    expect(reasons(checked(bound, [UNRESOLVED]))).toEqual(["unresolved"]);
+    expect(answers(`${bound}; f[()]`)).toEqual(["1"]);
+    expect(answers(`${bound}; f[(1,)]`)).toEqual(["1"]);
     // Never bound: a run over () is not stuck, one over items is.
     const report = checked("f(x: tuple)<decides> := { exists y { for (c: x) { y > 0 }; 1 } }", [
       "it waits on a for checked per item kind",
@@ -391,11 +398,15 @@ describe("verify of a for over a tuple of unknown length: a body that may choose
       "f(x: tuple)<decides> := { r := for (c: x) { all{ (c | 0) } }; r }",
       "f(x: tuple)<decides> := { for (c: x) { if (int[c]) then { c } else { 0 } } }",
       "f(x: tuple)<decides> := { for (c: x) { (int[c] | char[c]) } }",
-      // A round's if waits for an outer unknown the program binds later.
-      "f(x: tuple)<decides> := { exists y { r := for (c: x) { if (y > 0) then { c } else { 0 } }; y = 1; r } }",
     ]) {
       expect(checked(source).verdict).toBe("proved");
     }
+    // A round's if waits for an outer unknown the program binds later: the
+    // binding is a step taken while the for waits, and says nothing (rule D).
+    const later =
+      "f(x: tuple)<decides> := { exists y { r := for (c: x) { if (y > 0) then { c } else { 0 } }; y = 1; r } }";
+    expect(reasons(checked(later, [UNRESOLVED]))).toEqual(["unresolved"]);
+    expect(answers(`${later}; f[(1, 'a')]`)).toEqual(["(1, 'a')"]);
   });
 
   it("keeps the order of choices: a choice around the for counts", () => {

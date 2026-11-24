@@ -5,7 +5,7 @@
  * in, and when such a for holds later choices back. src/each.ts combines
  * them into the for's ending.
  */
-import { mayChoose } from "./evaluator.ts";
+import { mayChoose, mayUseReferences } from "./evaluator.ts";
 import type { Branch, Round, SearchState, Task } from "./machine.state.ts";
 import type { SearchRequest, SkolemId } from "./runtime.ts";
 import { pendingIn, waitingWork } from "./verify.worlds.ts";
@@ -37,6 +37,77 @@ export function eachMayChoose(branch: Branch, task: Task): boolean {
   if (ended !== "unsupported" && ended !== "broken") return true;
   // Stuck for good: its K cases agree here, or the for waits instead (eachInto).
   return stuckCases(cellEndings(entry.state)).some((found) => found.holds);
+}
+
+/**
+ * How a for checked per item kind that ended stuck for good answers the
+ * effect gate (stepBranch in src/machine.ts): whether later reference
+ * operations, and searches that may use references, wait for it. Null for
+ * any other work, which answers by its operation (mayUseReferences).
+ *
+ * In a run, the for's own task waits by effect order while its generator
+ * is open (its condition may run code), and so does a stuck round's
+ * leftover work that may still use references; leftover arithmetic stuck
+ * on `() + 1` holds nothing, and once every item is delivered the
+ * generator is exhausted. Verify's rounds do not say which item a run
+ * reaches, nor, in a filtering for, whether an item's filter or its body
+ * is what is stuck (the filter holds the generator open, the body lets it
+ * go on). So:
+ *
+ * - "no": no stuck round's leftover work may use references, and no stuck
+ *   round's filter is still open (gap 7 of docs/verify.md: a run's
+ *   generator is exhausted, and nothing it left holds). A filtering for's
+ *   round runs the filter and the body as a for of its own (eachOver in
+ *   src/each.ts): its filter is done once that for is decided, and a round
+ *   speaks for every item of its cell, so a run's filter passes or drops
+ *   each of them and the generator goes on to the next;
+ * - "yes": every stuck round's leftover work may use references, so every
+ *   run that is stuck there holds, as the for's ending says every run is
+ *   (EachState.ended);
+ * - "doubtful" otherwise: the runs it stands for disagree. The gate lets
+ *   work through, and the for counts as unresolved (liveApproximation in
+ *   src/verify.doubt.ts), so a world that goes on past it says nothing.
+ *
+ * Every stuck round counts, also one of a cell no item lies in: that only
+ * gives "doubtful" more often.
+ */
+export function eachMayUseReferences(branch: Branch, task: Task): EffectAnswer | null {
+  const entry = branch.searches.get(task.id);
+  if (entry?.request.kind !== "each" || entry.decidedAt !== null) return null;
+  const ended = task.waiting?.blocker.reason;
+  if (ended !== "unsupported" && ended !== "broken") return null;
+  const stuck = stuckCases(cellEndings(entry.state));
+  const answers = stuck.map((found) => leftoverEffect(found.branch));
+  if (answers.length > 0 && answers.every((answer) => answer === "yes")) return "yes";
+  const filtersDone =
+    !entry.request.filtered || stuck.every((found) => !undecidedFor(found.branch));
+  if (filtersDone && answers.every((answer) => answer === "no")) return "no";
+  return "doubtful";
+}
+
+/**
+ * Whether a round's alternative still runs a for whose condition is not
+ * done: its filter (or a for in its body, which only makes "no" rarer).
+ */
+function undecidedFor(round: Branch): boolean {
+  return round.work.some((task) => {
+    const entry = round.searches.get(task.id);
+    return entry?.request.kind === "for" && entry.decidedAt === null;
+  });
+}
+
+/** An effect gate's answer for work verify summarises: see eachMayUseReferences. */
+export type EffectAnswer = "no" | "yes" | "doubtful";
+
+/** How a stuck alternative's leftover work answers the effect gate, as a run's would. */
+function leftoverEffect(round: Branch): EffectAnswer {
+  const answers = round.work.map(
+    (task) =>
+      eachMayUseReferences(round, task) ??
+      (mayUseReferences(round.store, task.operation) ? "yes" : "no"),
+  );
+  if (answers.includes("yes")) return "yes";
+  return answers.includes("doubtful") ? "doubtful" : "no";
 }
 
 /** Whether an alternative's work that waits may still choose, as a run's leftover work would. */

@@ -19,7 +19,7 @@ import type {
   Value,
 } from "./runtime.ts";
 import type { SourceRange } from "./source.ts";
-import { answerImporter, dereference, formatValue } from "./store.ts";
+import { answerImporter, inspect, formatValue } from "./store.ts";
 import type { Store } from "./store.ts";
 import type { World } from "./world.state.ts";
 import { witness } from "./world.witnesses.ts";
@@ -124,6 +124,14 @@ export interface WorldOutcome {
    * so the world says nothing (readWorlds in src/verify.ts).
    */
   readonly unresolved: boolean;
+  /**
+   * Whether a step of the world read a cell the function captures while it
+   * was unbound (WorldHolder.readsOpen): the verification runs once the
+   * branch that made the function can step no more, so the program has not
+   * bound it by then, and a call that reads it bound may go otherwise. The
+   * world says nothing (readWorlds in src/verify.ts).
+   */
+  readonly readsOpenCapture: boolean;
   /** For a stuck world: the work that waits, and why. */
   readonly waiting: readonly Waiting[];
 }
@@ -319,6 +327,7 @@ function worldOutcome(lambda: Lambda, world: Branch): WorldOutcome {
     // (Branch.tainted); one left stuck or with results, now.
     unresolved:
       world.status === "failed" || world.status === "pruned" ? world.tainted : pendingIn(world),
+    readsOpenCapture: world.store.world?.readsOpen === true,
     // What a held check waits on is the matches: its own wait says nothing more.
     waiting: world.status === "stuck" ? waitingWork(world, checkHeld ? beside : world.work) : [],
   };
@@ -340,7 +349,7 @@ function bindsMadeByMatches(world: Branch, inCheck: Branch): boolean {
   return inCheck.rigidWaits.some((variable) => {
     const outer = inCheck.store.outerVariables.get(variable);
     if (outer === undefined || world.store.outerVariables.has(outer)) return false;
-    const now = dereference(world.store, { kind: "variable", id: outer });
+    const now = inspect(world.store, { kind: "variable", id: outer });
     return now.kind === "variable" && !world.store.outerVariables.has(now.id);
   });
 }
@@ -421,7 +430,7 @@ export function pendingIn(branch: Branch, ending?: Task): boolean {
 }
 
 /** Whether work in these calls runs inside this one. */
-function within(calls: CallChain | null, call: Call): boolean {
+export function within(calls: CallChain | null, call: Call): boolean {
   return calls !== null && (calls.call === call || within(calls.outer, call));
 }
 
@@ -470,7 +479,7 @@ export function waitingWork(branch: Branch, tasks: readonly Task[] = branch.work
       operation.kind === "type-call" ||
       (operation.kind === "apply" &&
         operation.late === true &&
-        dereference(branch.store, operation.callee).kind === "skolem");
+        inspect(branch.store, operation.callee).kind === "skolem");
     const declared =
       typeCall ||
       operation.kind === "opaque" ||

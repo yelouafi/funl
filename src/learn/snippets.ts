@@ -263,7 +263,7 @@ gap[5, 3] | gap[3, 5]`,
     `twice(f: type{(:int) => :int}, x: int) := f[f[x]];
 twice[((n: int) => n + 1), 3] | twice[((n: int) => (n, n)), 3]`,
     ["5"],
-    { diagnostics: 1, inconclusive: ["function at line 2"], debug: "annotFunction" },
+    { diagnostics: 1, debug: "annotFunction" },
   ),
   arrayType: snippet(
     `array(t: type) := ((a: tuple)<decides> =>
@@ -300,7 +300,7 @@ f[1, 5] | f[1, (2,)] | f[-1, (2,)] | f[-1, 5]`,
     `f(g := ((1) => 3)) := g[1];
 f[(n: int) => n + 2] | f[(n: int) => n * 2] | f[5]`,
     ["3"],
-    { status: "stuck", diagnostics: 2, inconclusive: ["function at line 2"] },
+    { status: "stuck", diagnostics: 2 },
   ),
 
   // 10. Effects and verify
