@@ -356,10 +356,9 @@ gives on such a program is not measured.
 Approved together (2026-11-24), from Design B of
 [verify-survey.md](verify-survey.md): only a _clean_ world counts towards
 "proved" ([verify.md](verify.md#clean-worlds)). The five entries below are
-its parts. "A wait", "Open captures" and "Stuck only with an example" were
-approved as named; "Open results" and "Proved only through proved callees"
-come from Design B's definition of a clean world and were kept on the
-maintainer's behalf while the project is paused, to be confirmed. Each makes a verdict inconclusive, or a finding need a run, where
+its parts. "Open results" and "Proved only through proved callees", which
+come from Design B's definition of a clean world, were approved on
+2026-11-28. Each makes a verdict inconclusive, or a finding need a run, where
 the rewriter proves or rejects; none makes a proof less safe (a finding
 shown by a world that relied on a broken callee is still reported, relative
 to it, as before).
