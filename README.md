@@ -30,6 +30,21 @@ Three things are called Verse:
 
 The guide's introduction says more.
 
+## Status
+
+funl is an exploration, not a finished tool, and its verifier is the least
+settled part. "Proved" means: on a known argument in the function's domain,
+if the call's own work ends, it gives a count of results its effect allows.
+That rests on reading only the verification's _clean_ worlds, where nothing
+waited, and the step from a clean world to a real call is argued and tested
+against the machine, not proved. Verify says inconclusive more often than
+the authors' rewriter (mutual recursion and forward references are never
+proved, for instance), and a finding with no example may be one no run
+shows. [docs/verify.md](docs/verify.md#what-proved-claims) states the claim
+and its limits, [docs/departures.md](docs/departures.md) every difference
+from Essential Verse, and [docs/verify-survey.md](docs/verify-survey.md) the
+approaches weighed before this design.
+
 ## Quick start
 
 Use Node 24.11+ (Node 22.18+ is also supported) and npm:
@@ -56,7 +71,7 @@ the text says.
 
 ## The debugger
 
-The debugger runs one of 83 numbered examples, grouped from a single value up
+The debugger runs one of 84 numbered examples, grouped from a single value up
 to references, effects and verification. The picker opens on the current
 example's group; typing filters all examples by title, concept or description,
 the arrow keys and Enter choose among the matches, and ‹ › step to the
@@ -106,6 +121,8 @@ select the TypeScript beta, which ordinary stable peer ranges exclude.
 - [parser.md](docs/parser.md): syntax, lowering, scope, source ranges and
   errors.
 - [verify.md](docs/verify.md): verify as a mode of the machine.
+- [verify-survey.md](docs/verify-survey.md): static-analysis approaches
+  surveyed for verify, and the clean-worlds design it adopted.
 - [feature-map.md](docs/feature-map.md): funl against the Verse Calculus,
   construct by construct.
 - [roadmap.md](docs/roadmap.md): where funl goes next, towards Verse.
