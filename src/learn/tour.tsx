@@ -959,9 +959,9 @@ export const tour: Part = {
             <code>LogicT (State s)</code>, where the writes of a failed alternative would survive.
           </Aside>
           <p>
-            Voilà, that's the language. What you won't find here: classes, strings, maps and
-            concurrency. Most of the examples above can be opened in the debugger with{" "}
-            <em>step it</em>, where you can watch the tasks and branches behind each answer.
+            Voilà, that's the language. What you won't find here: classes, maps and concurrency.
+            Most of the examples above can be opened in the debugger with <em>step it</em>, where
+            you can watch the tasks and branches behind each answer.
           </p>
           <Aside label="in shipped Verse">You will find all of these in shipped Verse.</Aside>
           <Listing

@@ -37,7 +37,7 @@ export const glossary = {
     term: "stuck",
     means:
       "A branch with pending work and nothing runnable: something waits on an unknown that no equation will ever bind, or an operation was given a value it has no rule for, as `(1, 2) + 1`. It is not a failure (there's no contradiction) and it's not an answer either.",
-    also: 'Verify has a verdict for it: a function with a world that can\'t finish "may get stuck".',
+    also: 'Verify has a verdict for it: a function with a world that can\'t finish "may get stuck", when a run shows it.',
   },
   failure: {
     term: "failure",
@@ -161,7 +161,7 @@ export const glossary = {
   ground: {
     term: "ground",
     means: "A value with no unbound logic variable anywhere inside it.",
-    also: "What verify proves holds for ground arguments. A call that passes an unbound logic variable is checked again where it is made. A skolem is ground: we don't know its value, but it holds no logic variable.",
+    also: "What verify proves holds for ground arguments. A call that passes an unbound logic variable is outside what the verdict says. A skolem is ground: we don't know its value, but it holds no logic variable.",
   },
   skolem: {
     term: "skolem",

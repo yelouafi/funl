@@ -72,7 +72,7 @@ f[1]`,
 f[2]`,
     verdicts: ["proved"],
     watch:
-      "The world of `1 ≤ n` calls `f` again, and verify doesn't unfold the call. It takes the call by what `f` declares: one result, a skolem that the range `int` accepts, printed as `f[n - 1]`. So `n + f[n - 1]` has an integer to add, and the world returns once. Now delete `: int`: nothing says what the result is, and the verdict is unknown.",
+      "The world of `1 ≤ n` calls `f` again, and verify doesn't unfold the call. It takes the call by what `f` declares: one result, a skolem that the range `int` accepts, printed as `f[n - 1]`. So `n + f[n - 1]` has an integer to add, and the world returns once. Now delete `: int`: nothing says what the result is, and `f` is inconclusive.",
   },
   noRange: {
     title: "What a missing range can't say",

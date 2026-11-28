@@ -643,7 +643,7 @@ export const verifier: Part = {
           <Run id="verifyMult">
             This one is proved, because <code>x ≥ 0</code> times 2 is at least 0, and the new skolem
             starts with that bound. Change the test to <code>x * 2 &gt; x</code> and it is flagged
-            (try <code>f[0]</code>). Delete <code>: nat</code> and it's flagged too.
+            (try <code>f[0]</code>). Make it <code>x: int</code> and it's flagged too.
           </Run>
           <p>
             In fact a computed integer only keeps <em>bounds</em>, and this has a price. The facts
@@ -1100,7 +1100,9 @@ export const verifier: Part = {
           <p>
             <strong>Nothing waited.</strong> Only a world where nothing waited counts towards a
             proof. With the 2 rules below, that's what lets us take a world for a call on any
-            argument it stands for (argued and tested, not proved).
+            argument it stands for (argued and tested, not proved). The results have to be known
+            values too: <code>f(x: int) := exists y {"{ y }"}</code> returns an unknown, so it's
+            inconclusive.
           </p>
           <p>
             <strong>Every callee we relied on is proved.</strong> We saw it with the range that
@@ -1265,7 +1267,9 @@ export const verifier: Part = {
             Its verdict in the table is for the function with an <code>:int</code> range: the
             authors' own tests declare one, and for ours we <em>added</em> it on the Verse side.
             Also, Verse says "rejected" where funl says "stuck". Both refuse the function, we just
-            name the reason. The comparison, row by row, is in <code>docs/verify.md</code>.
+            name the reason. And on a function whose verification waits and then goes on, Verse
+            accepts where funl says inconclusive. The comparison, row by row, is in{" "}
+            <code>docs/verify.md</code>.
           </p>
         </>
       ),
