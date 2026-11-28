@@ -140,3 +140,7 @@ select the TypeScript beta, which ordinary stable peer ranges exclude.
 - Simon Peyton Jones's [OPLSS 2026 lectures on Verse](https://simon.peytonjones.org/oplss-26/): slides,
   lecture notes ([1](https://www.cs.uoregon.edu/research/summerschool/summer26/_lectures/SPJ_lecture1_Notes.pdf), [2](https://www.cs.uoregon.edu/research/summerschool/summer26/_lectures/SPJ_lecture2_Notes.pdf),
   [3](https://www.cs.uoregon.edu/research/summerschool/summer26/_lectures/SPJ_lecture3_Notes.pdf), [4](https://www.cs.uoregon.edu/research/summerschool/summer26/_lectures/SPJ_lecture4_Notes.pdf)) and videos.
+
+## License
+
+[MIT](LICENSE).
