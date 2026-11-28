@@ -185,19 +185,19 @@ export const glossary = {
     term: "world",
     means:
       "One copy of a verification: the whole state of the machine running the function on a skolem, together with what this copy assumes about it.",
-    also: "A test that the assumptions don't settle replaces the world with 2 copies, one per answer. The function is proved when every world left keeps the effect.",
+    also: "A test that the assumptions don't settle replaces the world with 2 copies, one per answer. The function is proved when every world left keeps the effect, and nothing in it waited.",
   },
   discharged: {
     term: "discharged",
     means:
       "Said of a world that is thrown away because what it assumes can't hold together: no argument takes it, so it has nothing to say about the function.",
-    also: "A world is also discharged when a callee's declared range rejects the result skolem of a call. That one is relative: it stands for no run only as long as the callee keeps its declaration.",
+    also: "A world is also discharged when a callee's declared range rejects the result skolem of a call. That one is relative: it stands for no run only as long as the callee keeps its declaration, which is why the caller is proved only if the callee is.",
   },
   takenByDeclaration: {
     term: "taken by declaration",
     means:
       "Using what a function declares in place of running its body: the call gives the count its effect says, and its result is a fresh skolem that its range accepts.",
-    also: "Verify does it for a callee with a range (unless it's `<iterates>`), for an ascribed value an inlined callee's body gives (`:int = z`), for the function skolem behind a function type, and for a recursive call (by induction, on the same condition). The caller is then proved relative to that declaration.",
+    also: "Verify does it for a callee with a range (unless it's `<iterates>`), for an ascribed value an inlined callee's body gives (`:int = z`), for the function skolem behind a function type, and for a recursive call (by induction, on the same condition). The caller is then proved only if that declaration is (a recursive call goes by induction).",
   },
   opaque: {
     term: "opaque",

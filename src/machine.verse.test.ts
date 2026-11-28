@@ -1934,10 +1934,13 @@ describe("Essential Verse's measured results", () => {
 describe("Essential Verse's verify on broken checks", () => {
   // Measured with the rewriter's verify (V1 to V6): it rejects a function
   // whose body may leave a check stuck on its count, and accepts one whose
-  // body fails beside it. funl's verdict for the first is "stuck".
+  // body fails beside it. funl's verdict for the first is "stuck". funl
+  // departs on V2: the broken check waits before the world fails, and a
+  // world that waited proves nothing (docs/departures.md, "A wait makes a
+  // world unclean").
   it.each([
     ["V1", "f(x: int)<decides> := (check<succeeds>{ fail } | x)", "stuck"],
-    ["V2", "f(x: int)<decides> := { check<succeeds>{ fail }; fail }", "proved"],
+    ["V2", "f(x: int)<decides> := { check<succeeds>{ fail }; fail }", "inconclusive"],
     ["V3", "g(n: int)<decides> := { n > 0; n }; f(x: int)<succeeds> := g(x)", "stuck"],
     ["V4", "f(x: int)<decides> := { check<succeeds>{ fail }; 1 }", "stuck"],
     ["V5", "f(x: int)<succeeds> := { y := (x | 0); check<succeeds>{ y > 0 } }", "stuck"],
@@ -1963,7 +1966,10 @@ describe("Essential Verse's verify on ascriptions (Skolemise)", () => {
     ["VD3", "g(x: int)<decides>: int := x > 0; f(y: int)<decides> := g[y]", "proved"],
     ["VD4", "g(x: int)<succeeds>: int := x > 0", "violated"],
     ["VD5", "g(n: int)<succeeds>: int := if (n < 1) then { 0 } else { n + g(n - 1) }", "proved"],
-    ["VD6", "g := ((x: int) => (:int = (x > 0))); f(y: int)<succeeds> := g(y)", "proved"],
+    // Verse proves f; funl proves a caller only through callees that are
+    // proved, and g is not (docs/departures.md, "Proved only through proved
+    // callees").
+    ["VD6", "g := ((x: int) => (:int = (x > 0))); f(y: int)<succeeds> := g(y)", "inconclusive"],
     [
       "S1",
       "g := ((x: int) => (z := x + 1; :int = z)); f(y: int)<succeeds> := g(y) > y",
@@ -1994,8 +2000,9 @@ describe("Essential Verse's verify on ascriptions (Skolemise)", () => {
       "violated",
     ],
     // The ascription's value is dropped, its failure with it: g is
-    // flagged on its own, its caller is not.
-    ["P16", "g := ((x: int) => (:int = (x > 0; x))); f(y: int)<succeeds> := g(y)", "proved"],
+    // flagged on its own, its caller is not. Verse proves f; funl does not,
+    // through a callee that is not proved (as VD6).
+    ["P16", "g := ((x: int) => (:int = (x > 0; x))); f(y: int)<succeeds> := g(y)", "inconclusive"],
     // A statement of the callee runs (TOfTypeXD).
     ["P5", "g(x: int) := (z: int := x - 1; z); f(y: int)<succeeds> := g(y) < y", "proved"],
     // The function's own statement is skolemised (TOfTypeVD) ...

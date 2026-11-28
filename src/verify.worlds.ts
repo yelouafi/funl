@@ -104,7 +104,26 @@ export interface WorldOutcome {
   readonly bindsAcrossCheck: boolean;
   /** For a stuck world: the work that waits, and why. */
   readonly waiting: readonly Waiting[];
+  /**
+   * The conditions of a clean world this one fails, in a fixed order;
+   * empty for a clean world. Only a clean world counts towards "proved"
+   * (docs/verify.md, "Clean worlds").
+   */
+  readonly unclean: readonly Unclean[];
 }
+
+/**
+ * A condition of a clean world that a world fails. The fourth condition, a
+ * call taken by declaration on known values only, always holds: the step
+ * hypothesis takes no other (src/declaration.ts).
+ */
+export type Unclean =
+  /** Some task of the world, at any nesting depth, took a `blocked` transition, even if it resumed. */
+  | "waited"
+  /** The closure's captures reached an unknown when its verification started. */
+  | "open-capture"
+  /** A result the world's check counted holds an unknown. */
+  | "open-results";
 
 /** One piece of work a stuck world waits on. */
 export interface Waiting {
@@ -218,6 +237,9 @@ function worldOutcome(lambda: Lambda, world: Branch): WorldOutcome {
   const inner = check?.state.branches ?? [];
   const beside = world.work.filter((task) => task.id !== checkTask);
   const checkHolder = world.work.find((task) => task.id === checkTask);
+  const open = inner.some(
+    (branch) => branch.status === "succeeded" && reachesUnknown(branch.store, branch.output),
+  );
   const checkHeld =
     checkHolder !== undefined &&
     checkHolder.waiting !== null &&
@@ -255,10 +277,7 @@ function worldOutcome(lambda: Lambda, world: Branch): WorldOutcome {
             successes: inner
               .filter((branch) => branch.status === "succeeded")
               .map((branch) => branch.choices.at(-1)?.source ?? null),
-            open: inner.some(
-              (branch) =>
-                branch.status === "succeeded" && reachesUnknown(branch.store, branch.output),
-            ),
+            open,
           },
     failedIn:
       world.status !== "failed"
@@ -271,7 +290,17 @@ function worldOutcome(lambda: Lambda, world: Branch): WorldOutcome {
     bindsAcrossCheck: inner.some((branch) => bindsMadeByMatches(world, branch)),
     // What a held check waits on is the matches: its own wait says nothing more.
     waiting: world.status === "stuck" ? waitingWork(world, checkHeld ? beside : world.work) : [],
+    unclean: uncleanOf(world.store.world?.current ?? null, open),
   };
+}
+
+/** The conditions of a clean world that a world with these records and results fails. */
+function uncleanOf(world: World | null, open: boolean): Unclean[] {
+  const found: Unclean[] = [];
+  if (world?.cleanness.waited === true) found.push("waited");
+  if (world?.cleanness.openCapture === true) found.push("open-capture");
+  if (open) found.push("open-results");
+  return found;
 }
 
 /**

@@ -56,14 +56,14 @@ f[4]`,
       "Look at the worlds of `f`. The body of `g` didn't run: the result is a new skolem, printed as `g[x]`, and the range of `g` ran on it. The worlds where the range can't accept it are discharged. In the one left, `x < g[x]` is an assumption, so `g[x] > x` holds. (The range is a function too, so it has a row of its own, the one in the middle.)",
   },
   discharged: {
-    title: "Relative to a broken callee",
+    title: "A broken callee",
     source: `g(n: int)<succeeds>: ((r: int)<decides> => { n > 0; r }) :=
   n;
 f(x: int)<succeeds> := g[x];
 f[1]`,
-    verdicts: ["stuck", "proved", "proved"],
+    verdicts: ["stuck", "proved", "inconclusive"],
     watch:
-      "The range of `g` rejects every result whenever `n ≤ 0`, and then its check has no result, so it's stuck, and `g` breaks its declaration. Now look at `f`: the world of `x ≤ 0` is discharged by that same range, and `f` is proved. But it's proved relative to `g`, and the row says so, because `f[0]` does get stuck in a run.",
+      "The range of `g` rejects every result whenever `n ≤ 0`, and then its check has no result, so it's stuck, and `g` breaks its declaration. Now look at `f`: the world of `x ≤ 0` is discharged by that same range, and every other world of `f` keeps the effect. But they took a declaration that doesn't hold, so `f` isn't proved, and rightly, because `f[0]` does get stuck in a run.",
   },
   recursion: {
     title: "A recursive call",

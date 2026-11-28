@@ -327,7 +327,7 @@ export const verifier: Part = {
                 "gave a count that the effect doesn't allow, or broke a check inside the body",
                 "a violation, and its assumptions describe the arguments that do it",
               ],
-              ["can't finish", <>a finding of its own, "may get stuck"</>],
+              ["can't finish", <>a finding of its own, "may get stuck", when a run shows it</>],
             ]}
           />
           <p>
@@ -348,7 +348,8 @@ export const verifier: Part = {
           <p>
             If every world is fine, the function is <em>proved</em>. If some world is a violation,
             it is <em>violated</em>. And if some world can't finish (and none is a violation), it is{" "}
-            <em>stuck</em>. We've seen the first 2 already. Stuck is new, so let's look at an
+            <em>stuck</em>, provided a run on some argument gets stuck there too (we'll see why with
+            the examples below). We've seen the first 2 already. Stuck is new, so let's look at an
             example (it's also the last tab of the figure of worlds above).
           </p>
           <Run id="verifyStuck">
@@ -447,8 +448,34 @@ export const verifier: Part = {
             verifying run creates no closure of <code>h</code> anywhere else. Note that{" "}
             <code>g</code> doesn't depend on what <code>h</code> declares, since the call was run.
             Like a definition the run never evaluates, <code>h</code> is inconclusive because nobody
-            looked. We'll meet other reasons on the way.
+            looked.
           </p>
+          <p>
+            Here's a third reason, and it's about waiting. Remember from Part I that a step on a
+            logic variable that isn't bound yet waits, and the rest of the branch goes on. A world
+            can do the same
+          </p>
+          <Run id="verifyWaits">
+            Every call of <code>f</code> gives one result, and still <code>f</code> is inconclusive.{" "}
+            <code>y + 1</code> waits for <code>y</code>, which the next line binds. Now swap the
+            first 2 lines of the body, and it's proved.
+          </Run>
+          <p>
+            Why be so strict? In a world that waited, the order in which the work ran is one the
+            machine picked, and a call in the program may run it in another order, with another
+            ending (for instance, stuck where the world went on). A world where nothing waited has
+            no such choice to make, so we take it to be the same as a call on any argument it stands
+            for (with the captures known and the callees proved, which we'll see below). To be
+            honest, that's argued and tested against the machine, not proved. So verify counts only
+            the worlds where nothing waited, at any depth, even if it then went on. The same goes
+            for a world discharged after it waited: being stuck for good on a skolem doesn't show
+            that no argument gets there.
+          </p>
+          <Aside label="waiting in Verse">
+            Here funl departs from Verse, which accepts a function whose verification waits and then
+            goes on. It's the price of a short argument for why "proved" holds of runs.
+          </Aside>
+          <p>We'll meet other reasons on the way.</p>
           <Aside label="budgets" inColumn>
             Running also says inconclusive when it runs out of budget. And if the verifying run
             itself is cut, <em>every</em> function is inconclusive: the rest of the program might
@@ -468,7 +495,11 @@ export const verifier: Part = {
                 <>some call may break the effect: "may fail", "may give several results"</>,
                 "a finding under the code",
               ],
-              ["stuck", "some call may wait for good", <>a finding, "may get stuck"</>],
+              [
+                "stuck",
+                "some call waits for good, as a run shows",
+                <>a finding, "may get stuck"</>,
+              ],
               [
                 "inconclusive",
                 "nothing: running couldn't conclude",
@@ -622,10 +653,16 @@ export const verifier: Part = {
           </p>
           <Run id="verifyNoExample">
             No integer has a negative square, but the facts only keep bounds, so the world of{" "}
-            <code>x * x &lt; 0</code> exists, and it is stuck on <code>() + 1</code>. The finding
-            reads "may get stuck (no example found)". The verdict isn't softened, a function with
-            such a finding is never proved.
+            <code>x * x &lt; 0</code> exists, and it fails. The finding reads "may fail (no example
+            found)". The verdict isn't softened, a function with such a finding is never proved.
           </Run>
+          <p>
+            Now replace <code>fail</code> with <code>() + 1</code>. The world of{" "}
+            <code>x * x &lt; 0</code> is stuck on it, and <code>f</code> is inconclusive, not stuck.
+            A world that can't finish has waited, and we saw that a world that waited isn't a call
+            we can trust. So "may get stuck" is said only with an example, a call that was run and
+            got stuck; without one, verify says it couldn't tell.
+          </p>
           <p>
             That's all we need for the rest of the part. If you're curious about how the facts are
             stored and questioned, the figure below is the solver on its own (but it's not required
@@ -914,20 +951,31 @@ export const verifier: Part = {
             may be false. Look at the last tab of the figure, or at the same program here
           </p>
           <Run id="verifyDischarged">
-            <code>f</code> is proved, and <code>f[0]</code> gets stuck. Is that a bug? No, because{" "}
-            <code>f</code> is proved <em>relative to</em> <code>g</code>, whose range rules out the
-            world of <code>x ≤ 0</code>. And <code>g</code> doesn't keep its declaration (for{" "}
-            <code>n ≤ 0</code> its range rejects its result, which leaves the range's check stuck),
-            which is what verify reports. In the debugger, the row of <code>f</code> reads "relative
-            to g, which may get stuck".
+            Every world of <code>f</code> is fine: the range of <code>g</code> rules out the world
+            of <code>x ≤ 0</code>, and the other one returns. Still <code>f</code> is inconclusive,
+            and <code>f[0]</code> gets stuck. That's because <code>g</code> doesn't keep its
+            declaration (for <code>n ≤ 0</code> its range rejects its result, which leaves the
+            range's check stuck), which is what verify reports. The worlds of <code>f</code> took a
+            claim that is false, so they don't say anything about runs.
           </Run>
           <p>
-            "Relative to" is the last word of our vocabulary. It isn't a verdict, it comes next to
-            the verdict that running gives (proved here, but a violated function can rest on a
-            broken callee too), and it says that this verdict used the declaration of a callee that
+            So a function is proved only if every callee whose declaration it took is proved too
+            (its own recursive calls aside, which go by induction). A finding is another story. A
+            world that took a broken declaration and broke the effect is still reported, and then
+            the row of the function says what it rests on: "relative to g, which may get stuck".
+            Such a finding may be one that no run shows: with{" "}
+            <code>g(n: int)&lt;succeeds&gt;: int := fail</code>, a caller{" "}
+            <code>f(x: int)&lt;fails&gt; := {"{ g[x]; 1 }"}</code> is violated, "may succeed",
+            relative to <code>g</code>, though every run of <code>f</code> fails. "Relative to" is
+            the last word of our vocabulary. It isn't a verdict, it comes next to the verdict that
+            running gives, and it says that this verdict used the declaration of a callee that
             doesn't keep it. It shows on the function's row, in the debugger and in the figure of
             worlds, never under an example.
           </p>
+          <Aside label="callees in Verse">
+            Here funl departs from Verse, where each function's verification stands on its own: a
+            caller that takes a broken callee's declaration is accepted, and the callee rejected.
+          </Aside>
           <p>Let's recap how a call is handled inside a verification:</p>
           <Table
             head={["A call to", "Is", "The result is"]}
@@ -1045,18 +1093,22 @@ export const verifier: Part = {
           <p>
             It's time to say precisely what "proved" claims. We have the core of it already. On
             every ground argument that the parameter accepts, the body gives a number of results
-            that the effect allows, it breaks no check inside it, and it doesn't get stuck. But this
-            only holds under some conditions. There are 4 of them. We've met 3 on the way, and the
-            second one is new.
+            that the effect allows, it breaks no check inside it, and it doesn't get stuck. Part of
+            what makes this true is built into the verdict, in 3 rules. We've met 2 of them on the
+            way, and the third one is new. The rest are 2 conditions that verify can't check.
           </p>
           <p>
-            <strong>A function-typed argument keeps its type.</strong> This is the trust in a{" "}
-            <T k="contract" /> that we saw with <code>apply</code>. It is checked where a known
-            function meets the type.
+            <strong>Nothing waited.</strong> Only a world where nothing waited counts towards a
+            proof. With the 2 rules below, that's what lets us take a world for a call on any
+            argument it stands for (argued and tested, not proved).
           </p>
           <p>
-            <strong>The captures are bound before the call.</strong> This is the new one, and it is
-            the most subtle. Take this program
+            <strong>Every callee we relied on is proved.</strong> We saw it with the range that
+            rules out <code>x ≤ 0</code>: a world that took a broken declaration doesn't count.
+          </p>
+          <p>
+            <strong>The captures are known when the function is made.</strong> This is the new one,
+            and it is the most subtle. Take this program
           </p>
           <Run id="verifyLate">
             The program gives 2 answers, so the single call <code>f[0]</code> gave 2 results. And{" "}
@@ -1078,18 +1130,20 @@ export const verifier: Part = {
             bound <code>c</code> itself, once in each alternative.
           </p>
           <p>
-            So funl has a rule for this. A function that the verifying run calls while something it
-            captures (directly or through a captured function) is still unknown is never proved. It
-            is inconclusive, with that reason. Here both <code>g</code> and <code>f</code> are
-            inconclusive, <code>g</code> because <code>c</code> is still unknown when{" "}
-            <code>f[0]</code> calls it, and <code>f</code> because it captures <code>g</code>, which
-            captures <code>c</code>.
+            So funl has a rule for this. A function whose captures (directly or through a captured
+            function) still hold an unknown when its closure is made is never proved. It is
+            inconclusive, with that reason. Here both <code>g</code> and <code>f</code> are
+            inconclusive, <code>g</code> because <code>c</code> is still unknown when it is made,
+            and <code>f</code> because it captures <code>g</code>, which captures <code>c</code>.
+            The rule is strict: a function that uses a name defined later in the program is
+            inconclusive too, and so is every function of a mutual recursion: the first one made
+            captures its partner before the partner is made, and the others rely on it. (A function
+            that calls itself is fine.)
           </p>
           <p>
-            <strong>Every callee we relied on keeps its declaration.</strong> This is "relative to",
-            which we saw with the range that rules out <code>x ≤ 0</code>. A callee that breaks its
-            declaration is reported itself, and the caller stays proved relative to it. So "proved"
-            has to be read with the list of what it relies on, which the debugger shows on the row.
+            Now the 2 conditions. <strong>A function-typed argument keeps its type.</strong> This is
+            the trust in a <T k="contract" /> that we saw with <code>apply</code>. It is checked
+            where a known function meets the type.
           </p>
           <p>
             <strong>The run ends.</strong> We saw that{" "}
@@ -1099,15 +1153,19 @@ export const verifier: Part = {
             at its nesting limit (the cap on how deep searches may nest inside each other, a bit
             like the limit of a call stack).
           </p>
+          <p>
+            And one caveat about "doesn't get stuck". It's about the call's own work. A call made
+            inside code that waits itself, a caller whose own choice still waits for instance, may
+            be held back by that code for good. The run is then stuck, but in the caller, not in the
+            function.
+          </p>
           <p>Now here is the statement funl aims for, in full:</p>
           <blockquote>
             If a function is reported proved, then for every ground argument on which its
-            parameter's matches succeed, the checked body gives a number of results that the effect
-            allows, breaks no check inside it, and doesn't get stuck. This holds provided that (1)
-            each function-typed part of the argument keeps its type, (2) the captures are as the
-            program finally binds them, and the run calls the function only once they are so bound,
-            (3) every callee it relied on keeps its declaration, and (4) the run is not cut by
-            divergence or by the nesting limit.
+            parameter's matches succeed, the call doesn't get stuck on its own work, and if it ends,
+            the checked body gives a number of results that the effect allows and breaks no check
+            inside it. This holds provided that (1) each function-typed part of the argument keeps
+            its type, and (2) the run is not cut by divergence or by the nesting limit.
           </blockquote>
           <Aside label="once per alternative">
             If the parameter's match itself makes a choice, as with a type{" "}
@@ -1171,7 +1229,17 @@ export const verifier: Part = {
                 </>,
               ],
               ["Recursion with no range", "never ends", "inconclusive"],
-              ["Stuck runs", "rejected", "a verdict of their own"],
+              [
+                "Stuck runs",
+                "rejected",
+                "a verdict of their own, with a run that shows it; inconclusive without one",
+              ],
+              ["A verification that waits, then goes on", "accepted", "inconclusive"],
+              [
+                "A caller of a broken callee",
+                "accepted, the callee rejected",
+                "never proved; a finding through the callee's declaration is still reported, relative to it",
+              ],
               ["Out of budget", "times out", "inconclusive"],
               [
                 "State",
@@ -1302,8 +1370,8 @@ export const verifier: Part = {
             </li>
             <li>
               Running says proved, violated or stuck, and inconclusive when it can't conclude (a
-              reference, a function nobody verified, a budget). Inconclusive claims nothing, and it
-              always says why
+              reference, a wait, a function nobody verified, a budget). Inconclusive claims nothing,
+              and it always says why
             </li>
             <li>
               A world's assumptions are about constants, so they hold everywhere in it. A world
@@ -1316,9 +1384,10 @@ export const verifier: Part = {
               running is taken by induction, so that function has to declare its range to be proved
             </li>
             <li>
-              "Proved" is relative to the declarations it relied on, it covers stuck runs, and it's
-              about ground arguments and runs that end. An example next to a finding is always a
-              call that was really run
+              "Proved" counts only the worlds where nothing waited, it needs every callee it relied
+              on to be proved, it covers stuck runs, and it's about ground arguments and runs that
+              end. An example next to a finding is always a call that was really run, and "may get
+              stuck" always comes with one
             </li>
             <li>
               Heap effects can be written, and nothing checks them. A world that touches a var gives

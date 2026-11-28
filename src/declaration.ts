@@ -188,7 +188,9 @@ function discharge(
       // The body may bind an unknown it is given, in the argument or in what
       // the function captures, directly or by calling a function passed in;
       // no declaration says so. Where it may fork, see finishByDeclaration:
-      // the step taken for the call waits as a choice does.
+      // the step taken for the call waits as a choice does. So a call is
+      // taken by declaration on known values only, a condition of a clean
+      // world (docs/verify.md, "Clean worlds") that needs no record.
       return late || reachesUnknown(store, callee) || reachesUnknown(store, argument)
         ? gap("holds an unknown, in its argument or in what it captures", true)
         : null;

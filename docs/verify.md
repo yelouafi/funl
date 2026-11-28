@@ -73,18 +73,22 @@ run is an ordinary run, and no verification's result reaches it.
 and `verdicts(program)` (`src/verdicts.ts`) the rows the debugger and guide
 show:
 
-- **proved**: every world keeps the effect ("What "proved" claims").
+- **proved**: every world that counts is clean and keeps the effect, and
+  every callee it relied on is proved ("What "proved" claims", "Clean
+  worlds").
 - **violated**: a world breaks the count: "may fail" (no result under
   `<succeeds>`), "may succeed" (a result under `<fails>`), "may give several
   results" (more than one under `<succeeds>` or `<decides>`). Where every
   call breaks it and an example confirms it, "fails" or "succeeds".
 - **stuck**: no world breaks the count, but one cannot finish: an operation
   on the wrong kind of value, a wait on a variable nothing binds, or a check
-  inside the body with the wrong count.
+  inside the body with the wrong count; and a run of the function is seen
+  stuck there ("Clean worlds").
 - **inconclusive**: no finding, but the worlds do not add up to a proof,
   with the reasons (`InconclusiveReason`): a budget, a step verify does not
-  model (a reference, recursion with no range), a callee nothing stands
-  behind, or one of the readings below. Never a guess.
+  model (a reference, recursion with no range), a callee that is not
+  proved, a world that is not clean, a finding of such a world no run shows,
+  or one of the readings below. Never a guess.
 
 A world that takes a call by a callee's declaration records the callee in
 its `relies` set; the row lists those callees, each with its own verdict.
@@ -93,60 +97,72 @@ its `relies` set; the row lists those callees, each with its own verdict.
 ## What "proved" claims
 
 **Soundness statement.** For every ground argument on which the parameter's
-matches succeed, once per alternative of those matches, the checked body
-gives a count the effect allows and does not get stuck (a check inside it
-with the wrong count is stuck, as in Essential Verse); and on no ground
-argument is a run stuck in the parameter's matches themselves, nor ended by
-a count the effect does not allow while they wait ("What is a call");
-provided
+matches succeed (an argument in the domain, or one that becomes ground
+there), once per alternative of those matches: if the call's branch's run
+ends, the checked body gives a count the effect allows, and the call is not
+stuck on its own work (a check inside it with the wrong count is stuck, as
+in Essential Verse); and on no ground argument is a run stuck in the
+parameter's matches themselves, nor ended by a count the effect does not
+allow while they wait ("What is a call"); provided
 
 1. each function-typed part of the argument keeps its type, and a call to
    each part that `type` holds of gives at most one result and is not stuck
    (by its declaration for a closure; assumed for a `type{…}` term or a
    built-in, which declare nothing),
-2. captures are as the program finally binds them, and the run calls the
-   function only once they are so bound: a function called while something
-   it captures, directly or through a captured function, is still unknown
-   is inconclusive, never proved,
-3. every callee in `relies` keeps its declaration,
-4. the run is not cut by divergence or the nesting limit.
+2. the run is not cut by divergence or the nesting limit.
 
-Proviso 4 makes this partial correctness. `f(n: int)<succeeds>: int := f(n)`
+Proviso 2 makes this partial correctness. `f(n: int)<succeeds>: int := f(n)`
 is proved, as the authors' Rec0a: no run of it ends.
 
-**Proviso 2.** A verification reads the function's captures as rigid
-proxies, refreshed as the program binds them, so its worlds speak of their
-final values. A call made before they are bound may bind them itself,
-differently on each alternative: in
+What the earlier provisos asked of captures and callees is now part of the
+verdict: a function is proved only if every world that counts is clean
+("Clean worlds"), which asks among other things that the closure's captures
+were known when its verification started, and only if every callee it
+relied on is proved by this same statement.
 
-```
-exists c { g(u: int)<succeeds> := (1, c); r := g[0]; ((r = (1, 2)) | (r = (1, 3))); c }
-```
+**The call's own work, not its context.** "Not stuck" is about the call. A
+call made in a branch whose own work waits, a caller with a choice still
+pending for instance, may have its first fork held back by that work for
+good (the Machine holds a choice back while earlier work may still choose).
+That run is stuck, but
+the stuck work is the context's, not the function's: the statement says
+only that the call does not get stuck on its own, which the oracle checks on
+the isolated call (`callWaits` in `src/testing/clean.ts`).
 
-every world of `g` has one result, while the run binds `c` once per
-alternative. So the machine records each declared function the run calls
-while its closure reaches an unknown (`noteEarlyCall` in `src/machine.ts`),
-and nothing is proved of it: `g` is inconclusive, reason `early-call`. Every
-run of a function is a call of one of its closures, and a call whose closure
-reaches no unknown reads only final values, so calls suffice.
+**The check ahead of a fork.** The Machine tries a branch's failing work
+ahead of a fork (departures.md, "The check ahead of a fork"). The
+sequential reading a clean world stands for includes that look-ahead: a
+body that fails after a fork may fail its branch before the fork's
+alternatives run, in the world and in the run alike, and the statement is
+about the outcomes of runs that end, not step for step.
 
-**Proviso 3: relative verdicts.** A caller is proved relative to its
-callees' declarations, as in the authors' modular verify. A callee that is
-violated or stuck is reported itself, and the caller stays proved, saying so:
-with `g(x: int)<succeeds>: int := x > 0` and `f(y: int)<succeeds> := g(y) +
-1`, `g` is violated and `f` proved "relative to g, which may fail". The
-relation is transitive (`restsOn`): "relative to t (through u)". A callee of
-which nothing is reported makes the caller inconclusive: one whose verdict
-is inconclusive (`unverified-callee`), or whose results may hold unknowns
-(`open-callee-results`, `FunctionReport.knownResults`), since a call taken by
-declaration takes its result for a known value. Reports are recomputed until
-stable (`relative` in `src/verify.ts`).
+**Proved only through proved callees.** A world that takes a call by a
+callee's declaration records the callee (`World.relies`). A callee that is
+violated or stuck is reported itself; what the caller's world finds against
+the effect stands relative to it ("relative to g, which may fail", through
+callees: "relative to t (through u)", `restsOn`), but the world is no
+evidence that the caller keeps its effect, so the caller is not proved
+(`Standing.broken` in `src/verify.ts`). With
+`g(x: int)<succeeds>: int := x > 0` and `f(y: int)<succeeds> := g(y) + 1`,
+`g` is violated and `f` inconclusive (`unverified-callee`): `f[0]` is
+stuck. A callee of which nothing is reported makes the caller inconclusive
+too, the world unread: one whose verdict is inconclusive
+(`unverified-callee`), or whose results may hold unknowns
+(`open-callee-results`, `FunctionReport.knownResults`), since a call taken
+by declaration takes its result for a known value. Two exceptions: the
+function's own recursive calls, taken by induction, and a parameter's
+function type, which the argument is assumed to keep (proviso 1; a function
+matched against the type that breaks it is reported itself, and the caller
+reads "relative to the type …"). Reports are recomputed until stable
+(`relative`). So no function on a cycle of calls longer than a function
+calling itself is proved: the first one made captures the next before it is
+bound (`open-capture`), and the others rest on it.
 
 A finding is relative too. "Fails" or "succeeds" (every call) is said only
-where every function the worlds rest on is proved: a world that a broken
-declaration discharged may be a real run. A function that calls itself rests
-on its own declaration, so one with a finding only says "may"
-(`mayClaimEvery`).
+where every function the worlds rest on is proved and every call world is
+clean: a world that a broken declaration discharged may be a real run. A
+function that calls itself rests on its own declaration, so one with a
+finding only says "may" (`mayClaimEvery`).
 
 **A cut run proves nothing.** The claim is read from a run of the whole
 program that ended. When the run's step budget cuts it (`VerifyReport.cut`),
@@ -155,11 +171,83 @@ bind what a stuck world waits on. So every function is inconclusive, reason
 `run-cut`, and no finding is read (`report` in `src/verify.ts`). A correct
 function in a program whose own run exceeds the budget is inconclusive.
 
-"Does not get stuck" is carried by the same induction as the count ("Why
-taking a recursive call by its own declaration is not circular"). It rests
-on one property that is argued, not proved: the step taken for a call waits
+"Not stuck" is carried by the same induction as the count ("Why taking a
+recursive call by its own declaration is not circular"). It rests on one
+property that is argued, not proved: the step taken for a call waits
 wherever the call's own work could ("The audit of skolem steps"). The grid
-oracle tests it.
+oracle and the clean sweep test it ("Oracles").
+
+**Planned: verification after the run.** A clean verification needs only
+the closure, which is a closed value once its captures are known, and
+nothing from the branch around it. So it can run in a Machine of its own
+after the program's run, rather than beside it as now (survey, Design B,
+failure class 4). Not built; it would be a departure of its own, since the
+rewriter verifies with the program.
+
+## Clean worlds
+
+Approved (docs/departures.md, "Clean worlds"), from Design B of
+`docs/verify-survey.md`. A world is **clean** when
+
+1. no task inside it took a `blocked` transition, at any nesting depth,
+   even one that resumed (`Cleanness.waited`, set at the one place the
+   Machine produces a blocked transition, in `stepBranch`),
+2. the verified closure's captures reached no unknown when its verification
+   started, through tuples and captured closures (`Cleanness.openCapture`,
+   set in `createSearch`),
+3. every result its check counted is a known value (`check.open`), and
+4. every call taken by declaration had a known argument and a callee with
+   known captures. The step hypothesis takes no other ("The hypotheses of a
+   declaration"), so nothing is recorded for it.
+
+`WorldOutcome.unclean` lists the conditions a world fails. Every world
+counts but one discharged with no wait: a world discharged after a wait (a
+range "stuck for good" on a skolem, where `+` on a tuple skolem waits and a
+tuple goes on) is not shown to stand for no argument. How a world that is
+not clean is read (`readWorlds`, `report`):
+
+- one that passed its check, failed in the parameter's matches, or was
+  discharged after a wait: inconclusive, with the conditions as reasons
+  (`waited`, `open-capture`, `open-results`). A match that waited and then
+  failed may be stuck in a run, so even "not a call" needs a clean world.
+- one that broke the count, or is stuck (every stuck world waited): a
+  finding only with a replayed example, a run of the function the ordinary
+  machine was seen to end that way (a world's witness, or the grid search,
+  "An example for every finding"). Without one the function is inconclusive
+  (`unconfirmed`, with the problem and the conditions). A violation a clean
+  world shows stays a finding, "(no example found)" where no run shows it.
+- a closure whose captures were open says so once, `open-capture`, even if
+  all its worlds were discharged.
+
+Why. In a world where nothing waits, the scheduler has no choice to make:
+tasks run leftmost first, a choice finds nothing pending before it, and no
+variable is rigid and unbound when an equation reaches it. Such a world,
+instantiated by an argument its path condition allows, is the sequential
+evaluation of the call on that argument (Lemma W of the survey, stated for
+outcomes of runs that end; a conjecture, tested by the clean sweep). Each
+false proof found on the way waited: an equation's order, a range that waits
+on a skolem, an approximation pending while the world went on. So the
+scheduler's rules drop out of the argument for "proved", instead of each
+being an obligation of its own.
+
+Examples, all in `src/verify.clean.test.ts`:
+
+- `p(n: int) := (n > 0; n); f(x: int)<succeeds> := { q: p := x; p := 7; 1 }`
+  waits for the body's own `p` and is inconclusive; `all{f[0]}` is stuck.
+- `t(r: any) := { r + (); r }; f(x: int)<fails> := { z: t := (0,); 1 }`:
+  the ascription's range waits on a skolem and the world is discharged; it is
+  inconclusive, and `f[0]` gives `(1,)`. The same with a declared range of a
+  proved callee, the type by another name, or one made by a factory.
+- `f(x: tuple)<succeeds> := one{ (x + (1,); 1) | 2 }`, once stuck with no
+  example, is inconclusive; `f[()]` gives 1.
+- `f(x: int)<succeeds> := { y: int; q := (y > x; 1); y = 0; q }` waited, and
+  is violated all the same: `f[0]` fails.
+
+What it costs: the guide's parameter patterns whose match waits (`f(x > 7;
+x: int)`, `f(for (1 | 2 | 3) { :int })`), a local used before it is bound,
+every function of a mutual recursion, a range written over `any`
+that waits on a result that may not be an integer (`nat(n: any) := { n >=
+0; n }` as a range), and every caller of a broken callee.
 
 ## Skolems and worlds
 
@@ -259,14 +347,17 @@ failed in the parameter's matches, it is no call; its check passed, it is
 fine; its check saw a count the effect does not allow, it is a violation;
 stuck, it is a stuck finding or inconclusive (below); discharged, it stands
 for no argument; abandoned (a budget, a step not modelled), it makes the
-verdict inconclusive. A finding shows the path condition of a world as its
-counterexample, and as culprits the sources of the failing (for "several
-results", succeeding) steps.
+verdict inconclusive. Each of these readings needs the world to be clean
+("Clean worlds"): one that is not proves nothing, and what it finds stands
+only with a run that shows it. A finding shows the path condition of a world
+as its counterexample, and as culprits the sources of the failing (for
+"several results", succeeding) steps.
 
 **A check with the wrong count is stuck**, as in Essential Verse, whose
 rewriter has no rule for it. The rest of its branch runs on, and a failure
-there fails the branch (`check<succeeds>{ fail }; fail` fails). A world with
-a broken check in its body or matches is a stuck world. Only the
+there fails the branch (`check<succeeds>{ fail }; fail` fails, though the
+world waited on the check first, so it proves nothing). A world with a
+broken check in its body or matches is a stuck world. Only the
 verification's own check ends a world with an error, on a count its effect
 does not allow (`checkInto` in `src/machine.ts`); the machine holds that
 error back until the matches are done.
@@ -283,6 +374,9 @@ violate" (rows T4, T44, Rec2). A stuck world is one of three things
 - a parameter's match still waits: the run is stuck in the call ("What is a
   call");
 - otherwise the body is stuck as a run on such an argument would be.
+
+The last two are a finding only where a run of the function is seen stuck
+where the world is; otherwise the function is inconclusive (`unconfirmed`).
 
 ### What is a call
 
@@ -323,7 +417,7 @@ machine keeps on each branch the variables work there waited to bind
 (`Branch.rigidWaits`); a world whose check waited on a variable of the
 world's own (which only the matches can have made) and never bound it is
 inconclusive (`binds-across-check`), before any other reading. A capture is
-not such a variable (proviso 2), nor is one a search inside the body may not
+not such a variable (it is the program's to bind), nor is one a search inside the body may not
 bind, which is rigid in a call too. Letting the check bind it would be a rule
 of funl's own, wrong where two alternatives bind it differently; with the
 type called in the body (`y := t[x]; y = 0; 1`) the function is proved.
@@ -467,7 +561,7 @@ them back too.
 The claim proved of a function is P: "every run on a ground argument of the
 domain that ends gives a count the effect allows, and is not stuck". A run
 ends when none of its work can run any more, with results or stuck; one that
-diverges, or that the nesting limit cuts, does not end (proviso 4). Stuck
+diverges, or that the nesting limit cuts, does not end (proviso 2). Stuck
 means stuck anywhere in the call, body or parameter's matches.
 
 The proof is an induction on the number of machine steps of a run that ends.
@@ -500,8 +594,8 @@ runs, and never to conclude that a run ends.
 
 What the argument takes from elsewhere: that the step taken for a call and
 the call's own work agree on when they wait (argued in "The audit of skolem
-steps", tested by the grid oracle); proviso 2; and that the function is
-proved. One with a finding has no P to assume of its shorter runs, so what
+steps", tested by the grid oracle); that the captures were known when the
+verification started ("Clean worlds"); and that the function is proved. One with a finding has no P to assume of its shorter runs, so what
 its worlds conclude from its own declaration, a discharge above all, is not a
 fact about runs, and its findings say "may".
 
@@ -628,7 +722,8 @@ pinned in `src/machine.verse.test.ts` ("Essential Verse's verify on
 ascriptions"); F1 and F2 in `src/verify.machine.test.ts`, beside a test close
 to J1 (a made-inside function whose type rejects its value is not proved).
 J1 itself, D2, E1, E15 and H15 were checked by running verify on them, and
-are not pinned.
+are not pinned. P16 and VD6: funl leaves `f` inconclusive, since it is proved
+only through proved callees ("Clean worlds").
 
 | Row     | Program                                                                                                          | Rewriter             | funl                    |
 | ------- | ---------------------------------------------------------------------------------------------------------------- | -------------------- | ----------------------- |
@@ -639,7 +734,7 @@ are not pinned.
 | P1      | `f(x: int)<succeeds> := (z: int := x - 1; z < x)`                                                                | rejects f            | violated                |
 | P5      | `g(x: int) := (z: int := x - 1; z); f(y: int)<succeeds> := g(y) < y`                                             | accepts f            | proved                  |
 | P6      | `f(y: int)<succeeds> := (g := ((x: int) => (:int = x - 1)); g(y) < y)`                                           | accepts f            | proved                  |
-| P16     | `g := ((x: int) => (:int = (x > 0; x))); f(y: int)<succeeds> := g(y)`                                            | rejects g, accepts f | the same                |
+| P16     | `g := ((x: int) => (:int = (x > 0; x))); f(y: int)<succeeds> := g(y)`                                            | rejects g, accepts f | g violated, f inconc.   |
 | R3-1    | `g(x: int)(w: int): int := x + w; f(y: int)<succeeds> := g(y)(1) > y`                                            | rejects f            | violated (d)            |
 | P7      | `mk(n: int) := ((x: int) => (:int = x - n)); f(y: int)<succeeds> := mk(1)(y) < y`                                | rejects f            | violated (d)            |
 | P8      | `gg(x: int) := x - 1; h(k: type{(:int)<succeeds> => :int}, x: int) := k(x); m(y: int)<succeeds> := h(gg, y) < y` | rejects m            | violated (d)            |
@@ -651,7 +746,7 @@ are not pinned.
 | F2      | `g := ((x:int) => (w:any; (:int = (w = 5; x), w))); f(y:int)<succeeds> := (g(y)[1] = 7)`                         | accepts f; runs fail | violated (h)            |
 | E1      | `g(n:int)<succeeds> := if (n < 1) then {0} else {:int = g(n-1)}`                                                 | accepts g            | inconclusive            |
 | E15     | a statement `z: any := (x, 1)`, then `z` indexed                                                                 | rejects f            | inconclusive            |
-| VD1-VD6 | declared ranges, `:t = e` bodies                                                                                 | as pinned            | agree                   |
+| VD1-VD6 | declared ranges, `:t = e` bodies                                                                                 | as pinned            | agree, but VD6's f      |
 
 The fuzz `src/verify.ascription.soundness.test.ts` generates callees with
 these shapes (ascribed values that fail, choose, are not of the type, or
@@ -665,8 +760,19 @@ As in the authors' design, verify checks the closures the program's run
 makes, and a function's report joins those of all its closures. A function
 the run makes no closure of (one made only inside another function's body,
 or on a path the run does not take) is inconclusive, reason `no-closure`.
-Functions made inside a verification are not verified there; calls to them
-are run, so the caller's verdict does not depend on what they declare. A
+A function the run made a closure of whose verification never started is
+inconclusive, reason `never-verified` (`Machine.neverVerified`): the
+closure was made where searches already nest too deep, or its queued
+`verify` task was still waiting in a branch that ended first. A branch
+keeps its work when it fails or stops with an error, so the task is found
+there. For example, with
+`mk(n: int)<succeeds> := ((y: int)<succeeds> => { n < 2; 1 }); a := mk[1]`,
+the program `exists g { q := g[0]; g = mk[2]; q }` binds `g`, which wakes
+the waiting `g[0]`; the call runs before the closure's verification, fails
+the branch, and the closure of `n = 2` is never verified. The closure of
+`n = 1` alone would prove the inner function. Functions made inside a
+verification are not verified there; calls to them are run, so the caller's
+verdict does not depend on what they declare. A
 contract's wrapper no value was matched against is not reported. Nothing
 bounds how many closures are verified but the run's steps. A fork of the
 program copies its verifications; copies whose worlds all end the same
@@ -700,11 +806,14 @@ against `<reads>`, `<writes>`, `<allocates>`. It is not built.
 ## An example for every finding
 
 A world's path condition may be one no argument satisfies: in `f(x:
-int)<succeeds> := { y := x * x; if (y < 0) then { () + 1 } else { 1 } }` the
-world where `y < 0` is stuck, and no run reaches it. So a finding carries an
+int)<succeeds> := { y := x * x; if (y < 0) then { fail } else { 1 } }` the
+world where `y < 0` fails, and no run reaches it. So a finding carries an
 example, a concrete run that shows it, or says "(no example found)"
-(`Finding.unconfirmed`); a definite wording ("fails") needs an example, and
-the verdict does not depend on one. The example is a witness of the
+(`Finding.unconfirmed`); a definite wording ("fails") needs an example. For
+a clean world the verdict does not depend on one. A finding shown only by
+worlds that are not clean, which every "stuck" is, needs one: with `() + 1`
+in place of `fail` the world is stuck, no run is, and `f` is inconclusive
+("Clean worlds"). The example is a witness of the
 finding's worlds (up to four are tried), or else the first argument of the
 grid oracle's arguments whose run shows the finding (`Finding.searched`). A
 call's ending is read from the call as the program runs it, with no check
@@ -744,8 +853,8 @@ part, `…` for a name the machine made up.
   finishes; where it has no check to count; or where the parameter's matches
   made a choice (a call's count is the sum over the alternatives, though a
   stuck world is still held to a stuck run).
-- **The grid** (`src/testing/grid.oracle.ts`). A proved function whose
-  relied-on declarations are proved too, transitively, is run over a grid:
+- **The grid** (`src/testing/grid.oracle.ts`). A proved function (whose
+  relied-on declarations are then proved too, transitively) is run over a grid:
   integers from -4 to 9, eight far from zero (to ±10^12), small tuples, and
   the program's own boundaries (each integer it writes, with the one below
   and above). A stuck call is a violation; where the call ends with results,
@@ -758,8 +867,8 @@ part, `…` for a name the machine made up.
 
 Over the 68 rows of `src/verify.table.test.ts`, replay runs 190 worlds on 710
 witnesses with no mismatch, and leaves 11 worlds, each because its path takes
-a call by declaration. The grid holds 186 functions (the shared `nat` and
-`three` once per row among them) to 8,184 runs, of which 8,175 finish, with
+a call by declaration. The grid holds 185 functions (the shared `nat` and
+`three` once per row among them) to 8,506 runs, of which 8,497 finish, with
 no violation and no stuck run; the rest are recursion from far arguments, cut
 by a smaller step budget.
 
@@ -780,17 +889,16 @@ asserts that a row that breaks its effect is never proved and one that keeps
 it is never rejected. Nor on adversarial variants near the disputed rows:
 `x * 2 >= x` on an int, `x * 2 > x` on a nat and a `one{}` with a gap at 5
 are violated with a witness; mutual recursion with `even(n - 2)` is stuck
-with a witness; a lying range is stuck itself, and its caller proved
-relative to it.
+with a witness; a lying range is stuck itself, and its caller not proved.
 
-Verify and the authors agree on 50 rows: T3, T4, T15, T16, T39, T43, T44,
-T49, T50, Rec2, Dec11, FO20-suc, FO20-dec, Dec8a, Fin2b, HO1, HO2, HO13-arg,
+Verify and the authors agree on 48 rows: T3, T4, T15, T16, T39, T43, T44,
+T49, T50, Rec2, Dec11, FO20-suc, FO20-dec, Dec8a, Fin2b, HO1, HO13-arg,
 HO14-arg, HO15-arg, implied, not-implied, else, equal, join, nat-not, call,
 call-not, nat-loose, nat-declared, nat-ge, minus, sequence, two-vars, alias,
 disequal, tuple, choice-in, compound-else, all-escape, unbound-bad,
 else-equal, join-identity, unproved, not-exclusive, one-cover, exclusive,
-unbound, range-bad and range-shift. Seven of these are stuck in funl where
-the authors fail (T4, T44, Rec2, HO2, call-not, nat-loose, range-bad): both
+range-bad and range-shift. Six of these are stuck in funl where the authors
+fail (T4, T44, Rec2, call-not, nat-loose, range-bad): both
 reject, and funl names the reason. T50 and Fin2b pass there with the domain
 written `where x = 3`, `type{3}` or a `<closed><decides>` type. The rows using
 `nat` were measured with the authors' prelude type, which asks for an
@@ -813,7 +921,7 @@ Three of these, as the table writes them:
   function of the type may fail where `gg`'s `nat` does.
 - **nat-loose** and **nat-declared**: see "What is a call".
 
-They differ on 18:
+They differ on 20:
 
 | Row            | About                           | Verify       | Authors   | Analysis |
 | -------------- | ------------------------------- | ------------ | --------- | -------- |
@@ -831,6 +939,8 @@ They differ on 18:
 | down-not       | nat countdown, wrong base       | inconclusive | fail ¹    | fail     |
 | down-gt        | nat countdown, test n > 0       | inconclusive | pass ¹    | pass     |
 | mutual         | even/odd, no ranges             | inconclusive | timeout ¹ | fail     |
+| unbound        | y > 3 woken by y = x            | inconclusive | pass      | fail     |
+| HO2            | function type called on ()      | inconclusive | fail      | fail     |
 | ref-write      | fact after cell write           | inconclusive | n/a ²     | fail     |
 | ref-read       | fact through cell read          | inconclusive | n/a ²     | fail     |
 | range-captured | range returning captured value  | fail         | n/a ³     | fail     |
@@ -842,7 +952,9 @@ They differ on 18:
    their test. For funl's own rows (down, down-equal, down-not, down-gt,
    mutual) an `:int` range was added on the Verse side. mutual times out as
    written, fails with `:int` ranges, and passes with ranges and `n < 1` as
-   the test; in funl, mutual with `: int` ranges is proved.
+   the test; in funl, mutual with `: int` ranges is inconclusive too: the
+   first function is made before the second is bound, and the second rests
+   on the first ("Clean worlds").
 2. Not expressible: the authors' front end stops on `var`.
 3. The rewriter also rejects sound controls of these traps (a range `{r > 0;
    r}`, a body declared `<fails>`), so its rejection says nothing about them.
@@ -858,12 +970,14 @@ Why:
   spellings).
 - **Verify is inconclusive on recursion with no range**, where the rewriter
   does not end: nothing stands for the recursive call.
+- **Clean worlds.** unbound waits on `y > 3` before `y = x` binds `y`; HO2 is
+  stuck only where no run of a function type can show it.
 - **References** and the range traps: notes 2 and 3.
 
-Against the analysis, leaving aside the nine rows where verify is
-inconclusive, verify differs on 15 rows, each listed with its reason in the
-test: the seven stuck rows, a case split where the analysis joins, and facts
-the analysis does not carry across a binding, a call or arithmetic.
+Against the analysis, leaving aside the eleven rows where verify is
+inconclusive, verify differs on 13 rows, each listed with its reason in the
+test: the six stuck rows, a case split where the analysis joins, and facts
+the analysis does not carry across a call or arithmetic.
 
 **The authors' solver overflows on `x + 1 > x`.** This is not a departure.
 funl proves `x + 1 > x` and the slides' f7 (`inc7(x:int) := x+1;
@@ -956,7 +1070,8 @@ departure below is approved by the user, as listed in
   function made only inside an uncalled function's body, or only on a
   failing path, is not verified there either). funl lists the others as
   inconclusive; theirs says nothing.
-- **Stuck is a verdict of its own**, not a rejection like any other.
+- **Stuck is a verdict of its own**, not a rejection like any other, and
+  said only with a run that shows it.
 
 Where running cannot be sure, the verdict is inconclusive, with the reason;
 verify claims proved only for every argument. Approved as one principle:
@@ -966,8 +1081,19 @@ verify claims proved only for every argument. Approved as one principle:
   summary for a recursive call, so rangeless recursion is inconclusive, where
   the rewriter does not end. Budgets end a verification as inconclusive,
   where theirs times out.
+- **Clean worlds** (approved 2026-11-24, "Clean worlds"; departures.md):
+  a world that waited proves nothing, a discharge after a wait included
+  (`waited`); nor does a closure whose captures were unknown when its
+  verification started (`open-capture`), nor a world whose results hold an
+  unknown (`open-results`); a function is proved only through callees that
+  are proved; and a finding shown only by worlds that are not clean, "stuck"
+  among them, needs a run that shows it (`unconfirmed`). The rewriter
+  accepts a verification that waits and resumes, verifies each function on
+  its own, and rejects a stuck copy with no run.
 - **`early-call`.** A function the run calls before its captures are bound
-  is inconclusive (proviso 2).
+  is inconclusive. Mostly said by `open-capture` now, which is shown instead
+  where both hold; kept for a call made before the closure's verification
+  starts.
 - **A call taken by declaration waits as a choice does**: it is taken only
   once the parameter's matches are done and no earlier work may still
   choose, and a stuck world where it waits is inconclusive
@@ -995,8 +1121,8 @@ verify claims proved only for every argument. Approved as one principle:
   recursive one is inconclusive.
 - **A call holding an unknown** in its argument or captures is inlined, or,
   where it cannot be, waits and is given up if the unknown comes.
-- **A caller of a callee whose verdict is inconclusive, or whose results may
-  hold unknowns, is inconclusive.**
+- **A caller of a callee that is not proved, or whose results may hold
+  unknowns, is not proved** (inconclusive, unless it breaks its own effect).
 - **A recursion through an ascription in a branch** (E1) has no declared
   range, so it is inconclusive, where the rewriter unfolds it and accepts it.
 - **A skolem applied as a function that is not a type** (`VSkolApply`): the
@@ -1049,10 +1175,10 @@ count is stuck, all as theirs.
   function's own results look known to its callers. Marking such results
   open (`check.open`) would let it be proved.
 - **A capture the program never binds.** `exists c { f(x: int)<succeeds> := {
-  c = 0; 1 }; 0 }` reads "may get stuck" with `f[0]`, and the example is
-  stuck since it calls `f` inside `all{ … }`, where `c` is rigid; a call at
-  top level binds `c` and returns. A body that binds a capture itself is
-  outside proviso 2. Inconclusive instead?
+  c = 0; 1 }; 0 }` reads "may get stuck" with `f[0]`, a real run, stuck since
+  it calls `f` inside `all{ … }`, where `c` is rigid; a call at top level
+  binds `c` and returns. Its worlds are not clean (`open-capture`), so it is
+  never proved.
 - **Discharged copies in the debugger.** Should a comparison the world
   already decides show as a pruned branch in the tree, for teaching, although
   no state is copied for it?
@@ -1066,19 +1192,21 @@ count is stuck, all as theirs.
   equals a tuple of itself.
 - **`+` on two skolems known to be tuples** of unknown length is stuck
   ("+ only accepts integers"), where every run appends:
-  `f(p: any, q: any)<decides> := (tuple[p]; tuple[q]; p + q)` reads "may get
-  stuck (no example found)". A false finding, never a false "proved".
+  `f(p: any, q: any)<decides> := (tuple[p]; tuple[q]; p + q)` is
+  inconclusive: the world waits, and no run is stuck (`unconfirmed`).
 - **Not attempted**: SMT, invariant inference. A declared range is the only
   invariant a recursive call is taken by.
-- **Proved follows the authors, not a soundness proof.** This is the verifier
-  as the authors' rewriter has it. Work beyond it lives on the branch
-  `verify-unknown-length`: tuples of unknown length, a taint rule that keeps
-  verify's approximations from counting as evidence, and an oracle that
-  checks verify against the Machine on generated programs. That oracle found
-  programs where verify proves a function and the Machine's run of it is
-  stuck, some of them through the order in which equations wait (whether a
-  branch fails or is stuck depends on it, in the authors' rewriter too). A
-  principled design is left open.
+- **Proved rests on clean worlds, argued, not proved.** Lemma W ("Clean
+  worlds": a world where nothing waits is the sequential evaluation) is a
+  conjecture, and the clean sweep (`src/verify.clean.test.ts`, run with
+  `CLEAN_SWEEP=1`) is its test: every proved function of the corpus of
+  known gaps and of 150 generated programs is run on the oracle's arguments,
+  and none is stuck, breaks its effect, or waits inside the call. Its
+  candidates for failing: the check ahead of a fork, the effect-order gate
+  (it reads the whole program), the nesting limit, a primitive that goes on
+  on a skolem where a concrete step waits. Tuples of unknown length, on the
+  branch `verify-unknown-length`, can be rebuilt on clean worlds: with every
+  outer variable a `for` body mentions known, its rounds are a pure map.
 
 ## The analysis (`src/infer.ts`)
 

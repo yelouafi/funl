@@ -201,7 +201,7 @@ describe("a verification's worlds in the debugger", () => {
 
   it("gives a verdict row's controls names, and keeps an inconclusive function apart from a failure", () => {
     const source = `g(u: int)<succeeds> := { h(v: int)<succeeds> := { v > 0; v }; u };
-f(x: int)<succeeds> := { y := x * x; if (y < 0) then { () + 1 } else { 1 } };
+f(x: int)<succeeds> := { y := x * x; if (y < 0) then { fail } else { 1 } };
 0`;
     const markup = renderToStaticMarkup(
       createElement(VerdictList, {
@@ -223,9 +223,7 @@ f(x: int)<succeeds> := { y := x * x; if (y < 0) then { () + 1 } else { 1 } };
       "h inconclusive defined inside another function, and the run created no closure of it; not verified on its own",
     );
     // A finding no argument was found for says so, and is marked.
-    expect(text).toContain(
-      "this function may get stuck (no example found): + adds two integers or appends two tuples, not one of each.",
-    );
+    expect(text).toContain("this function may fail (no example found)");
     expect(markup).toContain('data-unconfirmed="true"');
     expect(text).toContain("when (x * x) &lt; 0");
   });

@@ -23,7 +23,7 @@ import type { CheckEffect, Expression, Pattern } from "./ast.ts";
 import { holdsContract } from "./declaration.ts";
 import { DEFAULT_VERIFY_LIMITS, Machine } from "./machine.ts";
 import type { AbandonCause, VerifyLimits } from "./machine.state.ts";
-import type { Verification, WorldOutcome } from "./verify.worlds.ts";
+import type { Unclean, Verification, WorldOutcome } from "./verify.worlds.ts";
 import type { Lambda } from "./runtime.ts";
 import type { SourceRange } from "./source.ts";
 import { EXAMPLE_STEPS, exampleSearch, noExamples } from "./verify.examples.ts";
@@ -32,13 +32,13 @@ import { minimalCondition, partName, readerText } from "./world.ts";
 import type { ParameterFacts } from "./world.ts";
 
 /**
- * proved: every world keeps the effect, given the declared effects and
- * ranges of the functions it treats as opaque, with captures as the program
- * finally binds them; and the run calls the function only once they are so
- * bound (proviso 2, the "early-call" reason). violated: some world breaks
- * it. stuck: none breaks it, but some world cannot finish. inconclusive: a budget
- * ran out, the body does something verify does not model, or the run calls
- * the function while a capture is still unknown; never a guess.
+ * proved: every world is clean and keeps the effect, and every function
+ * whose declaration a world took at a call is proved too (docs/verify.md,
+ * "What "proved" claims"). violated: some world breaks it. stuck: none
+ * breaks it, but a run was found that cannot finish. inconclusive: a
+ * budget ran out, the body does something verify does not model, a world
+ * is not clean, or a finding of one that is not clean has no run to show
+ * it; never a guess.
  */
 export type Verdict = "proved" | "violated" | "stuck" | "inconclusive";
 
@@ -124,9 +124,28 @@ export type InconclusiveReason =
    * (as the authors'), or the run never reached it.
    */
   | { readonly kind: "no-closure" }
-  /** The run calls it before its captures are known values (proviso 2: noteEarlyCall in src/machine.ts). */
+  /** The run calls it before its captures are known values (noteEarlyCall in src/machine.ts), a backstop of "open-capture". */
   | { readonly kind: "early-call" }
-  /** A world took a call by a declaration that no verification establishes. */
+  /**
+   * The run made a closure of it whose verification never started: too deep
+   * in nested searches, or in a branch that ended first (Machine.neverVerified).
+   */
+  | { readonly kind: "never-verified" }
+  /** A world that keeps the effect is not clean (WorldOutcome.unclean), so it proves nothing. */
+  | { readonly kind: "waited" }
+  | { readonly kind: "open-capture" }
+  | { readonly kind: "open-results" }
+  /**
+   * A finding shown only by worlds that are not clean, and no run was
+   * found to show it: such a world need not be a run (docs/verify.md,
+   * "Clean worlds").
+   */
+  | {
+      readonly kind: "unconfirmed";
+      readonly problem: Problem;
+      readonly unclean: readonly Unclean[];
+    }
+  /** A world took a call by a declaration that no verification establishes: its function is not proved. */
   | { readonly kind: "unverified-callee" }
   /** A world took a call by the declaration of a function whose results may hold unknowns. */
   | { readonly kind: "open-callee-results" }
@@ -152,6 +171,16 @@ export function inconclusiveText(reason: InconclusiveReason): string {
       return "The run's step budget ended it: a run that is cut proves nothing.";
     case "no-closure":
       return "The run created no closure of this function.";
+    case "never-verified":
+      return "The run made a closure of it that was never verified (its branch ended first, or searches nested too deep there), and nothing is known of that closure.";
+    case "waited":
+      return "Part of its verification waited before going on, and verify proves only functions whose verification never waits.";
+    case "open-capture":
+      return "It captures something still unknown when it is made (defined later, or a function defined after it), and verify proves only functions whose captures are known by then.";
+    case "open-results":
+      return "A result may hold an unknown, and verify proves only functions whose results are known values.";
+    case "unconfirmed":
+      return `It ${claimText(reason.problem)}, but only where ${reason.unclean.map(uncleanText).join(" and ")}, and no run was found that shows it.`;
     case "early-call":
       return "It captures an unknown that is bound later, if at all: the run calls it before then, and that call may bind the unknown itself.";
     case "unverified-callee":
@@ -170,6 +199,18 @@ export function inconclusiveText(reason: InconclusiveReason): string {
       return "Its parameter's match never finishes on some argument, and how such a call then ends cannot be read from the verification.";
     case "binds-across-check":
       return "Its body binds an unknown that its parameter's type made. Verify runs the body inside a check, which cannot bind it, so it cannot follow such a call.";
+  }
+}
+
+/** Where a world that is not clean went its own way, completing "only where …". */
+function uncleanText(condition: Unclean): string {
+  switch (condition) {
+    case "waited":
+      return "its verification waited";
+    case "open-capture":
+      return "its captures were still unknown";
+    case "open-results":
+      return "a result held an unknown";
   }
 }
 
@@ -200,17 +241,19 @@ export interface FunctionReport {
   readonly relies: readonly Lambda[];
   /**
    * The same functions, each with the verdict of its own report, for
-   * showing next to this one: "proved" is relative to them, and stays
-   * proved when one is violated or stuck (that one is reported itself).
-   * And relative to what they rely on in turn (`restsOn`).
+   * showing next to this one. "Proved" needs each to be proved, but for a
+   * function type, which the argument is assumed to keep: a function
+   * matched against it that breaks it is reported itself. A finding stays
+   * relative to a broken one (`restsOn`).
    * "assumed" for a function type no value was matched against: nothing is
    * verified of it, the argument is assumed to keep it.
    */
   readonly reliedOn: readonly { readonly callee: Lambda; readonly verdict: Verdict | "assumed" }[];
   /**
    * Whether every result is a known value. One that holds an unknown (as
-   * `exists y { y }`) keeps the count, but a caller cannot take the call by
-   * its declaration: that gives it a known result.
+   * `exists y { y }`) is not clean, so the function is not proved, and a
+   * caller cannot take the call by its declaration: that gives it a known
+   * result.
    */
   readonly knownResults: boolean;
 }
@@ -245,13 +288,21 @@ export function verify(program: Expression, options: VerifyOptions = {}): Verify
   const cut = machine.run(options.steps ?? VERIFY_RUN_STEPS).status === "limited";
   const verifications = machine.verifications();
   const early = machine.calledEarly();
+  const unverified = machine.neverVerified();
   const made = declaredFunctions(program).flatMap((lambda): Made[] => {
     const found = verifications.filter((verification) => verification.lambda === lambda);
     // A contract's wrapper stands for a function type: where the run matched
     // no function against the type, there is nothing to hold to it.
     return found.length === 0 && lambda.declared?.contract === true
       ? []
-      : [{ lambda, verifications: found, early: early.has(lambda) }];
+      : [
+          {
+            lambda,
+            verifications: found,
+            early: early.has(lambda),
+            neverVerified: unverified.has(lambda),
+          },
+        ];
   });
   const exampleSteps = options.exampleSteps ?? EXAMPLE_STEPS;
   const examples: ExampleSearch =
@@ -285,9 +336,13 @@ interface Made {
   /**
    * The run called the function while something it captures was still
    * unknown (Machine.calledEarly): its worlds saw the captures as finally
-   * bound, which that call did not, so they prove nothing of it.
+   * bound, which that call did not, so they prove nothing of it. Mostly a
+   * closure that is not clean ("open-capture") says it first; this also
+   * covers a call made before the closure's verification started.
    */
   readonly early: boolean;
+  /** The run made a closure of it whose verification never started (Machine.neverVerified). */
+  readonly neverVerified: boolean;
 }
 
 /** What every report is read from, beside the function's own verifications. */
@@ -302,6 +357,12 @@ interface Run {
 interface Standing {
   /** Why a world of `caller` that relied on `callee` rests on nothing; null when it stands. */
   baseless(callee: Lambda, caller: Lambda): InconclusiveReason | null;
+  /**
+   * Whether `callee` is reported broken (violated or stuck), so a world of
+   * `caller` that relied on it shows nothing is proved: what it finds
+   * stands relative to the callee, but it is no evidence for "proved".
+   */
+  broken(callee: Lambda, caller: Lambda): boolean;
   /** The callee's own verdict; "assumed" for a function type nothing was matched against. */
   verdictOf(callee: Lambda): Verdict | "assumed";
   /** The functions the callee's own worlds relied on (FunctionReport.relies). */
@@ -311,6 +372,7 @@ interface Standing {
 /** Before any report exists: every callee is taken to keep its declaration. */
 const optimistic: Standing = {
   baseless: () => null,
+  broken: () => false,
   verdictOf: () => "proved",
   reliesOf: () => [],
 };
@@ -318,10 +380,10 @@ const optimistic: Standing = {
 /**
  * Every function a verdict rests on: those its worlds relied on (`direct`),
  * and those these rely on in turn, each once, the direct ones first. A
- * callee's "proved" is itself relative to its callees, so a verdict that
- * rests on it rests on them too: with `t` stuck and `u` proved relative to
- * `t`, a function proved through `u` is proved relative to `t`. `through`
- * is the direct callee that leads to it (itself, for a direct one).
+ * callee's verdict is itself relative to its callees, so a verdict that
+ * rests on it rests on them too: with `t` stuck and `u` relying on `t`, a
+ * finding of a function through `u` stands relative to `t`. `through` is
+ * the direct callee that leads to it (itself, for a direct one).
  * Recursion makes cycles, and each function is visited once.
  */
 export function restsOn(
@@ -346,12 +408,18 @@ export function restsOn(
 /**
  * A world that took a call by a declaration holds only as far as the
  * declaration does. A callee that breaks its declaration is reported itself,
- * and what the caller's world found stands relative to it. But where nothing
- * is reported of the callee, because its own verdict is inconclusive, or its
- * results may hold unknowns (which its count effect does not forbid, and the
- * caller's world took for known), the world rests on nothing: it shows
- * neither that the caller keeps its effect nor that it breaks it, and the
- * caller's verdict is inconclusive as far as it depends on that world.
+ * and what the caller's world found against the effect stands relative to
+ * it; but the world is no evidence that the caller keeps its effect, so the
+ * caller is not proved (`Standing.broken`). Where nothing is reported of the
+ * callee, because its own verdict is inconclusive, or its results may hold
+ * unknowns (which its count effect does not forbid, and the caller's world
+ * took for known), the world rests on nothing: it shows neither that the
+ * caller keeps its effect nor that it breaks it, and the caller's verdict is
+ * inconclusive as far as it depends on that world. So a function is proved
+ * only through callees proved by the same claim (docs/verify.md, "What
+ * "proved" claims"). Two exceptions: the function's own recursive calls,
+ * taken by induction, and a function type, which the argument is assumed to
+ * keep (proviso 1).
  *
  * Repeated until stable, since that makes more verdicts inconclusive. Worlds are
  * only ever taken away, so findings shrink and it ends.
@@ -372,6 +440,18 @@ function relative(made: readonly Made[], run: Run): FunctionReport[] {
         return relied.verdict === "inconclusive" && callee !== caller
           ? { kind: "unverified-callee" }
           : null;
+      },
+      broken: (callee, caller) => {
+        const relied = known.find((found) => found.lambda === callee);
+        // A function type is the argument's to keep (proviso 1): a function
+        // matched against it that breaks it is reported itself. And its own
+        // recursive calls a function takes by induction.
+        return (
+          relied !== undefined &&
+          callee !== caller &&
+          callee.declared?.contract !== true &&
+          (relied.verdict === "violated" || relied.verdict === "stuck")
+        );
       },
       verdictOf: (callee) => {
         const relied = known.find((found) => found.lambda === callee);
@@ -485,10 +565,21 @@ function report(made: Made, run: Run, standing: Standing): FunctionReport {
     const verdict = standing.verdictOf(callee);
     return verdict !== "proved" && verdict !== "assumed";
   });
+  const inconclusive = [...reading.inconclusive];
   const findings = evidenceIn(effect, reading, mayClaimEvery(reading, conditional)).flatMap(
-    (evidence) => finding(evidence, subject, run.examples) ?? [],
+    (evidence) => {
+      const found = finding(evidence, subject, run.examples);
+      if (found === null) return [];
+      // A world that is not clean need not be a run: only a run shows
+      // what it found ("stuck" always comes from one, since it waits).
+      const unclean = uncleanEvidence(evidence);
+      if (unclean.length > 0 && found.witness === null) {
+        inconclusive.push({ kind: "unconfirmed", problem: found.problem, unclean });
+        return [];
+      }
+      return [found];
+    },
   );
-  const inconclusive = reading.inconclusive;
   return {
     lambda,
     verdict: verdictOf(findings, inconclusive),
@@ -551,12 +642,40 @@ function readWorlds(made: Made, worlds: readonly WorldOutcome[], standing: Stand
     if (heldEnding(world) === "inconclusive") inconclusiveFor({ kind: "held-ending" });
     else stuck.push(world);
   };
-  if (made.verifications.length === 0) inconclusiveFor({ kind: "no-closure" });
+  // A closure made and never verified is not "no closure": that reason is
+  // given below instead.
+  if (made.verifications.length === 0 && !made.neverVerified) {
+    inconclusiveFor({ kind: "no-closure" });
+  }
   // No world is the early call's: a world holds the unknown rigid and waits
   // for the program to bind it, where that call may bind it itself. So the
   // worlds neither add up to "proved" nor show what the function does (a
   // world stuck on the unknown is a call that went on), and none is read.
-  if (made.early) inconclusiveFor({ kind: "early-call" });
+  // Kept beside "open-capture", which says the same of a closure whose
+  // captures were unknown as its verification started, and is shown instead
+  // where both hold: this one also catches a call made before that start.
+  const openCapture = worlds.some((world) => world.unclean.includes("open-capture"));
+  if (made.early && !openCapture) inconclusiveFor({ kind: "early-call" });
+  // A closure the run made but never verified may be one no other closure's
+  // worlds describe: its captures differ, and the run may have called it
+  // (docs/verify.md, "Which functions are verified").
+  if (made.neverVerified) inconclusiveFor({ kind: "never-verified" });
+  // Asked of every world, a discharged one too: a closure whose captures
+  // were unknown as it was made proves nothing, whatever its worlds did.
+  if (openCapture) inconclusiveFor({ kind: "open-capture" });
+  // A world that is not clean is no evidence of a proof: it may hang on an
+  // order of work that a run need not take, or on captures or results that
+  // a run sees otherwise. What it finds against the effect stands only
+  // with a run that shows it (`report`).
+  // And a world that took the declaration of a broken callee is no
+  // evidence either: the callee need not behave as declared (docs/verify.md,
+  // "What "proved" claims"), though what the world finds stands relative to it.
+  const unclean = (world: WorldOutcome): void => {
+    for (const condition of world.unclean) inconclusiveFor({ kind: condition });
+    if (world.relies.some((callee) => standing.broken(callee, made.lambda))) {
+      inconclusiveFor({ kind: "unverified-callee" });
+    }
+  };
 
   for (const world of made.early ? [] : worlds) {
     const baseless = world.relies.flatMap((callee) => standing.baseless(callee, made.lambda) ?? []);
@@ -577,8 +696,12 @@ function readWorlds(made: Made, worlds: readonly WorldOutcome[], standing: Stand
     if (world.trustsOpenResult) inconclusiveFor({ kind: "open-argument-result" });
     switch (world.status) {
       case "pruned":
-        // A discharged world stands for no argument; an abandoned one for unknown ones.
-        if (world.dropped !== "discharged") {
+        // A discharged world stands for no argument; an abandoned one for
+        // unknown ones. A world discharged after a wait is not shown to
+        // stand for none: the wait may be on a skolem where a value goes on
+        // (a range "stuck for good" on `+` of a tuple skolem).
+        if (world.dropped === "discharged") unclean(world);
+        else {
           inconclusiveFor({
             kind: "abandoned",
             cause: world.abandonedFor ?? "unmodelled",
@@ -622,7 +745,12 @@ function readWorlds(made: Made, worlds: readonly WorldOutcome[], standing: Stand
         // check passed. A check that failed the world before the matches
         // were done says nothing of a call (heldEnding).
         if (heldEnding(world) === "inconclusive") inconclusiveFor({ kind: "held-ending" });
-        else if (world.check?.finished === true) calls.push(world);
+        else {
+          if (world.check?.finished === true) calls.push(world);
+          // A world the matches failed is not a call only if it is clean: a
+          // match that waited and then failed may be stuck in a run.
+          unclean(world);
+        }
         break;
       default:
         unreachable(world.status);
@@ -640,8 +768,8 @@ function readWorlds(made: Made, worlds: readonly WorldOutcome[], standing: Stand
 
 /**
  * Whether a finding may say "every call does". "fails" and "succeeds" claim
- * that of every call, so they need every world's count, and every world
- * discharged to be no run at all.
+ * that of every call, so they need every world's count, from clean worlds,
+ * and every world discharged to be no run at all.
  *
  * A world relative to a callee that does not keep its declaration speaks
  * only of the runs where the callee behaves as declared, and a world its
@@ -654,12 +782,12 @@ function readWorlds(made: Made, worlds: readonly WorldOutcome[], standing: Stand
  * The verdict asked is the one of the round before, as for any callee. A
  * function type is the argument's to keep.
  *
- * A callee that is proved speaks the same way of its own callees:
- * `u(n: int)<succeeds>: (r => { n > 0; r }) := g[n]` is proved relative to
- * that `g`, and returns on n <= 0 as `g` does. So `conditional` asks every
- * function the worlds rest on, through their callees (`restsOn`), and one
- * that does not keep its declaration anywhere down there takes "every"
- * away.
+ * A callee speaks the same way of its own callees: with
+ * `u(n: int)<succeeds>: (r => { n > 0; r }) := g[n]`, u's worlds rest on
+ * that `g`, and u returns on n <= 0 as `g` does. So `conditional` asks
+ * every function the worlds rest on, through their callees (`restsOn`),
+ * and one that does not keep its declaration anywhere down there takes
+ * "every" away.
  */
 function mayClaimEvery(
   reading: Reading,
@@ -669,6 +797,7 @@ function mayClaimEvery(
     !conditional &&
     reading.inconclusive.length === 0 &&
     reading.stuck.length === 0 &&
+    reading.calls.every((world) => world.unclean.length === 0) &&
     wrong.length === reading.calls.length;
 }
 
@@ -680,6 +809,19 @@ interface Evidence {
   readonly shown: readonly WorldOutcome[];
   readonly culprits: readonly (SourceRange | null)[];
   readonly shows: (run: Shown) => boolean;
+}
+
+/**
+ * Why a finding needs a run to show it: every world that shows it is not
+ * clean, each condition once, in order. Empty where a clean world shows
+ * it, which stands as a "may" without one.
+ */
+function uncleanEvidence({ shown }: Evidence): Unclean[] {
+  if (shown.some((world) => world.unclean.length === 0)) return [];
+  const found = new Set(shown.flatMap((world) => world.unclean));
+  return (["waited", "open-capture", "open-results"] as const).filter((condition) =>
+    found.has(condition),
+  );
 }
 
 /** The problems the worlds show against the effect, each with its worlds; those with none are dropped later. */

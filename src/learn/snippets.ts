@@ -287,7 +287,9 @@ array[abs][(-1, 2, -3)]`,
   matchChoice: snippet(`f(x := (3 | 4)) := x + 1;\nall { y := f[n: int]; (n, y) }`, [
     "((3, 4), (4, 5))",
   ]),
-  matchSequence: snippet(`f(x > 7; x: int) := x + 1;\nf[10] | f[5]`, ["11"]),
+  matchSequence: snippet(`f(x > 7; x: int) := x + 1;\nf[10] | f[5]`, ["11"], {
+    inconclusive: ["f"],
+  }),
   matchCall: snippet(`double(n: int) := n * 2;\nf(double[3]) := 1;\nf[6] | f[7]`, ["1"]),
   matchWhere: snippet(`f(x: int, y: int where x > y) := x - y;\nf[5, 3] | f[3, 5]`, ["2"]),
   matchIf: snippet(
@@ -295,14 +297,18 @@ array[abs][(-1, 2, -3)]`,
 f[1, 5] | f[1, (2,)] | f[-1, (2,)] | f[-1, 5]`,
     ["1", "-1"],
   ),
-  matchFor: snippet(`f(for (1 | 2 | 3) { :int }) := 1;\nf[1, 2, 3] | f[1, 2] | f[1, (2,), 3]`, [
-    "1",
-  ]),
+  matchFor: snippet(
+    `f(for (1 | 2 | 3) { :int }) := 1;\nf[1, 2, 3] | f[1, 2] | f[1, (2,), 3]`,
+    ["1"],
+    {
+      inconclusive: ["f"],
+    },
+  ),
   matchFunctionCall: snippet(
     `f(g := ((1) => 3)) := g[1];
 f[(n: int) => n + 2] | f[(n: int) => n * 2] | f[5]`,
     ["3"],
-    { status: "stuck", diagnostics: 2, inconclusive: ["function at line 2"] },
+    { status: "stuck", diagnostics: 1, inconclusive: ["function at line 2"] },
   ),
 
   // 10. Effects and verify
@@ -406,7 +412,7 @@ f[4]`,
 f(x: int)<succeeds> := g[x];
 f[1]`,
     ["1"],
-    { diagnostics: 1, debug: "verifyDischarged" },
+    { diagnostics: 1, inconclusive: ["f"], debug: "verifyDischarged" },
   ),
   verifyInline: snippet(`g(n: int) := n + 1;\nf(x: int)<succeeds> := { g(x) > x; x };\nf[1]`, [
     "1",
@@ -441,7 +447,7 @@ f[2]`,
   verifyNoExample: snippet(
     `f(x: int)<succeeds> := {
   y := x * x;
-  if (y < 0) then { () + 1 } else { 1 }
+  if (y < 0) then { fail } else { 1 }
 };
 f[2]`,
     ["1"],
@@ -485,6 +491,16 @@ f[2]`,
 0`,
     ["0"],
     { inconclusive: ["h"] },
+  ),
+  verifyWaits: snippet(
+    `f(x: int)<succeeds> := {
+  z := y + 1;
+  y := x;
+  z
+};
+f[2]`,
+    ["3"],
+    { inconclusive: ["f"] },
   ),
   verifyRigid: snippet(`f(x: int)<succeeds> := { x = 3 };\nf[3]`, ["3"], { diagnostics: 1 }),
   verifyDomain: snippet(

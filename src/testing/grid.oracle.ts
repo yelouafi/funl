@@ -261,7 +261,7 @@ export function declaredNames(definitions: string): string[] {
  * instead, src/declaration.ts), so it does not restrict the caller's
  * arguments.
  */
-function reliedOn(reports: VerifyReport, start: Lambda): { readonly typed: boolean } | null {
+export function reliedOn(reports: VerifyReport, start: Lambda): { readonly typed: boolean } | null {
   const seen = new Set<Lambda>([start]);
   const pending = [start];
   // A call to a part of the argument that `type` holds of assumes that type

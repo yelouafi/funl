@@ -47,7 +47,7 @@ import type { Store } from "./store.ts";
 import type { SourceRange } from "./source.ts";
 import { codeSnippet, describeAlternative, describeOperation } from "./describe.ts";
 import { isBookkeeping } from "./bookkeeping.ts";
-import { ARGUMENT, ask, assume, newWorld, partName, questionText } from "./world.ts";
+import { ARGUMENT, ask, assume, newWorld, noteCleanness, partName, questionText } from "./world.ts";
 import type { WorldHolder } from "./world.ts";
 import { reachesUnknown } from "./declaration.ts";
 import { assumedInto, verificationsIn, verifiedInto } from "./verify.worlds.ts";
@@ -168,6 +168,7 @@ function needsAttempt(task: Task, revision: number): boolean {
 export class Machine {
   private readonly state: SearchState;
   private readonly early: Set<Lambda> | null;
+  private readonly deep: Set<Lambda> | null;
 
   /**
    * With `verify`, the run also verifies each function with a declared count
@@ -177,12 +178,14 @@ export class Machine {
   constructor(expression: Expression, options: { readonly verify?: VerifyLimits } = {}) {
     validateScope(expression);
     this.early = options.verify === undefined ? null : new Set();
+    this.deep = options.verify === undefined ? null : new Set();
     this.state = createSearch({ kind: "all", body: expression }, undefined, new Map(), {
       frame: null,
       calls: null,
       depth: 0,
       limits: options.verify ?? null,
       calledEarly: this.early,
+      skippedDeep: this.deep,
       references: mentionsReferences(expression),
       matching: false,
     });
@@ -195,6 +198,24 @@ export class Machine {
    */
   calledEarly(): ReadonlySet<Lambda> {
     return this.early ?? new Set();
+  }
+
+  /**
+   * Verify mode: the declared function terms of which the run made a closure
+   * whose verification never started. Nothing is proved of such a function:
+   * the closure is one no world describes, and the run may have called it.
+   * Two ways: the closure was made where searches already nest too deep
+   * (skippedDeep), or its queued `verify` task is still waiting, unstarted,
+   * in a branch that ended first (failed, stopped with an error, or stuck)
+   * or that the run left. The second holds where a call the closure's own
+   * binding woke runs before that task and fails the branch: `exists g {
+   * q := g[0]; g = mk[2]; q }`.
+   */
+  neverVerified(): ReadonlySet<Lambda> {
+    if (this.deep === null) return new Set();
+    const found = new Set(this.deep);
+    unstartedVerifications(this.state, found);
+    return found;
   }
 
   /** Every verification the run has started, in the order the tree holds them. */
@@ -218,6 +239,7 @@ export class Machine {
     const next = refs?.next;
     // So does it share the set of early calls: a call only peeked at was not made.
     const early = this.early === null ? null : [...this.early];
+    const deep = this.deep === null ? null : [...this.deep];
     try {
       return stepSearch(cloneSearch(this.state));
     } finally {
@@ -225,6 +247,10 @@ export class Machine {
       if (this.early !== null && early !== null) {
         this.early.clear();
         for (const lambda of early) this.early.add(lambda);
+      }
+      if (this.deep !== null && deep !== null) {
+        this.deep.clear();
+        for (const lambda of deep) this.deep.add(lambda);
       }
     }
   }
@@ -270,6 +296,7 @@ interface SearchContext {
   readonly depth: number;
   readonly limits: VerifyLimits | null;
   readonly calledEarly: Set<Lambda> | null;
+  readonly skippedDeep: Set<Lambda> | null;
   readonly references: boolean;
   /** Whether the work that starts the search runs a verified function's parameter matches. */
   readonly matching: boolean;
@@ -279,7 +306,7 @@ function createSearch(
   request: SearchRequest,
   outerStore: Store | undefined,
   outerEnvironment: Environment,
-  { frame, calls, depth, limits, calledEarly, references, matching }: SearchContext,
+  { frame, calls, depth, limits, calledEarly, skippedDeep, references, matching }: SearchContext,
 ): SearchState {
   const expression = request.body;
   const declaredNames =
@@ -298,6 +325,16 @@ function createSearch(
   const captures = new Map(
     [...outerEnvironment].filter(([name]) => names.has(name) && !declaredNames.includes(name)),
   );
+  if (
+    request.kind === "verify" &&
+    world !== null &&
+    outerStore !== undefined &&
+    [...captures.values()].some((id) => reachesUnknown(outerStore, { kind: "variable", id }))
+  ) {
+    // A closure that reaches an unknown as its verification starts is not
+    // clean (World.cleanness): its worlds read the captures as bound later.
+    noteCleanness(world, "openCapture");
+  }
   const environment = new Map(
     outerStore ? captureEnvironment(outerStore, store, captures) : new Map<string, number>(),
   );
@@ -317,6 +354,7 @@ function createSearch(
     depth,
     limits,
     calledEarly,
+    skippedDeep,
     references,
     obligation:
       request.kind === "verify" ? (checkedBody(request.lambda)?.check.body ?? null) : null,
@@ -378,32 +416,26 @@ function createSearch(
 }
 
 /**
- * Proviso 2 of what "proved" claims (docs/verify.md). A verification
- * reads its function's captures as rigid proxies, refreshed as the program
- * binds them: what depends on a capture waits for its value, so a world
- * speaks of the function as the program finally binds its captures. A call
- * the program's own run makes is such a run only if the captures already
- * have those values. Where one is still unknown, the call differs: it may
- * bind the unknown itself, as a world cannot, and differently in each of its
- * alternatives (`g(u: int)<succeeds> := (1, c)` and a caller matching
+ * A backstop of clean worlds (docs/verify.md, "Clean worlds"). A
+ * verification reads its function's captures as rigid proxies, refreshed as
+ * the program binds them: what depends on a capture waits for its value, so
+ * a world speaks of the function as the program finally binds its captures.
+ * A call the program's own run makes is such a run only if the captures
+ * already have those values. Where one is still unknown, the call differs:
+ * it may bind the unknown itself, as a world cannot, and differently in each
+ * of its alternatives (`g(u: int)<succeeds> := (1, c)` and a caller matching
  * its result against `(1, 2) | (1, 3)`: one result in every world, two in
- * the run that binds c). So a declared function the run calls while it
- * reaches an unknown through what it captures is recorded, and nothing is
- * proved of it (src/verify.ts).
+ * the run that binds c).
  *
- * Why calls are enough, and no capture needs to be bound when the closure is
- * made (a recursive function is not, nor is the first of two mutually
- * recursive ones). Every run of the function in the program is a call of a
- * closure of it, and each such call is a step here, in a store outside any
- * verification: at top level, in a search, or inlined from another
- * function's body. If at that step the closure reaches no unknown
- * (reachesUnknown: through tuples and through what the functions it
- * captures capture, so a callee's captures count), then all its body can
- * read from outside is known values, which nothing binds again: they are
- * the final ones, those every world saw once refreshed. A caller that
- * reaches the function is recorded for its own call, by the same test.
- * The test is conservative: a call inside a search, where the unknown is
- * rigid and the call could only wait for it, is recorded too.
+ * A closure whose captures reach an unknown when its verification starts is
+ * not clean already (Cleanness.openCapture, in createSearch), and captures
+ * once known stay known, so that covers nearly every such call. This records
+ * the rest: a declared function the run calls while it reaches an unknown
+ * through what it captures (reachesUnknown: through tuples and through what
+ * the functions it captures capture), as a call made before the closure's
+ * verification started would. Nothing is proved of it (src/verify.ts). The
+ * test is conservative: a call inside a search, where the unknown is rigid
+ * and the call could only wait for it, is recorded too.
  */
 function noteEarlyCall(
   state: SearchState,
@@ -416,6 +448,23 @@ function noteEarlyCall(
   const callee = dereference(store, operation.callee);
   if (callee.kind !== "closure" || callee.lambda?.declared?.effect === undefined) return;
   if (reachesUnknown(store, callee)) state.calledEarly.add(callee.lambda);
+}
+
+/**
+ * The function terms of every `verify` task under this search, at any depth,
+ * that never started its search. A branch keeps its work when it fails or
+ * errs, and a finished search keeps its branches, so the tree holds every
+ * such task the run left.
+ */
+function unstartedVerifications(state: SearchState, found: Set<Lambda>): void {
+  for (const branch of state.branches) {
+    for (const task of branch.work) {
+      if (task.operation.kind === "verify" && !branch.searches.has(task.id)) {
+        found.add(task.operation.lambda);
+      }
+    }
+    for (const entry of branch.searches.values()) unstartedVerifications(entry.state, found);
+  }
 }
 
 /** A parameter pattern as a value over the variables a verify search declared for its names. */
@@ -493,6 +542,7 @@ function cloneSearch(state: SearchState, world: WorldHolder | null = null): Sear
     depth: state.depth,
     limits: state.limits,
     calledEarly: state.calledEarly,
+    skippedDeep: state.skippedDeep,
     references: state.references,
     obligation: state.obligation,
     matching: state.matching,
@@ -697,10 +747,13 @@ function stepBranch(state: SearchState, branch: Branch): StepEvent {
       // Not a failure of the program: the machine cannot go deeper. Inside a
       // verification it is not a broken check either, so it proves nothing.
       const message = DEPTH_LIMIT_MESSAGE;
+      // The program is not at fault for what only verifying it would start,
+      // but the closure it made here is one no verification describes, so
+      // nothing is proved of its function (neverVerified).
+      if (current.operation.kind === "verify") state.skippedDeep?.add(current.operation.lambda);
       transition =
         current.operation.kind === "verify"
-          ? // The program is not at fault for what only verifying it would start.
-            {
+          ? {
               kind: "progress",
               operations: [],
               message: "Searches nest too deep here to verify this function.",
@@ -722,6 +775,7 @@ function stepBranch(state: SearchState, branch: Branch): StepEvent {
             depth: state.depth + 1,
             limits: state.limits,
             calledEarly: state.calledEarly,
+            skippedDeep: state.skippedDeep,
             references: state.references,
             // The matches end where the function's own check begins.
             matching:
@@ -899,6 +953,9 @@ function stepBranch(state: SearchState, branch: Branch): StepEvent {
     }
     if (transition.kind === "blocked") {
       current.waiting = { revision: branch.revision, blocker: transition.blocker };
+      // The one place a task blocks: the world waited, and is not clean
+      // (World.cleanness), even if the task resumes.
+      if (branch.store.world !== null) noteCleanness(branch.store.world, "waited");
       if (transition.blocker.reason === "rigid") {
         // Kept past the wait: a branch that goes on to fail or break a check
         // did so with this binding held back (Branch.rigidWaits).

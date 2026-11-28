@@ -254,6 +254,13 @@ export interface SearchState {
    */
   readonly calledEarly: Set<Lambda> | null;
   /**
+   * Verify mode: the declared function terms a closure of which the run made
+   * where searches already nest MAX_SEARCH_DEPTH deep, so its verification
+   * was never started. Nothing is proved of such a function. One set for the
+   * whole machine, which owns it; null in an ordinary run.
+   */
+  readonly skippedDeep: Set<Lambda> | null;
+  /**
    * Whether the program mentions references (mentionsReferences): without
    * one, nothing waits for the heap's order, the purity gate. One value for
    * the whole machine.

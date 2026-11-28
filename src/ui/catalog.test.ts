@@ -21,11 +21,7 @@ describe("teaching examples", () => {
     verifySplit: ["sign: proved"],
     verifyCover: ["h: proved"],
     // A range written as a function term is a function too, and verified.
-    verifyDischarged: [
-      "g: stuck",
-      "function at line 1: proved",
-      "f: proved, relative to g, which may get stuck",
-    ],
+    verifyDischarged: ["g: stuck", "function at line 1: proved", "f: inconclusive"],
     verifyDeclared: ["g: proved", "function at line 1: proved", "f: proved"],
     verifyRecursion: ["f: proved"],
     verifyStuck: ["f: stuck"],

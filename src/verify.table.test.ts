@@ -307,7 +307,8 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "stuck",
     analysis: "fail",
-    machine: "stuck",
+    // Stuck only with a run that shows it, and none is run of a function type.
+    machine: "inconclusive",
     because: "this function fails",
     needs: "none",
     authors: "fail",
@@ -768,7 +769,8 @@ const rows: readonly Row[] = [
     effect: "succeeds",
     expected: "pass",
     analysis: "fail",
-    machine: "pass",
+    // y > 3 waits for y = x, and a world that waited proves nothing.
+    machine: "inconclusive",
     because: "this function may fail",
     needs: "beyond",
     authors: "pass",
@@ -1069,7 +1071,7 @@ describe("verdict table", () => {
     // short by its step budget or the nesting limit (recursion from far out).
     // The prelude's nat and three are declared (<decides>) in every row, so
     // the grid holds them to runs once per row as well.
-    expect(held).toEqual({ functions: 186, runs: 8552, finished: 8543 });
+    expect(held).toEqual({ functions: 185, runs: 8506, finished: 8497 });
     // Every row's grid and replay: the longest test here.
   }, 20_000);
 
@@ -1085,15 +1087,13 @@ describe("verdict table", () => {
       "T44: pass in the analysis, stuck in verify",
       "Rec2: pass in the analysis, stuck in verify",
       // A check with the wrong count is stuck, as in Essential Verse; the
-      // analysis still reports it as an error (HO2, call-not, range-bad).
-      "HO2: fail in the analysis, stuck in verify",
+      // analysis still reports it as an error (call-not, range-bad).
       "call-not: fail in the analysis, stuck in verify",
       "nat-loose: pass in the analysis, stuck in verify",
-      // A case split where the analysis joins, a comparison woken by a
-      // binding, and a call followed into its body: false diagnostics of the analysis.
+      // A case split where the analysis joins, and a call followed into its
+      // body: false diagnostics of the analysis.
       "one-cover: fail in the analysis, pass in verify",
       "exclusive: fail in the analysis, pass in verify",
-      "unbound: fail in the analysis, pass in verify",
       "call-result: fail in the analysis, pass in verify",
       // Ranges declared <decides> (nat, and the range of call-range), which
       // the analysis does not carry across the call.
@@ -1105,18 +1105,21 @@ describe("verdict table", () => {
       "range-sum: fail in the analysis, pass in verify",
       "mult: fail in the analysis, pass in verify",
     ]);
-    // Where running has no verdict: references (not modelled), and
-    // recursion without a declared range, which nothing else stands for (the
-    // authors' recursive tests declare one).
+    // Where running has no verdict: references (not modelled), recursion
+    // without a declared range, which nothing else stands for (the authors'
+    // recursive tests declare one), a world that waited (unbound), and a
+    // stuck call no run can show, of a function type (HO2).
     const inconclusive = rows.filter((row) => row.machine === "inconclusive").map((row) => row.id);
     expect(inconclusive).toEqual([
       "Rec1",
       "Rec3",
+      "HO2",
       "down",
       "down-equal",
       "down-not",
       "down-gt",
       "ref-write",
+      "unbound",
       "ref-read",
       "mutual",
     ]);

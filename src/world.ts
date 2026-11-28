@@ -141,6 +141,41 @@ export interface World {
    * them, so a world with one has no witness.
    */
   readonly typeResults: ReadonlySet<SkolemId>;
+  /** What would keep the world from counting towards "proved" (docs/verify.md, "Clean worlds"). */
+  readonly cleanness: Cleanness;
+}
+
+/**
+ * What the machine records of a world that decides whether it is clean
+ * (docs/verify.md, "Clean worlds"): only a clean world counts towards
+ * "proved". Set where the machine already acts, and kept by every copy of
+ * the world, as the rest of World is, so a split world inherits what
+ * happened before the split. The two other conditions of a clean world are
+ * read elsewhere: a counted result that holds an unknown from the world's
+ * check (WorldOutcome.unclean), and a call taken by declaration on an
+ * unknown, which the step hypothesis never takes (src/declaration.ts).
+ */
+export interface Cleanness {
+  /**
+   * Some task of the world, at any nesting depth, took a `blocked`
+   * transition, even if it resumed: the world is not known to be a run
+   * with no choice of order to make.
+   */
+  readonly waited: boolean;
+  /**
+   * The verified closure's captures reached an unknown when the
+   * verification started: a forward reference, or the first of mutually
+   * recursive functions. The world read them as the program bound them
+   * later, which a call made before then does not see.
+   */
+  readonly openCapture: boolean;
+}
+
+/** Record one condition of Cleanness on the world. */
+export function noteCleanness(holder: WorldHolder, condition: keyof Cleanness): void {
+  const { cleanness } = holder.current;
+  if (cleanness[condition]) return;
+  holder.current = { ...holder.current, cleanness: { ...cleanness, [condition]: true } };
 }
 
 /**
@@ -167,6 +202,7 @@ export function newWorld(argumentName: string): World {
     relies: new Set(),
     ascribed: new Set(),
     typeResults: new Set(),
+    cleanness: { waited: false, openCapture: false },
   };
 }
 

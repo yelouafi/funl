@@ -1221,13 +1221,13 @@ h[1]`,
     id: "verifyDischarged",
     group: "Verify by running",
     title: "A discharged world",
-    concept: "Proved relative to a callee",
+    concept: "A broken callee",
     description: "A callee's range rules out a world; the callee itself is broken.",
     source: `g(n: int)<succeeds>: ((r: any)<decides> => { n > 0; r }) := n;
 f(x: int)<succeeds> := g[x];
 f[1]`,
     insight:
-      "Verifying f, the call g[x] is not run: g declares an effect and a range, so its result is a new unknown and the range is run on it. Where x <= 0 the range rejects every result, so no finished call of g comes back and that world is discharged: it stands for no argument, if g keeps its declaration. So f is proved relative to g. But g may get stuck: for n <= 0 its own range rejects its result, so the range's check has no result and is stuck, whatever g declares. The row says so, because f[0] is stuck in a run.",
+      "Verifying f, the call g[x] is not run: g declares an effect and a range, so its result is a new unknown and the range is run on it. Where x <= 0 the range rejects every result, so no finished call of g comes back and that world is discharged: it stands for no argument, if g keeps its declaration. But g may get stuck: for n <= 0 its own range rejects its result, so the range's check has no result and is stuck, whatever g declares. So f's worlds rest on a declaration that does not hold, and f is not proved: it is inconclusive, and rightly, since f[0] is stuck in a run.",
     expectedStatus: "complete",
     expectedAnswers: ["1"],
     verifies: 2,

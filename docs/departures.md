@@ -259,7 +259,8 @@ These show more than the authors' verify does, never a different verdict.
 A comparison the world's facts already decide does not split the world: a
 discharged copy is a message in the trace, not a branch. A stuck world is a
 verdict of its own (stuck, "may get stuck"), where the rewriter rejects the
-function as it rejects a broken effect. Functions the run never makes are not
+function as it rejects a broken effect (and only with a run that shows it:
+"Stuck only with an example" below). Functions the run never makes are not
 verified, as in the authors' design, and funl lists them as inconclusive
 ("not verified on its own"), where the authors say nothing of them.
 
@@ -273,12 +274,16 @@ through an ascription in a branch; a budget that ends a verification, and a
 program run cut by its step budget; a call to an unknown function that is
 neither typed nor a type (`f(t: any, x: any)<decides> := t[x]`, where the
 authors' `VSkolApply` gives one fresh result); references; a function called
-before its captures are bound (`early-call`); a body that binds an unknown
+before its captures are bound (`early-call`, now mostly said by
+`open-capture`, below); a function the run made a closure of whose
+verification never started, because a call failed its branch first or
+searches nested too deep (`never-verified`; the rewriter verifies every
+function term); a body that binds an unknown
 the parameter's type made (`binds-across-check`); a call taken by
 declaration that waits behind earlier choices (`declaration-waits`), or
 falls outside its hypotheses; an `<iterates>` callee, a call holding an
 unknown, and a caller of an inconclusive callee. Each is described in
-[verify.md](verify.md#approved).
+[verify.md](verify.md#approved). The clean-world entries below add more.
 
 #### A sharper solver
 
@@ -294,8 +299,9 @@ slides. That is not a departure.)
 
 In a caller's verification, a callee declared `<fails>` whose value is an
 ascription gives no result:
-`g(n: int)<fails> := (n > -5; :int = n); f(x: int)<decides> := { g[x]; x }`
-proves `f`. The rewriter stops with an error there (`<fails>` intersected
+`g(n: int)<fails> := (n > -5; :int = (n < -5; n)); f(x: int)<fails> := { g[x]; x }`
+proves `f`. (With `:int = n`, `g` breaks its effect on `n = 0`, and `f` is
+inconclusive: "Proved only through proved callees" below.) The rewriter stops with an error there (`<fails>` intersected
 with `<succeeds>`).
 
 #### Findings are reported, not rejected
@@ -344,6 +350,97 @@ inconclusive (`held-ending`, [verify.md](verify.md#what-is-a-call)). For
 example, with `nat(n: any)<decides> := { n >= 0; n }`, the function
 `g(x: nat)<succeeds> := { int[x]; 1 }` is inconclusive. What the rewriter
 gives on such a program is not measured.
+
+#### Clean worlds
+
+Approved together (2026-11-24), from Design B of
+[verify-survey.md](verify-survey.md): only a _clean_ world counts towards
+"proved" ([verify.md](verify.md#clean-worlds)). The five entries below are
+its parts. "A wait", "Open captures" and "Stuck only with an example" were
+approved as named; "Open results" and "Proved only through proved callees"
+come from Design B's definition of a clean world and were kept on the
+maintainer's behalf while the project is paused, to be confirmed. Each makes a verdict inconclusive, or a finding need a run, where
+the rewriter proves or rejects; none makes a proof less safe (a finding
+shown by a world that relied on a broken callee is still reported, relative
+to it, as before).
+
+#### A wait makes a world unclean
+
+A world in which any task, in any search nested in it, took a `blocked`
+transition is not clean, even if the task later resumed. Such a world
+proves nothing, and a function with one is inconclusive (`waited`). This
+covers a world discharged after a wait: a range "stuck for good" on a
+skolem does not show that no argument gets there. Only a discharge with no
+wait stands for no argument. For example
+`p(n: int) := (n > 0; n); f(x: int)<succeeds> := { q: p := x; p := 7; 1 }`
+waits for the body's own `p` and is inconclusive (`all{f[0]}` is stuck), and
+`t(r: any) := { r + (); r }; f(x: int)<fails> := { z: t := (0,); 1 }` is
+discharged after `r + ()` waits on a skolem, and is inconclusive (`f[0]`
+gives `(1,)`). The rewriter accepts a function whose verification waits and
+then goes on, as it accepts `f(x: int)<decides> := { check<succeeds>{ fail };
+fail }`, which funl now leaves inconclusive. Why: in a world where nothing
+waited the scheduler has no choice of order to make, so we take the world to
+be the sequential evaluation on every argument it stands for (a conjecture,
+argued in the survey and tested by the oracles, not proved); a world that
+waited may hang on an order a run does not take (survey, section 0).
+
+#### Open captures
+
+A closure whose captures, directly or through a captured function, reach an
+unknown when its verification starts is not clean: it is inconclusive
+(`open-capture`). This covers a forward reference
+(`f(x: int)<succeeds> := x + c; c := 1`) and the first of two mutually
+recursive functions, whose partner is not yet bound when it is made; the
+others in the cycle rest on it, so no function of a mutual recursion is
+proved. A function that calls itself is bound by then. It replaces the
+earlier rule that only a closure the run calls while a capture is unknown is
+unproved (`early-call`, which stays as a backstop for a call made before the
+verification starts). The rewriter
+verifies the function where its term is; whether its verdict there differs
+on such programs is not measured.
+
+#### Open results
+
+A world whose counted results hold an unknown is not clean: `f(x:
+int)<succeeds> := exists y { y }` is inconclusive (`open-results`), where it
+was proved, and a caller that takes it by declaration is inconclusive as
+before (`open-callee-results`). The fourth condition of a clean world, a call
+taken by declaration only on a known argument and a callee with known
+captures, is the step hypothesis already (`src/declaration.ts`): nothing new
+is recorded for it.
+
+#### Proved only through proved callees
+
+A function is proved only if every callee whose declaration its worlds took
+is proved by the same claim. Before, a caller of a violated or stuck callee
+stayed proved "relative to" it. Now a world that took such a declaration is
+no evidence of a proof (the function is inconclusive, `unverified-callee`),
+though what it finds against the effect still stands relative to the callee,
+as in the rewriter. Such a finding may be one no run shows:
+`g(n: int)<succeeds>: int := fail; f(x: int)<fails> := { g[x]; 1 }` reports
+`f` "may succeed (no example found)", though every run of `f` fails, since
+`g` never returns. Whether such findings should need an example, as findings
+of worlds that are not clean do, is open.
+Two exceptions, as before: the function's own recursive calls, taken by
+induction, and a parameter's function type, which the argument is assumed
+to keep. In the rewriter each function's verify stands on its own: with
+`g := ((x: int) => (:int = (x > 0))); f(y: int)<succeeds> := g(y)`, it
+accepts `f` and rejects `g`; funl leaves `f` inconclusive (VD6 and P16 in
+`src/machine.verse.test.ts`). Why: `f[0]` fails there, and the claim of
+"proved" ([verify.md](verify.md#what-proved-claims)) is about runs.
+
+#### Stuck only with an example
+
+A stuck finding is reported only with a replayed concrete example: a call
+the ordinary machine was run on and seen stuck where the world is. Without
+one the function is inconclusive (`unconfirmed`). Every stuck world waited,
+so this is the rule for findings of worlds that are not clean: a violation
+shown only by such worlds also needs a run to show it, and otherwise is
+`unconfirmed` too. A violation a clean world shows stays a finding, "(no
+example found)" when no run shows it. For example
+`f(x: tuple)<succeeds> := one{ (x + (1,); 1) | 2 }` was reported stuck, and
+`f[()]` gives `1`: it is now inconclusive. The rewriter rejects a function on
+a stuck copy, with no run.
 
 ### Characters and strings
 

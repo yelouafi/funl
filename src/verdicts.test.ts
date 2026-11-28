@@ -161,30 +161,39 @@ even(n: nat)<succeeds>: int := if (n = 0) then { 1 } else { odd(n - 1) };
 odd(n: nat)<succeeds>: int := if (n = 0) then { 0 } else { even(n - 1) };
 even(2)`;
     const result = found(source);
-    expect(rows(result)).toEqual(["nat: proved", "even: proved", "odd: proved"]);
+    // even is made before odd is bound, so its captures are not known when
+    // it is verified (clean worlds, "open-capture"); odd rests on even.
+    expect(rows(result)).toEqual(["nat: proved", "even: inconclusive", "odd: inconclusive"]);
+    expect(result.functions.map((verdict) => verdict.inconclusive)).toEqual([
+      [],
+      [inconclusiveText({ kind: "open-capture" }), inconclusiveText({ kind: "unverified-callee" })],
+      [inconclusiveText({ kind: "unverified-callee" })],
+    ]);
     expect(result.diagnostics).toEqual([]);
     // Without the ranges nothing stands for the recursive calls.
     const bare = found(source.replaceAll("<succeeds>: int", "<succeeds>"));
     expect(rows(bare)).toEqual(["nat: proved", "even: inconclusive", "odd: inconclusive"]);
   });
 
-  it("says prominently when a proof rests on a callee that breaks its declaration", () => {
+  it("proves nothing through a callee that breaks its declaration", () => {
     const source = `g(n: int)<succeeds>: ((r: any)<decides> => { n > 0; r }) := n;
 f(x: int)<succeeds> := g[x];
 f[1]`;
     const result = found(source);
-    // The range is a function term too: verified, and proved.
-    expect(rows(result)).toEqual(["g: stuck", "function at line 1: proved", "f: proved"]);
+    // The range is a function term too: verified, and proved. f is proved
+    // only through callees that are proved (docs/verify.md).
+    expect(rows(result)).toEqual(["g: stuck", "function at line 1: proved", "f: inconclusive"]);
     const [g, , f] = result.functions;
     expect(g?.relative).toBeNull();
-    expect(f?.relative).toBe("relative to g, which may get stuck");
+    expect(f?.relative).toBeNull();
+    expect(f?.inconclusive).toEqual([inconclusiveText({ kind: "unverified-callee" })]);
     expect(f?.reliedOn).toEqual([{ name: "g", verdict: "stuck", self: false }]);
-    // Only g is reported: f keeps its effect wherever g keeps its own.
+    // Only g is reported: f's worlds rest on g's broken declaration.
     expect(result.diagnostics.map((diagnostic) => diagnostic.subject)).toEqual(["g"]);
   });
 
-  it("says a proof is relative to a broken callee of its callee", () => {
-    // t is stuck on a tuple; u is proved relative to t, and f through u:
+  it("proves nothing through a broken callee of a callee", () => {
+    // t is stuck on a tuple; u takes t's declaration, and f takes u's:
     // f[()] is stuck in t.
     const source = `
 t(n: any)<decides>: any := { n >= 0; n };
@@ -193,21 +202,12 @@ f(x: u)<succeeds> := 1;
 0`;
     expect(new Machine(parse(source.replace(/0$/, "f[()]"))).run().status).toBe("stuck");
     const result = found(source);
-    expect(rows(result)).toEqual(["t: stuck", "u: proved", "f: proved"]);
-    const [t, u, f] = result.functions;
-    expect(t?.relative).toBeNull();
-    expect(u?.relative).toBe("relative to t, which may get stuck");
-    expect(f?.relative).toBe("relative to t (through u), which may get stuck");
+    expect(rows(result)).toEqual(["t: stuck", "u: inconclusive", "f: inconclusive"]);
+    expect(result.functions.map((verdict) => verdict.relative)).toEqual([null, null, null]);
     // What f took by declaration itself is still u alone.
-    expect(f?.reliedOn).toEqual([{ name: "u", verdict: "proved", self: false }]);
-    // A callee broken itself and reached again through another is named once, as the direct one.
-    const both = found(`g(n: int)<succeeds>: ((r: any)<decides> => { n > 0; r }) := n;
-u(n: int)<succeeds>: ((r: any)<decides> => { n > 0; r }) := g[n];
-f(x: int)<succeeds> := g[x] + u[x];
-0`);
-    expect(both.functions.find((verdict) => verdict.name === "f")?.relative).toBe(
-      "relative to g, which may get stuck",
-    );
+    expect(result.functions[2]?.reliedOn).toEqual([
+      { name: "u", verdict: "inconclusive", self: false },
+    ]);
     // Mutual recursion ends, and names neither function relative to itself.
     const mutual = found(`even(n: int)<succeeds>: int := if (n < 1) then { 1 } else { odd[n - 1] };
 odd(n: int)<succeeds>: int := if (n < 1) then { 0 } else { even[n - 1] };
@@ -403,13 +403,13 @@ g(x: int)<decides> := positive(x);
     expect(result.diagnostics.map((item) => item.subject)).toEqual(["g"]);
   });
 
-  it("says when a proof rests on a callee that may get stuck (F4)", () => {
+  it("proves nothing through a callee that may get stuck (F4)", () => {
     const source = `g(n: any)<succeeds>: int := n + 1;
 f(x: int)<succeeds> := g[x];
 0`;
     const result = found(source);
-    expect(rows(result)).toEqual(["g: stuck", "f: proved"]);
-    expect(result.functions[1]?.relative).toBe("relative to g, which may get stuck");
+    expect(rows(result)).toEqual(["g: stuck", "f: inconclusive"]);
+    expect(result.functions[1]?.relative).toBeNull();
     expect(result.functions[1]?.reliedOn).toEqual([{ name: "g", verdict: "stuck", self: false }]);
   });
 
@@ -431,7 +431,7 @@ f(x: int)<succeeds> := g[x];
     expect(cut.complete).toBe(false);
   });
 
-  it("proves nothing of a function the run calls before what it captures is known (F3)", () => {
+  it("proves nothing of a function whose captures are unknown as it is made (F3)", () => {
     // Every world sees c as the program ends up binding it, and has one
     // result. The call f[0] runs while c is unknown and binds it itself,
     // once per alternative: two answers.
@@ -445,20 +445,26 @@ f(x: int)<succeeds> := g[x];
       "1",
     ]);
     const result = found(source);
+    // g and f (which captures g) are made while c is unknown: their
+    // captures are not known as they are verified (clean worlds).
     for (const verdict of result.functions) {
       expect(verdict.verdict).toBe("inconclusive");
-      expect(verdict.inconclusive).toEqual([inconclusiveText({ kind: "early-call" })]);
+      expect(verdict.inconclusive).toEqual([inconclusiveText({ kind: "open-capture" })]);
     }
     expect(result.diagnostics).toEqual([]);
-    // Bound before the call, the captures are what every world saw: proved, and one answer.
+    // Bound before the call but after g is made, c is still unknown as g
+    // is verified: inconclusive all the same.
     const bound = source.replace("  f[0]", "  c = 2;\n  f[0]");
     expect(new Machine(parse(bound)).run().answers.map((answer) => answer.text)).toEqual(["1"]);
-    expect(rows(found(bound))).toEqual(["g: proved", "f: proved"]);
-    // Never called: the claim is of calls once the program has bound c, as before.
+    expect(rows(found(bound))).toEqual(["g: inconclusive", "f: inconclusive"]);
     const uncalled = source.replace("  f[0]", "  c = 2;\n  0");
-    expect(rows(found(uncalled))).toEqual(["g: proved", "f: proved"]);
-    // A function captures itself, and its partner in a mutual recursion,
-    // before either is bound; neither is called before both are.
+    expect(rows(found(uncalled))).toEqual(["g: inconclusive", "f: inconclusive"]);
+    // Bound before g is made, it is known: proved.
+    const before = source.replace("exists c {", "exists c {\n  c = 2;");
+    expect(rows(found(before))).toEqual(["g: proved", "f: proved"]);
+    // A function captures itself before it is bound, and is verified once
+    // it is; so is the second of two mutually recursive functions, not the
+    // first, which captures the second before it is made.
     const recursive =
       "f(n: int)<succeeds>: int := if (n < 1) then { 0 } else { n + f[n - 1] }; f[2]";
     expect(rows(found(recursive))).toEqual(["f: proved"]);
@@ -466,33 +472,39 @@ f(x: int)<succeeds> := g[x];
 even(n: nat)<succeeds>: int := if (n = 0) then { 1 } else { odd(n - 1) };
 odd(n: nat)<succeeds>: int := if (n = 0) then { 0 } else { even(n - 1) };
 even(2)`;
-    expect(rows(found(mutual))).toEqual(["nat: proved", "even: proved", "odd: proved"]);
-    // Called early through a caller that reaches it: the caller is called early too.
+    expect(rows(found(mutual))).toEqual(["nat: proved", "even: inconclusive", "odd: inconclusive"]);
+    // Called early through a caller that reaches it: the caller captures the unknown too.
     const through = `exists c {
   g(u: int)<succeeds> := { c = u; 1 };
   k(u: int)<succeeds> := g[u];
   (k[2] | k[3])
 }`;
     for (const verdict of found(through).functions) {
-      expect(verdict.inconclusive).toEqual([inconclusiveText({ kind: "early-call" })]);
+      expect(verdict.inconclusive).toEqual([inconclusiveText({ kind: "open-capture" })]);
     }
   });
 
   it("marks a finding no argument was found for, and words it as a may", () => {
     // x * x is never negative, which bounds do not say: the world is one no argument takes.
     const source =
-      "f(x: int)<succeeds> := { y := x * x; if (y < 0) then { () + 1 } else { 1 } }; f[2]";
+      "f(x: int)<succeeds> := { y := x * x; if (y < 0) then { fail } else { 1 } }; f[2]";
     const result = found(source);
-    expect(rows(result)).toEqual(["f: stuck"]);
+    expect(rows(result)).toEqual(["f: violated"]);
     expect(result.diagnostics).toMatchObject([
       {
-        message:
-          "declared <succeeds>, but this function may get stuck (no example found): + adds two integers or appends two tuples, not one of each.",
-        kind: "stuck",
+        message: "declared <succeeds>, but this function may fail (no example found)",
+        kind: "violation",
         witness: null,
         searched: false,
         unconfirmed: true,
       },
+    ]);
+    // Stuck there instead, the world waited: with no run to show it, nothing is said.
+    const stuck = found(source.replace("{ fail }", "{ () + 1 }"));
+    expect(rows(stuck)).toEqual(["f: inconclusive"]);
+    expect(stuck.diagnostics).toEqual([]);
+    expect(stuck.functions[0]?.inconclusive).toEqual([
+      "It may get stuck, but only where its verification waited, and no run was found that shows it.",
     ]);
     // A world relative to a declaration gives no witness; running the function does.
     // (The program ends in a value: after a last expression with no
@@ -559,7 +571,7 @@ all{f[1]}`;
     const whole = verify(parse(source), { steps: 5_000 });
     expect(whole.cut).toBe(false);
     for (const report of whole.functions) {
-      expect(report.inconclusive).toEqual([{ kind: "early-call" }]);
+      expect(report.inconclusive).toEqual([{ kind: "open-capture" }]);
     }
   });
 
@@ -614,14 +626,11 @@ f(h: t, n: int)<succeeds> := { h = ((q: int) => q); 1 };
 0`;
     for (const source of [inline, named]) {
       const result = found(source);
-      expect(rows(result)[0]).toBe("f: stuck");
-      expect(result.diagnostics).toMatchObject([
-        {
-          message:
-            "declared <succeeds>, but this function may get stuck (no example found): Function equality is outside this subset.",
-          witness: null,
-          unconfirmed: true,
-        },
+      // Stuck only with a run that shows it: none is run of a function type.
+      expect(rows(result)[0]).toBe("f: inconclusive");
+      expect(result.diagnostics).toEqual([]);
+      expect(result.functions[0]?.inconclusive).toEqual([
+        "It may get stuck, but only where its verification waited, and no run was found that shows it.",
       ]);
     }
     // Without the function type, the same body has its example.
@@ -724,7 +733,8 @@ describe("verdicts: parameters as terms", () => {
     ["x := 3; f(x)<fails> := 1; 0", ["f: violated"], ["f[3]"]],
     ["f(1 | 2)<succeeds> := 77; 0", ["f: proved"], []],
     ["f(1 | 2)<succeeds> := (3 | 4); 0", ["f: violated"], ["f[1]"]],
-    ["f(x > 7; x: int)<succeeds> := x + 1; 0", ["f: proved"], []],
+    // x > 7 waits for x: int, and verify proves nothing that waits.
+    ["f(x > 7; x: int)<succeeds> := x + 1; 0", ["f: inconclusive"], []],
     ["f(x: int where y := 2 * x)<succeeds> := y; 0", ["f: proved"], []],
     ["f(x: int where x > 0)<succeeds> := { x > 5; x }; 0", ["f: violated"], ["f[1]"]],
     ["f(x: any, :any)<succeeds> := any[x]; 0", ["f: proved"], []],
@@ -767,8 +777,9 @@ describe("verdicts: parameters as terms", () => {
 
 describe("verdicts: if and for terms in a parameter", () => {
   it("narrows an unknown argument through a for term: a tuple of the condition's length", () => {
+    // Each :int waits for its item, and verify proves nothing that waits.
     expect(rows(found("f(xs := for (y := 1 | 2) { :int }) := xs; f[(1, 2)]"))).toEqual([
-      "f: proved",
+      "f: inconclusive",
     ]);
     // The domain's choices are not the body's: each world is one call.
     expect(rows(found("k(xs := for (y := 1 | 2) { 0 | 1 }) := xs; k[(0, 1)]"))).toEqual([

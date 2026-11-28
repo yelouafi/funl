@@ -174,7 +174,13 @@ export function verdicts(program: Expression, options: VerdictOptions = {}): Ver
               ? unmadeReason(owners.has(lambda))
               : inconclusiveText(reason),
           ),
-      unmade: !decided && found.inconclusive.some((reason) => reason.kind === "no-closure"),
+      // No verification to step: none was made, or the closure's never started.
+      unmade:
+        !decided &&
+        found.worlds.length === 0 &&
+        found.inconclusive.some(
+          (reason) => reason.kind === "no-closure" || reason.kind === "never-verified",
+        ),
       budget: !decided && found.inconclusive.some(isBudget),
       notes: found.notes,
     };
@@ -236,12 +242,13 @@ function callText(name: string, argument: string): string {
 }
 
 /**
- * A verdict stands relative to the declarations it relied on (the soundness
- * statement's proviso 3), and to those these relied on in turn: a callee's
- * own "proved" is relative too. Where one of them, however far down, is
- * itself reported broken, say so with the verdict: the caller's "proved" is
- * then not a claim about runs. One reached only through a callee is named
- * with that callee: "relative to t (through u), which may get stuck".
+ * A verdict stands relative to the declarations it relied on, and to those
+ * these relied on in turn. A proof rests only on proved callees, but for a
+ * function type a function matched against it breaks (proviso 1 of
+ * docs/verify.md); a finding may rest on a callee that is broken. Where one
+ * of them, however far down, is itself reported broken, say so with the
+ * verdict. One reached only through a callee is named with that callee:
+ * "relative to t (through u), which may get stuck".
  */
 function relativeTo(
   found: FunctionReport,

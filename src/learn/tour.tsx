@@ -837,7 +837,7 @@ export const tour: Part = {
             against 3. So the check happens only when the wrapper is called, maybe much later, or
             never. Verify reports it instead: <code>(1) =&gt; 3</code> has no effect, so like any
             function type it claims exactly one result per call, and a function of this type may
-            fail, or get stuck.
+            fail.
           </p>
           <Aside label="in Verse">
             Verse's verifier makes this check before the run, and rejects a program where it may not
