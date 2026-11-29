@@ -5,7 +5,7 @@ machine runs it, and how it relates to Essential Verse. Where funl
 deliberately does something else, a one-line pointer leads to
 [departures.md](departures.md). The last section describes the browser
 debugger. For a gentler introduction, read Part I of the guide, **The
-language**, in `learn.html`.
+language**, in `index.html`.
 
 ## Terms
 

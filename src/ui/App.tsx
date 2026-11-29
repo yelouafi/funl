@@ -266,7 +266,7 @@ export function App() {
         <h1>
           funl <span>/ debugger</span>
         </h1>
-        <a className={styles.guideLink} href="./learn.html">
+        <a className={styles.guideLink} href="./">
           guide ↗
         </a>
       </header>

@@ -12,6 +12,9 @@ Essential Verse where it can, and lists where and why it differs in
 [docs/feature-map.md](docs/feature-map.md). The original material stays the
 reference.
 
+Try it at [yelouafi.github.io/funl](https://yelouafi.github.io/funl/): the
+guide, and the [debugger](https://yelouafi.github.io/funl/debugger.html).
+
 Three things are called Verse:
 
 - **The Verse Calculus (VC)**, the core calculus of the ICFP 2023
@@ -58,7 +61,8 @@ Open the local URL printed by Vite+.
 
 ## The guide
 
-`learn.html`, next to the debugger and linked from its header, opens with an
+The guide is the home page (`index.html`); the debugger (`debugger.html`)
+links to it from its header. The guide opens with an
 introduction to what funl is and which Verse it follows, then teaches funl in
 three parts. **The language** is a tutorial whose examples can be edited and run
 again on the machine, with verify's findings under each. **The machine** and

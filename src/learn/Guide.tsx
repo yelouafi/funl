@@ -157,7 +157,7 @@ export function Guide() {
             </a>
           ))}
         </nav>
-        <a className={styles.out} href="./index.html">
+        <a className={styles.out} href="./debugger.html">
           debugger ↗
         </a>
       </header>
@@ -191,7 +191,7 @@ export function Guide() {
                 {next.title} →
               </a>
             ) : (
-              <a href="./index.html">
+              <a href="./debugger.html">
                 <span>Then</span>
                 Step through any of it in the debugger →
               </a>

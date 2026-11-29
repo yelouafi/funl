@@ -353,7 +353,7 @@ export function Run({ id, children }: { readonly id: SnippetId; readonly childre
             snippet.debug !== undefined && (
               <a
                 className={styles.tool}
-                href={`./index.html?example=${snippet.debug}`}
+                href={`./debugger.html?example=${snippet.debug}`}
                 title="Step through this program in the debugger"
               >
                 step it ↗
