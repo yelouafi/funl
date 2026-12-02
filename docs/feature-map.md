@@ -4,7 +4,8 @@ This compares funl with the Verse Calculus paper (VC, ICFP'23, [paper](https://s
 then with the parts of Verse that VC does not cover: Essential Verse, as the
 [SPJ lecture notes and slides](https://simon.peytonjones.org/oplss-26/) (OPLSS 2026) describe it and as the
 authors' implementation runs it (described [below](#essential-verse)). "Verse"
-means Essential Verse throughout.
+means Essential Verse throughout. The authors' denotational semantics in
+progress is summarised in [denotational-semantics.md](denotational-semantics.md).
 
 Legend: ✅ as in the paper · ≈ same results, different mechanism ·
 ⚠ deliberate departure (the approved ones are collected in

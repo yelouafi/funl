@@ -127,6 +127,8 @@ select the TypeScript beta, which ordinary stable peer ranges exclude.
 - [verify.md](docs/verify.md): verify as a mode of the machine.
 - [verify-survey.md](docs/verify-survey.md): static-analysis approaches
   surveyed for verify, and the clean-worlds design it adopted.
+- [denotational-semantics.md](docs/denotational-semantics.md): the authors'
+  set-theoretic semantics in progress (Timbda-0), and what it means for verify.
 - [feature-map.md](docs/feature-map.md): funl against the Verse Calculus,
   construct by construct.
 - [roadmap.md](docs/roadmap.md): where funl goes next, towards Verse.

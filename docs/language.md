@@ -597,7 +597,9 @@ exists i { int[i]; i > 0; xs[i] }
 
 This returns `4` and `7`. The VC paper suggests (§8) that Verse's types can be
 represented at run time by partial identity functions: identity for the values
-of the type, failure otherwise. funl's built-in checking types are `int`,
+of the type, failure otherwise. The authors' denotational
+semantics in progress makes this exact: a type denotes a set of values
+([denotational-semantics.md](denotational-semantics.md)). funl's built-in checking types are `int`,
 `tuple` and `type`. `int[3]` returns `3`, while `int[(1, 2)]` and
 `int[(n: any) => n]` fail, so a type check is an ordinary call and a failed
 check an ordinary failure: `x := (1 | (2, 3) | 4); int[x]` keeps `1` and `4`,

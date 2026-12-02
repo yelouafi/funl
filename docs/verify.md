@@ -114,6 +114,10 @@ allow while they wait ("What is a call"); provided
 Proviso 2 makes this partial correctness. `f(n: int)<succeeds>: int := f(n)`
 is proved, as the authors' Rec0a: no run of it ends.
 
+The statement is about runs of the Machine. The authors have no soundness
+statement for their verifier yet; their denotational semantics in progress
+would give one to state it against ([denotational-semantics.md](denotational-semantics.md)).
+
 What the earlier provisos asked of captures and callees is now part of the
 verdict: a function is proved only if every world that counts is clean
 ("Clean worlds"), which asks among other things that the closure's captures

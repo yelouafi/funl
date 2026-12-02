@@ -19,8 +19,9 @@ citation marked † was written from memory and not opened in this survey.
 
 Verify (docs/verify.md) follows the authors' verifier: it runs a function on a
 skolem inside the concrete Machine and splits worlds. It has no semantics of
-its own to be sound against, so each scheduler subtlety is a soundness
-obligation. The four failure classes, as used below:
+its own to be sound against (the authors' denotational semantics, still in
+progress, is one candidate: [denotational-semantics.md](denotational-semantics.md)),
+so each scheduler subtlety is a soundness obligation. The four failure classes, as used below:
 
 1. **Equation order**: fail or stuck depends on the order of equations on
    rigid variables.
