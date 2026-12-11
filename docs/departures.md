@@ -21,6 +21,16 @@ is described in [language.md](language.md), with its terms (VC, shipped
 Verse, rule names such as MTup), and the tests that measure funl against the
 rewriter are in `src/machine.verse.test.ts`.
 
+## Separate research model
+
+The [checked core experiment](../experiments/checked-core/README.md)
+defines its own language on the exploratory branch. It makes a demanded
+broken check a persistent fault, composes searches in order on ground
+answers, and restricts static types to shapes and count intervals.
+It leaves out suspension and the rewriter's general equations. These
+choices let us prove a safety theorem for the model. They do not change
+the language in the demo or propose a compatibility claim.
+
 ## Approved departures
 
 ### Syntax and parsing
