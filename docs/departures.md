@@ -27,9 +27,11 @@ The [checked core experiment](../experiments/checked-core/README.md)
 defines its own language on the exploratory branch. It makes a demanded
 broken check a persistent fault, composes searches in order on ground
 answers, and restricts static types to shapes and count intervals.
-It leaves out suspension and the rewriter's general equations. These
-choices let us prove a safety theorem for the model. They do not change
-the language in the demo or propose a compatibility claim.
+Local variables receive one ground value per alternative. The model
+leaves out suspension and the rewriter's general equations. In addition
+to safety, it checks termination by tracking decreasing arguments and
+productivity by tracking which answers reach the consumer before recursion.
+The Coq proofs apply only to the model. The demo is unchanged.
 
 ## Approved departures
 

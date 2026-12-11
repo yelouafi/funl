@@ -58,8 +58,17 @@ Definition many := B 0 None.
 Definition lift2 (f : nat -> nat -> nat) a b :=
   match a, b with Some x, Some y => Some (f x y) | _, _ => None end.
 Definition plus a b := B (lo a + lo b) (lift2 Nat.add (hi a) (hi b)).
-Definition times a b := B (lo a * lo b) (lift2 Nat.mul (hi a) (hi b)).
-Definition take1 a := B (Nat.min 1 (lo a)) (Some 1).
+(* No inputs or no outputs per input force zero, even when the other
+   operand is unbounded. *)
+Definition upperProduct a b :=
+  match a, b with
+  | Some n, Some m => Some (n * m)
+  | Some 0, None | None, Some 0 => Some 0
+  | _, _ => None
+  end.
+Definition times a b := B (lo a * lo b) (upperProduct (hi a) (hi b)).
+Definition take1 a :=
+  B (Nat.min 1 (lo a)) (match hi a with Some 0 => Some 0 | _ => Some 1 end).
 
 Fixpoint safe t s : Prop :=
   match s with
@@ -118,13 +127,16 @@ Proof.
   destruct H as [F [G J]]. unfold good, times; simpl.
   split; [exact F|]. split.
   - intro C. destruct (G C) as [D E]. specialize (L D). nia.
-  - destruct (hi a), (hi b) eqn:M; simpl in *; try exact I.
-    specialize (J n0 eq_refl). nia.
+  - destruct (hi a) as [n|], (hi b) as [m|]; simpl in *; try exact I.
+    + specialize (J m eq_refl). destruct n; simpl in *; nia.
+    + destruct n; [|exact I]. simpl in U.
+      destruct s; simpl in *; intuition lia.
+    + destruct m; [|exact I]. specialize (J 0 eq_refl). simpl. nia.
 Qed.
 
 Lemma first_good t b s : good t b s -> good t (take1 b) (first s).
 Proof.
-  destruct s; unfold good, take1; destruct (lo b); simpl; intuition lia.
+  destruct s; unfold good, take1; destruct (lo b), (hi b) as [[|m]|]; simpl; intuition lia.
 Qed.
 
 Lemma check_good t s : good t single s -> good t single (check s).
@@ -200,9 +212,21 @@ Inductive expr :=
   | Or (a b : expr) | Then (a b : expr)
   | One (a : expr) | All (a : expr) | AssertOne (a : expr)
   | Cases (q : spec) (z p : expr)
-  | Self.
+  | Self
+  | Var (index : nat) | AddVar (index : nat)
+  | LetIn (rhs body : expr).
 
-Fixpoint eval (call : value -> trace) e x : trace :=
+(* Index 0 names the nearest LetIn. A binding belongs to one answer
+   and one lexical scope. Self starts a fresh invocation. *)
+Definition lookup (env : list value) i :=
+  match nth_error env i with Some v => ret v | None => Wrong end.
+Definition addLocal (env : list value) i x :=
+  match x, nth_error env i with
+  | Num n, Some (Num m) => ret (Num (n + m))
+  | _, _ => Wrong
+  end.
+
+Fixpoint evalIn (call : value -> trace) (env : list value) e x : trace :=
   match e with
   | Input => ret x
   | Lit v => ret v
@@ -210,19 +234,23 @@ Fixpoint eval (call : value -> trace) e x : trace :=
   | FilterNum => match x with Num _ => ret x | _ => Done end
   | Inc => match x with Num n => ret (Num (S n)) | _ => Wrong end
   | Each => match x with Tup xs => items xs | _ => Wrong end
-  | Or a b => append (eval call a x) (eval call b x)
-  | Then a b => bind (eval call a x) (eval call b)
-  | One a => first (eval call a x)
-  | All a => collect (eval call a x)
-  | AssertOne a => check (eval call a x)
+  | Or a b => append (evalIn call env a x) (evalIn call env b x)
+  | Then a b => bind (evalIn call env a x) (evalIn call env b)
+  | One a => first (evalIn call env a x)
+  | All a => collect (evalIn call env a x)
+  | AssertOne a => check (evalIn call env a x)
   | Cases _ z p =>
       match x with
-      | Num 0 => eval call z x
-      | Num (S n) => eval call p (Num n)
+      | Num 0 => evalIn call env z x
+      | Num (S n) => evalIn call env p (Num n)
       | _ => Wrong
       end
   | Self => call x
+  | Var i => lookup env i
+  | AddVar i => addLocal env i x
+  | LetIn a b => bind (evalIn call env a x) (fun v => evalIn call (v :: env) b x)
   end.
+Definition eval call := evalIn call [].
 
 (* Fuel bounds recursive unfolding depth only. *)
 Fixpoint run fuel body : value -> trace :=
@@ -235,7 +263,7 @@ Section Checker.
 Variable domain : shape.
 Variable declared : spec.
 
-Fixpoint infer e t : option spec :=
+Fixpoint inferIn (ctx : list shape) e t : option spec :=
   match e with
   | Input => Some (t, single)
   | Lit v => Some (match v with Num _ => Number | Tup _ => Tuple end, single)
@@ -245,45 +273,72 @@ Fixpoint infer e t : option spec :=
   | Inc => if subtype t Number then Some (Number, single) else None
   | Each => if subtype t Tuple then Some (Number, many) else None
   | Or a b =>
-      match infer a t, infer b t with
+      match inferIn ctx a t, inferIn ctx b t with
       | Some (u,c), Some (v,d) =>
           Some (join u v, plus c d)
       | _, _ => None
       end
   | Then a b =>
-      match infer a t with
+      match inferIn ctx a t with
       | Some (u,c) =>
-          match infer b u with
+          match inferIn ctx b u with
           | Some (v,d) => Some (v, times c d)
           | None => None
           end
       | None => None
       end
   | One a =>
-      match infer a t with
+      match inferIn ctx a t with
       | Some (u,c) => Some (u, take1 c)
       | None => None
       end
   | All a =>
-      match infer a t with
+      match inferIn ctx a t with
       | Some (Number,_) => Some (Tuple,single)
       | _ => None
       end
   | AssertOne a =>
-      match infer a t with
+      match inferIn ctx a t with
       | Some (u,c) => if subcount c single then Some (u,single) else None
       | None => None
       end
   | Cases q z p =>
-      match infer z Number, infer p Number with
+      match inferIn ctx z Number, inferIn ctx p Number with
       | Some a, Some b =>
           if subtype t Number && fits a q && fits b q then Some q else None
       | _, _ => None
       end
   | Self => if subtype t domain then Some declared else None
+  | Var i =>
+      match nth_error ctx i with Some u => Some (u,single) | None => None end
+  | AddVar i =>
+      match t, nth_error ctx i with
+      | Number, Some Number => Some (Number,single)
+      | _, _ => None
+      end
+  | LetIn a b =>
+      match inferIn ctx a t with
+      | Some (u,c) =>
+          match inferIn (u :: ctx) b t with
+          | Some (v,d) => Some (v, times c d)
+          | None => None
+          end
+      | None => None
+      end
   end.
 
+Definition infer := inferIn [].
+Definition valid (q : spec) :=
+  match hi (snd q) with Some h => lo (snd q) <=? h | None => true end.
+Fixpoint wellFormed e :=
+  match e with
+  | Cases q z p => valid q && wellFormed z && wellFormed p
+  | Or a b | Then a b | LetIn a b => wellFormed a && wellFormed b
+  | One a | All a | AssertOne a => wellFormed a
+  | _ => true
+  end.
 Definition accepts body :=
+  valid declared && wellFormed body &&
   match infer body domain with Some p => fits p declared | None => false end.
 Definition meets (q : spec) s := good (fst q) (snd q) s.
 
@@ -294,11 +349,21 @@ Proof.
   destruct (hi b); simpl; rewrite !Nat.leb_refl; reflexivity.
 Qed.
 
+Lemma lookup_has ctx env : Forall2 has ctx env ->
+  forall i u, nth_error ctx i = Some u ->
+  exists v, nth_error env i = Some v /\ has u v.
+Proof.
+  induction 1; intros [|i] u E; simpl in *; try discriminate.
+  - inversion E; subst. eauto.
+  - eauto.
+Qed.
+
 Lemma infer_sound call
   (calls : forall x, has domain x -> meets declared (call x)) :
-  forall e t u c x, infer e t = Some (u,c) -> has t x -> good u c (eval call e x).
+  forall e ctx env t u c x, Forall2 has ctx env ->
+    inferIn ctx e t = Some (u,c) -> has t x -> good u c (evalIn call env e x).
 Proof.
-  induction e; intros t0 u c x I H; simpl in *.
+  induction e; intros ctx env t0 u c x Valid I H; simpl in *.
   - inversion I; subst. apply ret_good; exact H.
   - inversion I; subst. apply ret_good. destruct v; exact Logic.I.
   - inversion I; subst. unfold good, zero; simpl; intuition.
@@ -307,34 +372,46 @@ Proof.
     apply ret_good. exact Logic.I.
   - destruct t0,x; inversion I; subst; simpl in *; try contradiction.
     apply items_good.
-  - destruct (infer e1 t0) as [[v a]|] eqn:A; try discriminate.
-    destruct (infer e2 t0) as [[w b]|] eqn:D; try discriminate.
+  - destruct (inferIn ctx e1 t0) as [[v a]|] eqn:A; try discriminate.
+    destruct (inferIn ctx e2 t0) as [[w b]|] eqn:D; try discriminate.
     inversion I; subst. apply plus_good.
     + apply (widen_shape v); [destruct v,w; reflexivity|eapply IHe1; eauto].
     + apply (widen_shape w); [destruct v,w; reflexivity|eapply IHe2; eauto].
-  - destruct (infer e1 t0) as [[v a]|] eqn:A; try discriminate.
-    destruct (infer e2 v) as [[w b]|] eqn:D; inversion I; subst.
+  - destruct (inferIn ctx e1 t0) as [[v a]|] eqn:A; try discriminate.
+    destruct (inferIn ctx e2 v) as [[w b]|] eqn:D; inversion I; subst.
     eapply times_good; [eapply IHe1; eauto|]. intros y Y. eapply IHe2; eauto.
-  - destruct (infer e t0) as [[v a]|] eqn:A; inversion I; subst.
+  - destruct (inferIn ctx e t0) as [[v a]|] eqn:A; inversion I; subst.
     apply first_good. eapply IHe; eauto.
-  - destruct (infer e t0) as [[[| |] a]|] eqn:A; inversion I; subst.
-    apply collect_good. exact (proj1 (IHe _ _ _ _ A H)).
-  - destruct (infer e t0) as [[v a]|] eqn:A; try discriminate.
+  - destruct (inferIn ctx e t0) as [[[| |] a]|] eqn:A; inversion I; subst.
+    apply collect_good. exact (proj1 (IHe _ _ _ _ _ _ Valid A H)).
+  - destruct (inferIn ctx e t0) as [[v a]|] eqn:A; try discriminate.
     destruct (subcount a single) eqn:S; inversion I; subst.
     apply check_good. apply (widen u u a single); [|eapply IHe; eauto].
     unfold fits; simpl. rewrite S. destruct u; reflexivity.
-  - destruct (infer e1 Number) as [[v a]|] eqn:A; try discriminate.
-    destruct (infer e2 Number) as [[w b]|] eqn:D; try discriminate.
+  - destruct (inferIn ctx e1 Number) as [[v a]|] eqn:A; try discriminate.
+    destruct (inferIn ctx e2 Number) as [[w b]|] eqn:D; try discriminate.
     destruct (subtype t0 Number && fits (v,a) q && fits (w,b) q)%bool eqn:B0;
       inversion I; subst.
     rewrite !Bool.andb_true_iff in B0. destruct B0 as [[T F] G].
     pose proof (sub_has _ _ _ T H) as N.
     destruct x as [[|n]|]; try contradiction.
     + eapply widen; [exact F|]. eapply IHe1; eauto.
-    + eapply widen; [exact G|]. eapply IHe2; [exact D|exact Logic.I].
+    + eapply widen; [exact G|]. eapply IHe2; [exact Valid|exact D|exact Logic.I].
   - destruct (subtype t0 domain) eqn:T; try discriminate.
     injection I as E. specialize (calls x (sub_has _ _ _ T H)).
     rewrite E in calls. exact calls.
+  - destruct (nth_error ctx index) as [w|] eqn:E; inversion I; subst.
+    destruct (lookup_has _ _ Valid index _ E) as [y [Y T]].
+    unfold lookup. rewrite Y. apply ret_good. exact T.
+  - destruct t0; try discriminate.
+    destruct (nth_error ctx index) as [[| |]|] eqn:E; inversion I; subst.
+    destruct (lookup_has _ _ Valid index _ E) as [y [Y T]].
+    unfold addLocal. rewrite Y. destruct x,y; try contradiction.
+    apply ret_good. exact Logic.I.
+  - destruct (inferIn ctx e1 t0) as [[v a]|] eqn:A; try discriminate.
+    destruct (inferIn (v :: ctx) e2 t0) as [[w b]|] eqn:D; inversion I; subst.
+    eapply times_good; [eapply IHe1; eauto|]. intros y Y.
+    eapply IHe2; [|exact D|exact H]. constructor; assumption.
 Qed.
 
 Theorem sound body : accepts body = true ->
@@ -342,11 +419,11 @@ Theorem sound body : accepts body = true ->
 Proof.
   intro A. induction fuel; intros x H; simpl.
   - apply cut_good.
-  - unfold accepts in A.
+  - unfold accepts in A. apply andb_true_iff in A as [_ A].
     destruct (infer body domain) as [[u c]|] eqn:E; try discriminate.
     unfold meets. apply (widen u (fst declared) c (snd declared)).
     + destruct declared; exact A.
-    + eapply infer_sound; eauto.
+    + unfold eval. eapply infer_sound; eauto using Forall2_nil.
 Qed.
 End Checker.
 Print Assumptions sound.
@@ -388,11 +465,11 @@ Proof.
 Qed.
 
 Lemma eval_mono e f g : (forall x, extendsTrace (f x) (g x)) ->
-  forall x, extendsTrace (eval f e x) (eval g e x).
+  forall env x, extendsTrace (evalIn f env e x) (evalIn g env e x).
 Proof.
-  intro H. induction e; intro x; simpl; auto using stable, append_mono,
+  intro H. induction e; intros env x; simpl; auto using stable, append_mono,
     bind_mono, check_mono, collect_mono.
-  - specialize (IHe x). inversion IHe; subst; simpl; auto using stable.
+  - specialize (IHe env x). inversion IHe; subst; simpl; auto using stable.
   - destruct x as [[|n]|]; auto.
 Qed.
 
@@ -400,7 +477,7 @@ Theorem more_fuel body n x :
   extendsTrace (run n body x) (run (S n) body x).
 Proof.
   revert x. induction n; intro x; simpl; auto.
-  apply eval_mono. exact IHn.
+  unfold eval. apply eval_mono. exact IHn.
 Qed.
 Print Assumptions more_fuel.
 
