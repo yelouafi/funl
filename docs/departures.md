@@ -42,6 +42,9 @@ preserves the reported interval. A finite certificate covers inputs through the 
 A universal proof covers all ranks. A separate program enumerates
 encoded splits with exactly one answer per prefix length. Running the
 same concatenation definition in both directions remains open.
+A [separate analysis](../experiments/checked-core/FILTER-COHERENCE.md)
+counts numbers and tuples independently in a nonrecursive fragment. It
+checks the same ordered evaluator and imposes no change on Verse execution.
 The Coq proofs apply only to the model. The demo is unchanged.
 
 ## Approved departures

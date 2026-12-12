@@ -6,6 +6,11 @@ defines a small language, its evaluator, a decidable checker and proofs in Coq.
 It has no dependency on the browser demo. The proofs apply to this language
 alone. In particular there is no translation theorem about funl or Verse.
 
+[What must a verifier remember about choice?](FILTER-COHERENCE.md)
+takes up [Review 7](REVIEW-7.md). It proves a limitation of a single output
+shape and total count, then checks a small alternative that preserves
+distribution over choice. The experiment uses the same evaluator.
+
 ## Three questions about one definition
 
 The three basic checks inspect the syntax without unfolding recursion. Each is a
@@ -634,7 +639,10 @@ cp *.v "$proofdir/"
   coqc BranchCompatibility.v
   coqc BranchChecks.v
   coqc Review6Checks.v
-  coqchk -silent Compatibility ProgressErasure Review6Checks
+  coqc ShapeCounts.v
+  coqc FilterCoherence.v
+  coqc FilterChecks.v
+  coqchk -silent Compatibility ProgressErasure Review6Checks FilterChecks
 )
 ```
 
