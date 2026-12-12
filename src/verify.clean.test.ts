@@ -287,6 +287,35 @@ describe("clean worlds: the false proofs of docs/verify-survey.md", () => {
   });
 });
 
+// See docs/verify-forks.md. Keep the concrete observations outside the
+// expected failures so that a change to the Machine fails the suite.
+describe("clean worlds: a concrete fork can disappear before a range discharges the world", () => {
+  const empty = "empty(r: any)<fails> := fail; ";
+  const visible = empty + "f(x: int)<succeeds>: empty := { (f[x] | 1); x = 0; x = 1 }";
+  const loop = empty + "loop(n: int)<succeeds>: empty := (loop[n] | fail); ";
+  const hidden = loop + "f(x: int)<succeeds> := { loop[x]; fail }";
+  const fallback = loop + "f(x: int)<fails> := one{ (loop[x]; fail) | 1 }";
+  const stuck = loop + "f(x: int)<fails> := one{ (loop[x]; fail) | int(()) }";
+
+  it.each([visible, hidden])("skips the fork and returns no answers in %s", (source) => {
+    for (const argument of [-1, 0, 1]) {
+      const result = new Machine(parse(`${source}; all{f[${argument}]}`)).run(2000);
+      expect(result.status).toBe("complete");
+      expect(result.answers.map((answer) => answer.text)).toEqual(["()"]);
+      expect(result.events.some((event) => event.message.includes("Fork skipped"))).toBe(true);
+    }
+  });
+
+  it("tries the next alternative after the first branch fails", () => {
+    expect(ran(fallback, "f[1]")).toBe("complete (1,)");
+    expect(ran(stuck, "f[1]")).toBe("stuck");
+  });
+
+  it.fails.each([visible, hidden, fallback, stuck])("must not prove f in %s", (source) => {
+    expect(reportOf(source, "f").verdict).not.toBe("proved");
+  });
+});
+
 interface Counterexample {
   readonly source: string;
   readonly name: string;
