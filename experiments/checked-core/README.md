@@ -63,6 +63,8 @@ performance examples.
 [REVIEW-5.md](REVIEW-5.md) reviews the first refinement pass at
 `a27d851`. [BranchChecks.v](BranchChecks.v) compares the two passes
 and checks the new guarantees against its examples.
+The [response to review 5](REVIEW-5-RESPONSE.md) explains the proofs in
+`20114eb` and gives a remaining counterexample involving a fixed tuple.
 
 ## One example that decides the design
 
