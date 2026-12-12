@@ -56,6 +56,8 @@ before the addition of structural tuple recursion in [Tuples.v](Tuples.v).
 appendix records the old rejection of `twoDown` and `one_tail`. Both
 now pass in [SizeChecks.v](SizeChecks.v).
 [REVIEW-4.md](REVIEW-4.md) reviews the size analysis at `185773f`.
+The [response to review 4](REVIEW-4-RESPONSE.md) explains what changed
+in `40a2dd1` and which questions remain open.
 [RefinementChecks.v](RefinementChecks.v) revisits its assertion and
 performance examples.
 
