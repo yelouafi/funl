@@ -65,6 +65,10 @@ performance examples.
 and checks the new guarantees against its examples.
 The [response to review 5](REVIEW-5-RESPONSE.md) explains the proofs in
 `20114eb` and gives a remaining counterexample involving a fixed tuple.
+[REVIEW-6.md](REVIEW-6.md) examines the guarantees at `719279f`.
+The [response to review 6](REVIEW-6-RESPONSE.md) and its
+[Coq checks](Review6Checks.v) show how the reported upper bound can grow
+exponentially even when the program always returns one answer.
 
 ## One example that decides the design
 
@@ -629,7 +633,8 @@ cp *.v "$proofdir/"
   coqc Branching.v
   coqc BranchCompatibility.v
   coqc BranchChecks.v
-  coqchk -silent Compatibility ProgressErasure BranchChecks
+  coqc Review6Checks.v
+  coqchk -silent Compatibility ProgressErasure Review6Checks
 )
 ```
 
