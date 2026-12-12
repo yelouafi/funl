@@ -60,6 +60,9 @@ The [response to review 4](REVIEW-4-RESPONSE.md) explains what changed
 in `40a2dd1` and which questions remain open.
 [RefinementChecks.v](RefinementChecks.v) revisits its assertion and
 performance examples.
+[REVIEW-5.md](REVIEW-5.md) reviews the first refinement pass at
+`a27d851`. [BranchChecks.v](BranchChecks.v) compares the two passes
+and checks the new guarantees against its examples.
 
 ## One example that decides the design
 
@@ -99,59 +102,96 @@ The ordinary interval for `Each` is [0,∞]. Adding the literal gives
 analysis knows that the empty arm runs at length zero. It proves
 exactly one answer there. The other arm simply returns the head.
 
-The example is called `zeroEach` in [RefinementChecks.v](RefinementChecks.v).
-The following queries give the interval seen by the caller.
+The empty arm can now carry an assertion of its own. In
+[BranchChecks.v](BranchChecks.v), `inside` checks that `7 | each(xs)`
+produces exactly one answer on the empty path. `tight` instead places
+an exact count on the entire case. Both verify for every length.
 
 ```coq
-Require Import Core Checks Refinement RefinementChecks.
+Require Import Core Checks Branching BranchChecks.
 From Coq Require Import List.
 Import ListNotations.
-Eval vm_compute in checkedCount Tuple oneNumber [] (AssertOne zeroEach) 3.
+Eval vm_compute in countAt Tuple oneNumber [] inside 3.
 (* Some [1,1] *)
-Eval vm_compute in checkedCount Number oneNumber [] (AssertOne (Fail Number)) 0.
+Eval vm_compute in countAt Number oneNumber [] (AssertOne (Fail Number)) 0.
 (* None *)
+Eval vm_compute in countAt Number (Number,many) [] twice 3.
+(* Some [2,2] *)
 ```
 
-**Check the operand first.** An assertion promises one answer if it
-succeeds. Even `AssertOne (Fail Number)` therefore has a raw count
-curve of [1,1]. It faults on every input at positive depth. Using
-the assertion's own result to justify that promise would be circular.
+**Which arms can run?** At entry rank r, an exact gap d means that the
+current input has rank r−d. If r equals d, only the zero or empty arm
+can run. If r exceeds d, the successor arm receives the predecessor or
+tail, with gap d+1. A lower bound on the gap can also force rank zero.
+When both arms remain possible, each must check. The empty arm gets
+the fact that its input has rank zero even for a fixed argument of
+unknown length. A change of input in `Then` uses the left expression's
+output gap and drops the local empty fact.
 
-Both traversals use the same shape and interval rules in `inferNode`.
-[Refinement.v](Refinement.v) intersects a checked expression's interval
-with the size bound for that expression, then passes the narrower result
-to its parent. A type error still rejects the program. A successful
-`checkedCount` query returns the intersection of the declaration and
-the inferred curve at the requested rank. The theorem `meet_spec`
-says precisely that both count contracts hold. `checked_count_consistent`
-rules out an empty interval in a successful answer.
+[Termination.v](Termination.v) uses the same arm selection for structural
+descent and annotation validity as [Branching.v](Branching.v) uses for
+shape and count checking. For example, `loopAboveZero` returns 9 at zero
+and recurses on its unchanged input otherwise. The query at zero succeeds.
+The query at one rejects the loop. The analogous `typeFault` example
+shows a reachable type error still rejects the program.
 
-**Check the recursive assumptions too.** A local check at rank one
-can rely on the declaration for rank zero. In `badBase`, this local
-check succeeds but the base case faults. The public check rejects it.
+**What count reaches the caller?** Each possible arm must satisfy the
+annotation. The case retains the declared output shape and the inferred
+count of the selected arm, or the smallest interval covering both arm
+counts. `AssertOne` checks its operand before returning the operand's own
+interval. In `twice`, a numeric input always passes `FilterNum` and then
+produces two answers. The checker reports [2,2] even with a declaration
+of [0,∞].
 
-| Entry point                    | What a positive result covers                                                                |
-| ------------------------------ | -------------------------------------------------------------------------------------------- |
-| `verifyThrough d q ctx body r` | All inputs in d of ranks 0 through r, with all well-shaped fixed arguments                   |
-| `checkedCount d q ctx body r`  | An answer-count interval for rank r, after checking through r                                |
-| `Certified d q ctx body`       | All ranks, via the ordinary totality check or a proof of the local obligation for every rank |
+**Where do recursive assumptions come from?** The checker builds one table
+from rank zero upwards. A row enters the table only after the body meets
+its declaration. `Self` uses the checked counts at the possible smaller
+ranks. If a row fails, later ranks cannot rely on it. This rejects
+`badBase` even though its recursive arm looks safe in isolation.
 
-A finite check makes no promise about larger inputs. `emptyOnly`
-passes at rank zero and fails at one. In contrast, `stronger_fit`,
-`stronger_assert` and `recursive_certificate` prove their claims for
-every length, by considering zero and an arbitrary successor.
-`None` can also mean structural termination was unknown. Streams
-continue to use `accepts` and `productive`.
+| Entry point | Meaning |
+| --- | --- |
+| `countAt d q ctx body r = Some b` | Verification through rank r for every well-shaped fixed environment. Interval b applies at rank r. |
+| `AllRanks d q ctx body` | Every rank has a successful query. Each rank can have a different interval. |
+| `checkRank d q ctx body r f` | One local obligation under assumed smaller counts f. Insufficient on its own to certify a program. |
 
-The main theorem `verified_sound` gives safety, output shape and the
-combined upper bound at **every** unfolding depth. The lower bound
-holds on exhaustion, guaranteed above the input rank. The proof first
-uses smaller calls to establish these facts at sufficient depth.
-Increasing depth can only fill a `Cut`, so the upper bound and safety
-also hold for earlier observations. `certified_sound` removes the
-rank limit with a universal certificate. `external_assertion` covers
-checking a call's result from outside, while `refine_sound` covers
-assertions inside the recursive computation.
+A finite check makes no promise about larger inputs. Rank means the value
+of a natural number or the length of a tuple. A single positive tuple
+length covers infinitely many tuples. Streams still use `accepts` and
+`productive`.
+
+### What the branch-sensitive proofs establish
+
+| Guarantee | Proof |
+| --- | --- |
+| At every depth the declaration holds, with no demanded fault and the reported upper bound. Lower bounds apply on exhaustion, guaranteed at depths greater than the rank. | `countAt_sound`, `allRanks_sound` |
+| A successful query implies success at all smaller ranks. | `countAt_through` |
+| Every previously successful query still succeeds with an equal or tighter interval. Ordinary totality and earlier universal proofs still suffice. | [BranchCompatibility.v](BranchCompatibility.v) — `checkedCount_preserved`, `total_allRanks`, `certified_preserved` |
+| Removing all assertions preserves the exact reported interval and universal verification. Traces can extend at small depths and agree above the rank. | `countAt_erase`, `allRanks_erase`, `countAt_observation` |
+| Every successful public interval is inhabited. At an internal node the same holds given a concrete input and environment satisfying the local facts and valid recursive assumptions. | `countAt_consistent`, `reachable_consistent` |
+
+`checkRank_local` proves that only table entries below the current rank
+can affect a row. Hence `curve_induction` lets us prove a proposed formula
+by using that formula for smaller calls. The proof for `later` now covers
+every length, including the continuation that reads the original input
+after a recursive call. `split_count` proves exactly n+1 answers at length n.
+Choosing a formula and proving it for all ranks still requires a proof in
+Coq. There is no general automatic all-ranks decision procedure here.
+
+The analysis remains conservative. It can lose size information at joins
+and across changes of input. It checks both sides of `Or` even under
+`One`. A rejection means the proof failed. The theorem about inhabited
+internal intervals requires realizable assumptions. It says nothing
+about inconsistent hypothetical inputs.
+
+### Earlier refinement interface
+
+[Refinement.v](Refinement.v) retains `verifyThrough`, `checkedCount` and
+`Certified` as the comparison baseline. Its case rule checks both arms
+and its reported interval intersects the declaration with a separate
+size-only calculation. This explains the old [0,2] answer for `twice`.
+The earlier `verified_erasure` proves an observation guarantee even when
+the erased syntax fails to recheck. Use `countAt` for the stronger result.
 
 ## What is proved
 
@@ -370,7 +410,7 @@ C(n + 1) = 1 + C(n)
 The original `inferCounts domain declaration fixedShapes body` interface
 requires `totalIn` to pass. It returns just the indexed contribution,
 `Some f` where `f : nat -> bounds`, or `None` on rejection. Use
-`checkedCount` for the combined result at a particular rank. The checker builds the recurrence
+`countAt` for the branch-sensitive result at a particular rank. The checker builds the recurrence
 from the syntax. It needs no input values, sample lengths or recursion
 budget. Here are examples after importing [SizeChecks.v](SizeChecks.v).
 
@@ -427,8 +467,9 @@ entries. `index_correct` proves agreement with the reference evaluator
 for every structurally decreasing body and every rank.
 
 This is a cost improvement for evaluating one curve. A lookup can still
-walk a linear chain, `through` can inspect several ranks and the refined
-check can build a table for each separate rank obligation. Neither the
+walk a linear chain, `through` can inspect several ranks and `countAt`
+checks the body at each rank up to the requested one. The earlier
+`verifyThrough` can rebuild a table at each separate rank obligation. Neither the
 proof nor the evaluator imposes a limit on the number of answers.
 
 ### Ordered splits
@@ -496,8 +537,9 @@ versions. For a guarded definition with finite upper bound h,
 
 ## What the reviews changed
 
-- An inverted interval is rejected at the declaration and every
-  `Cases` or `TupleCases` annotation. The lower bound alone still cannot force an answer.
+- The ordinary checker rejects inverted intervals at the declaration and
+  every case annotation. `countAt` checks the declaration and each case
+  annotation on a potentially reachable path. The lower bound alone still cannot force an answer.
 - A zero upper bound annihilates an unbounded factor in sequencing.
   `One` preserves a zero upper bound. The shape of an impossible arm can
   still widen a join and discard a size fact.
@@ -507,7 +549,8 @@ versions. For a guarded definition with finite upper bound h,
 - `safe_erasure` proves the observation guarantee from safety alone.
   `verified_erasure` applies it to refined checks, including definitions
   that fail the original interval test. This proves equality at sufficient
-  depth. Rechecking the erased syntax is a separate question.
+  depth. `countAt_erase` also proves that rechecking the erased syntax
+  succeeds with the same count in the branch-sensitive pass.
 - Removing every `AssertOne` preserves acceptance and extends the trace
   at the same depth (`erase_accepts`, `erasure`). Completed observations
   are equal (`completed_erasure`). For a total definition equality holds
@@ -581,7 +624,10 @@ cp *.v "$proofdir/"
   coqc Refinement.v
   coqc RefinementChecks.v
   coqc Compatibility.v
-  coqchk -silent Compatibility ProgressErasure RefinementChecks
+  coqc Branching.v
+  coqc BranchCompatibility.v
+  coqc BranchChecks.v
+  coqchk -silent Compatibility ProgressErasure BranchChecks
 )
 ```
 

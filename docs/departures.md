@@ -35,9 +35,10 @@ Tuple matching inspects ground tuples of arbitrary finite length. The
 tail decreases in length, while the head and fixed arguments have no
 assumed size relation to the input. The checker distinguishes exact
 decreases from lower bounds on a decrease and derives answer-count
-intervals indexed by the input rank. The refined check intersects
-these bounds with ordinary count intervals before checking a surrounding
-assertion. A finite certificate covers inputs through the checked rank.
+intervals indexed by the input rank. The branch-sensitive check uses
+size facts to discard impossible case arms and carries verified counts
+from smaller inputs into recursive calls. Erasing verified assertions
+preserves the reported interval. A finite certificate covers inputs through the checked rank.
 A universal proof covers all ranks. A separate program enumerates
 encoded splits with exactly one answer per prefix length. Running the
 same concatenation definition in both directions remains open.

@@ -140,15 +140,106 @@ Proof.
   destruct v; [destruct (collect s); try destruct v|]; unfold counted; simpl; intuition lia.
 Qed.
 
+Inductive arms := EmptyOnly | NonemptyOnly | Both.
+
+(* The current rank plus its gap equals the entry rank for Exact.
+   With only an upper bound of zero we can still rule out a successor. *)
+Definition live root g :=
+  match g with
+  | Exact d => if root =? d then EmptyOnly else NonemptyOnly
+  | AtLeast d => if root <=? d then EmptyOnly else Both
+  | Untracked => Both
+  end.
+
+(* An empty arm establishes rank zero independently of any incoming
+   gap, even for a fixed argument. Keep that fact while the current
+   input is unchanged. A new input receives its own gap. *)
+Definition localGap (empty : bool) root g :=
+  match g with
+  | Exact _ => g
+  | _ => if empty then Exact root else g
+  end.
+Definition emptyFact (empty : bool) x := empty = true -> rank x = 0.
+Lemma local_tracks root g e x : tracks root g x -> emptyFact e x ->
+  tracks root (localGap e root g) x.
+Proof.
+  intros R Z. destruct g, e; try exact R; unfold tracks, holds; now rewrite (Z eq_refl).
+Qed.
+Lemma fresh x : emptyFact false x.
+Proof. discriminate. Qed.
+
+Definition bothLive w z p :=
+  match w with EmptyOnly => z | NonemptyOnly => p | Both => z && p end.
+
+Lemma live_zero root g : holds root g 0 -> live root g <> NonemptyOnly.
+Proof.
+  destruct g; simpl; intro R; try discriminate.
+  - subst. now rewrite Nat.eqb_refl.
+  - destruct (root <=? d); discriminate.
+Qed.
+Lemma live_succ root g n : holds root g (S n) -> live root g <> EmptyOnly.
+Proof.
+  destruct g; simpl; intro R; try discriminate.
+  - destruct (root =? d) eqn:A; try discriminate. apply Nat.eqb_eq in A. lia.
+  - destruct (root <=? d) eqn:A; try discriminate. apply Nat.leb_le in A. lia.
+Qed.
+
+(* A structural obligation is needed only for a possible arm. The
+   size theorem itself does not need annotation validity. The checker
+   additionally requires valid intervals at the visited case nodes. *)
+Fixpoint onPath (annotations : bool) root gs g empty e :=
+  let here := onPath annotations root gs g empty in
+  match e with
+  | Self => strict g
+  | Or a b => here a && here b
+  | Then a b => here a && onPath annotations root gs (output (analyze gs g a)) false b
+  | LetIn a b =>
+      here a && onPath annotations root (output (analyze gs g a) :: gs) g empty b
+  | One a | All a | AssertOne a => here a
+  | Cases q z p =>
+      (negb annotations || valid q) &&
+      bothLive (live root (localGap empty root g))
+        (onPath annotations root gs g true z)
+        (onPath annotations root gs (down g) false p)
+  | TupleCases q z p =>
+      (negb annotations || valid q) &&
+      bothLive (live root (localGap empty root g))
+        (onPath annotations root gs g true z)
+        (onPath annotations root (Untracked::gs) (down g) false p)
+  | _ => true
+  end.
+
+Lemma every_path a root e : forall gs g empty, descends (analyze gs g e) = true ->
+  (a = false \/ wellFormed e = true) -> onPath a root gs g empty e = true.
+Proof.
+  induction e; intros gs g empty D W; simpl in *; auto.
+  all: apply andb_true_iff in D as [A B]; rewrite ?andb_true_iff in W.
+  all: try solve [apply andb_true_iff; split; [apply IHe1|apply IHe2]; tauto].
+  all: apply andb_true_iff; split;
+    [rewrite orb_true_iff, negb_true_iff; tauto|
+     rewrite (IHe1 _ _ _ A ltac:(tauto)), (IHe2 _ _ _ B ltac:(tauto)); destruct (live root (localGap empty root g)); reflexivity].
+Qed.
+
+Lemma path_zero r g z p : holds r g 0 -> bothLive (live r g) z p = true -> z = true.
+Proof.
+  intro R. pose proof (live_zero _ _ R). destruct (live r g); simpl; intuition.
+  now apply andb_true_iff in H0 as [Z _].
+Qed.
+Lemma path_succ r g n z p : holds r g (S n) -> bothLive (live r g) z p = true -> p = true.
+Proof.
+  intro R. pose proof (live_succ _ _ _ R). destruct (live r g); simpl; intuition.
+  now apply andb_true_iff in H0 as [_ P].
+Qed.
+
 (* The induction hypothesis for Self is required only at strictly
    smaller ranks. The caller need not know the callee's result sizes. *)
-Lemma analyze_sound root f call
+Lemma path_analysis annotations root f call
   (calls : forall v, rank v < root -> finished (call v) /\ counted (f (rank v)) (call v)) :
-  forall e ctx env g x, descends (analyze ctx g e) = true ->
+  forall e ctx env g x empty, onPath annotations root ctx g empty e = true -> emptyFact empty x ->
   Forall2 (tracks root) ctx env -> tracks root g x ->
   models root f (analyze ctx g e) (evalIn call env e x).
 Proof.
-  induction e; intros ctx env g x D V R; simpl in D; cbn [analyze evalIn];
+  induction e; intros ctx env g x empty D Z V R; pose proof (local_tracks _ _ _ _ R Z) as L; simpl in D; cbn [analyze evalIn];
     try apply andb_true_iff in D as [A B].
   - now apply single_model.
   - apply single_model. exact I.
@@ -156,26 +247,26 @@ Proof.
   - destruct x; unfold models, counted; simpl; intuition lia.
   - destruct x; [apply single_model; apply up_ok; exact R|apply wrong_model].
   - destruct x; [apply wrong_model|apply items_model; exact R].
-  - destruct (IHe1 _ _ _ _ A V R) as [F [P C]].
-    destruct (IHe2 _ _ _ _ B V R) as [G [Q E]].
+  - destruct (IHe1 _ _ _ _ _ A Z V R) as [F [P C]].
+    destruct (IHe2 _ _ _ _ _ B Z V R) as [G [Q E]].
     split; [now apply append_finished|]. split; simpl.
     + apply answers_append; [now apply left_answers|now apply right_answers].
     + now apply append_count.
   - apply chain_model; [eapply IHe1; eauto|].
-    intros y Y. eapply IHe2; eauto.
-  - destruct (IHe _ _ _ _ D V R) as [F [P C]].
+    intros y Y. eapply IHe2; [exact B|apply fresh|exact V|exact Y].
+  - destruct (IHe _ _ _ _ _ D Z V R) as [F [P C]].
     split; [now apply first_finished|]. split; simpl.
     + destruct (evalIn call env e x); simpl in *; intuition.
     + now apply first_count.
-  - destruct (IHe _ _ _ _ D V R) as [F _].
+  - destruct (IHe _ _ _ _ _ D Z V R) as [F _].
     split; [now apply collect_finished|]. split; [|apply collect_count].
     generalize (collect (evalIn call env e x)). intro s. induction s; simpl; auto.
-  - destruct (IHe _ _ _ _ D V R) as [F [P C]].
+  - destruct (IHe _ _ _ _ _ D Z V R) as [F [P C]].
     split; [now apply check_finished|].
     destruct (evalIn call env e x); try destruct t; unfold counted; simpl in *; intuition lia.
   - destruct x as [[|n]|].
-    + apply zero_model; [exact R|eapply IHe1; eauto].
-    + eapply succ_model; [exact R|]. eapply IHe2; [exact B|exact V|].
+    + apply zero_model; [exact R|eapply IHe1; [eapply path_zero; [exact L|exact B]|now intro|exact V|exact R]].
+    + eapply succ_model; [exact R|]. eapply IHe2; [eapply path_succ; [exact L|exact B]|apply fresh|exact V|].
       apply down_ok. exact R.
     + apply wrong_model.
   - destruct (calls x (strict_lt _ _ _ D R)) as [F C]. split; [exact F|]. split.
@@ -187,14 +278,24 @@ Proof.
   - unfold addLocal. destruct x, (nth_error env index) as [[|]|]; try apply wrong_model.
     apply single_model. exact I.
   - apply chain_model; [eapply IHe1; eauto|].
-    intros y Y. eapply IHe2; [exact B|constructor; assumption|exact R].
+    intros y Y. eapply IHe2; [exact B|exact Z|constructor; assumption|exact R].
   - destruct x as [|[|h xs]].
     + apply wrong_model.
-    + apply zero_model; [exact R|eapply IHe1; eauto].
-    + eapply succ_model; [exact R|]. eapply IHe2; [exact B|constructor; [exact I|exact V]|].
+    + apply zero_model; [exact R|eapply IHe1; [eapply path_zero; [exact L|exact B]|now intro|exact V|exact R]].
+    + eapply succ_model; [exact R|]. eapply IHe2; [eapply path_succ; [exact L|exact B]|apply fresh|constructor; [exact I|exact V]|].
       apply down_ok. exact R.
   - unfold consLocal. destruct x, (nth_error env index) as [[|]|]; try apply wrong_model.
     apply single_model. apply up_ok. exact R.
+Qed.
+
+Lemma analyze_sound root f call
+  (calls : forall v, rank v < root -> finished (call v) /\ counted (f (rank v)) (call v)) :
+  forall e ctx env g x, descends (analyze ctx g e) = true ->
+  Forall2 (tracks root) ctx env -> tracks root g x ->
+  models root f (analyze ctx g e) (evalIn call env e x).
+Proof.
+  intros e ctx env g x D V R. eapply (path_analysis false) with (empty:=false); eauto using fresh.
+  apply every_path; auto.
 Qed.
 
 Lemma iteration_sound ctx fixed body :
