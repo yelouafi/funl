@@ -111,7 +111,7 @@ Proof.
 Qed.
 
 Definition productiveIn d q ctx body :=
-  acceptsIn d q ctx body && (decreasing (initial ctx) NoLarger body || guarded Before body).
+  acceptsIn d q ctx body && (descends (compileSizes ctx body) || guarded Before body).
 Definition productive d q body := productiveIn d q [] body.
 
 Theorem productivityIn d q ctx fixed body : Forall2 has ctx fixed ->
@@ -132,15 +132,20 @@ Theorem productivity d q body : productive d q body = true ->
 Proof. apply (productivityIn d q [] [] body). constructor. Qed.
 
 (* Requesting one more answer than the cap forces exhaustion. *)
+Theorem bounded_productive_endsIn d t l h ctx fixed body : Forall2 has ctx fixed ->
+  productiveIn d (t, B l (Some h)) ctx body = true ->
+  forall x, has d x -> exists n, complete (runIn fixed n body x).
+Proof.
+  intros V P x H.
+  destruct (productivityIn _ _ _ _ _ V P x H (S h)) as [n [C|N]]; [eauto|].
+  apply andb_true_iff in P as [A _].
+  destruct (soundIn _ _ _ _ _ V A n x H) as [_ [_ U]]. simpl in U. lia.
+Qed.
+
 Theorem bounded_productive_ends d t l h body :
   productive d (t, B l (Some h)) body = true ->
   forall x, has d x -> exists n, complete (run n body x).
-Proof.
-  intros P x H.
-  destruct (productivity _ _ _ P x H (S h)) as [n [C|N]]; [eauto|].
-  apply andb_true_iff in P as [A _].
-  destruct (sound _ _ _ A n x H) as [_ [_ U]]. simpl in U. lia.
-Qed.
+Proof. apply (bounded_productive_endsIn d t l h [] [] body). constructor. Qed.
 Print Assumptions productivity.
 Print Assumptions bounded_productive_ends.
 
@@ -151,13 +156,28 @@ Proof.
 Qed.
 
 (* Productivity realises the lower bound even without exhaustion. *)
+Theorem productive_lowerIn d t b ctx fixed body : Forall2 has ctx fixed ->
+  productiveIn d (t,b) ctx body = true ->
+  forall x, has d x -> exists n, lo b <= size (runIn fixed n body x).
+Proof.
+  intros V P x H. destruct (productivityIn _ _ _ _ _ V P x H (lo b)) as [n [C|K]]; exists n; auto.
+  apply andb_true_iff in P as [A _]. destruct (soundIn _ _ _ _ _ V A n x H) as [_ [L _]]. exact (L C).
+Qed.
+
 Theorem productive_lower d t b body : productive d (t,b) body = true ->
   forall x, has d x -> exists n, lo b <= size (run n body x).
-Proof.
-  intros P x H. destruct (productivity _ _ _ P x H (lo b)) as [n [C|K]]; exists n; auto.
-  apply andb_true_iff in P as [A _]. destruct (sound _ _ _ A n x H) as [_ [L _]]. exact (L C).
-Qed.
+Proof. apply (productive_lowerIn d t b [] [] body). constructor. Qed.
 Print Assumptions productive_lower.
+
+(* On the guarded route, depth only depends on the requested count. *)
+Theorem guarded_cap d t l h ctx fixed body : Forall2 has ctx fixed ->
+  acceptsIn d (t,B l (Some h)) ctx body = true -> guarded Before body = true ->
+  forall x, has d x -> forall n, h < n -> complete (runIn fixed n body x).
+Proof.
+  intros V A G x H n N.
+  destruct (soundIn _ _ _ _ _ V A n x H) as [S0 [_ U]]. simpl in U.
+  destruct (prefix_depthIn fixed body G n x) as [F|K]; [eapply safe_finished; eauto|lia].
+Qed.
 
 (* A depth bound for either route to productivity, with fixed arguments. *)
 Theorem bounded_depth d t l h ctx fixed body : Forall2 has ctx fixed ->
@@ -170,7 +190,7 @@ Proof.
   destruct P as [A [D|G]].
   - apply (terminationIn d (t,B l (Some h)) ctx); auto.
     unfold totalIn. rewrite A,D. reflexivity.
-  - destruct (soundIn _ _ _ _ _ V A n x H) as [S0 [_ U]]. simpl in U.
-    destruct (prefix_depthIn fixed body G n x) as [F|K]; [eapply safe_finished; eauto|lia].
+  - eapply guarded_cap; eauto.
 Qed.
+Print Assumptions guarded_cap.
 Print Assumptions bounded_depth.

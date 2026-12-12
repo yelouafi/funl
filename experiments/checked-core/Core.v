@@ -80,73 +80,96 @@ Fixpoint size s := match s with Give _ r => S (size r) | _ => 0 end.
 Fixpoint complete s : Prop :=
   match s with Done => True | Give _ r => complete r | _ => False end.
 Definition capped h n := match h with Some m => n <= m | None => True end.
-Definition good t b s :=
-  safe t s /\ (complete s -> lo b <= size s) /\ capped (hi b) (size s).
+(* Shared by both analyses. Shape checking uses has as the predicate
+   on answers. Size checking uses a relation to the invocation's rank. *)
+Fixpoint answers (P : value -> Prop) s : Prop :=
+  match s with Give v r => P v /\ answers P r | _ => True end.
+
+Definition counted b s :=
+  (complete s -> lo b <= size s) /\ capped (hi b) (size s).
+
+Definition good t b s := safe t s /\ counted b s.
 
 Lemma ret_good t v : has t v -> good t single (ret v).
-Proof. unfold good, ret; simpl; intuition. Qed.
+Proof. unfold good, counted, ret; simpl; intuition. Qed.
 Lemma cut_good t b : good t b Cut.
-Proof. unfold good; simpl; destruct (hi b); simpl; intuition. Qed.
+Proof. unfold good, counted; simpl; destruct (hi b); simpl; intuition. Qed.
 
-Lemma append_facts t s r :
-  safe t s -> safe t r ->
-  safe t (append s r) /\
-  (complete (append s r) ->
-    complete s /\ complete r /\ size (append s r) = size s + size r) /\
-  size (append s r) <= size s + size r.
+Lemma append_size s t :
+  (complete (append s t) -> complete s /\ complete t /\ size (append s t) = size s + size t)
+  /\ size (append s t) <= size s + size t.
+Proof. induction s; simpl; intuition lia. Qed.
+Lemma append_count a b s t :
+  counted a s -> counted b t -> counted (plus a b) (append s t).
 Proof.
-  induction s; simpl; intros H K; try solve [intuition].
+  intros [L U] [M V]. destruct (append_size s t) as [C P].
+  unfold counted, plus. simpl. split.
+  - intro F. destruct (C F) as [X [Y E]]. specialize (L X). specialize (M Y). lia.
+  - destruct (hi a), (hi b); simpl in *; auto; lia.
 Qed.
+
+Lemma bind_count (P : value -> Prop) a b s k :
+  answers P s -> counted a s ->
+  (forall v, P v -> counted b (k v)) -> counted (times a b) (bind s k).
+Proof.
+  intros A [L U] K.
+  assert (H : (complete (bind s k) -> complete s /\ size s * lo b <= size (bind s k)) /\
+    (forall m, hi b = Some m -> size (bind s k) <= size s * m)).
+  { clear L U. induction s; simpl in *; try solve [intuition lia].
+    destruct A as [V R]. destruct (K v V) as [G J].
+    destruct (IHs R) as [D E]. destruct (append_size (k v) (bind s k)) as [Y Z].
+    split.
+    - intro C. destruct (Y C) as [C1 [C2 EQ]].
+      destruct (D C2). specialize (G C1). split; [assumption|lia].
+    - intros m M. specialize (E m M). rewrite M in J. simpl in J. lia. }
+  destruct H as [G J]. unfold counted, times; simpl. split.
+  - intro C. destruct (G C) as [D E]. specialize (L D). nia.
+  - destruct (hi a) as [n|], (hi b) as [m|]; simpl in *; try exact I.
+    + specialize (J m eq_refl). destruct n; simpl in *; nia.
+    + destruct n; [|exact I]. simpl in U. destruct s; simpl in *; intuition lia.
+    + destruct m; [|exact I]. specialize (J 0 eq_refl). simpl. nia.
+Qed.
+
+Lemma first_count b s : counted b s -> counted (take1 b) (first s).
+Proof.
+  destruct s; unfold counted, take1; destruct (lo b), (hi b) as [[|m]|]; simpl; intuition lia.
+Qed.
+
+Lemma append_safe t s r :
+  safe t s -> safe t r -> safe t (append s r).
+Proof. induction s; simpl; intuition. Qed.
 
 Lemma plus_good t a b s r :
   good t a s -> good t b r -> good t (plus a b) (append s r).
 Proof.
-  intros [S1 [L1 U1]] [S2 [L2 U2]].
-  destruct (append_facts t s r S1 S2) as [P [Q R]].
-  unfold good, plus; simpl. split; [assumption|]. split.
-  - intro E. destruct (Q E) as [F [G H]]. specialize (L1 F). specialize (L2 G). lia.
-  - destruct (hi a), (hi b); simpl in *; intuition lia.
+  intros [P C] [Q D]. split; [now apply append_safe|now apply append_count].
 Qed.
 
 Lemma times_good t u a b s k :
   good t a s -> (forall v, has t v -> good u b (k v)) ->
   good u (times a b) (bind s k).
 Proof.
-  intros [P [L U]] K.
-  assert (H : safe u (bind s k) /\
-    (complete (bind s k) -> complete s /\ size s * lo b <= size (bind s k)) /\
-    (forall m, hi b = Some m -> size (bind s k) <= size s * m)).
-  { clear L U. induction s; simpl in *; try solve [intuition].
-    destruct P as [V P]. destruct (K v V) as [F [G J]].
-    destruct (IHs P) as [A [D E]].
-    destruct (append_facts u _ _ F A) as [X [Y Z]].
-    split; [exact X|]. split.
-    - intro C. destruct (Y C) as [C1 [C2 EQ]].
-      destruct (D C2). specialize (G C1). split; [assumption|lia].
-    - intros m M. specialize (E m M). rewrite M in J. simpl in J. lia. }
-  destruct H as [F [G J]]. unfold good, times; simpl.
-  split; [exact F|]. split.
-  - intro C. destruct (G C) as [D E]. specialize (L D). nia.
-  - destruct (hi a) as [n|], (hi b) as [m|]; simpl in *; try exact I.
-    + specialize (J m eq_refl). destruct n; simpl in *; nia.
-    + destruct n; [|exact I]. simpl in U.
-      destruct s; simpl in *; intuition lia.
-    + destruct m; [|exact I]. specialize (J 0 eq_refl). simpl. nia.
+  intros [P C] K. split.
+  - clear C. induction s; simpl in *; try tauto.
+    destruct P as [V R]. apply append_safe; [exact (proj1 (K v V))|auto].
+  - eapply (bind_count (has t)); [|exact C|].
+    + clear C. induction s; simpl in *; intuition.
+    + intros v H. exact (proj2 (K v H)).
 Qed.
 
 Lemma first_good t b s : good t b s -> good t (take1 b) (first s).
 Proof.
-  destruct s; unfold good, take1; destruct (lo b), (hi b) as [[|m]|]; simpl; intuition lia.
+  intros [H C]. split; [destruct s; simpl in *; intuition|now apply first_count].
 Qed.
 
 Lemma check_good t s : good t single s -> good t single (check s).
 Proof.
-  destruct s; unfold good, single; simpl; try solve [intuition lia].
+  destruct s; unfold good, counted, single; simpl; try solve [intuition lia].
   destruct s; simpl; intuition lia.
 Qed.
 
 Lemma items_good xs : good Number many (items xs).
-Proof. induction xs; unfold good, many in *; simpl in *; intuition. Qed.
+Proof. induction xs; unfold good, counted, many in *; simpl in *; intuition. Qed.
 
 Lemma collect_result s : safe Number s ->
   collect s = Cut \/ exists ns, collect s = ret (Tup ns).
@@ -397,8 +420,8 @@ Proof.
   induction e; intros ctx env t0 u c x Valid I H; simpl in *.
   - inversion I; subst. apply ret_good; exact H.
   - inversion I; subst. apply ret_good. destruct v; exact Logic.I.
-  - inversion I; subst. unfold good, zero; simpl; intuition.
-  - inversion I; subst. destruct t0,x; unfold good, optional, single, zero; simpl in *; intuition.
+  - inversion I; subst. unfold good, counted, zero; simpl; intuition.
+  - inversion I; subst. destruct t0,x; unfold good, counted, optional, single, zero; simpl in *; intuition.
   - destruct t0,x; inversion I; subst; simpl in *; try contradiction.
     apply ret_good. exact Logic.I.
   - destruct t0,x; inversion I; subst; simpl in *; try contradiction.

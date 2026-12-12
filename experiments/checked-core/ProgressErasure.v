@@ -2,39 +2,28 @@ Require Import Core Erasure Termination Productivity.
 From Coq Require Import List Bool.
 Import ListNotations.
 
-(* Erasure can expose a variable or an immediate answer. Its new
-   source or phase can only strengthen the evidence available. *)
-Definition better (a b : origin) := a = Unknown \/ a = b.
-Definition stack_ok (c d : list origin) :=
-  forall i, better (nth i c Unknown) (nth i d Unknown).
-Lemma source_better c d o p a : stack_ok c d -> better o p ->
-  better (source c o a) (source d p (erase a)).
-Proof. intros S O. destruct a; simpl; auto; left; reflexivity. Qed.
-Lemma step_better o p : better o p -> better (predecessor o) (predecessor p).
-Proof. unfold better. intros [E|E]; subst; auto. Qed.
-Lemma dec_erase e : forall c d o p, stack_ok c d -> better o p ->
-  decreasing c o e = true -> decreasing d p (erase e) = true.
+(* AssertOne preserves the operand's size relation and descent check.
+   Its count transfer may differ after erasure. *)
+Lemma erase_sizes e : forall ctx g,
+  descends (analyze ctx g (erase e)) = descends (analyze ctx g e) /\
+  output (analyze ctx g (erase e)) = output (analyze ctx g e).
 Proof.
-  induction e; intros c d o p R B H; simpl in *; try reflexivity;
-    try rewrite andb_true_iff in H; try rewrite andb_true_iff; try solve [eauto].
-  - destruct H. split; eauto.
-  - destruct H. split; eauto using source_better.
-  - destruct H. split; eauto using step_better.
-  - destruct B; subst; [discriminate|assumption].
-  - destruct H as [U V]. split; [eauto|].
-    eapply IHe2; [|exact B|exact V].
-    intros [|i]; simpl; auto using source_better.
-  - destruct H as [U V]. split; [eauto|].
-    eapply IHe2; [|exact (step_better o p B)|exact V].
-    intros [|i]; simpl; [left; reflexivity|auto].
+  induction e; intros ctx g; simpl; try (split; reflexivity);
+    try solve [destruct (IHe ctx g); auto];
+    rewrite (proj1 (IHe1 ctx g)), ?(proj2 (IHe1 ctx g)),
+      (proj1 (IHe2 _ _)), ?(proj2 (IHe2 _ _)); auto.
 Qed.
+
+Lemma erase_descent ctx body :
+  descends (compileSizes ctx (erase body)) = descends (compileSizes ctx body).
+Proof. apply erase_sizes. Qed.
 
 Theorem total_erase d q ctx b :
   totalIn d q ctx b = true -> totalIn d q ctx (erase b) = true.
 Proof.
   unfold totalIn. rewrite !andb_true_iff. intros [A D]. split.
   - now apply erase_acceptsIn.
-  - eapply dec_erase; [| |exact D]; unfold stack_ok, better; auto.
+  - now rewrite erase_descent.
 Qed.
 
 Definition relaxed a b := a = Exhaust \/ a = b \/ b = After.
@@ -68,7 +57,7 @@ Theorem productive_erase d q ctx b :
 Proof.
   unfold productiveIn. rewrite !andb_true_iff, !orb_true_iff.
   intros [A [H|H]]; split; try (apply erase_acceptsIn; assumption).
-  - left. eapply dec_erase; [| |exact H]; unfold stack_ok, better; auto.
+  - left. now rewrite erase_descent.
   - right. eapply guard_erase; [|exact H]. unfold relaxed; auto.
 Qed.
 Print Assumptions total_erase.

@@ -84,10 +84,10 @@ Proof.
 Qed.
 
 (* A head need not be smaller. Restoring the original tuple can loop. *)
-Example head_not_smaller : ~ related (rank (Tup [9])) Smaller (Num 9).
+Example head_not_smaller : ~ tracks (rank (Tup [9])) (AtLeast 1) (Num 9).
 Proof. simpl. lia. Qed.
 Example head_unknown :
-  decreasing [] NoLarger (TupleCases oneTuple Input (Then (Var 0) Self)) = false.
+  descends (compileSizes [] (TupleCases oneTuple Input (Then (Var 0) Self))) = false.
 Proof. reflexivity. Qed.
 Definition rebuild := TupleCases oneTuple Input (Then (ConsVar 0) Self).
 Example rebuild_safe : accepts Tuple oneTuple rebuild = true.
@@ -133,3 +133,61 @@ Print Assumptions sumTuple_exact.
 Print Assumptions forwardAppend_exact.
 Print Assumptions forwardAppend_cut.
 Print Assumptions enumerate_exact.
+
+(* REVIEW-3. These two operations already work at depth one without
+   tuple matching. Reversal uses position and a recursive traversal. *)
+(* The suffix is a runtime input, fixed for the duration of the run. *)
+Example missing_suffix : accepts Tuple oneTuple forwardAppend = false.
+Proof. reflexivity. Qed.
+Example missing_suffix_fault : run 1 forwardAppend (Tup []) = Wrong.
+Proof. reflexivity. Qed.
+
+Lemma collect_append xs ys :
+  collect (append (items xs) (items ys)) = ret (Tup (xs ++ ys)).
+Proof.
+  induction xs as [|x xs IH]; simpl.
+  - induction ys; simpl; [reflexivity|now rewrite IHys].
+  - now rewrite IH.
+Qed.
+
+Definition flatAppend := All (Or Each (Then (Var 0) Each)).
+Example flat_total : totalIn Tuple oneTuple [Tuple] flatAppend = true.
+Proof. reflexivity. Qed.
+Lemma append_done xs : append (items xs) Done = items xs.
+Proof. induction xs; simpl; congruence. Qed.
+Lemma flat_exact xs ys n : runIn [Tup ys] (S n) flatAppend (Tup xs) = ret (Tup (xs ++ ys)).
+Proof. simpl. rewrite append_done. apply collect_append. Qed.
+
+(* Zero filtering also needs no tuple destructor. *)
+Definition flatFilter :=
+  All (Then Each (LetIn Input (Cases (Number, optional) (Fail Number) (Var 0)))).
+Example filter_total : total Tuple oneTuple flatFilter = true.
+Proof. reflexivity. Qed.
+Lemma flat_filter_exact xs :
+  run 1 flatFilter (Tup xs) = ret (Tup (filter (fun h => negb (Nat.eqb h 0)) xs)).
+Proof.
+  unfold run, flatFilter. induction xs as [|[|h] xs IH]; simpl in *;
+    [reflexivity|assumption|now rewrite IH].
+Qed.
+
+Definition reverseBody := TupleCases oneTuple Input (All (Or (Then Self Each) (Var 0))).
+Example reverse_total : total Tuple oneTuple reverseBody = true.
+Proof. reflexivity. Qed.
+Theorem reverse_exact xs : forall n, length xs < n ->
+  run n reverseBody (Tup xs) = ret (Tup (rev xs)).
+Proof.
+  unfold run. induction xs as [|h xs IH]; intros [|n] H; simpl in H; try lia.
+  - reflexivity.
+  - simpl. rewrite (IH n ltac:(lia)). simpl. rewrite append_done.
+    exact (collect_append (rev xs) [h]).
+Qed.
+
+(* swap first two elements: needs two heads in scope *)
+Definition swap2 :=
+  TupleCases oneTuple Input
+    (TupleCases oneTuple (ConsVar 0) (Then (ConsVar 1) (ConsVar 0))).
+Example swap2_ok : total Tuple oneTuple swap2 = true /\ run 1 swap2 (Tup [1;2;3]) = ret (Tup [2;1;3]).
+Proof. split; reflexivity. Qed.
+
+Print Assumptions flat_filter_exact.
+Print Assumptions reverse_exact.

@@ -1,7 +1,7 @@
-(* A sufficient, decidable test for exhaustion. We track the origin of
-   variables independently of their shapes so the check can compose with
-   the existing safety theorem. *)
+(* Termination and size-indexed counts. Each expression satisfies its
+   compiled summary under a hypothesis for calls at smaller ranks. *)
 Require Import Core Erasure.
+Require Export Sizes.
 From Coq Require Import List Arith Lia Bool.
 Import ListNotations.
 
@@ -28,66 +28,6 @@ Lemma append_finished s t :
   finished s -> finished t -> finished (append s t).
 Proof. induction s; simpl; auto. Qed.
 
-Definition rank v := match v with Num n => n | Tup xs => length xs end.
-Inductive origin := Smaller | NoLarger | Unknown.
-Definition related root o v :=
-  match o with
-  | Smaller => rank v < root
-  | NoLarger => rank v <= root
-  | Unknown => True
-  end.
-
-Definition predecessor o :=
-  match o with Unknown => Unknown | _ => Smaller end.
-Lemma pred_related n r o : related r o (Num (S n)) ->
-  related r (predecessor o) (Num n).
-Proof. destruct o; simpl; intuition lia. Qed.
-
-Lemma tail_related h tail r o : related r o (Tup (h :: tail)) ->
-  related r (predecessor o) (Tup tail).
-Proof. destruct o; simpl; intuition lia. Qed.
-
-(* Only direct references preserve a size fact across a bind. In
-   particular Inc must forget it, even inside a predecessor arm. *)
-Definition source (ctx : list origin) current e :=
-  match e with
-  | Input => current
-  | Var i => nth i ctx Unknown
-  | _ => Unknown
-  end.
-
-Fixpoint decreasing ctx current e :=
-  match e with
-  | Self => match current with Smaller => true | _ => false end
-  | Cases _ z p =>
-      decreasing ctx current z && decreasing ctx (predecessor current) p
-  | TupleCases _ z p =>
-      (* Only the tail is smaller. A head can be any natural number. *)
-      decreasing ctx current z && decreasing (Unknown :: ctx) (predecessor current) p
-  | Or a b => decreasing ctx current a && decreasing ctx current b
-  | Then a b => decreasing ctx current a && decreasing ctx (source ctx current a) b
-  | LetIn a b =>
-      decreasing ctx current a && decreasing (source ctx current a :: ctx) current b
-  | One a | All a | AssertOne a => decreasing ctx current a
-  | _ => true
-  end.
-
-Fixpoint answers (P : value -> Prop) s : Prop :=
-  match s with Give v r => P v /\ answers P r | _ => True end.
-
-Lemma source_sound root ctx env o e x call :
-  Forall2 (related root) ctx env -> related root o x ->
-  answers (related root (source ctx o e)) (evalIn call env e x).
-Proof.
-  intros V R.
-  assert (U : forall s, answers (related root Unknown) s).
-  { induction s; simpl; auto. }
-  destruct e; try apply U.
-  - simpl; auto.
-  - simpl. unfold lookup. clear R. revert index.
-    induction V; intros [|i]; simpl; auto.
-Qed.
-
 Lemma bind_finished P s k :
   finished s -> answers P s ->
   (forall v, P v -> finished (k v)) -> finished (bind s k).
@@ -95,66 +35,235 @@ Proof.
   induction s; simpl; auto. intros F [V R] K. apply append_finished; auto.
 Qed.
 
-Lemma decreasing_sound root call
-  (calls : forall y, rank y < root -> finished (call y)) :
-  forall e ctx env o x, decreasing ctx o e = true ->
-  Forall2 (related root) ctx env -> related root o x ->
-  finished (evalIn call env e x).
+(* The size pass is independent of typing. Wrong has no answers and
+   cannot discharge a lower bound. Safety comes from soundIn below. *)
+Lemma hull_ok a b s : counted a s \/ counted b s -> counted (hull a b) s.
 Proof.
-  induction e; intros ctx env o x D V R; simpl in *;
-    try apply andb_true_iff in D as [A B]; try exact I.
-  - destruct x; exact I.
-  - destruct x; exact I.
-  - destruct x; simpl; auto using items_finished.
-  - apply append_finished; [eapply IHe1|eapply IHe2]; eauto.
-  - eapply bind_finished.
-    + eapply IHe1; eauto.
-    + exact (source_sound root ctx env o e1 x call V R).
-    + intros y Y. eapply IHe2; eauto.
-  - apply first_finished. eapply IHe; eauto.
-  - apply collect_finished. eapply IHe; eauto.
-  - apply check_finished. eapply IHe; eauto.
-  - destruct x as [[|n]|]; [eapply IHe1|eapply IHe2|exact I]; eauto using pred_related.
-  - destruct o; try discriminate. apply calls; exact R.
-  - unfold lookup. destruct (nth_error env index); exact I.
-  - unfold addLocal. destruct x, (nth_error env index) as [[|]|]; exact I.
-  - eapply bind_finished.
-    + eapply IHe1; eauto.
-    + exact (source_sound root ctx env o e1 x call V R).
-    + intros y Y. eapply IHe2; [exact B|constructor; eauto|exact R].
-  - destruct x as [|[|h tail]]; [exact I|eapply IHe1; eauto|].
-    eapply IHe2; [exact B|constructor; [exact I|exact V]|].
-    apply (tail_related h); exact R.
-  - unfold consLocal. destruct x, (nth_error env index) as [[|]|]; exact I.
+  unfold counted, hull. simpl. destruct (hi a), (hi b); simpl; intuition lia.
+Qed.
+Lemma through_ok f n i s : i <= n -> counted (f i) s -> counted (through f n) s.
+Proof.
+  induction n; intros L C.
+  - replace i with 0 in C by lia. exact C.
+  - simpl. apply hull_ok. destruct (Nat.eq_dec i (S n)); [right; congruence|left; apply IHn; [lia|exact C]].
+Qed.
+Lemma atGap_ok root g f r s :
+  holds root g r -> counted (f r) s -> counted (atGap g f root) s.
+Proof.
+  destruct g; simpl; intros R C.
+  - rewrite (proj2 (Nat.leb_le d root) ltac:(lia)). replace (root - d) with r by lia. assumption.
+  - rewrite (proj2 (Nat.leb_le d root) ltac:(lia)). eapply through_ok; [|exact C]. lia.
+  - unfold counted; simpl; auto with arith.
+Qed.
+Lemma branch_zero root g z p s :
+  holds root g 0 -> counted z s -> counted (branch g root z p) s.
+Proof.
+  destruct g; simpl; intros R C; try (apply hull_ok; now left).
+  subst. now rewrite Nat.eqb_refl.
+Qed.
+Lemma branch_succ root g z p r s :
+  holds root g (S r) -> counted p s -> counted (branch g root z p) s.
+Proof.
+  destruct g; simpl; intros R C; try (apply hull_ok; now right).
+  destruct (root =? d) eqn:E; [apply Nat.eqb_eq in E; lia|assumption].
 Qed.
 
-(* Fixed arguments have no size relation to the changing input. *)
-Definition initial (ctx : list shape) := repeat Unknown (length ctx).
-Definition totalIn d q ctx body :=
-  acceptsIn d q ctx body && decreasing (initial ctx) NoLarger body.
-Definition total d q body := totalIn d q [] body.
+Lemma answers_map (P Q : value -> Prop) s :
+  (forall v, P v -> Q v) -> answers P s -> answers Q s.
+Proof. intro H. induction s; simpl; intuition. Qed.
+Lemma answers_append P s t :
+  answers P s -> answers P t -> answers P (append s t).
+Proof. induction s; simpl; intuition. Qed.
+Lemma answers_bind P Q s k :
+  answers P s -> (forall v, P v -> answers Q (k v)) -> answers Q (bind s k).
+Proof. induction s; simpl; intros; auto. destruct H. apply answers_append; auto. Qed.
 
-Lemma decreases_finishIn ctx fixed body : Forall2 has ctx fixed ->
-  decreasing (initial ctx) NoLarger body = true ->
-  forall n x, rank x < n -> finished (runIn fixed n body x).
+Section Analysis.
+Variable root : nat.
+Variable f : curve.
+
+Definition models a s :=
+  finished s /\ answers (tracks root (output a)) s /\ counted (step a f root) s.
+
+Lemma wrong_model a : models a Wrong.
+Proof. unfold models, counted. simpl. destruct (hi (step a f root)); simpl; intuition lia. Qed.
+Lemma chain_model a b s k :
+  models a s -> (forall v, tracks root (output a) v -> models b (k v)) ->
+  models (chain a b) (bind s k).
 Proof.
-  intros V D n. induction n; intros x X; [lia|].
-  simpl. eapply (decreasing_sound (rank x)).
-  - intros y Y. apply IHn. lia.
-  - exact D.
-  - clear IHn D. induction V; simpl; constructor; [exact I|assumption].
-  - simpl; lia.
+  intros [F [A C]] K. unfold models, chain, combine. simpl.
+  split; [eapply bind_finished; [exact F|exact A|intros v V; exact (proj1 (K _ V))]|].
+  split.
+  - eapply answers_bind; [exact A|]. intros v V. exact (proj1 (proj2 (K _ V))).
+  - eapply bind_count; [exact A|exact C|]. intros v V. exact (proj2 (proj2 (K _ V))).
 Qed.
 
-Theorem terminationIn d q ctx fixed body : Forall2 has ctx fixed ->
-  totalIn d q ctx body = true ->
+Lemma left_answers a b s :
+  answers (tracks root a) s -> answers (tracks root (merge a b)) s.
+Proof. eapply answers_map. intros v V. apply merge_ok. now left. Qed.
+Lemma right_answers a b s :
+  answers (tracks root b) s -> answers (tracks root (merge a b)) s.
+Proof. eapply answers_map. intros v V. apply merge_ok. now right. Qed.
+
+Lemma zero_model g a b s :
+  holds root g 0 -> models a s -> models (alternatives g a b) s.
+Proof.
+  intros R [F [A C]]. split; [exact F|]. split; simpl.
+  - now apply left_answers.
+  - now apply branch_zero.
+Qed.
+Lemma succ_model g a b r s :
+  holds root g (S r) -> models b s -> models (alternatives g a b) s.
+Proof.
+  intros R [F [A C]]. split; [exact F|]. split; simpl.
+  - now apply right_answers.
+  - eapply branch_succ; eauto.
+Qed.
+End Analysis.
+
+Lemma single_model root f g v : tracks root g v ->
+  models root f (atom g single) (ret v).
+Proof. unfold models, counted; simpl; intuition. Qed.
+
+Lemma items_model root f g xs : holds root g (length xs) ->
+  models root f (Summary true Untracked (fun _ => elements g)) (items xs).
+Proof.
+  intro R. split; [apply items_finished|]. split.
+  - clear R. induction xs; simpl; auto.
+  - assert (E : size (items xs) = length xs) by (clear R; induction xs; simpl; congruence).
+    unfold counted. rewrite E. destruct g; simpl in *; intuition lia.
+Qed.
+
+Lemma collect_count s : counted single (collect s).
+Proof.
+  destruct s; simpl; try (unfold counted; simpl; intuition lia).
+  destruct v; [destruct (collect s); try destruct v|]; unfold counted; simpl; intuition lia.
+Qed.
+
+(* The induction hypothesis for Self is required only at strictly
+   smaller ranks. The caller need not know the callee's result sizes. *)
+Lemma analyze_sound root f call
+  (calls : forall v, rank v < root -> finished (call v) /\ counted (f (rank v)) (call v)) :
+  forall e ctx env g x, descends (analyze ctx g e) = true ->
+  Forall2 (tracks root) ctx env -> tracks root g x ->
+  models root f (analyze ctx g e) (evalIn call env e x).
+Proof.
+  induction e; intros ctx env g x D V R; simpl in D; cbn [analyze evalIn];
+    try apply andb_true_iff in D as [A B].
+  - now apply single_model.
+  - apply single_model. exact I.
+  - unfold models, counted; simpl; intuition.
+  - destruct x; unfold models, counted; simpl; intuition lia.
+  - destruct x; [apply single_model; apply up_ok; exact R|apply wrong_model].
+  - destruct x; [apply wrong_model|apply items_model; exact R].
+  - destruct (IHe1 _ _ _ _ A V R) as [F [P C]].
+    destruct (IHe2 _ _ _ _ B V R) as [G [Q E]].
+    split; [now apply append_finished|]. split; simpl.
+    + apply answers_append; [now apply left_answers|now apply right_answers].
+    + now apply append_count.
+  - apply chain_model; [eapply IHe1; eauto|].
+    intros y Y. eapply IHe2; eauto.
+  - destruct (IHe _ _ _ _ D V R) as [F [P C]].
+    split; [now apply first_finished|]. split; simpl.
+    + destruct (evalIn call env e x); simpl in *; intuition.
+    + now apply first_count.
+  - destruct (IHe _ _ _ _ D V R) as [F _].
+    split; [now apply collect_finished|]. split; [|apply collect_count].
+    generalize (collect (evalIn call env e x)). intro s. induction s; simpl; auto.
+  - destruct (IHe _ _ _ _ D V R) as [F [P C]].
+    split; [now apply check_finished|].
+    destruct (evalIn call env e x); try destruct t; unfold counted; simpl in *; intuition lia.
+  - destruct x as [[|n]|].
+    + apply zero_model; [exact R|eapply IHe1; eauto].
+    + eapply succ_model; [exact R|]. eapply IHe2; [exact B|exact V|].
+      apply down_ok. exact R.
+    + apply wrong_model.
+  - destruct (calls x (strict_lt _ _ _ D R)) as [F C]. split; [exact F|]. split.
+    + generalize (call x). intro s. induction s; simpl; auto.
+    + eapply atGap_ok; eauto.
+  - unfold lookup. revert index. induction V; intros [|i]; simpl; try apply wrong_model.
+    + apply single_model. exact H.
+    + apply IHV.
+  - unfold addLocal. destruct x, (nth_error env index) as [[|]|]; try apply wrong_model.
+    apply single_model. exact I.
+  - apply chain_model; [eapply IHe1; eauto|].
+    intros y Y. eapply IHe2; [exact B|constructor; assumption|exact R].
+  - destruct x as [|[|h xs]].
+    + apply wrong_model.
+    + apply zero_model; [exact R|eapply IHe1; eauto].
+    + eapply succ_model; [exact R|]. eapply IHe2; [exact B|constructor; [exact I|exact V]|].
+      apply down_ok. exact R.
+  - unfold consLocal. destruct x, (nth_error env index) as [[|]|]; try apply wrong_model.
+    apply single_model. apply up_ok. exact R.
+Qed.
+
+Lemma iteration_sound ctx fixed body :
+  Forall2 has ctx fixed -> descends (compileSizes ctx body) = true ->
+  forall k x, rank x < k ->
+    finished (runIn fixed k body x) /\
+    counted (iterateCounts (compileSizes ctx body) k (rank x)) (runIn fixed k body x).
+Proof.
+  intros V D k. induction k as [|k IH]; intros x X; [lia|].
+  assert (C : forall v, rank v < rank x ->
+    finished (runIn fixed k body v) /\
+    counted (iterateCounts (compileSizes ctx body) k (rank v)) (runIn fixed k body v)).
+  { intros v H. apply IH. lia. }
+  assert (E : Forall2 (tracks (rank x)) (repeat Untracked (length ctx)) fixed).
+  { clear IH D C. induction V; simpl; constructor; [exact I|assumption]. }
+  pose proof (analyze_sound _ _ _ C body _ _ _ x D E (Nat.add_0_r _)) as [F [_ B]].
+  split; assumption.
+Qed.
+
+Lemma counted_prefix b s t : extendsTrace s t -> counted b t -> counted b s.
+Proof.
+  intros E [L U]. split.
+  - intro H. rewrite <- (complete_final _ _ H E) in L. exact (L H).
+  - assert (size s <= size t) by (clear L U; induction E; simpl; lia).
+    destruct (hi b); simpl in *; auto; lia.
+Qed.
+
+(* The inferred interval applies at every depth. Its lower endpoint is
+   required on completion, which is guaranteed above the input rank. *)
+Theorem indexed_sound d q ctx fixed body f :
+  Forall2 has ctx fixed -> inferCounts d q ctx body = Some f ->
+  forall x n, has d x ->
+    good (fst q) (f (rank x)) (runIn fixed n body x) /\
+    (rank x < n -> complete (runIn fixed n body x)).
+Proof.
+  intros V. unfold inferCounts, totalIn.
+  destruct (acceptsIn d q ctx body && descends (compileSizes ctx body)) eqn:E;
+    intro H; inversion H; subst; clear H.
+  apply andb_true_iff in E as [A D]. intros x n X.
+  pose proof (fun k => proj1 (soundIn d q ctx fixed body V A k x X)) as S0.
+  destruct (iteration_sound _ _ _ V D (S (rank x)) x (Nat.lt_succ_diag_r _)) as [F B].
+  pose proof (safe_finished _ _ (S0 _) F) as C.
+  destruct (le_dec (S (rank x)) n) as [L|L].
+  - rewrite <- (complete_final _ _ C (more_fuel_leIn fixed body _ n x L)).
+    split; [split; [apply S0|exact B]|auto].
+  - split; [split; [apply S0|]|lia]. eapply counted_prefix; [|exact B].
+    apply more_fuel_leIn. lia.
+Qed.
+
+Theorem terminationIn d q ctx fixed body :
+  Forall2 has ctx fixed -> totalIn d q ctx body = true ->
   forall x n, has d x -> rank x < n -> complete (runIn fixed n body x).
 Proof.
-  unfold totalIn. rewrite andb_true_iff. intros V [A D] x n H N.
-  apply (safe_finished (fst q)).
-  - exact (proj1 (soundIn d q ctx fixed body V A n x H)).
-  - exact (decreases_finishIn ctx fixed body V D n x N).
+  intros V T x n H. assert (E : inferCounts d q ctx body = Some (indexCounts (compileSizes ctx body))).
+  { unfold inferCounts. now rewrite T. }
+  exact (proj2 (indexed_sound _ _ _ _ _ _ V E x n H)).
 Qed.
+
+Corollary indexed_exact d q ctx fixed body f x n k :
+  Forall2 has ctx fixed -> inferCounts d q ctx body = Some f ->
+  has d x -> rank x < n -> f (rank x) = exactly k ->
+  size (runIn fixed n body x) = k.
+Proof.
+  intros V E H N B. destruct (indexed_sound _ _ _ _ _ _ V E x n H) as [[_ [L U]] C].
+  specialize (L (C N)). rewrite B in L, U. simpl in L, U. lia.
+Qed.
+
+Print Assumptions indexed_sound.
+Print Assumptions indexed_exact.
 
 Theorem termination d q body : total d q body = true ->
   forall x n, has d x -> rank x < n -> complete (run n body x).
