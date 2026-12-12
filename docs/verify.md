@@ -49,9 +49,9 @@ inside `check<fx>`, which counts its results. When the body asks something
 of `u` that nothing settles ("is it greater than 5?"), the verification
 splits into two copies, one assuming yes and one no. Each copy is a _world_,
 and its assumptions are its _path condition_. A world whose assumptions
-contradict each other describes no argument and is _discharged_. Every
-argument follows exactly one world, so if every world keeps the effect,
-every call does.
+contradict each other describes no argument and is _discharged_. The idea is to cover every concrete call with
+these worlds. The [check ahead of a fork](verify-forks.md) can break that
+coverage.
 
 ```
 h(x: int)<succeeds> := one{ (x > 5; 1) | (x <= 5; 2) }
@@ -96,7 +96,11 @@ its `relies` set; the row lists those callees, each with its own verdict.
 
 ## What "proved" claims
 
-**Soundness statement.** For every ground argument on which the parameter's
+> **Known counterexamples.** [What a clean world can miss at a fork](verify-forks.md)
+> shows a proved function that fails on every integer, and another that can
+> get stuck. The statement below is a target. The current verifier violates it.
+
+**Intended soundness statement.** For every ground argument on which the parameter's
 matches succeed (an argument in the domain, or one that becomes ground
 there), once per alternative of those matches: if the call's branch's run
 ends, the checked body gives a count the effect allows, and the call is not
@@ -133,12 +137,10 @@ the stuck work is the context's, not the function's: the statement says
 only that the call does not get stuck on its own, which the oracle checks on
 the isolated call (`callWaits` in `src/testing/clean.ts`).
 
-**The check ahead of a fork.** The Machine tries a branch's failing work
-ahead of a fork (departures.md, "The check ahead of a fork"). The
-sequential reading a clean world stands for includes that look-ahead: a
-body that fails after a fork may fail its branch before the fork's
-alternatives run, in the world and in the run alike, and the statement is
-about the outcomes of runs that end, not step for step.
+**The check ahead of a fork.** The Machine tries later work before
+forking. A concrete failure there can skip a recursive call that verify
+takes by declaration. This can happen even with no waits, including when
+the fork itself is hidden inside the callee ([examples](verify-forks.md)).
 
 **Proved only through proved callees.** A world that takes a call by a
 callee's declaration records the callee (`World.relies`). A callee that is
@@ -175,11 +177,10 @@ bind what a stuck world waits on. So every function is inconclusive, reason
 `run-cut`, and no finding is read (`report` in `src/verify.ts`). A correct
 function in a program whose own run exceeds the budget is inconclusive.
 
-"Not stuck" is carried by the same induction as the count ("Why taking a
-recursive call by its own declaration is not circular"). It rests on one
-property that is argued, not proved: the step taken for a call waits
-wherever the call's own work could ("The audit of skolem steps"). The grid
-oracle and the clean sweep test it ("Oracles").
+The proposed induction covers both the count and stuck runs. Besides
+accounting for skipped forks it needs to show that the step taken for a
+call waits wherever the call's own work could ("The audit of skolem steps").
+The grid oracle and the clean sweep test the conclusion ("Oracles").
 
 **Planned: verification after the run.** A clean verification needs only
 the closure, which is a closed value once its captures are known, and
@@ -223,16 +224,12 @@ not clean is read (`readWorlds`, `report`):
 - a closure whose captures were open says so once, `open-capture`, even if
   all its worlds were discharged.
 
-Why. In a world where nothing waits, the scheduler has no choice to make:
-tasks run leftmost first, a choice finds nothing pending before it, and no
-variable is rigid and unbound when an equation reaches it. Such a world,
-instantiated by an argument its path condition allows, is the sequential
-evaluation of the call on that argument (Lemma W of the survey, stated for
-outcomes of runs that end; a conjecture, tested by the clean sweep). Each
-false proof found on the way waited: an equation's order, a range that waits
-on a skolem, an approximation pending while the world went on. So the
-scheduler's rules drop out of the argument for "proved", instead of each
-being an obligation of its own.
+In a world where nothing waits, tasks run leftmost first and a choice
+finds nothing pending before it. Excluding waits removed several earlier
+false proofs. The scheduler still decides whether
+to enter a fork. That decision can change when an argument becomes concrete.
+The [fork examples](verify-forks.md) separate this issue from Lemma W of
+the survey, which concerns a concrete run alone.
 
 Examples, all in `src/verify.clean.test.ts`:
 
@@ -562,7 +559,12 @@ them back too.
 
 ### Why taking a recursive call by its own declaration is not circular
 
-The claim proved of a function is P: "every run on a ground argument of the
+**Gap in this argument.** The induction below needs the last case, “It is
+cut”, to be simulated by the verifier. [A fork inside the callee](verify-forks.md#a-fork-the-verifier-cannot-see)
+shows why that case fails. The induction hypothesis about shorter completed
+calls cannot be applied to a call that never had to finish.
+
+The induction aims to establish P: "every run on a ground argument of the
 domain that ends gives a count the effect allows, and is not stuck". A run
 ends when none of its work can run any more, with results or stuck; one that
 diverges, or that the nesting limit cuts, does not end (proviso 2). Stuck
@@ -1200,15 +1202,12 @@ count is stuck, all as theirs.
   inconclusive: the world waits, and no run is stuck (`unconfirmed`).
 - **Not attempted**: SMT, invariant inference. A declared range is the only
   invariant a recursive call is taken by.
-- **Proved rests on clean worlds, argued, not proved.** Lemma W ("Clean
-  worlds": a world where nothing waits is the sequential evaluation) is a
-  conjecture, and the clean sweep (`src/verify.clean.test.ts`, run with
-  `CLEAN_SWEEP=1`) is its test: every proved function of the corpus of
-  known gaps and of 150 generated programs is run on the oracle's arguments,
-  and none is stuck, breaks its effect, or waits inside the call. Its
-  candidates for failing: the check ahead of a fork, the effect-order gate
-  (it reads the whole program), the nesting limit, a primitive that goes on
-  on a skolem where a concrete step waits. Tuples of unknown length, on the
+- **Clean worlds alone are insufficient** ([counterexamples](verify-forks.md)).
+  The clean sweep (`src/verify.clean.test.ts`, run with `CLEAN_SWEEP=1`)
+  tests proved functions from a fixed corpus and 150 generated programs
+  on the oracle's arguments. The four expected failures about forks are
+  separate from that sweep.
+- Tuples of unknown length, on the
   branch `verify-unknown-length`, can be rebuilt on clean worlds: with every
   outer variable a `for` body mentions known, its rounds are a pure map.
 

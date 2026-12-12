@@ -36,12 +36,13 @@ The guide's introduction says more.
 ## Status
 
 funl is an exploration, not a finished tool, and its verifier is the least
-settled part. "Proved" means: on a known argument in the function's domain,
-if the call's own work ends, it gives a count of results its effect allows.
-That rests on reading only the verification's _clean_ worlds, where nothing
-waited, and the step from a clean world to a real call is argued and tested
-against the machine, not proved. Verify says inconclusive more often than
-the authors' rewriter (mutual recursion and forward references are never
+settled part. A verdict of "proved" aims to guarantee that every call on
+a known argument in the domain gives a count its effect allows if the
+call's own work ends.
+There are [known false proofs](docs/verify-forks.md) even when nothing
+waits. The Machine can skip a fork that verify enters, so a call reported
+as always succeeding can give no results. Verify says inconclusive more
+often than the authors' rewriter (mutual recursion and forward references are never
 proved, for instance), and a finding with no example may be one no run
 shows. [docs/verify.md](docs/verify.md#what-proved-claims) states the claim
 and its limits, [docs/departures.md](docs/departures.md) every difference
