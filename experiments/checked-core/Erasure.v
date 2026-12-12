@@ -21,91 +21,62 @@ Fixpoint erase e :=
 Lemma erase_wf e : wellFormed (erase e) = wellFormed e.
 Proof. induction e; simpl; congruence. Qed.
 
-Lemma first_mono s t : extendsTrace s t -> extendsTrace (first s) (first t).
-Proof. intro H; destruct H; simpl; auto. unfold ret; auto. Qed.
+(* Separate the semantic argument from the particular checker. Erasing
+   an assertion can change a fault. Compare only answers and exhaustion
+   here, then recover the full observation order using safety below.
+   This auxiliary relation does not change evaluation or extendsTrace. *)
+Inductive preserves : trace -> trace -> Prop :=
+  | keep_done : preserves Done Done
+  | keep_cut t : preserves Cut t
+  | allow_fault t : preserves Wrong t
+  | keep_answer v s t : preserves s t -> preserves (Give v s) (Give v t).
+#[local] Hint Constructors preserves : core.
 
-Lemma bind_mono_safe t s s' k h :
-  safe t s -> extendsTrace s s' -> (forall v, has t v -> extendsTrace (k v) (h v)) ->
-  extendsTrace (bind s k) (bind s' h).
+Lemma preserves_refl s : preserves s s.
+Proof. induction s; auto. Qed.
+Lemma preserves_append s t r q :
+  preserves s t -> preserves r q -> preserves (append s r) (append t q).
+Proof. intros H K. induction H; simpl; auto. Qed.
+Lemma preserves_bind s t k h :
+  preserves s t -> (forall v, preserves (k v) (h v)) ->
+  preserves (bind s k) (bind t h).
+Proof. intros H K. induction H; simpl; auto using preserves_append. Qed.
+Lemma preserves_collect s t :
+  preserves s t -> preserves (collect s) (collect t).
 Proof.
-  intros S H K. induction H; simpl in *; auto.
-  destruct S. apply append_mono; auto.
+  intro H. induction H; simpl; auto using preserves_refl.
+  destruct v; [|auto]. destruct IHpreserves; simpl; auto.
+  destruct v; auto using preserves_refl.
 Qed.
+Lemma preserves_first s t : preserves s t -> preserves (first s) (first t).
+Proof. intro H. destruct H; simpl; auto using preserves_refl. Qed.
+Lemma preserves_check s t : preserves s t -> preserves (check s) t.
+Proof. intro H. destruct H; simpl; auto. destruct H; simpl; unfold ret; auto. Qed.
 
-Lemma check_below t s s' : good t single s -> extendsTrace s s' -> extendsTrace (check s) s'.
+Lemma erase_sem f g (calls : forall v, preserves (f v) (g v)) :
+  forall e env x, preserves (evalIn f env e x) (evalIn g env (erase e) x).
 Proof.
-  intros [S [L U]] H. destruct H; simpl in *.
-  - auto.
-  - exfalso. specialize (L I). lia.
-  - contradiction.
-  - destruct S as [V S]. destruct H; simpl in *.
-    + auto.
-    + unfold ret; auto.
-    + contradiction.
-    + lia.
+  induction e; intros env x; simpl; auto using preserves_refl,
+    preserves_append, preserves_bind, preserves_first, preserves_collect, preserves_check.
+  - destruct x as [[|n]|]; auto.
+  - destruct x as [|[|h tail]]; auto.
 Qed.
+Lemma safe_preserves u s t : safe u s -> preserves s t -> extendsTrace s t.
+Proof. intros S H. induction H; simpl in *; intuition. Qed.
 
-Section E.
-Variable domain : shape.
-Variable declared : spec.
-Variables f g : value -> trace.
-Hypothesis fgood : forall x, has domain x -> good (fst declared) (snd declared) (f x).
-Hypothesis fg : forall x, has domain x -> extendsTrace (f x) (g x).
-
-Lemma erase_sem : forall e ctx env t0 u c x, Forall2 has ctx env ->
-  inferIn domain declared ctx e t0 = Some (u,c) -> has t0 x ->
-  extendsTrace (evalIn f env e x) (evalIn g env (erase e) x).
+Theorem safe_erasure u fixed body n x :
+  safe u (runIn fixed n body x) ->
+  extendsTrace (runIn fixed n body x) (runIn fixed n (erase body) x).
 Proof.
-  induction e; intros ctx env t0 u c x V I H; simpl in *; try apply stable.
-  - destruct (inferIn domain declared ctx e1 t0) as [[v a]|] eqn:A; try discriminate.
-    destruct (inferIn domain declared ctx e2 t0) as [[w b]|] eqn:D; try discriminate.
-    apply append_mono; eauto.
-  - destruct (inferIn domain declared ctx e1 t0) as [[v a]|] eqn:A; try discriminate.
-    destruct (inferIn domain declared ctx e2 v) as [[w b]|] eqn:D; try discriminate.
-    apply (bind_mono_safe v); eauto.
-    exact (proj1 (infer_sound domain declared f fgood _ _ _ _ _ _ _ V A H)).
-  - destruct (inferIn domain declared ctx e t0) as [[v a]|] eqn:A; try discriminate.
-    apply first_mono; eauto.
-  - destruct (inferIn domain declared ctx e t0) as [[v a]|] eqn:A; try discriminate.
-    apply collect_mono; eauto.
-  - destruct (inferIn domain declared ctx e t0) as [[v a]|] eqn:A; try discriminate.
-    destruct (subcount a single) eqn:S; try discriminate.
-    apply (check_below v); eauto.
-    apply (widen v v a single); [unfold fits; simpl; rewrite S; destruct v; reflexivity|].
-    eapply infer_sound; eauto.
-  - destruct (inferIn domain declared ctx e1 Number) as [[v a]|] eqn:A; try discriminate.
-    destruct (inferIn domain declared ctx e2 Number) as [[w b]|] eqn:D; try discriminate.
-    destruct (subtype t0 Number) eqn:T; simpl in I; try discriminate.
-    pose proof (sub_has _ _ _ T H) as N.
-    destruct x as [[|n]|]; try contradiction; eauto.
-  - destruct (subtype t0 domain) eqn:T; try discriminate.
-    apply fg. eapply sub_has; eauto.
-  - destruct (inferIn domain declared ctx e1 t0) as [[v a]|] eqn:A; try discriminate.
-    destruct (inferIn domain declared (v :: ctx) e2 t0) as [[w b]|] eqn:D; try discriminate.
-    apply (bind_mono_safe v).
-    + exact (proj1 (infer_sound domain declared f fgood _ _ _ _ _ _ _ V A H)).
-    + eapply IHe1; eauto.
-    + intros y Y. eapply IHe2; [|exact D|exact H]. constructor; assumption.
-  - destruct (inferIn domain declared ctx e1 Tuple) as [[v a]|] eqn:A; try discriminate.
-    destruct (inferIn domain declared (Number :: ctx) e2 Tuple) as [[w b]|] eqn:D;
-      try discriminate.
-    destruct (subtype t0 Tuple) eqn:T; simpl in I; try discriminate.
-    pose proof (sub_has _ _ _ T H) as N.
-    destruct x as [|[|h tail]]; try contradiction.
-    + eapply IHe1; eauto.
-    + eapply IHe2; [|exact D|exact Logic.I]. constructor; [exact Logic.I|exact V].
+  intro S. eapply safe_preserves; [exact S|].
+  clear S. revert x. induction n; intro x; simpl; auto using erase_sem.
 Qed.
-End E.
 
 Theorem erasureIn domain declared ctx fixed body :
   Forall2 has ctx fixed -> acceptsIn domain declared ctx body = true ->
   forall n x, has domain x -> extendsTrace (runIn fixed n body x) (runIn fixed n (erase body) x).
 Proof.
-  intros V A. induction n; intros x H; simpl; auto.
-  pose proof (soundIn domain declared ctx fixed body V A n) as K.
-  unfold acceptsIn in A. apply andb_true_iff in A as [_ A].
-  destruct (inferIn domain declared ctx body domain) as [[u c]|] eqn:E; try discriminate.
-  eapply erase_sem; eauto.
+  intros V A n x H. eapply safe_erasure. exact (proj1 (soundIn _ _ _ _ _ V A n x H)).
 Qed.
 
 Theorem erasure domain declared body : accepts domain declared body = true ->

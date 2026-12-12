@@ -236,6 +236,7 @@ Proof.
   apply andb_true_iff in E as [A D]. intros x n X.
   pose proof (fun k => proj1 (soundIn d q ctx fixed body V A k x X)) as S0.
   destruct (iteration_sound _ _ _ V D (S (rank x)) x (Nat.lt_succ_diag_r _)) as [F B].
+  rewrite (index_stable ctx body D (rank x) _ (Nat.lt_succ_diag_r _)) in B.
   pose proof (safe_finished _ _ (S0 _) F) as C.
   destruct (le_dec (S (rank x)) n) as [L|L].
   - rewrite <- (complete_final _ _ C (more_fuel_leIn fixed body _ n x L)).

@@ -144,9 +144,7 @@ Fixpoint iterateCounts (a : summary) k : curve :=
   | 0 => fun _ => many
   | S m => step a (iterateCounts a m)
   end.
-Definition indexCounts a : curve := fun r => iterateCounts a (S r) r.
-Definition inferCounts d q ctx body : option curve :=
-  if totalIn d q ctx body then Some (indexCounts (compileSizes ctx body)) else None.
+Definition referenceCounts a : curve := fun r => iterateCounts a (S r) r.
 
 (* The recurrence has a unique solution. A step at r cannot inspect
    the supplied curve at r or above. This property is syntactic, even
@@ -179,17 +177,64 @@ Variable body : expr.
 Let a := compileSizes ctx body.
 Hypothesis D : descends a = true.
 
-Lemma index_stable r : forall k, r < k -> iterateCounts a k r = indexCounts a r.
+Lemma reference_stable r : forall k, r < k -> iterateCounts a k r = referenceCounts a r.
 Proof.
   induction r as [r IH] using lt_wf_ind. intros [|k] N; [lia|].
-  unfold indexCounts. cbn [iterateCounts]. apply step_local; [exact D|].
+  unfold referenceCounts. cbn [iterateCounts]. apply step_local; [exact D|].
   intros i L. rewrite (IH i L k), (IH i L r) by lia. reflexivity.
 Qed.
 
+Theorem reference_equation r : referenceCounts a r = step a (referenceCounts a) r.
+Proof.
+  unfold referenceCounts at 1. cbn [iterateCounts]. apply step_local; [exact D|].
+  intros i L. now apply reference_stable.
+Qed.
+
+End Recurrence.
+
+(* Compute each preceding rank once under call-by-value evaluation.
+   The table is a chain of functions. Looking up a rank can take linear
+   time. The proof only relies on lookups in the filled part. *)
+Fixpoint tabulate (a : summary) (n : nat) : curve :=
+  match n with
+  | 0 => fun _ => many
+  | S m =>
+      let prev := tabulate a m in
+      let value := step a prev m in
+      fun i => if i =? m then value else prev i
+  end.
+Definition indexCounts a : curve := fun r => step a (tabulate a r) r.
+Definition inferCounts d q ctx body : option curve :=
+  if totalIn d q ctx body then Some (indexCounts (compileSizes ctx body)) else None.
+
+Section Table.
+Variable ctx : list shape.
+Variable body : expr.
+Let a := compileSizes ctx body.
+Hypothesis D : descends a = true.
+
+Lemma tabulate_correct n : forall i, i < n -> tabulate a n i = referenceCounts a i.
+Proof.
+  induction n as [|n IH]; intros i L; [lia|].
+  cbn [tabulate]. destruct (i =? n) eqn:E.
+  - apply Nat.eqb_eq in E. subst. unfold a. rewrite (reference_equation ctx body D n).
+    apply step_local; assumption.
+  - apply Nat.eqb_neq in E. apply IH. lia.
+Qed.
+
+Theorem index_correct r : indexCounts a r = referenceCounts a r.
+Proof.
+  unfold indexCounts, a. rewrite (reference_equation ctx body D r).
+  apply step_local; [exact D|apply tabulate_correct].
+Qed.
+
+Lemma index_stable r : forall k, r < k -> iterateCounts a k r = indexCounts a r.
+Proof. rewrite index_correct. apply reference_stable. exact D. Qed.
+
 Theorem index_equation r : indexCounts a r = step a (indexCounts a) r.
 Proof.
-  unfold indexCounts at 1. cbn [iterateCounts]. apply step_local; [exact D|].
-  intros i L. now apply index_stable.
+  unfold indexCounts at 1. apply step_local; [exact D|].
+  intros i L. rewrite index_correct. now apply tabulate_correct.
 Qed.
 
 Theorem index_unique (f : curve) :
@@ -198,5 +243,6 @@ Proof.
   intros E r. induction r as [r IH] using lt_wf_ind.
   rewrite index_equation, (E r). apply step_local; assumption.
 Qed.
-End Recurrence.
+End Table.
+Print Assumptions index_correct.
 Print Assumptions index_unique.

@@ -8,7 +8,7 @@ alone. In particular there is no translation theorem about funl or Verse.
 
 ## Three questions about one definition
 
-The model checks a body once, with no unfolding budget. Each judgment is a
+The three basic checks inspect the syntax without unfolding recursion. Each is a
 Coq function returning a boolean. Each has a theorem explaining a positive
 answer for every input in the declared domain.
 
@@ -22,6 +22,11 @@ For a total definition, `inferCounts` also returns a function from the input
 rank to an interval of answer counts. [Size-indexed cardinality](#size-indexed-cardinality)
 shows how the same body can have exactly one answer on the empty tuple
 and exactly 101 answers on every tuple of length 100.
+
+There is also a [refined check](#when-can-a-count-justify-an-assertion)
+for definitions whose safety needs size information. It can use a
+count proof to justify a declaration or an assertion. A certificate
+for all input sizes requires a proof in Coq when the basic checks fail.
 
 For example, take numbers as input and output. Use [0,∞] for the first four rows and [1,1] for the last.
 
@@ -50,6 +55,9 @@ before the addition of structural tuple recursion in [Tuples.v](Tuples.v).
 [REVIEW-3.md](REVIEW-3.md) reviews the tuple step at `fb82d20`. Its
 appendix records the old rejection of `twoDown` and `one_tail`. Both
 now pass in [SizeChecks.v](SizeChecks.v).
+[REVIEW-4.md](REVIEW-4.md) reviews the size analysis at `185773f`.
+[RefinementChecks.v](RefinementChecks.v) revisits its assertion and
+performance examples.
 
 ## One example that decides the design
 
@@ -72,6 +80,76 @@ The boundary is **demand**. In `One (Or (Lit (Num 3)) bad)`, the right arm
 is never demanded. This expression returns 3 even when `bad` is the last
 row above. The checker conservatively checks both arms and rejects it.
 That lost precision is an example in the proof file.
+
+## When can a count justify an assertion?
+
+Consider a function that returns 7 on the empty tuple and the first
+element otherwise. To expose a gap in the ordinary checker, the empty
+arm also enumerates the input. That enumeration always yields nothing.
+
+```text
+firstOrSeven []       = 7 | each []
+firstOrSeven (h : xs) = h
+```
+
+The ordinary interval for `Each` is [0,∞]. Adding the literal gives
+[1,∞], which leaves open the possibility of a second answer. The size
+analysis knows that the empty arm runs at length zero. It proves
+exactly one answer there. The other arm simply returns the head.
+
+The example is called `zeroEach` in [RefinementChecks.v](RefinementChecks.v).
+The following queries give the interval seen by the caller.
+
+```coq
+Require Import Core Checks Refinement RefinementChecks.
+From Coq Require Import List.
+Import ListNotations.
+Eval vm_compute in checkedCount Tuple oneNumber [] (AssertOne zeroEach) 3.
+(* Some [1,1] *)
+Eval vm_compute in checkedCount Number oneNumber [] (AssertOne (Fail Number)) 0.
+(* None *)
+```
+
+**Check the operand first.** An assertion promises one answer if it
+succeeds. Even `AssertOne (Fail Number)` therefore has a raw count
+curve of [1,1]. It faults on every input at positive depth. Using
+the assertion's own result to justify that promise would be circular.
+
+Both traversals use the same shape and interval rules in `inferNode`.
+[Refinement.v](Refinement.v) intersects a checked expression's interval
+with the size bound for that expression, then passes the narrower result
+to its parent. A type error still rejects the program. A successful
+`checkedCount` query returns the intersection of the declaration and
+the inferred curve at the requested rank. The theorem `meet_spec`
+says precisely that both count contracts hold. `checked_count_consistent`
+rules out an empty interval in a successful answer.
+
+**Check the recursive assumptions too.** A local check at rank one
+can rely on the declaration for rank zero. In `badBase`, this local
+check succeeds but the base case faults. The public check rejects it.
+
+| Entry point                    | What a positive result covers                                                                |
+| ------------------------------ | -------------------------------------------------------------------------------------------- |
+| `verifyThrough d q ctx body r` | All inputs in d of ranks 0 through r, with all well-shaped fixed arguments                   |
+| `checkedCount d q ctx body r`  | An answer-count interval for rank r, after checking through r                                |
+| `Certified d q ctx body`       | All ranks, via the ordinary totality check or a proof of the local obligation for every rank |
+
+A finite check makes no promise about larger inputs. `emptyOnly`
+passes at rank zero and fails at one. In contrast, `stronger_fit`,
+`stronger_assert` and `recursive_certificate` prove their claims for
+every length, by considering zero and an arbitrary successor.
+`None` can also mean structural termination was unknown. Streams
+continue to use `accepts` and `productive`.
+
+The main theorem `verified_sound` gives safety, output shape and the
+combined upper bound at **every** unfolding depth. The lower bound
+holds on exhaustion, guaranteed above the input rank. The proof first
+uses smaller calls to establish these facts at sufficient depth.
+Increasing depth can only fill a `Cut`, so the upper bound and safety
+also hold for earlier observations. `certified_sound` removes the
+rank limit with a universal certificate. `external_assertion` covers
+checking a call's result from outside, while `refine_sound` covers
+assertions inside the recursive computation.
 
 ## What is proved
 
@@ -204,7 +282,8 @@ removed leaves `Exact 0` and fails. The numeric analogue `reset` loops on 1.
 A local keeps the fact for the answer it holds. `One`, `FilterNum` and
 `AssertOne` preserve the fact about answers they pass through. Choice
 keeps an exact gap when both alternatives agree. Gaps of one and two
-give `AtLeast 1`. A recursive call can return an arbitrarily large
+give `AtLeast 1`. An untracked arm loses the gap, even when it is
+a `Fail` that cannot return an answer. A recursive call can return an arbitrarily large
 value, so its answers start with `Untracked`.
 
 ## Structural recursion on tuples
@@ -286,9 +365,10 @@ C(0)     = 1
 C(n + 1) = 1 + C(n)
 ```
 
-`inferCounts domain declaration fixedShapes body` returns `None` if the
-safety or structural termination check fails. Otherwise it returns
-`Some f` where `f : nat -> bounds`. The checker builds the recurrence
+The original `inferCounts domain declaration fixedShapes body` interface
+requires `totalIn` to pass. It returns just the indexed contribution,
+`Some f` where `f : nat -> bounds`, or `None` on rejection. Use
+`checkedCount` for the combined result at a particular rank. The checker builds the recurrence
 from the syntax. It needs no input values, sample lengths or recursion
 budget. Here are examples after importing [SizeChecks.v](SizeChecks.v).
 
@@ -298,7 +378,9 @@ Eval compute in evenIndex 3.    (* B 0 (Some 0) *)
 Eval compute in eitherIndex 2.  (* B 0 (Some 2) *)
 ```
 
-`Each` gives exactly r answers on a tuple of known rank r. Choice adds
+`Each` gives exactly r answers on a tuple whose length r is known
+relative to the entry rank. Literal tuples and fixed arguments have
+no such offset, even when their lengths are obvious to a reader. Choice adds
 counts. Sequencing multiplies by the bounds that hold for every input
 to the continuation. The same arithmetic proves both the ordinary
 and the indexed judgments in [Core.v](Core.v). For example,
@@ -329,11 +411,23 @@ Three results separate the analysis from the particular examples.
   and `split_formula` prove both endpoints are n+1 for all lengths.
 
 The executable analysis produces a recurrence. Its closed forms are
-separate Coq proofs. Querying a large rank can be costly because
-`through` may revisit smaller ranks. The original declaration still
-governs `accepts` and `AssertOne`. Both contracts apply, and each can
-be more precise on different expressions. For example, the size pass
-alone gives `FilterNum` [0,1] even on a statically numeric input.
+separate Coq proofs. The two contributions can differ. For example, the
+curve for `FilterNum` gives [0,1], but a checked declaration on numeric
+input can justify [1,1]. Their intersection gives [1,1].
+
+### Computing a bound
+
+The reference evaluator iterates the recurrence r+1 times for rank r.
+Two calls to the same smaller rank can duplicate work exponentially,
+even with no answers. The executable `indexCounts` now builds a table
+from rank zero upwards. Call-by-value evaluation shares the earlier
+entries. `index_correct` proves agreement with the reference evaluator
+for every structurally decreasing body and every rank.
+
+This is a cost improvement for evaluating one curve. A lookup can still
+walk a linear chain, `through` can inspect several ranks and the refined
+check can build a table for each separate rank obligation. Neither the
+proof nor the evaluator imposes a limit on the number of answers.
 
 ### Ordered splits
 
@@ -404,7 +498,14 @@ versions. For a guarded definition with finite upper bound h,
   `Cases` or `TupleCases` annotation. The lower bound alone still cannot force an answer.
 - A zero upper bound annihilates an unbounded factor in sequencing.
   `One` preserves a zero upper bound. The shape of an impossible arm can
-  still widen a join. The size pass can recover the rank of some tuples.
+  still widen a join and discard a size fact.
+- [Compatibility.v](Compatibility.v) proves that replacing the older
+  descent test with the size pass preserves every positive `totalIn`
+  and `productiveIn` result under the shared shape rules.
+- `safe_erasure` proves the observation guarantee from safety alone.
+  `verified_erasure` applies it to refined checks, including definitions
+  that fail the original interval test. This proves equality at sufficient
+  depth. Rechecking the erased syntax is a separate question.
 - Removing every `AssertOne` preserves acceptance and extends the trace
   at the same depth (`erase_accepts`, `erasure`). Completed observations
   are equal (`completed_erasure`). For a total definition equality holds
@@ -435,9 +536,9 @@ relational, while keeping the existing obligations explicit.
    the same concatenation relation and no bindings leak between alternatives.
    This tests backwards execution without a general suspension scheduler.
 2. **Refinements.** Track the lengths of both components of a split and
-   prove their sum is the input length. Investigate how indexed counts
-   can discharge assertions. Keep arbitrary executable
-   predicates as filters. Using one as an assertion requires evidence that
+   prove their sum is the input length. Explore automatic proofs of
+   all-rank obligations for a decidable subset of recurrences. Keep
+   arbitrary executable predicates as filters. Using one as an assertion requires evidence that
    it succeeds exactly once on the inputs reaching it.
 3. **Out-of-order equations.** Try scheduling a dependency-respecting
    sequence within a pure deterministic block. Prove the transformation
@@ -475,7 +576,10 @@ cp *.v "$proofdir/"
   coqc Tuples.v
   coqc SizeChecks.v
   coqc Splits.v
-  coqchk -silent ProgressErasure Checks Tuples SizeChecks Splits
+  coqc Refinement.v
+  coqc RefinementChecks.v
+  coqc Compatibility.v
+  coqchk -silent Compatibility ProgressErasure RefinementChecks
 )
 ```
 

@@ -145,16 +145,25 @@ Proof.
   intros [P C] [Q D]. split; [now apply append_safe|now apply append_count].
 Qed.
 
+Lemma times_good_on (P : value -> Prop) t u a b s k :
+  good t a s -> answers P s ->
+  (forall v, has t v -> P v -> good u b (k v)) ->
+  good u (times a b) (bind s k).
+Proof.
+  intros [S C] A K. split.
+  - clear C. induction s; simpl in *; try tauto.
+    destruct S as [V R], A as [F G]. apply append_safe; [exact (proj1 (K v V F))|auto].
+  - eapply (bind_count (fun v => has t v /\ P v)); [|exact C|].
+    + clear C. induction s; simpl in *; intuition.
+    + intros v [H Y]. exact (proj2 (K v H Y)).
+Qed.
+
 Lemma times_good t u a b s k :
   good t a s -> (forall v, has t v -> good u b (k v)) ->
   good u (times a b) (bind s k).
 Proof.
-  intros [P C] K. split.
-  - clear C. induction s; simpl in *; try tauto.
-    destruct P as [V R]. apply append_safe; [exact (proj1 (K v V))|auto].
-  - eapply (bind_count (has t)); [|exact C|].
-    + clear C. induction s; simpl in *; intuition.
-    + intros v H. exact (proj2 (K v H)).
+  intros G K. eapply (times_good_on (fun _ => True)); [exact G| |auto].
+  clear G. induction s; simpl; auto.
 Qed.
 
 Lemma first_good t b s : good t b s -> good t (take1 b) (first s).
@@ -305,7 +314,12 @@ Section Checker.
 Variable domain : shape.
 Variable declared : spec.
 
-Fixpoint inferIn (ctx : list shape) e t : option spec :=
+(* One set of shape and interval rules for both traversals. Each child
+   receives its own lexical context and input shape. The indexed traversal
+   additionally intersects its result with a rank-dependent bound. *)
+Definition child := list shape -> shape -> option spec.
+Definition noChild : child := fun _ _ => None.
+Definition inferNode (ctx : list shape) e t (leftChild rightChild : child) : option spec :=
   match e with
   | Input => Some (t, single)
   | Lit v => Some (match v with Num _ => Number | Tup _ => Tuple end, single)
@@ -315,37 +329,37 @@ Fixpoint inferIn (ctx : list shape) e t : option spec :=
   | Inc => if subtype t Number then Some (Number, single) else None
   | Each => if subtype t Tuple then Some (Number, many) else None
   | Or a b =>
-      match inferIn ctx a t, inferIn ctx b t with
+      match leftChild ctx t, rightChild ctx t with
       | Some (u,c), Some (v,d) =>
           Some (join u v, plus c d)
       | _, _ => None
       end
   | Then a b =>
-      match inferIn ctx a t with
+      match leftChild ctx t with
       | Some (u,c) =>
-          match inferIn ctx b u with
+          match rightChild ctx u with
           | Some (v,d) => Some (v, times c d)
           | None => None
           end
       | None => None
       end
   | One a =>
-      match inferIn ctx a t with
+      match leftChild ctx t with
       | Some (u,c) => Some (u, take1 c)
       | None => None
       end
   | All a =>
-      match inferIn ctx a t with
+      match leftChild ctx t with
       | Some (Number,_) => Some (Tuple,single)
       | _ => None
       end
   | AssertOne a =>
-      match inferIn ctx a t with
+      match leftChild ctx t with
       | Some (u,c) => if subcount c single then Some (u,single) else None
       | None => None
       end
   | Cases q z p =>
-      match inferIn ctx z Number, inferIn ctx p Number with
+      match leftChild ctx Number, rightChild ctx Number with
       | Some a, Some b =>
           if subtype t Number && fits a q && fits b q then Some q else None
       | _, _ => None
@@ -359,16 +373,16 @@ Fixpoint inferIn (ctx : list shape) e t : option spec :=
       | _, _ => None
       end
   | LetIn a b =>
-      match inferIn ctx a t with
+      match leftChild ctx t with
       | Some (u,c) =>
-          match inferIn (u :: ctx) b t with
+          match rightChild (u :: ctx) t with
           | Some (v,d) => Some (v, times c d)
           | None => None
           end
       | None => None
       end
   | TupleCases q z p =>
-      match inferIn ctx z Tuple, inferIn (Number :: ctx) p Tuple with
+      match leftChild ctx Tuple, rightChild (Number :: ctx) Tuple with
       | Some a, Some b =>
           if subtype t Tuple && fits a q && fits b q then Some q else None
       | _, _ => None
@@ -378,6 +392,15 @@ Fixpoint inferIn (ctx : list shape) e t : option spec :=
       | Tuple, Some Number => Some (Tuple,single)
       | _, _ => None
       end
+  end.
+
+Fixpoint inferIn (ctx : list shape) e t : option spec :=
+  match e with
+  | Or a b | Then a b | LetIn a b | Cases _ a b | TupleCases _ a b =>
+      inferNode ctx e t (fun c => inferIn c a) (fun c => inferIn c b)
+  | One a | All a | AssertOne a =>
+      inferNode ctx e t (fun c => inferIn c a) noChild
+  | _ => inferNode ctx e t noChild noChild
   end.
 
 Definition infer := inferIn [].
