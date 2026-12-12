@@ -205,7 +205,9 @@ Qed.
 
 (* An expression consumes one value and produces zero or more values.
    Cases sends zero to the first arm and the predecessor to the second.
-   The signatures on Fail and Cases are static annotations. *)
+   TupleCases sends [] to the first arm. In the second arm the
+   input is the tail and local 0 is the numeric head.
+   The signatures on Fail, Cases and TupleCases are static annotations. *)
 Inductive expr :=
   | Input | Lit (v : value) | Fail (t : shape)
   | FilterNum | Inc | Each
@@ -214,15 +216,23 @@ Inductive expr :=
   | Cases (q : spec) (z p : expr)
   | Self
   | Var (index : nat) | AddVar (index : nat)
-  | LetIn (rhs body : expr).
+  | LetIn (rhs body : expr)
+  | TupleCases (q : spec) (empty nonempty : expr)
+  | ConsVar (index : nat).
 
-(* Index 0 names the nearest LetIn. A binding belongs to one answer
+(* Index 0 names the nearest binder. A binding belongs to one answer
    and one lexical scope. Self starts a fresh invocation. *)
 Definition lookup (env : list value) i :=
   match nth_error env i with Some v => ret v | None => Wrong end.
 Definition addLocal (env : list value) i x :=
   match x, nth_error env i with
   | Num n, Some (Num m) => ret (Num (n + m))
+  | _, _ => Wrong
+  end.
+
+Definition consLocal (env : list value) i x :=
+  match x, nth_error env i with
+  | Tup xs, Some (Num n) => ret (Tup (n :: xs))
   | _, _ => Wrong
   end.
 
@@ -249,15 +259,24 @@ Fixpoint evalIn (call : value -> trace) (env : list value) e x : trace :=
   | Var i => lookup env i
   | AddVar i => addLocal env i x
   | LetIn a b => bind (evalIn call env a x) (fun v => evalIn call (v :: env) b x)
+  | TupleCases _ z p =>
+      match x with
+      | Tup [] => evalIn call env z x
+      | Tup (h :: tail) => evalIn call (Num h :: env) p (Tup tail)
+      | Num _ => Wrong
+      end
+  | ConsVar i => consLocal env i x
   end.
 Definition eval call := evalIn call [].
 
-(* Fuel bounds recursive unfolding depth only. *)
-Fixpoint run fuel body : value -> trace :=
+(* Fuel bounds recursive unfolding depth only. Self starts again with
+   the same fixed arguments, never with the caller's local bindings. *)
+Fixpoint runIn (fixed : list value) fuel body : value -> trace :=
   match fuel with
   | 0 => fun _ => Cut
-  | S n => eval (run n body) body
+  | S n => evalIn (runIn fixed n body) fixed body
   end.
+Definition run := runIn [].
 
 Section Checker.
 Variable domain : shape.
@@ -325,6 +344,17 @@ Fixpoint inferIn (ctx : list shape) e t : option spec :=
           end
       | None => None
       end
+  | TupleCases q z p =>
+      match inferIn ctx z Tuple, inferIn (Number :: ctx) p Tuple with
+      | Some a, Some b =>
+          if subtype t Tuple && fits a q && fits b q then Some q else None
+      | _, _ => None
+      end
+  | ConsVar i =>
+      match t, nth_error ctx i with
+      | Tuple, Some Number => Some (Tuple,single)
+      | _, _ => None
+      end
   end.
 
 Definition infer := inferIn [].
@@ -332,14 +362,15 @@ Definition valid (q : spec) :=
   match hi (snd q) with Some h => lo (snd q) <=? h | None => true end.
 Fixpoint wellFormed e :=
   match e with
-  | Cases q z p => valid q && wellFormed z && wellFormed p
+  | Cases q z p | TupleCases q z p => valid q && wellFormed z && wellFormed p
   | Or a b | Then a b | LetIn a b => wellFormed a && wellFormed b
   | One a | All a | AssertOne a => wellFormed a
   | _ => true
   end.
-Definition accepts body :=
+Definition acceptsIn ctx body :=
   valid declared && wellFormed body &&
-  match infer body domain with Some p => fits p declared | None => false end.
+  match inferIn ctx body domain with Some p => fits p declared | None => false end.
+Definition accepts := acceptsIn [].
 Definition meets (q : spec) s := good (fst q) (snd q) s.
 
 Lemma widen_shape t u b s :
@@ -412,19 +443,38 @@ Proof.
     destruct (inferIn (v :: ctx) e2 t0) as [[w b]|] eqn:D; inversion I; subst.
     eapply times_good; [eapply IHe1; eauto|]. intros y Y.
     eapply IHe2; [|exact D|exact H]. constructor; assumption.
+  - destruct (inferIn ctx e1 Tuple) as [[v a]|] eqn:A; try discriminate.
+    destruct (inferIn (Number :: ctx) e2 Tuple) as [[w b]|] eqn:D; try discriminate.
+    destruct (subtype t0 Tuple && fits (v,a) q && fits (w,b) q) eqn:B0;
+      inversion I; subst.
+    rewrite !andb_true_iff in B0. destruct B0 as [[T F] G].
+    pose proof (sub_has _ _ _ T H) as N.
+    destruct x as [|[|h tail]]; try contradiction.
+    + eapply widen; [exact F|]. eapply IHe1; eauto.
+    + eapply widen; [exact G|]. eapply IHe2; [|exact D|exact Logic.I].
+      constructor; [exact Logic.I|exact Valid].
+  - destruct t0; try discriminate.
+    destruct (nth_error ctx index) as [[| |]|] eqn:E; inversion I; subst.
+    destruct (lookup_has _ _ Valid index _ E) as [y [Y T]].
+    unfold consLocal. rewrite Y. destruct x,y; try contradiction.
+    apply ret_good. exact Logic.I.
+Qed.
+
+Theorem soundIn ctx fixed body : Forall2 has ctx fixed -> acceptsIn ctx body = true ->
+  forall fuel x, has domain x -> meets declared (runIn fixed fuel body x).
+Proof.
+  intros V A. induction fuel; intros x H; simpl.
+  - apply cut_good.
+  - unfold acceptsIn in A. apply andb_true_iff in A as [_ A].
+    destruct (inferIn ctx body domain) as [[u c]|] eqn:E; try discriminate.
+    unfold meets. apply (widen u (fst declared) c (snd declared)).
+    + destruct declared; exact A.
+    + eapply infer_sound; eauto.
 Qed.
 
 Theorem sound body : accepts body = true ->
   forall fuel x, has domain x -> meets declared (run fuel body x).
-Proof.
-  intro A. induction fuel; intros x H; simpl.
-  - apply cut_good.
-  - unfold accepts in A. apply andb_true_iff in A as [_ A].
-    destruct (infer body domain) as [[u c]|] eqn:E; try discriminate.
-    unfold meets. apply (widen u (fst declared) c (snd declared)).
-    + destruct declared; exact A.
-    + unfold eval. eapply infer_sound; eauto using Forall2_nil.
-Qed.
+Proof. apply (soundIn [] [] body). constructor. Qed.
 End Checker.
 Print Assumptions sound.
 
@@ -471,14 +521,19 @@ Proof.
     bind_mono, check_mono, collect_mono.
   - specialize (IHe env x). inversion IHe; subst; simpl; auto using stable.
   - destruct x as [[|n]|]; auto.
+  - destruct x as [|[|h tail]]; auto.
+Qed.
+
+Theorem more_fuelIn fixed body n x :
+  extendsTrace (runIn fixed n body x) (runIn fixed (S n) body x).
+Proof.
+  revert x. induction n; intro x; simpl; auto.
+  apply eval_mono. exact IHn.
 Qed.
 
 Theorem more_fuel body n x :
   extendsTrace (run n body x) (run (S n) body x).
-Proof.
-  revert x. induction n; intro x; simpl; auto.
-  unfold eval. apply eval_mono. exact IHn.
-Qed.
+Proof. apply more_fuelIn. Qed.
 Print Assumptions more_fuel.
 
 Module Examples.

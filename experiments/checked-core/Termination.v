@@ -43,6 +43,10 @@ Lemma pred_related n r o : related r o (Num (S n)) ->
   related r (predecessor o) (Num n).
 Proof. destruct o; simpl; intuition lia. Qed.
 
+Lemma tail_related h tail r o : related r o (Tup (h :: tail)) ->
+  related r (predecessor o) (Tup tail).
+Proof. destruct o; simpl; intuition lia. Qed.
+
 (* Only direct references preserve a size fact across a bind. In
    particular Inc must forget it, even inside a predecessor arm. *)
 Definition source (ctx : list origin) current e :=
@@ -57,6 +61,9 @@ Fixpoint decreasing ctx current e :=
   | Self => match current with Smaller => true | _ => false end
   | Cases _ z p =>
       decreasing ctx current z && decreasing ctx (predecessor current) p
+  | TupleCases _ z p =>
+      (* Only the tail is smaller. A head can be any natural number. *)
+      decreasing ctx current z && decreasing (Unknown :: ctx) (predecessor current) p
   | Or a b => decreasing ctx current a && decreasing ctx current b
   | Then a b => decreasing ctx current a && decreasing ctx (source ctx current a) b
   | LetIn a b =>
@@ -115,29 +122,43 @@ Proof.
     + eapply IHe1; eauto.
     + exact (source_sound root ctx env o e1 x call V R).
     + intros y Y. eapply IHe2; [exact B|constructor; eauto|exact R].
+  - destruct x as [|[|h tail]]; [exact I|eapply IHe1; eauto|].
+    eapply IHe2; [exact B|constructor; [exact I|exact V]|].
+    apply (tail_related h); exact R.
+  - unfold consLocal. destruct x, (nth_error env index) as [[|]|]; exact I.
 Qed.
 
-Definition total d q body := accepts d q body && decreasing [] NoLarger body.
+(* Fixed arguments have no size relation to the changing input. *)
+Definition initial (ctx : list shape) := repeat Unknown (length ctx).
+Definition totalIn d q ctx body :=
+  acceptsIn d q ctx body && decreasing (initial ctx) NoLarger body.
+Definition total d q body := totalIn d q [] body.
 
-Lemma decreases_finish body : decreasing [] NoLarger body = true ->
-  forall n x, rank x < n -> finished (run n body x).
+Lemma decreases_finishIn ctx fixed body : Forall2 has ctx fixed ->
+  decreasing (initial ctx) NoLarger body = true ->
+  forall n x, rank x < n -> finished (runIn fixed n body x).
 Proof.
-  intros D n. induction n; intros x X; [lia|].
-  simpl. unfold eval. eapply (decreasing_sound (rank x)).
+  intros V D n. induction n; intros x X; [lia|].
+  simpl. eapply (decreasing_sound (rank x)).
   - intros y Y. apply IHn. lia.
   - exact D.
-  - constructor.
+  - clear IHn D. induction V; simpl; constructor; [exact I|assumption].
   - simpl; lia.
+Qed.
+
+Theorem terminationIn d q ctx fixed body : Forall2 has ctx fixed ->
+  totalIn d q ctx body = true ->
+  forall x n, has d x -> rank x < n -> complete (runIn fixed n body x).
+Proof.
+  unfold totalIn. rewrite andb_true_iff. intros V [A D] x n H N.
+  apply (safe_finished (fst q)).
+  - exact (proj1 (soundIn d q ctx fixed body V A n x H)).
+  - exact (decreases_finishIn ctx fixed body V D n x N).
 Qed.
 
 Theorem termination d q body : total d q body = true ->
   forall x n, has d x -> rank x < n -> complete (run n body x).
-Proof.
-  unfold total. rewrite andb_true_iff. intros [A D] x n H N.
-  apply (safe_finished (fst q)).
-  - exact (proj1 (sound d q body A n x H)).
-  - apply decreases_finish; assumption.
-Qed.
+Proof. apply (terminationIn d q [] [] body). constructor. Qed.
 
 Theorem total_erasure d q body : total d q body = true ->
   forall x n, has d x -> rank x < n ->

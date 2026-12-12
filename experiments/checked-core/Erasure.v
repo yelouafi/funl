@@ -14,6 +14,7 @@ Fixpoint erase e :=
   | AssertOne a => erase a
   | Cases q z p => Cases q (erase z) (erase p)
   | LetIn a b => LetIn (erase a) (erase b)
+  | TupleCases q z p => TupleCases q (erase z) (erase p)
   | other => other
   end.
 
@@ -85,18 +86,31 @@ Proof.
     + exact (proj1 (infer_sound domain declared f fgood _ _ _ _ _ _ _ V A H)).
     + eapply IHe1; eauto.
     + intros y Y. eapply IHe2; [|exact D|exact H]. constructor; assumption.
+  - destruct (inferIn domain declared ctx e1 Tuple) as [[v a]|] eqn:A; try discriminate.
+    destruct (inferIn domain declared (Number :: ctx) e2 Tuple) as [[w b]|] eqn:D;
+      try discriminate.
+    destruct (subtype t0 Tuple) eqn:T; simpl in I; try discriminate.
+    pose proof (sub_has _ _ _ T H) as N.
+    destruct x as [|[|h tail]]; try contradiction.
+    + eapply IHe1; eauto.
+    + eapply IHe2; [|exact D|exact Logic.I]. constructor; [exact Logic.I|exact V].
 Qed.
 End E.
 
+Theorem erasureIn domain declared ctx fixed body :
+  Forall2 has ctx fixed -> acceptsIn domain declared ctx body = true ->
+  forall n x, has domain x -> extendsTrace (runIn fixed n body x) (runIn fixed n (erase body) x).
+Proof.
+  intros V A. induction n; intros x H; simpl; auto.
+  pose proof (soundIn domain declared ctx fixed body V A n) as K.
+  unfold acceptsIn in A. apply andb_true_iff in A as [_ A].
+  destruct (inferIn domain declared ctx body domain) as [[u c]|] eqn:E; try discriminate.
+  eapply erase_sem; eauto.
+Qed.
+
 Theorem erasure domain declared body : accepts domain declared body = true ->
   forall n x, has domain x -> extendsTrace (run n body x) (run n (erase body) x).
-Proof.
-  intros A. induction n; intros x H; simpl; auto.
-  pose proof (sound domain declared body A n) as K.
-  unfold accepts in A. apply andb_true_iff in A as [_ A].
-  destruct (infer domain declared body domain) as [[u c]|] eqn:E; try discriminate.
-  unfold eval. eapply erase_sem; eauto using Forall2_nil.
-Qed.
+Proof. apply (erasureIn domain declared [] [] body). constructor. Qed.
 Print Assumptions erasure.
 
 (* The extension is strict, and erasure fails for rejected bodies. *)
@@ -173,17 +187,29 @@ Proof.
     destruct (inferIn domain declared (v :: ctx) e2 t0) as [[w b]|] eqn:D; try discriminate.
     destruct (IHe1 _ _ _ _ A) as [a' [E1 S1]]. destruct (IHe2 _ _ _ _ D) as [b' [E2 S2]].
     rewrite E1, E2. inversion I; subst. eexists; split; [reflexivity|apply times_sub; auto].
+  - destruct (inferIn domain declared ctx e1 Tuple) as [[v a]|] eqn:A; try discriminate.
+    destruct (inferIn domain declared (Number :: ctx) e2 Tuple) as [[w b]|] eqn:D; try discriminate.
+    destruct (IHe1 _ _ _ _ A) as [a' [E1 S1]]. destruct (IHe2 _ _ _ _ D) as [b' [E2 S2]].
+    rewrite E1, E2.
+    destruct (subtype t0 Tuple && fits (v,a) q && fits (w,b) q) eqn:B0; inversion I; subst.
+    rewrite !andb_true_iff in B0. destruct B0 as [[T F] G].
+    rewrite T, (fits_sub _ _ _ _ S1 F), (fits_sub _ _ _ _ S2 G). simpl.
+    eexists; split; [reflexivity|apply subcount_refl].
+Qed.
+
+Theorem erase_acceptsIn domain declared ctx body :
+  acceptsIn domain declared ctx body = true -> acceptsIn domain declared ctx (erase body) = true.
+Proof.
+  unfold acceptsIn. rewrite erase_wf.
+  rewrite !andb_true_iff. intros [W A]. split; [exact W|].
+  destruct (inferIn domain declared ctx body domain) as [[u c]|] eqn:E; try discriminate.
+  destruct (erase_infer _ _ _ _ _ _ _ E) as [c' [E' S]]. rewrite E'.
+  destruct declared. eapply fits_sub; eauto.
 Qed.
 
 Theorem erase_accepts domain declared body :
   accepts domain declared body = true -> accepts domain declared (erase body) = true.
-Proof.
-  unfold accepts, infer. rewrite erase_wf.
-  rewrite !andb_true_iff. intros [W A]. split; [exact W|].
-  destruct (inferIn domain declared [] body domain) as [[u c]|] eqn:E; try discriminate.
-  destruct (erase_infer _ _ _ _ _ _ _ E) as [c' [E' S]]. rewrite E'.
-  destruct declared. eapply fits_sub; eauto.
-Qed.
+Proof. apply erase_acceptsIn. Qed.
 Print Assumptions erase_accepts.
 
 (* Self here repeats the assertion itself. A check outside sees two answers. *)
@@ -197,13 +223,16 @@ Proof. revert x. induction n; intro x; [reflexivity|].
 (* An inconsistent declaration is now rejected even for Self. *)
 Lemma empty_rejected dom rng l h body :
   h < l -> accepts dom (rng, B l (Some h)) body = false.
-Proof. intro H. unfold accepts, valid. simpl. apply Nat.leb_gt in H. rewrite H. reflexivity. Qed.
+Proof. intro H. unfold accepts, acceptsIn, valid. simpl. apply Nat.leb_gt in H. rewrite H. reflexivity. Qed.
 
 (* Finding 5 *)
 Lemma ext_trans a b c : extendsTrace a b -> extendsTrace b c -> extendsTrace a c.
 Proof. intro H. revert c. induction H; intros c K; inversion K; subst; constructor; auto. Qed.
+Theorem more_fuel_leIn fixed body n m x :
+  n <= m -> extendsTrace (runIn fixed n body x) (runIn fixed m body x).
+Proof. induction 1; [apply stable|]. eapply ext_trans; [eassumption|apply more_fuelIn]. Qed.
 Theorem more_fuel_le body n m x : n <= m -> extendsTrace (run n body x) (run m body x).
-Proof. induction 1; [apply stable|]. eapply ext_trans; [eassumption|apply more_fuel]. Qed.
+Proof. apply more_fuel_leIn. Qed.
 (* complete traces are final *)
 Lemma complete_final s t : complete s -> extendsTrace s t -> s = t.
 Proof. intros C H. induction H; simpl in *; try contradiction; auto. f_equal; auto. Qed.

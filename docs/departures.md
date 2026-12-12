@@ -31,6 +31,10 @@ Local variables receive one ground value per alternative. The model
 leaves out suspension and the rewriter's general equations. In addition
 to safety, it checks termination by tracking decreasing arguments and
 productivity by tracking which answers reach the consumer before recursion.
+Tuple matching inspects ground tuples of arbitrary finite length. The
+tail decreases in length, while the head and fixed arguments have no
+assumed size relation to the input. This supports forward concatenation.
+The model cannot yet run the same definition backwards to produce splits.
 The Coq proofs apply only to the model. The demo is unchanged.
 
 ## Approved departures

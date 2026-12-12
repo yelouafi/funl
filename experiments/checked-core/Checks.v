@@ -1,4 +1,4 @@
-(* Regression examples for the static judgments and REVIEW.md. *)
+(* Regression examples for the static judgments and both reviews. *)
 Require Import Core Erasure Termination Productivity.
 From Coq Require Import List Arith Lia.
 Import ListNotations.
@@ -146,3 +146,67 @@ Example erased_local n x : x < n ->
   run n (LetIn (AssertOne FilterNum) (Var 0)) (Num x) =
   run n (erase (LetIn (AssertOne FilterNum) (Var 0))) (Num x).
 Proof. intro N. exact (total_erasure _ _ _ checked_local (Num x) n I N). Qed.
+
+(* REVIEW-2: the two progress tests can miss a productive definition.
+   From x, descend to zero. Each output then takes two more unfoldings. *)
+Definition NM := (Number,many).
+Definition mixed := Or (Cases NM (Fail Number) Self) (Or Input (Then Inc Self)).
+Example mixed_rejected : productive Number NM mixed = false.
+Proof. reflexivity. Qed.
+Fixpoint zeros k := match k with 0 => Cut | S m => Give (Num 0) (zeros m) end.
+
+Lemma zeros_stop k t : append (zeros k) t = zeros k.
+Proof. induction k; simpl; congruence. Qed.
+
+Lemma descend x n k :
+  run n mixed (Num 0) = zeros k ->
+  run (x+n) mixed (Num x) = zeros k.
+Proof.
+  intro H. induction x; [exact H|].
+  change (append (run (x+n) mixed (Num x))
+    (Give (Num (S x)) (append (run (x+n) mixed (Num (S (S x)))) Done)) = zeros k).
+  rewrite IHx. apply zeros_stop.
+Qed.
+
+Theorem mixed_exact x k : run (x + 2*k) mixed (Num x) = zeros k.
+Proof.
+  apply descend. induction k; [reflexivity|].
+  replace (2 * S k) with (S (1 + 2*k)) by lia.
+  change (Give (Num 0) (append (run (1+2*k) mixed (Num 1)) Done) = Give (Num 0) (zeros k)).
+  rewrite (descend 1 _ _ IHk), zeros_stop. reflexivity.
+Qed.
+
+Theorem mixed_productive x k : exists n, k <= size (run n mixed (Num x)).
+Proof.
+  exists (x + 2*k). rewrite mixed_exact. induction k; simpl; lia.
+Qed.
+
+(* Every recursive call either follows an output or takes a predecessor.
+   On 1 the smaller call's answers are consumed and discarded. *)
+Definition trap := Cases NM (Or Input (Then Inc Self)) (Then Self (Fail Number)).
+Example trap_safe : accepts Number NM trap = true.
+Proof. reflexivity. Qed.
+Example trap_rejected : productive Number NM trap = false.
+Proof. reflexivity. Qed.
+Lemma trap_pair n : run n trap (Num 1) = Cut /\
+  (run n trap (Num 0) = Cut \/ run n trap (Num 0) = Give (Num 0) Cut).
+Proof.
+  induction n as [|n [H [F|F]]]; [split; [reflexivity|left; reflexivity]| |];
+  change (bind (run n trap (Num 0)) (fun _ => Done) = Cut /\
+     (Give (Num 0) (append (run n trap (Num 1)) Done) = Cut \/
+      Give (Num 0) (append (run n trap (Num 1)) Done) = Give (Num 0) Cut));
+  rewrite F,H; split; auto.
+Qed.
+Lemma trap_not_productive : ~ exists n, complete (run n trap (Num 1)) \/ 1 <= size (run n trap (Num 1)).
+Proof. intros [n H]. rewrite (proj1 (trap_pair n)) in H. simpl in H. intuition lia. Qed.
+
+Example tuple_stream : productive Tuple (Tuple,many) (Or Input Self) = true.
+Proof. reflexivity. Qed.
+
+Lemma sum_above n m : S n <= m -> run m sumTo (Num n) = ret (Num (triangular n)).
+Proof.
+  intro H. pose proof (more_fuel_le sumTo (S n) m (Num n) H) as E.
+  rewrite sum_all in E. symmetry. apply complete_final; [exact I|exact E].
+Qed.
+Print Assumptions mixed_exact.
+Print Assumptions trap_not_productive.

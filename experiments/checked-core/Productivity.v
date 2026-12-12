@@ -14,20 +14,19 @@ Proof.
   destruct (IHs k) as [F|L]; [intuition lia|intuition lia|left; exact F|right; lia].
 Qed.
 
-
 (* A guard is an answer that reaches the surrounding consumer. Answers
    consumed by a filter, collection or assertion cannot guard recursion. *)
 Inductive phase := Exhaust | Before | After.
 Definition advance p := match p with Before => After | _ => p end.
 Definition emits e :=
-  match e with Input | Lit _ | Inc | Var _ | AddVar _ => true | _ => false end.
+  match e with Input | Lit _ | Inc | Var _ | AddVar _ | ConsVar _ => true | _ => false end.
 
 Fixpoint guarded p e :=
   match e with
   | Self => match p with After => true | _ => false end
   | Or a b =>
       guarded p a && guarded (if emits a then advance p else p) b
-  | Cases _ z r => guarded p z && guarded p r
+  | Cases _ z r | TupleCases _ z r => guarded p z && guarded p r
   | Then a b | LetIn a b => guarded Exhaust a && guarded p b
   | One a => guarded p a
   | All a | AssertOne a => guarded Exhaust a
@@ -62,6 +61,7 @@ Proof.
   - destruct x; eauto.
   - unfold lookup. destruct (nth_error env index); eauto.
   - unfold addLocal. destruct x, (nth_error env index) as [[|]|]; eauto.
+  - unfold consLocal. destruct x, (nth_error env index) as [[|]|]; eauto.
 Qed.
 
 Lemma advance_sound k p s t :
@@ -98,29 +98,38 @@ Proof.
   - apply terminal. unfold lookup. destruct (nth_error env index); exact I.
   - apply terminal. unfold addLocal. destruct x, (nth_error env index) as [[|]|]; exact I.
   - apply demand_bind; [exact (IHe1 Exhaust env x A)|auto].
+  - destruct x as [|[|h tail]]; [apply terminal; exact I|auto|auto].
+  - apply terminal. unfold consLocal. destruct x, (nth_error env index) as [[|]|]; exact I.
 Qed.
 
-Lemma prefix_depth body : guarded Before body = true ->
-  forall k x, reaches k (run k body x).
+Lemma prefix_depthIn fixed body : guarded Before body = true ->
+  forall k x, reaches k (runIn fixed k body x).
 Proof.
   intros G k. induction k; intro x.
   - right; simpl; auto.
-  - exact (guarded_sound k (run k body) IHk body Before [] x G).
+  - exact (guarded_sound k (runIn fixed k body) IHk body Before fixed x G).
 Qed.
 
-Definition productive d q body :=
-  accepts d q body && (decreasing [] NoLarger body || guarded Before body).
+Definition productiveIn d q ctx body :=
+  acceptsIn d q ctx body && (decreasing (initial ctx) NoLarger body || guarded Before body).
+Definition productive d q body := productiveIn d q [] body.
+
+Theorem productivityIn d q ctx fixed body : Forall2 has ctx fixed ->
+  productiveIn d q ctx body = true ->
+  forall x, has d x -> forall k, exists n,
+    complete (runIn fixed n body x) \/ k <= size (runIn fixed n body x).
+Proof.
+  unfold productiveIn. rewrite andb_true_iff, orb_true_iff. intros V [A [D|G]] x H k.
+  - exists (S (rank x)). left. apply (terminationIn d q ctx fixed); auto.
+    unfold totalIn; rewrite A, D; reflexivity.
+  - exists k. destruct (prefix_depthIn fixed body G k x) as [F|P]; [left|right; exact P].
+    apply (safe_finished (fst q)); [exact (proj1 (soundIn d q ctx fixed body V A k x H))|exact F].
+Qed.
 
 Theorem productivity d q body : productive d q body = true ->
   forall x, has d x -> forall k, exists n,
     complete (run n body x) \/ k <= size (run n body x).
-Proof.
-  unfold productive. rewrite andb_true_iff, orb_true_iff. intros [A [D|G]] x H k.
-  - exists (S (rank x)). left. apply (termination d q); auto.
-    unfold total; rewrite A, D; reflexivity.
-  - exists k. destruct (prefix_depth body G k x) as [F|P]; [left|right; exact P].
-    apply (safe_finished (fst q)); [exact (proj1 (sound d q body A k x H))|exact F].
-Qed.
+Proof. apply (productivityIn d q [] [] body). constructor. Qed.
 
 (* Requesting one more answer than the cap forces exhaustion. *)
 Theorem bounded_productive_ends d t l h body :
@@ -138,5 +147,30 @@ Print Assumptions bounded_productive_ends.
 Corollary total_productive d q body :
   total d q body = true -> productive d q body = true.
 Proof.
-  unfold total, productive. rewrite !andb_true_iff, orb_true_iff. tauto.
+  unfold total, totalIn, productive, productiveIn. rewrite !andb_true_iff, orb_true_iff. tauto.
 Qed.
+
+(* Productivity realises the lower bound even without exhaustion. *)
+Theorem productive_lower d t b body : productive d (t,b) body = true ->
+  forall x, has d x -> exists n, lo b <= size (run n body x).
+Proof.
+  intros P x H. destruct (productivity _ _ _ P x H (lo b)) as [n [C|K]]; exists n; auto.
+  apply andb_true_iff in P as [A _]. destruct (sound _ _ _ A n x H) as [_ [L _]]. exact (L C).
+Qed.
+Print Assumptions productive_lower.
+
+(* A depth bound for either route to productivity, with fixed arguments. *)
+Theorem bounded_depth d t l h ctx fixed body : Forall2 has ctx fixed ->
+  productiveIn d (t, B l (Some h)) ctx body = true ->
+  forall x, has d x -> forall n, rank x < n -> h < n ->
+    complete (runIn fixed n body x).
+Proof.
+  intros V P x H n R N.
+  unfold productiveIn in P. rewrite andb_true_iff, orb_true_iff in P.
+  destruct P as [A [D|G]].
+  - apply (terminationIn d (t,B l (Some h)) ctx); auto.
+    unfold totalIn. rewrite A,D. reflexivity.
+  - destruct (soundIn _ _ _ _ _ V A n x H) as [S0 [_ U]]. simpl in U.
+    destruct (prefix_depthIn fixed body G n x) as [F|K]; [eapply safe_finished; eauto|lia].
+Qed.
+Print Assumptions bounded_depth.
