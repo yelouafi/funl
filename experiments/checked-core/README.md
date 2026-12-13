@@ -19,6 +19,8 @@ checks unbounded replies without enumerating them. The
 all `accepts` approvals at this interface and preserves all definite
 verdicts of the previous checker. The [examples](Review13Checks.v)
 also show where equally behaving programs still get proved versus unknown.
+The [response to Review 13](REVIEW-13-RESPONSE.md) explains the proofs
+and the remaining limits.
 
 Use [`verify`](SAFETY.md) for other input shapes or fixed arguments and
 `count` for the actual definition at a numeric input. The older checks
