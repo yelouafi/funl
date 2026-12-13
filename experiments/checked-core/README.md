@@ -6,6 +6,11 @@ defines a small language, its evaluator, a decidable checker and proofs in Coq.
 It has no dependency on the browser demo. The proofs apply to this language
 alone. In particular there is no translation theorem about funl or Verse.
 
+**Start with [the safety judgment and its limits](SAFETY.md).**
+Use `verify` for safety under a call contract and `count` for the actual
+definition at a numeric input. The older checks below remain available
+for progress proofs and comparison.
+
 [What must a verifier remember about choice?](FILTER-COHERENCE.md)
 takes up [Review 7](REVIEW-7.md). It proves a limitation of a single output
 shape and total count, then checks a small alternative that preserves
@@ -92,6 +97,9 @@ a restricted productivity rule and its limits.
 verdict. The [response to review 8](REVIEW-8-RESPONSE.md) compares that
 guarantee with checking the actual recursive definition and identifies
 where the numeric analysis loses precision.
+[REVIEW-9.md](REVIEW-9.md) examines precision without recursive calls and
+the cost of ordered rows. [Review9Checks.v](Review9Checks.v) includes the
+new guarantees and a remaining counterexample involving a continuation.
 
 ## One example that decides the design
 
@@ -668,7 +676,11 @@ cp *.v "$proofdir/"
   coqc RankedCalls.v
   coqc RankBoundary.v
   coqc RankedChecks.v
-  coqchk -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks
+  coqc Symbolic.v
+  coqc Safety.v
+  coqc BinaryCounts.v
+  coqc Review9Checks.v
+  coqchk -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks
 )
 ```
 

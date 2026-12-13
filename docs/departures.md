@@ -55,6 +55,10 @@ shares replies by numeric argument at a given input. For a closed
 definition it uses results on strictly smaller numbers. A demanded call
 outside this order can leave the count inconclusive. This is a limit on
 static evidence and imposes no cutoff on execution.
+The [safety judgment](../experiments/checked-core/SAFETY.md) combines
+contract and shared-call evidence with a finite partition of numeric
+inputs up to the first demanded call. A separate count query can use
+binary counts directly when the operators need no answer values.
 The Coq proofs apply only to the model. The demo is unchanged.
 
 ## Approved departures
