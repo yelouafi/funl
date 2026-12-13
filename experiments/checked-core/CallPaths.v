@@ -313,14 +313,14 @@ Proof.
   intro D. induction D; simpl; try constructor; auto.
   destruct x,v; simpl in *; tauto.
 Qed.
-Definition program e := compile e [] (Scalar Initial).
+Definition rawProgram e := compile e [] (Scalar Initial).
 Definition observePath p := within (forget p).
-Theorem concrete_result e n call b : legal call ->
-  observePath (view (concrete n call) (program e)) = Some b ->
+Theorem raw_concrete_result e n call b : legal call ->
+  observePath (view (concrete n call) (rawProgram e)) = Some b ->
   (b = true <-> meets signature (evalIn call [] e (Num n))).
 Proof.
   intro L. apply (within_spec n).
   apply (forget_models n call). apply compile_sound; auto; constructor.
 Qed.
 Print Assumptions compile_sound.
-Print Assumptions concrete_result.
+Print Assumptions raw_concrete_result.

@@ -1,6 +1,7 @@
 (* Enumerate the questions actually asked on a path. Reading the same
    question twice always returns the same answer, even across Or. *)
 Require Import Core Relational CallPaths.
+Require Export LinearKeys.
 From Coq Require Import List Arith Bool.
 Import ListNotations.
 
@@ -149,23 +150,24 @@ Qed.
    This separates the encoding from the two incomplete searches above. *)
 Definition resolved p := match observePath p with None => false | _ => true end.
 Definition covered e := allPaths resolved blank (program e).
+Lemma covered_fails e t : covered e = true ->
+  (fails (program e) t = false <->
+   meets signature (evalIn (implementation t) [] e (Num (input t)))).
+Proof.
+  intro H. pose proof (proj1 (allPaths_spec resolved (program e) blank) H
+    (concrete (input t) (implementation t)) (fun q b E => ltac:(discriminate))) as C.
+  unfold resolved in C. unfold fails.
+  destruct (observePath _) as [b|] eqn:E; [|discriminate].
+  rewrite <- (concrete_result e _ _ _ (conforms t) E). destruct b; intuition discriminate.
+Qed.
+
 Theorem encoding_exact e : covered e = true ->
   (universal e <-> forall t, fails (program e) t = false).
 Proof.
-  intro H. pose proof (proj1 (allPaths_spec resolved (program e) blank) H) as C.
-  assert (D : forall t, fails (program e) t = false <->
-    meets signature (evalIn (implementation t) [] e (Num (input t)))).
-  { intro t. specialize (C (concrete (input t) (implementation t))).
-    assert (A : agrees blank (concrete (input t) (implementation t)))
-      by (intros q b E; discriminate).
-    specialize (C A). unfold resolved in C. unfold fails.
-    destruct (observePath _) as [b|] eqn:E; [|discriminate].
-    rewrite <- (concrete_result e _ _ _ (conforms t) E).
-    destruct b; intuition discriminate. }
-  split.
-  - intros U t. apply D. exact (U _ (conforms t) (Num (input t)) I).
+  intro C. split.
+  - intros U t. apply (covered_fails e t C). exact (U _ (conforms t) (Num (input t)) I).
   - intros F call L [n|xs] X; [|contradiction].
-    exact (proj1 (D (Trial n call L)) (F _)).
+    exact (proj1 (covered_fails e (Trial n call L) C) (F _)).
 Qed.
 
 (* Verdict invariance is extensional in the ordered result under each
@@ -186,7 +188,8 @@ Proof.
 Qed.
 Theorem decision_same trials e f : same e f -> decideWith trials e = decideWith trials f.
 Proof.
-  intro E. assert (P : samePlan (program e) (program f)) by apply E.
+  intro E. assert (P : samePlan (program e) (program f)).
+  { intro w. unfold program. rewrite !view_refine. apply E. }
   unfold decideWith, decidePlan. now rewrite (proves_same _ _ P), (witness_same trials _ _ P).
 Qed.
 

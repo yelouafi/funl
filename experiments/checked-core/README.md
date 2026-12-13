@@ -33,6 +33,12 @@ every numeric input. It keeps symbolic call
 arguments and proves that a family of rewrites preserves all three verdicts
 inside larger programs. It runs alongside `verify` for comparison.
 
+[Which symbolic paths can a real program take?](FEASIBILITY.md) follows
+[Review 11](REVIEW-11.md). It states exactly when a path is feasible,
+explains an unknown verdict and proves that arithmetic normalization
+preserves all definite answers. The same `decideOpen` now uses these
+normalized questions. The `verify` and `count` interfaces are unchanged.
+
 ## Three questions about one definition
 
 The three basic checks inspect the syntax without unfolding recursion. Each is a
@@ -690,10 +696,13 @@ cp *.v "$proofdir/"
   coqc BinaryCounts.v
   coqc Review9Checks.v
   coqc CallPaths.v
+  coqc LinearKeys.v
   coqc SharedWorlds.v
   coqc PathLaws.v
   coqc Review10Checks.v
-  coqchk -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks Review10Checks
+  coqc Feasibility.v
+  coqc Review11Checks.v
+  coqchk -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks Review10Checks Review11Checks
 )
 ```
 

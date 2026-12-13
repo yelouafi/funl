@@ -89,7 +89,7 @@ Example witness_limit :
   decideOpen eachDead = None /\ verify 0 Number signature [] eachDead = Some true.
 Proof. vm_compute. repeat split. Qed.
 
-(* Two arithmetically equal keys that the current representation can
+(* Two arithmetically equal keys that the original representation can
    separate. An infeasible bad path must never become a refutation. *)
 Definition leftSum := LetIn Input (Then Inc (AddVar 0)).
 Definition rightSum := LetIn Inc (AddVar 0).
@@ -106,8 +106,8 @@ Proof.
   rewrite U. destruct (call (Num (S n + n))) as [| | |[m|xs] r]; try exact H.
   cbn [bind append ret]. now rewrite U.
 Qed.
-Example infeasible :
-  covered sumGuard = true /\ decideOpen sumGuard = None /\
+Example normalized_sums :
+  covered sumGuard = true /\ decideOpen sumGuard = Some true /\
   covered eachDead = false /\ covered dynamic = true.
 Proof. vm_compute. auto. Qed.
 
@@ -142,12 +142,14 @@ Example literal_sharing :
   decideOpen (guardedUse (atLiteral 3)) = Some false.
 Proof. vm_compute. auto. Qed.
 
-(* The new checker still distinguishes equal runs outside the proved laws. *)
+(* The raw plans distinguish equal runs. Refinement recovers this equality. *)
 Definition sameSum :=
   LetIn (Then leftSum (Then Self FilterNum)) (Then leftSum (Then Self Inc)).
 Theorem arithmetic_boundary :
   (forall call env x, evalIn call env sameSum x = evalIn call env sumGuard x) /\
-  decideOpen sameSum = Some true /\ decideOpen sumGuard = None.
+  decidePlan defaults (rawProgram sameSum) = Some true /\
+  decidePlan defaults (rawProgram sumGuard) = None /\
+  decideOpen sameSum = Some true /\ decideOpen sumGuard = Some true.
 Proof.
   split.
   - intros call env [n|xs]; [|reflexivity].
@@ -219,7 +221,7 @@ Print Assumptions nested.
 Print Assumptions split_aliases.
 Print Assumptions witness_limit.
 Print Assumptions sum_guard_safe.
-Print Assumptions infeasible.
+Print Assumptions normalized_sums.
 Print Assumptions repeated_vs_distinct.
 Print Assumptions agrees_with_verify.
 Print Assumptions literal_sharing.

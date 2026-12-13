@@ -54,6 +54,9 @@ A hole marks an unsupported operation. A cutoff records a real depth limit.
 The operations on leaves implement ordered choice, sequencing, local
 binding, first answer, collection and the singleton assertion.
 
+[LinearKeys.v](LinearKeys.v) now translates the questions before the
+checker explores them. The [feasibility note](FEASIBILITY.md) explains
+which worlds this removes and gives the old and new verdicts side by side.
 The keys are numeric expressions. They include the entry, constants, sums,
 successors, predecessors and the number returned by a call at another key.
 Looking up a call uses the same zero or successor decomposition as
@@ -113,11 +116,11 @@ that a surrounding operation might demand.
 ## Where information and time still go
 
 [Review10Checks.v](Review10Checks.v) tests the examples above, the review's
-wrappers, regroupings and distribution, and three distinct limits.
+wrappers, regroupings and distribution, and the effect of arithmetic normalization.
 
 | Example | Observation |
 | --- | --- |
-| `sumGuard` checks a call at `(x+1)+x` and increments the result of a call at `x+(x+1)` | Coq proves universal safety separately. The symbolic worlds can distinguish the keys, so the result is unknown. |
+| `sumGuard` checks a call at `(x+1)+x` and increments the result of a call at `x+(x+1)` | Coq proves universal safety separately. The original plan gave unknown. The normalized questions give the same call address and the checker now approves. |
 | `wrongAfterTwo` faults starting at input 2 | Trials through 1 give unknown. Through 2 they find the fault. |
 | `eachDead` visits an empty tuple | The new analysis treats tuple contents as opaque. The earlier `verify` proves this program safe. |
 
@@ -133,8 +136,8 @@ that stop the search and three that allow it to continue. These are leaf
 counts for full traversal, independent of elapsed time. Long answer lists
 can also be expensive inside a single leaf.
 
-The next useful test is whether a verified normalization of arithmetic
-keys can close `sumGuard` while preserving the contextual laws. The
+The [parity example](FEASIBILITY.md#where-the-approximation-stops) shows
+a remaining limit of the arithmetic proof. The
 [related work](RELATED-WORK.md) on ordered sequences and
 [remembered unknown applications](https://arxiv.org/abs/1507.04817)
 informs the experiment. Its proofs apply only to this Coq core.
