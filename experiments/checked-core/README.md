@@ -74,6 +74,10 @@ The [response to review 5](REVIEW-5-RESPONSE.md) explains the proofs in
 The [response to review 6](REVIEW-6-RESPONSE.md) and its
 [Coq checks](Review6Checks.v) show how the reported upper bound can grow
 exponentially even when the program always returns one answer.
+[REVIEW-7.md](REVIEW-7.md) tests whether evaluator laws preserve verdicts.
+The [response to review 7](REVIEW-7-RESPONSE.md) connects the filtering
+experiment to those laws. [Review7Checks.v](Review7Checks.v) also checks
+a restricted productivity rule and its limits.
 
 ## One example that decides the design
 
@@ -642,7 +646,8 @@ cp *.v "$proofdir/"
   coqc ShapeCounts.v
   coqc FilterCoherence.v
   coqc FilterChecks.v
-  coqchk -silent Compatibility ProgressErasure Review6Checks FilterChecks
+  coqc Review7Checks.v
+  coqchk -silent Compatibility ProgressErasure Review6Checks FilterChecks Review7Checks
 )
 ```
 
