@@ -11,6 +11,11 @@ takes up [Review 7](REVIEW-7.md). It proves a limitation of a single output
 shape and total count, then checks a small alternative that preserves
 distribution over choice. The experiment uses the same evaluator.
 
+[What must a verifier remember about repeated calls?](SHARED-CALLS.md)
+takes up [Review 8](REVIEW-8.md). It tests a shared call contract, recovers
+the earlier counts and proves exact progress for a repeating stream.
+The [examples](Review8Checks.v) also show where the analysis loses precision.
+
 ## Three questions about one definition
 
 The three basic checks inspect the syntax without unfolding recursion. Each is a
@@ -647,7 +652,11 @@ cp *.v "$proofdir/"
   coqc FilterCoherence.v
   coqc FilterChecks.v
   coqc Review7Checks.v
-  coqchk -silent Compatibility ProgressErasure Review6Checks FilterChecks Review7Checks
+  coqc Relational.v
+  coqc Batches.v
+  coqc Projections.v
+  coqc Review8Checks.v
+  coqchk -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks
 )
 ```
 

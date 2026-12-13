@@ -45,6 +45,11 @@ same concatenation definition in both directions remains open.
 A [separate analysis](../experiments/checked-core/FILTER-COHERENCE.md)
 counts numbers and tuples independently in a nonrecursive fragment. It
 checks the same ordered evaluator and imposes no change on Verse execution.
+The [shared call experiment](../experiments/checked-core/SHARED-CALLS.md)
+assumes that repeated calls on the same input observe the same search.
+Under a numeric input and optional result contract it tracks the entry
+argument and one selected literal. It also uses ordered answers to
+check progress for a repeated search.
 The Coq proofs apply only to the model. The demo is unchanged.
 
 ## Approved departures
