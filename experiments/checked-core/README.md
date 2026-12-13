@@ -11,8 +11,14 @@ For numeric inputs and no fixed arguments, use `checkContract q body`.
 It takes the output shape and count bounds, and returns proved, refuted
 or unknown. [Review 12](REVIEW-12.md) prompted this combination of exact
 input representatives and shared symbolic calls. The
-[response](REVIEW-12-RESPONSE.md) covers each finding. The
-[main theorem](ContractLaws.v) is `contract_guarantees`.
+[response](REVIEW-12-RESPONSE.md) covers each finding.
+
+Following [Review 13](REVIEW-13.md), the [stream analysis](StreamBounds.v)
+checks unbounded replies without enumerating them. The
+[main theorem](ContractLaws.v), `contract_guarantees`, now includes
+all `accepts` approvals at this interface and preserves all definite
+verdicts of the previous checker. The [examples](Review13Checks.v)
+also show where equally behaving programs still get proved versus unknown.
 
 Use [`verify`](SAFETY.md) for other input shapes or fixed arguments and
 `count` for the actual definition at a numeric input. The older checks
@@ -711,10 +717,14 @@ cp *.v "$proofdir/"
   coqc Feasibility.v
   coqc Review11Checks.v
   coqc ContractPaths.v
+  coqc StreamBounds.v
+  coqc StreamInclusion.v
   coqc ContractCheck.v
   coqc ContractLaws.v
   coqc Review12Checks.v
-  coqchk -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks Review10Checks Review11Checks Review12Checks
+  coqc PrefixCoverage.v
+  coqc Review13Checks.v
+  coqchk -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks Review10Checks Review11Checks Review12Checks Review13Checks
 )
 ```
 

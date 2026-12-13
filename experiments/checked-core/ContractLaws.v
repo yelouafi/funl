@@ -1,12 +1,23 @@
-(* A rewrite must respect both sources of information. Ordered symbolic
-   paths control approval. Concrete traces control the sweep and replay. *)
+(* Contextual rewrites preserve whole-stream bounds, ordered symbolic
+   paths and the concrete traces used for the sweep and replay. *)
 Require Import Core Relational Symbolic Safety Review7Checks FilterCoherence
-  CallPaths SharedWorlds PathLaws ContractPaths ContractCheck.
+  CallPaths SharedWorlds PathLaws ContractPaths ContractCheck StreamBounds.
 From Coq Require Import List Bool.
 Import ListNotations.
 
 Definition runsSame e f := forall call env x, evalIn call env e x = evalIn call env f x.
-Definition equivalentFor q e f := sameUsing (lookupFor q) e f /\ runsSame e f.
+Definition equivalentFor q e f :=
+  sameUsing (lookupFor q) e f /\ runsSame e f /\ sameStream q e f.
+
+Lemma stream_context q e f c : sameStream q e f -> context c ->
+  sameStream q (c e) (c f).
+Proof.
+  unfold sameStream. intros E C. induction C; intros env x k; cbn [transfer];
+    try reflexivity; try apply E; try solve [now rewrite IHC];
+    try solve [now rewrite IHC1, IHC2].
+  - rewrite IHC1. apply transfer_ext. intro y. apply IHC2.
+  - rewrite IHC1. apply transfer_ext. intro y. apply IHC2.
+Qed.
 Lemma bind_extensional s k h : (forall x, k x = h x) -> bind s k = bind s h.
 Proof. intro K. induction s; simpl; congruence. Qed.
 Lemma runs_context e f c : runsSame e f -> context c -> runsSame (c e) (c f).
@@ -22,7 +33,7 @@ Qed.
 Theorem check_same q (tests : list (testCase q)) e f :
   equivalentFor q e f -> checkWith tests e = checkWith tests f.
 Proof.
-  intros [E R].
+  intros [E [R B]].
   assert (S : sweep q e = sweep q f).
   { apply sweep_extensional. intro n. apply R. }
   assert (P : provedByPlan q e = provedByPlan q f).
@@ -33,14 +44,15 @@ Proof.
   { unfold search. induction tests as [|t ts IH]; simpl; auto.
     rewrite IH. assert (H : violates e t = violates f t) by (unfold violates; now rewrite R).
     now rewrite H. }
-  unfold checkWith. now rewrite S, P, T.
+  unfold checkWith, usingProof, proofFor, streamProof. now rewrite S, B, P, T.
 Qed.
 Theorem check_context q (tests : list (testCase q)) e f c :
   equivalentFor q e f -> context c -> checkWith tests (c e) = checkWith tests (c f).
 Proof.
-  intros [E R] C. apply check_same. split.
+  intros [E [R B]] C. apply check_same. repeat split.
   - now apply in_context_with.
   - now apply runs_context.
+  - now apply stream_context.
 Qed.
 
 (* These laws preserve demand and answer order, including on Cut and Wrong. *)
@@ -85,10 +97,17 @@ Proof.
     try apply append_group; try apply bind_group; try apply bind_choice;
     destruct (evalIn call env a x) as [| | |v [| | |u r]]; reflexivity.
 Qed.
+Theorem law_stream q e f : law e f -> sameStream q e f.
+Proof.
+  intros L. destruct L; intros env x k; cbn [transfer]; try reflexivity;
+    try apply together_assoc; rewrite ?feed_emit, ?once_twice, ?once_duplicate,
+      ?ensure_twice, ?once_ensure; try reflexivity;
+    destruct (transfer q a env x k); reflexivity.
+Qed.
 Theorem combined_laws q (tests : list (testCase q)) e f c :
   law e f -> context c -> checkWith tests (c e) = checkWith tests (c f).
 Proof.
-  intros L C. apply check_context; auto. split; auto using law_paths, law_runs.
+  intros L C. apply check_context; auto. repeat split; auto using law_paths, law_runs, law_stream.
 Qed.
 
 (* All the original trials were already legal at the optional contract. *)
@@ -117,10 +136,10 @@ Proof.
     assert (A : provedByPlan signature e = true).
     { rewrite plan_approval. intro w. unfold outcome.
       rewrite optional_plan, optional_observation. exact (proj1 (proves_spec _) P w). }
-    unfold checkContract, checkWith. destruct (sweep signature e) as [[|]|] eqn:S; auto.
+    unfold checkContract, checkWith, usingProof, proofFor. destruct (sweep signature e) as [[|]|] eqn:S; auto.
     + exfalso. pose proof (sweep_evidence signature e) as F. rewrite S in F.
       exact (counter_fails _ _ F (proj1 X eq_refl)).
-    + now rewrite A.
+    + rewrite A. now destruct (streamProof signature e).
   - destruct (witness defaults (program e)) as [t|] eqn:W; [|discriminate].
     inversion D; subst. destruct (replay _ _ _ W) as [M [_ F]].
     apply rejection_iff. right. exists (reuse signature t). split.
@@ -144,12 +163,14 @@ Record guarantees (q : spec) (e : expr) : Prop := {
   contextual_laws : forall f c, law e f -> context c ->
     checkContract q (c e) = checkContract q (c f);
   unknown_exact : checkContract q e = None <->
-    sweep q e = None /\ blockedPath q e /\ forall t, In t (examplesFor q) -> holdsAt e t;
+    sweep q e = None /\ streamProof q e = false /\ blockedPath q e /\ forall t, In t (examplesFor q) -> holdsAt e t;
   covered_exact : coveredFor q e = true ->
     (checkContract q e = None <->
-     sweep q e = None /\ badPath q e /\ forall t, In t (examplesFor q) -> holdsAt e t);
+     sweep q e = None /\ streamProof q e = false /\ badPath q e /\ forall t, In t (examplesFor q) -> holdsAt e t);
   refutation_invariant : forall f, allRunsEqual q e f ->
     checkContract q e = Some false -> checkContract q f = Some false;
+  includes_intervals : accepts Number q e = true -> checkContract q e = Some true;
+  includes_prefix : forall b, prefixContract q e = Some b -> checkContract q e = Some b;
   independent_decided : independent e ->
     exists b, checkContract q e = Some b /\ (b = true <-> obligation q e)
 }.
@@ -166,9 +187,13 @@ Proof.
   - apply check_unknown.
   - apply check_covered_unknown.
   - intros. eapply refutation_transfers; eassumption.
+  - apply includes_accepts.
+  - apply preserves_prefix.
   - apply check_independent.
 Qed.
 
+Print Assumptions law_stream.
+Print Assumptions stream_context.
 Print Assumptions check_context.
 Print Assumptions combined_laws.
 Print Assumptions preserves_decideOpen.

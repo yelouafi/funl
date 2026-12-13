@@ -215,7 +215,7 @@ Proof. vm_compute. repeat split. Qed.
 
 Example unbounded_contracts :
   checkContract (Number, B 1 None) (One Self) = Some true /\
-  checkContract (Number, many) Self = None /\
+  checkContract (Number, many) Self = Some true /\
   coveredFor (Number, many) Self = false /\
   checkContract (Number, many) (AssertOne Self) = Some false /\
   checkContract (Number, many) (One (Or Input Self)) = Some true /\

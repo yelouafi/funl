@@ -9,7 +9,7 @@ Require Import Core ContractCheck.
 Definition two := (Number, B 2 (Some 2)).
 Eval vm_compute in checkContract two (Then Self Inc).   (* Some true *)
 Eval vm_compute in checkContract two (One Self).        (* Some false *)
-Eval vm_compute in checkContract (Number, many) Self.   (* None *)
+Eval vm_compute in checkContract (Number, many) Self.   (* Some true *)
 ```
 
 [`checkContract q e`](ContractCheck.v) checks a body with **a numeric input
@@ -25,7 +25,7 @@ function? This is [the open obligation](Safety.v).
 | --- | --- |
 | `Some true` | Every demanded operation avoids `Wrong`. Each answer has the promised shape. Every prefix respects the maximum. Exhausted searches also meet the minimum. This holds for the recursive definition at every unfolding depth. |
 | `Some false` | `explainContract q e` gives an input and a legal implementation of `Self` that violate the obligation. The actual recursive definition might behave differently. |
-| `None` | The finite input check was inconclusive, at least one symbolic path failed or lacked information, and every concrete trial passed. |
+| `None` | The input sweep and stream proof were inconclusive, at least one symbolic path failed or lacked information, and every concrete trial passed. |
 
 Ordinary failure ends a search with zero answers. It satisfies an optional
 contract. A demanded type error is `Wrong` and violates even `(Any, many)`.
@@ -42,12 +42,16 @@ separate judgments.
    to refute. If every representative finishes safely and meets the count,
    the body is proved. Otherwise continue. This decides every body whose
    stopped runs all finish, including every call-free body.
-2. **Check the ordered symbolic paths.** [The contract reader](ContractPaths.v)
+2. **Check the entire reply by shape and count.** The
+   [stream analysis](StreamBounds.v) computes what the rest of the
+   program does with each answer. A successful proof covers every
+   legal reply length, including those with no declared maximum.
+3. **Check the ordered symbolic paths.** [The contract reader](ContractPaths.v)
    represents a call by its argument and the positions in its reply.
    Repeating the call shares every position and the end marker. Different
    positions may contain different shapes and numbers. All paths must
    pass to prove the obligation.
-3. **Look for a concrete violation.** The checker evaluates the body with
+4. **Look for a concrete violation.** The checker evaluates the body with
    legal functions. An abstract failing path alone could be impossible.
    Concrete evaluation can also inspect tuples that the symbolic plan
    treats as opaque. The default suite reuses the optional trials and
@@ -60,12 +64,35 @@ The first step runs even if the syntax contains `Self`. Merely adding
 switch off the exact check. The new proof (`sweep_extensional`) uses
 equality of stopped runs, even when the budgets differ.
 
-For a finite maximum the reader can inspect every allowed position.
-With no maximum it exposes up to `minimum + 1` answers, then checks for
-a further answer. An unseen remainder becomes a `Hole`. This is missing
-information, distinct from an actual cutoff or exhaustion. Hence the
-third query above returns unknown, even though `Self` meets the open
-obligation by assumption. A consumer like `One` can discard that hole.
+## How can a finite proof cover an unbounded reply?
+
+Consider `Then Self Inc` under `(Number, many)`. Each answer is a number
+and incrementing it produces one number. The checker multiplies the
+call's interval by one. The result still allows any number of numeric
+answers. Under `(Any, many)`, the same reasoning fails because a tuple
+cannot be incremented. A concrete tuple reply refutes the obligation.
+
+The [transfer function](StreamBounds.v) takes a consumer, a description
+of what happens to one answer of a given shape. For `Then a b`, it
+passes the consumer for `b` into `a`. When `a` is a choice, each arm sees
+the same consumer before their results are combined. For example,
+filtering a choice between a number and a tuple yields exactly one number.
+Merging the two shapes into `Any` before filtering would lose that fact.
+
+The three possible summaries are `Stream t b`, `Silent` and `Unproved`.
+A stream carries a shape and count interval for the entire search.
+`Silent` promises no answers and no fault, with a possible cutoff.
+`Unproved` makes no promise. Only the first two can justify approval.
+`One`, `All` and `AssertOne` first analyze their argument on its own
+and then pass the result to the surrounding consumer.
+
+The separate position-based reader remains useful for repeated calls.
+For a finite maximum it can inspect every allowed position. Without a
+maximum it exposes up to `minimum + 1` answers and checks for a further
+answer. A further answer leaves a `Hole`. That still means missing
+information. In the third query above, the stream proof succeeds before
+the reader is needed. A successful stream proof never converts a hole
+into exhaustion.
 
 ## What survives a rewrite?
 
@@ -74,8 +101,8 @@ entry point. The 13 equations in `law` preserve all three verdicts in
 every expression context, even when it uses the rewritten body multiple
 times. They include the units, associativity, distribution over a choice
 of producers, returning a local binding and the laws for `One` and
-`AssertOne`. The proof checks both the ordered symbolic paths and the
-concrete runs of each equation.
+`AssertOne`. The proof checks the stream transformations, ordered
+symbolic paths and concrete runs of each equation.
 
 For arbitrary expressions with equal open runs, **refutations transfer**
 with the same suite, including when tuple inspection is opaque. Different
@@ -84,6 +111,64 @@ and unknown on the other remain possible. On a covered body every
 symbolic observation is definite. If that body is safe yet unknown,
 `impossible_path` exhibits a failing path no legal run can follow. If
 a concrete violation exists, `missed_test` shows it escaped the suite.
+
+## What changed after Review 13?
+
+[Review 13](REVIEW-13.md) found that the old checker, now called
+`prefixContract`, left even `Self` unknown under unbounded contracts.
+[PrefixCoverage.v](PrefixCoverage.v) proves this for every shape and
+minimum. It also pinpoints every lost approval of `accepts` in that
+checker. Exactly two conditions had to coincide. The sweep could not
+decide, and at least one symbolic path lacked a definite observation.
+
+The new checker has two inclusion proofs for numeric inputs with no
+fixed arguments.
+
+- [`stream_includes`](StreamInclusion.v) derives a stream proof from
+  any `accepts` approval by induction over the body, allowing arbitrary
+  consumers and narrower local shapes. [`includes_accepts`](ContractCheck.v)
+  carries this to the public verdict, with no coverage premise.
+- [`preserves_prefix`](ContractCheck.v) preserves every old definite
+  result, including every refutation, for the same suite.
+
+The [regressions](Review13Checks.v) explain why simply trying `accepts`
+first would break a law. Take `e = Then firstElement Self`, where
+`firstElement` packs the input into a singleton tuple and takes its
+first element. Under `(Number, optional)` the interval checker accepts
+`e` and rejects `Or e (Fail Tuple)`. The old symbolic checker returns
+unknown for both. The new checker proves both.
+
+There is a limit to the stronger result. In `new_boundary`, the two
+bodies below have identical concrete runs and identical old symbolic
+observations. Both used to get unknown.
+
+```coq
+Require Import Core ContractCheck.
+Definition q := (Number, optional).
+Eval vm_compute in checkContract q (Then (Then (All Input) (One Each)) Self). (* Some true *)
+Eval vm_compute in checkContract q (Then (Then (All Input) Each) Self).       (* None *)
+```
+
+The stream analysis sees the bound of one from `One`. It loses the
+length of a tuple constructed by `All`, so `Each` alone may appear to
+produce many answers. This explains the extra premise in
+`equivalentFor`. The 13 laws still hold in every context. Equality of
+the old observations alone no longer suffices. The arithmetic example
+`stage_boundary` also remains open when a subsequent call prevents
+the sweep from deciding.
+
+### How much search does this avoid?
+
+The symbolic plan for `One (Then Self (Then Inc Self))` has 36, 304,
+3,044 and 37,964 leaves at caps 1 through 4 under a numeric contract
+with minimum zero. [`one_does_not_prune`](Review13Checks.v) proves
+that wrapping **any** body in `One` leaves the full plan's leaf count
+unchanged. These are counts of possible paths, independent of timing.
+
+`dependent_fast` proves that the stream proof handles this family for
+every upper bound, including no bound. The checker can therefore skip
+the tree entirely. The cap-50 example runs the public checker. Cases
+that still require the symbolic plan can remain expensive.
 
 ## What changed after Review 12?
 
@@ -113,4 +198,4 @@ stronger reasoning inside the plan.
 The [question counts](Review12Checks.v) on one all-successor path grow
 from 50 raw reads to 1,275 after normalization at depth 50. These are
 observations of repeated reads. They establish neither an asymptotic
-bound nor a timing explanation. Cost optimization remains separate.
+bound nor a timing explanation. The cost of repeated normalization remains open.

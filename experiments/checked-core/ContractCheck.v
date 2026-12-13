@@ -2,7 +2,7 @@
    A sweep is an observation under stop, independent of proof search.
    Replay uses actual evaluation, even if a symbolic path has a hole. *)
 Require Import Core Termination ShapeCounts Relational Symbolic Safety CallPaths SharedWorlds
-  Feasibility ContractPaths.
+  Feasibility ContractPaths StreamBounds StreamInclusion.
 From Coq Require Import List Arith Bool Lia.
 Import ListNotations.
 
@@ -99,12 +99,26 @@ Proof.
   intros F H. apply find_some in F as [_ V]. apply violates_spec in H. congruence.
 Qed.
 
-Definition checkWith {q} (tests : list (testCase q)) e :=
+(* Both proofs are sufficient for approval. Try the stream transformer
+   first so a successful proof never constructs a tree of call replies. *)
+Definition proofFor q e :=
+  if streamProof q e then true else provedByPlan q e.
+Lemma proofFor_ok q e : proofFor q e = true -> obligation q e.
+Proof.
+  unfold proofFor. destruct (streamProof q e) eqn:S.
+  - intro. now apply stream_obligation.
+  - apply plan_obligation.
+Qed.
+Definition usingProof (approve : spec -> expr -> bool) {q} (tests : list (testCase q)) e :=
   match sweep q e with
   | Some b => Some b
-  | None => if provedByPlan q e then Some true else
+  | None => if approve q e then Some true else
             match search tests e with Some _ => Some false | None => None end
   end.
+(* Retain the Review 13 baseline for the comparison theorems. *)
+Definition prefixWith {q} := @usingProof provedByPlan q.
+Definition prefixContract q e := prefixWith (examplesFor q) e.
+Definition checkWith {q} := @usingProof proofFor q.
 Definition checkContract q e := checkWith (examplesFor q) e.
 
 (* A failed sweep also has executable evidence. The prefix is already
@@ -117,7 +131,7 @@ Definition explainWith {q} (tests : list (testCase q)) e :=
   | Some false => option_map (stoppedTest q)
       (find (failedPrefix q e) (seq 0 (S (budget e))))
   | Some true => None
-  | None => if provedByPlan q e then None else search tests e
+  | None => if proofFor q e then None else search tests e
   end.
 Definition explainContract q e := explainWith (examplesFor q) e.
 
@@ -142,10 +156,10 @@ Theorem check_replay q (tests : list (testCase q)) e :
   checkWith tests e = Some false <->
   exists t, explainWith tests e = Some t /\ ~ holdsAt e t.
 Proof.
-  unfold checkWith, explainWith. destruct (sweep q e) as [[|]|] eqn:S.
+  unfold checkWith, usingProof, explainWith. destruct (sweep q e) as [[|]|] eqn:S.
   - split; [discriminate|intros [t [H _]]; discriminate].
   - destruct (prefix_witness q e S) as [n [-> N]]. simpl. split; eauto.
-  - destruct (provedByPlan q e); [split; [discriminate|intros [t [H _]]; discriminate]|].
+  - destruct (proofFor q e); [split; [discriminate|intros [t [H _]]; discriminate]|].
     destruct (search tests e) as [t|] eqn:T.
     + split; auto. intro. exists t. split; auto. exact (search_bad _ _ _ _ T).
     + split; [discriminate|intros [t [H _]]; discriminate].
@@ -155,14 +169,14 @@ Theorem explanation_valid q (tests : list (testCase q)) e t :
 Proof.
   unfold explainWith. destruct (sweep q e) as [[|]|] eqn:S; [discriminate| |].
   - destruct (prefix_witness _ _ S) as [n [-> N]]. intro E. now inversion E; subst.
-  - destruct (provedByPlan q e); [discriminate|]. apply search_bad.
+  - destruct (proofFor q e); [discriminate|]. apply search_bad.
 Qed.
 Theorem check_open q (tests : list (testCase q)) e :
   checkWith tests e = Some true -> obligation q e.
 Proof.
-  unfold checkWith. destruct (sweep q e) as [[|]|] eqn:S; try discriminate.
+  unfold checkWith, usingProof. destruct (sweep q e) as [[|]|] eqn:S; try discriminate.
   - intros _. pose proof (sweep_evidence q e) as H. now rewrite S in H.
-  - destruct (provedByPlan q e) eqn:P; [intro; now apply plan_obligation|].
+  - destruct (proofFor q e) eqn:P; [intro; now apply proofFor_ok|].
     destruct (search tests e); discriminate.
 Qed.
 Theorem check_counter q (tests : list (testCase q)) e :
@@ -189,7 +203,7 @@ Theorem check_independent q (tests : list (testCase q)) e :
   independent e -> exists b, checkWith tests e = Some b /\ (b = true <-> obligation q e).
 Proof.
   intro I. destruct (independent_sweep q e I) as [b [S E]].
-  exists b. split; [unfold checkWith; now rewrite S|exact E].
+  exists b. split; [unfold checkWith, usingProof; now rewrite S|exact E].
 Qed.
 
 Definition allRunsEqual q e f := forall call n, legalFor q call ->
@@ -202,25 +216,27 @@ Definition badPath q e := exists w, outcome q e w = Some false.
 
 Theorem check_unknown q (tests : list (testCase q)) e :
   checkWith tests e = None <->
-  sweep q e = None /\ blockedPath q e /\
+  sweep q e = None /\ streamProof q e = false /\ blockedPath q e /\
   forall t, In t tests -> holdsAt e t.
 Proof.
-  rewrite <- search_none. unfold checkWith. split.
+  rewrite <- search_none. unfold checkWith, usingProof. split.
   - destruct (sweep q e); [discriminate|].
-    destruct (provedByPlan q e) eqn:P; [discriminate|].
+    destruct (proofFor q e) eqn:P; [discriminate|].
     destruct (search tests e); [discriminate|]. intros _.
+    unfold proofFor in P. destruct (streamProof q e); [discriminate|].
     destruct (rejecting_world _ _ _ P) as [w [_ W]].
     repeat split; auto. exists w. unfold outcome, passes in *.
     intro E. rewrite E in W. discriminate.
-  - intros [-> [[w F] S]]. rewrite S. destruct (provedByPlan q e) eqn:P; auto.
+  - intros [-> [B [[w F] S]]]. unfold proofFor. rewrite S,B. destruct (provedByPlan q e) eqn:P; auto.
     apply plan_approval with (w:=w) in P. contradiction.
 Qed.
 Theorem check_covered_unknown q (tests : list (testCase q)) e :
   coveredFor q e = true ->
   (checkWith tests e = None <->
-   sweep q e = None /\ badPath q e /\ forall t, In t tests -> holdsAt e t).
+   sweep q e = None /\ streamProof q e = false /\ badPath q e /\ forall t, In t tests -> holdsAt e t).
 Proof.
-  intro C. rewrite check_unknown. split; intros [S [[w W] H]]; split; [exact S| |exact S|];
+  intro C. rewrite check_unknown. split; intros [S [B [[w W] H]]];
+    split; [exact S| |exact S|]; split; [exact B| |exact B|];
     split; [|exact H| |exact H]; exists w.
   - pose proof (proj1 (allPaths_spec _ _ _) C w (fun _ _ E => ltac:(discriminate))) as R.
     unfold outcome in *. destruct (inspect _ _ _) as [[|]|]; congruence.
@@ -234,26 +250,26 @@ Theorem impossible_path q (tests : list (testCase q)) e :
   exists w, outcome q e w = Some false /\
     forall n call, legalFor q call -> ~ follows (planFor q e) w (concrete n call).
 Proof.
-  intros C U D. apply (check_covered_unknown _ _ _ C) in D as [_ [[w W] _]].
+  intros C U D. apply (check_covered_unknown _ _ _ C) in D as [_ [_ [[w W] _]]].
   exists w. split; auto. intros n call L F. unfold outcome in W.
   rewrite (follows_view _ _ _ F) in W.
   pose proof (proj2 (outcome_ok q e n call false L W) (U _ L (Num n) I)). discriminate.
 Qed.
 Theorem missed_test q (tests : list (testCase q)) e t :
   checkWith tests e = None -> ~ holdsAt e t -> ~ In t tests.
-Proof. rewrite check_unknown. intros [_ [_ H]] B I. exact (B (H _ I)). Qed.
+Proof. rewrite check_unknown. intros [_ [_ [_ H]]] B I. exact (B (H _ I)). Qed.
 
 Lemma rejection_iff q (tests : list (testCase q)) e :
   checkWith tests e = Some false <->
   sweep q e = Some false \/ exists t, In t tests /\ ~ holdsAt e t.
 Proof.
   split.
-  - unfold checkWith. destruct (sweep q e) as [b|]; [now left|].
-    destruct (provedByPlan q e); [discriminate|].
+  - unfold checkWith, usingProof. destruct (sweep q e) as [b|]; [now left|].
+    destruct (proofFor q e); [discriminate|].
     destruct (search tests e) as [t|] eqn:F; [|discriminate].
     intro. right. exists t. split; [now apply find_some in F as [I _]|].
     exact (search_bad _ _ _ _ F).
-  - intros [S|[t [I F]]]; [unfold checkWith; now rewrite S|].
+  - intros [S|[t [I F]]]; [unfold checkWith, usingProof; now rewrite S|].
     destruct (checkWith tests e) as [[|]|] eqn:D; auto.
     + exfalso. apply F. exact (check_open _ _ _ D _ (legalMethod t) (Num (entry t)) Logic.I).
     + exfalso. exact (missed_test _ _ _ _ D F I).
@@ -296,6 +312,31 @@ Proof.
   rewrite (check_exact _ _ _ _ A), (safety_exact _ _ _ _ B). reflexivity.
 Qed.
 
+Theorem stream_approval q (tests : list (testCase q)) e :
+  streamProof q e = true -> checkWith tests e = Some true.
+Proof.
+  intro P. unfold checkWith, usingProof, proofFor. rewrite P.
+  destruct (sweep q e) as [[|]|] eqn:S; auto.
+  exfalso. pose proof (sweep_evidence q e) as E. rewrite S in E.
+  exact (counter_fails _ _ E (stream_obligation _ _ P)).
+Qed.
+Theorem includes_accepts q (tests : list (testCase q)) e :
+  accepts Number q e = true -> checkWith tests e = Some true.
+Proof. intro A. apply stream_approval. now apply stream_includes. Qed.
+
+Theorem preserves_prefix q (tests : list (testCase q)) e b :
+  prefixWith tests e = Some b -> checkWith tests e = Some b.
+Proof.
+  unfold prefixWith, checkWith, usingProof, proofFor.
+  destruct (sweep q e); auto. destruct (streamProof q e) eqn:S; auto.
+  destruct (provedByPlan q e); auto. destruct (search tests e) as [t|] eqn:T; [|discriminate].
+  exfalso. apply (search_bad _ _ _ _ T).
+  exact (stream_obligation _ _ S _ (legalMethod t) (Num (entry t)) I).
+Qed.
+
+Print Assumptions stream_approval.
+Print Assumptions includes_accepts.
+Print Assumptions preserves_prefix.
 Print Assumptions sweep_extensional.
 Print Assumptions independent_sweep.
 Print Assumptions call_free_decided.
