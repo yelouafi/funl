@@ -11,6 +11,7 @@ For numeric inputs and no fixed arguments, use `checkContract q body`.
 It takes the output shape and count bounds, and returns proved, refuted
 or unknown. [Review 12](REVIEW-12.md) prompted this combination of exact
 input representatives and shared symbolic calls. The
+[response](REVIEW-12-RESPONSE.md) covers each finding. The
 [main theorem](ContractLaws.v) is `contract_guarantees`.
 
 Use [`verify`](SAFETY.md) for other input shapes or fixed arguments and
