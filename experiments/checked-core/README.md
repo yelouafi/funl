@@ -34,7 +34,8 @@ arguments and proves that a family of rewrites preserves all three verdicts
 inside larger programs. It runs alongside `verify` for comparison.
 
 [Which symbolic paths can a real program take?](FEASIBILITY.md) follows
-[Review 11](REVIEW-11.md). It states exactly when a path is feasible,
+[Review 11](REVIEW-11.md) and its [response](REVIEW-11-RESPONSE.md).
+It states exactly when a path is feasible,
 explains an unknown verdict and proves that arithmetic normalization
 preserves all definite answers. The same `decideOpen` now uses these
 normalized questions. The `verify` and `count` interfaces are unchanged.
