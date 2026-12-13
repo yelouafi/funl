@@ -25,7 +25,7 @@ model modules. In the appendix `V e` is the abbreviation of
   compiled under 8.18.0 only.
 - **The appendix of REVIEW-11 no longer compiles, as intended.** It
   asserted `None` for bodies that are now proved. `r11_flips` records the
-  change: seven `None` results of REVIEW-11 and the response's `sumGuard`
+  change: six `None` results of REVIEW-11 and the response's `sumGuard`
   are now `Some true`, the two bodies with an opaque step are still `None`,
   and `bad` is still `Some false`. No definite result was lost.
 
