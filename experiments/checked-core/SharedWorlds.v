@@ -6,9 +6,9 @@ From Coq Require Import List Arith Bool.
 Import ListNotations.
 
 Definition key_dec (x y : key) : {x = y} + {x <> y}.
-Proof. decide equality. apply Nat.eq_dec. Defined.
+Proof. decide equality; apply Nat.eq_dec. Defined.
 Definition question_dec (x y : question) : {x = y} + {x <> y}.
-Proof. decide equality; [apply key_dec|decide equality]. Defined.
+Proof. decide equality; [apply key_dec|decide equality; apply Nat.eq_dec]. Defined.
 
 Definition memory := question -> option bool.
 Definition blank : memory := fun _ => None.
@@ -173,7 +173,9 @@ Qed.
 (* Verdict invariance is extensional in the ordered result under each
    world. It does not depend on the shape or order of the questions. *)
 Definition samePlan a b := forall w, view w a = view w b.
-Definition same e f := forall ctx x, samePlan (compile e ctx x) (compile f ctx x).
+Definition sameUsing read e f := forall ctx x,
+  samePlan (compileWith read e ctx x) (compileWith read f ctx x).
+Definition same := sameUsing lookupCall.
 Lemma proves_same a b : samePlan a b -> proves a = proves b.
 Proof.
   intro E. apply Bool.eq_true_iff_eq. rewrite !proves_spec.

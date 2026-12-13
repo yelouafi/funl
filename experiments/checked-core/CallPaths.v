@@ -7,7 +7,8 @@ Import ListNotations.
 Inductive key :=
   | Initial | Literal (n : nat)
   | Next (x : key) | Previous (x : key) | Sum (x y : key)
-  | Payload (argument : key).
+  | PayloadAt (position : nat) (argument : key).
+Definition Payload := PayloadAt 0.
 Inductive item := Scalar (k : key) | OpaqueTuple.
 
 Definition increment k :=
@@ -54,7 +55,19 @@ Fixpoint collectPath p :=
 (* One world fixes all answers, including tests on unknown numbers.
    Separate bits allow six replies without assuming that an answer
    implies exhaustion. An unanswered call never needs the kind bit. *)
-Inductive test := Zero | Answers | IsTuple | Pauses.
+Inductive test := Zero | AnswersAt (i : nat) | TupleAt (i : nat) | Pauses.
+Definition Answers := AnswersAt 0.
+Definition IsTuple := TupleAt 0.
+
+(* Positions distinguish successive answers from one application.
+   Repeated applications share each position and the end marker. *)
+Fixpoint suffix i s :=
+  match i with
+  | 0 => s
+  | S j => match s with Give _ t => suffix j t | _ => s end
+  end.
+Fixpoint endsCut s :=
+  match s with Give _ r => endsCut r | Cut => true | _ => false end.
 Definition question := (test * key)%type.
 Definition world := question -> bool.
 Inductive plan := Leaf (p : path) | Ask (q : question) (child : bool -> plan).
@@ -124,7 +137,9 @@ Definition splitKey k (z : plan) (p : key -> plan) :=
 Definition lookupCall k :=
   splitKey k (readCall (Literal 0)) (fun j => readCall (increment j)).
 
-Fixpoint compile (e : expr) (env : list item) (x : item) : plan :=
+Section Compiler.
+Variable read : key -> plan.
+Fixpoint compileWith (e : expr) (env : list item) (x : item) : plan :=
   match e with
   | Input => Leaf (singleton x)
   | Lit (Num n) => Leaf (singleton (Scalar (Literal n)))
@@ -133,28 +148,31 @@ Fixpoint compile (e : expr) (env : list item) (x : item) : plan :=
   | FilterNum => Leaf (match x with Scalar _ => singleton x | _ => End end)
   | Inc => Leaf (match x with Scalar k => singleton (Scalar (increment k)) | _ => Fault end)
   | Each | TupleCases _ _ _ => Leaf (match x with Scalar _ => Fault | _ => Hole end)
-  | Or a b => alternatives (compile a env x) (compile b env x)
-  | Then a b => pipe (compile a env x) (compile b env)
-  | One a => liftPath firstPath (compile a env x)
-  | All a => liftPath collectPath (compile a env x)
-  | AssertOne a => liftPath checkPath (compile a env x)
+  | Or a b => alternatives (compileWith a env x) (compileWith b env x)
+  | Then a b => pipe (compileWith a env x) (compileWith b env)
+  | One a => liftPath firstPath (compileWith a env x)
+  | All a => liftPath collectPath (compileWith a env x)
+  | AssertOne a => liftPath checkPath (compileWith a env x)
   | Cases _ z p =>
       match x with
-      | Scalar k => splitKey k (compile z env x) (fun j => compile p env (Scalar j))
+      | Scalar k => splitKey k (compileWith z env x) (fun j => compileWith p env (Scalar j))
       | OpaqueTuple => Leaf Fault
       end
-  | Self => match x with Scalar k => lookupCall k | _ => Leaf Hole end
+  | Self => match x with Scalar k => read k | _ => Leaf Hole end
   | Var i => Leaf (match nth_error env i with Some v => singleton v | _ => Fault end)
   | AddVar i =>
       Leaf (match x,nth_error env i with
             | Scalar k,Some (Scalar j) => singleton (Scalar (addition k j))
             | _,_ => Fault end)
-  | LetIn a b => pipe (compile a env x) (fun v => compile b (v::env) x)
+  | LetIn a b => pipe (compileWith a env x) (fun v => compileWith b (v::env) x)
   | ConsVar i =>
       Leaf (match x,nth_error env i with
             | OpaqueTuple,Some (Scalar _) => singleton OpaqueTuple
             | _,_ => Fault end)
   end.
+
+End Compiler.
+Definition compile := compileWith lookupCall.
 
 (* Interpret keys under a concrete input and a single concrete call.
    Payload is observed only for a call that gave a number. *)
@@ -168,16 +186,16 @@ Fixpoint denote k :=
   | Next j => S (denote j)
   | Previous j => Nat.pred (denote j)
   | Sum i j => denote i + denote j
-  | Payload j =>
-      match call (Num (denote j)) with Give (Num m) _ => m | _ => 0 end
+  | PayloadAt i j =>
+      match suffix i (call (Num (denote j))) with Give (Num m) _ => m | _ => 0 end
   end.
 Definition concrete : world := fun '(t,k) =>
   let m := denote k in
   match t with
   | Zero => m =? 0
-  | Answers => match call (Num m) with Give _ _ => true | _ => false end
-  | IsTuple => match call (Num m) with Give (Tup _) _ => true | _ => false end
-  | Pauses => match call (Num m) with Cut | Give _ Cut => true | _ => false end
+  | AnswersAt i => match suffix i (call (Num m)) with Give _ _ => true | _ => false end
+  | TupleAt i => match suffix i (call (Num m)) with Give (Tup _) _ => true | _ => false end
+  | Pauses => endsCut (call (Num m))
   end.
 Lemma increment_ok k : denote (increment k) = S (denote k).
 Proof. destruct k; reflexivity. Qed.
@@ -227,7 +245,7 @@ Qed.
 Lemma read_ok k : meets signature (call (Num (denote k))) ->
   describes (view concrete (readCall k)) (call (Num (denote k))).
 Proof.
-  cbn [readCall view concrete].
+  cbn [readCall view concrete Answers suffix].
   destruct (call (Num (denote k))) as [| | |[m|xs] [| | |v r]] eqn:C;
     unfold meets, signature, good, counted, optional; simpl; intros H;
     try solve [intuition lia]; try exact dEnd; try exact dPause;
@@ -255,7 +273,7 @@ Proof.
   { specialize (P (Previous k)). cbn [view concrete].
     change (denote (Previous k)) with (Nat.pred (denote k)) in P.
     destruct (denote k); auto. }
-  destruct k as [|[|m]|k|k|i j|k]; try exact A.
+  destruct k as [|[|m]|k|k|i j|i k]; try exact A.
   - exact (P (Literal m)).
   - exact (P k).
 Qed.
@@ -271,11 +289,12 @@ Proof.
   - intro j. rewrite <- increment_ok. apply read_ok. apply L. exact I.
 Qed.
 
-Theorem compile_sound (L : legal call) : forall e ctx env t x,
+Theorem compileWith_sound (read : key -> plan)
+  (L : forall k, describes (view concrete (read k)) (call (Num (denote k)))) : forall e ctx env t x,
   Forall2 represents ctx env -> represents t x ->
-  describes (view concrete (compile e ctx t)) (evalIn call env e x).
+  describes (view concrete (compileWith read e ctx t)) (evalIn call env e x).
 Proof.
-  induction e; try rename t into annotation; intros ctx env t x V X; cbn [compile evalIn];
+  induction e; try rename t into annotation; intros ctx env t x V X; cbn [compileWith evalIn];
     try rewrite view_alt; try rewrite view_pipe; try rewrite view_lift;
     try solve [auto using concat_ok, bind_ok, first_ok, check_ok, collect_ok].
   - now apply dEmit.
@@ -286,7 +305,7 @@ Proof.
   - destruct t,x; simpl in *; try contradiction; auto.
   - destruct t,x; simpl in X; try contradiction; subst; auto.
     apply split_ok; intros; [apply IHe1|apply IHe2]; auto; reflexivity.
-  - destruct t,x; simpl in X; try contradiction; subst; auto. now apply lookup_ok.
+  - destruct t,x; simpl in X; try contradiction; subst; auto.
   - unfold lookup. pose proof (slot_ok _ _ index V) as H.
     destruct (nth_error ctx index),(nth_error env index); auto; try contradiction.
     now apply dEmit.
@@ -301,6 +320,10 @@ Proof.
       try contradiction; [|destruct t,x; constructor].
     destruct t,x,u,v; simpl in *; try contradiction; subst; auto; apply dEmit; constructor.
 Qed.
+Theorem compile_sound (L : legal call) : forall e ctx env t x,
+  Forall2 represents ctx env -> represents t x ->
+  describes (view concrete (compile e ctx t)) (evalIn call env e x).
+Proof. apply compileWith_sound. intro k. now apply lookup_ok. Qed.
 End Interpretation.
 
 Fixpoint forget p :=

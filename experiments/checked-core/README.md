@@ -6,10 +6,16 @@ defines a small language, its evaluator, a decidable checker and proofs in Coq.
 It has no dependency on the browser demo. The proofs apply to this language
 alone. In particular there is no translation theorem about funl or Verse.
 
-**Start with [the safety judgment and its limits](SAFETY.md).**
-Use `verify` for safety under a call contract and `count` for the actual
-definition at a numeric input. The older checks below remain available
-for progress proofs and comparison.
+**Start with [one safety contract and its rewrite laws](CONTRACTS.md).**
+For numeric inputs and no fixed arguments, use `checkContract q body`.
+It takes the output shape and count bounds, and returns proved, refuted
+or unknown. [Review 12](REVIEW-12.md) prompted this combination of exact
+input representatives and shared symbolic calls. The
+[main theorem](ContractLaws.v) is `contract_guarantees`.
+
+Use [`verify`](SAFETY.md) for other input shapes or fixed arguments and
+`count` for the actual definition at a numeric input. The older checks
+remain available for progress proofs and comparison.
 
 [What must a verifier remember about choice?](FILTER-COHERENCE.md)
 takes up [Review 7](REVIEW-7.md). It proves a limitation of a single output
@@ -703,7 +709,11 @@ cp *.v "$proofdir/"
   coqc Review10Checks.v
   coqc Feasibility.v
   coqc Review11Checks.v
-  coqchk -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks Review10Checks Review11Checks
+  coqc ContractPaths.v
+  coqc ContractCheck.v
+  coqc ContractLaws.v
+  coqc Review12Checks.v
+  coqchk -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks Review10Checks Review11Checks Review12Checks
 )
 ```
 

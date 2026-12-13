@@ -14,7 +14,7 @@ Fixpoint code k (tail : list nat) :=
   | Next i => 2 :: code i tail
   | Previous i => 3 :: code i tail
   | Sum i j => 4 :: code i (code j tail)
-  | Payload i => 5 :: code i tail
+  | PayloadAt j i => 5 :: j :: code i tail
   end.
 Lemma code_unique k : forall j xs ys,
   code k xs = code j ys -> k = j /\ xs = ys.
@@ -166,7 +166,7 @@ Fixpoint normalize k : query linear :=
   | Previous j => askThen (normalize j) predecessorForm
   | Sum i j => askThen (normalize i) (fun a =>
                askThen (normalize j) (fun b => Answer (plusForm a b)))
-  | Payload j => askThen (normalize j) (fun a => atom (Payload (render a)))
+  | PayloadAt i j => askThen (normalize j) (fun a => atom (PayloadAt i (render a)))
   end.
 
 Definition translate (q : question) :=
@@ -188,9 +188,9 @@ Qed.
 Theorem equal_arguments w i j :
   readIn w (normalize i) = readIn w (normalize j) ->
   (forall t, restrict w (t,i) = restrict w (t,j)) /\
-  readIn w (normalize (Payload i)) = readIn w (normalize (Payload j)).
+  (forall slot, readIn w (normalize (PayloadAt slot i)) = readIn w (normalize (PayloadAt slot j))).
 Proof.
-  intro H. split; [intro t; unfold restrict, translate|cbn [normalize]];
+  intro H. split; [intro t; unfold restrict, translate|intro slot; cbn [normalize]];
     now rewrite !read_then, H.
 Qed.
 
@@ -257,7 +257,7 @@ Proof.
   - cbn [readIn denote]. rewrite <- (Nat.add_1_r (val k)). apply plus_ok; auto using constant_ok.
   - apply predecessor_ok. exact IHk.
   - cbn [readIn denote]. apply plus_ok; assumption.
-  - replace (val (Payload k)) with (val (Payload (render (readIn w (normalize k))))).
+  - replace (val (PayloadAt position k)) with (val (PayloadAt position (render (readIn w (normalize k))))).
     + apply atom_ok.
     + cbn [denote]. now rewrite (render_ok _ _ IHk).
 Qed.

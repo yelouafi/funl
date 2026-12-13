@@ -41,10 +41,12 @@ Proof.
   intros Z P. destruct k as [|[|m]|k|k|i j|k]; cbn [splitKey view]; auto;
     destruct (w _); auto.
 Qed.
-Theorem in_context e f c : same e f -> context c -> same (c e) (c f).
+Section Laws.
+Variable read : key -> plan.
+Theorem in_context_with e f c : sameUsing read e f -> context c -> sameUsing read (c e) (c f).
 Proof.
-  intros E C. unfold same, samePlan in *. induction C; intros env x w;
-    cbn [compile]; try reflexivity; try apply E;
+  intros E C. unfold sameUsing, samePlan in *. induction C; intros env x w;
+    cbn [compileWith]; try reflexivity; try apply E;
     try solve [rewrite !view_lift, IHC; reflexivity].
   - now rewrite !view_alt, IHC1, IHC2.
   - rewrite !view_pipe, IHC1. apply bind_pointwise. intro v. apply IHC2.
@@ -52,39 +54,55 @@ Proof.
   - destruct x; [apply split_same; auto|reflexivity].
 Qed.
 
-Theorem verdict_in_context trials e f c : same e f -> context c ->
-  decideWith trials (c e) = decideWith trials (c f).
-Proof. intros E C. apply decision_same. now apply in_context. Qed.
-
-Theorem path_units a t :
-  same (Then Input a) a /\ same (Then a Input) a /\
-  same (Or a (Fail t)) a /\ same (Or (Fail t) a) a /\
-  same (LetIn a (Var 0)) a /\ same (Then (Fail t) a) (Fail t).
+Theorem path_units_with a t :
+  sameUsing read (Then Input a) a /\ sameUsing read (Then a Input) a /\
+  sameUsing read (Or a (Fail t)) a /\ sameUsing read (Or (Fail t) a) a /\
+  sameUsing read (LetIn a (Var 0)) a /\ sameUsing read (Then (Fail t) a) (Fail t).
 Proof.
-  repeat split; intros env x w; cbn [compile];
+  repeat split; intros env x w; cbn [compileWith];
     rewrite ?view_pipe, ?view_alt; try reflexivity; try apply bind_unit;
     apply concat_unit.
 Qed.
-Theorem path_associativity a b c :
-  same (Or (Or a b) c) (Or a (Or b c)) /\
-  same (Then (Then a b) c) (Then a (Then b c)).
+Theorem path_associativity_with a b c :
+  sameUsing read (Or (Or a b) c) (Or a (Or b c)) /\
+  sameUsing read (Then (Then a b) c) (Then a (Then b c)).
 Proof.
-  split; intros env x w; cbn [compile].
+  split; intros env x w; cbn [compileWith].
   - rewrite !view_alt. apply concat_assoc.
   - rewrite !view_pipe, bind_assoc. apply bind_pointwise. intro v. symmetry. apply view_pipe.
 Qed.
-Theorem path_distribution a b c :
-  same (Then (Or a b) c) (Or (Then a c) (Then b c)).
+Theorem path_distribution_with a b c :
+  sameUsing read (Then (Or a b) c) (Or (Then a c) (Then b c)).
 Proof.
-  intros env x w. cbn [compile]. rewrite view_pipe, !view_alt, !view_pipe.
+  intros env x w. cbn [compileWith]. rewrite view_pipe, !view_alt, !view_pipe.
   apply bind_concat.
 Qed.
-Theorem path_once a :
-  same (One (One a)) (One a) /\ same (One (Or a a)) (One a).
+Theorem path_once_with a :
+  sameUsing read (One (One a)) (One a) /\ sameUsing read (One (Or a a)) (One a).
 Proof.
-  split; intros env x w; cbn [compile]; rewrite !view_lift, ?view_alt;
-    destruct (view w (compile a env x)); reflexivity.
+  split; intros env x w; cbn [compileWith]; rewrite !view_lift, ?view_alt;
+    destruct (view w (compileWith read a env x)); reflexivity.
 Qed.
+
+Theorem path_assert_with a :
+  sameUsing read (AssertOne (AssertOne a)) (AssertOne a) /\
+  sameUsing read (One (AssertOne a)) (AssertOne a).
+Proof.
+  split; intros env x w; cbn [compileWith]; rewrite !view_lift;
+    destruct (view w (compileWith read a env x)) as [| | | |v [| | | |u r]]; reflexivity.
+Qed.
+End Laws.
+
+Definition in_context := in_context_with lookupCall.
+Definition path_units := path_units_with lookupCall.
+Definition path_associativity := path_associativity_with lookupCall.
+Definition path_distribution := path_distribution_with lookupCall.
+Definition path_once := path_once_with lookupCall.
+Definition path_assert := path_assert_with lookupCall.
+
+Theorem verdict_in_context trials e f c : same e f -> context c ->
+  decideWith trials (c e) = decideWith trials (c f).
+Proof. intros E C. apply decision_same. now apply in_context. Qed.
 
 Print Assumptions in_context.
 Print Assumptions verdict_in_context.
@@ -93,11 +111,4 @@ Print Assumptions path_associativity.
 Print Assumptions path_distribution.
 Print Assumptions path_once.
 
-Theorem path_assert a :
-  same (AssertOne (AssertOne a)) (AssertOne a) /\
-  same (One (AssertOne a)) (AssertOne a).
-Proof.
-  split; intros env x w; cbn [compile]; rewrite !view_lift;
-    destruct (view w (compile a env x)) as [| | | |v [| | | |u r]]; reflexivity.
-Qed.
 Print Assumptions path_assert.

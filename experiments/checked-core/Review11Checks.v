@@ -92,8 +92,8 @@ Theorem more_laws :
   same (Then (Lit (Num 2)) Inc) (Lit (Num 3)) /\ same (AssertOne Input) Input.
 Proof.
   repeat split; intros env x w.
-  - cbn [compile]. rewrite view_pipe. cbn [view bindPath singleton].
-    rewrite view_pipe. cbn [view bindPath singleton compile nth_error concatPath].
+  - cbn [compile compileWith]. rewrite view_pipe. cbn [view bindPath singleton].
+    rewrite view_pipe. cbn [view bindPath singleton compile compileWith nth_error concatPath].
     now rewrite !concat_unit.
 Qed.
 (* Program-level agreement is enough for the verdict even when [same]
@@ -103,7 +103,7 @@ Theorem constant_case trials :
 Proof.
   unfold decideWith, decidePlan.
   assert (P : samePlan (program (Cases signature (Lit (Num 0)) (Lit (Num 0)))) (program (Lit (Num 0)))).
-  { intro w. unfold program. rewrite !view_refine. cbn [rawProgram compile splitKey view].
+  { intro w. unfold program. rewrite !view_refine. cbn [rawProgram compile compileWith splitKey view].
     destruct (restrict w (Zero, Initial)); reflexivity. }
   now rewrite (proves_same _ _ P), (witness_same trials _ _ P).
 Qed.
