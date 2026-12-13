@@ -98,8 +98,10 @@ verdict. The [response to review 8](REVIEW-8-RESPONSE.md) compares that
 guarantee with checking the actual recursive definition and identifies
 where the numeric analysis loses precision.
 [REVIEW-9.md](REVIEW-9.md) examines precision without recursive calls and
-the cost of ordered rows. [Review9Checks.v](Review9Checks.v) includes the
-new guarantees and a remaining counterexample involving a continuation.
+the cost of ordered rows. The [response to review 9](REVIEW-9-RESPONSE.md)
+explains the new guarantees and [looks back at the design lessons](REVIEW-9-RESPONSE.md#looking-back-from-the-first-verifier).
+[Review9Checks.v](Review9Checks.v) includes a remaining counterexample
+involving the way safety proofs compose.
 
 ## One example that decides the design
 
