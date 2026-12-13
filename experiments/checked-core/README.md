@@ -27,8 +27,9 @@ It proves where the count can become inconclusive and gives two definitions
 with identical runs on opposite sides of that boundary.
 
 [Can an unknown number still identify a call?](CALL-PATHS.md) takes up
-[Review 10](REVIEW-10.md). The experimental `decideOpen` checks the
-optional result contract on every numeric input. It keeps symbolic call
+[Review 10](REVIEW-10.md) and its [response](REVIEW-10-RESPONSE.md).
+The experimental `decideOpen` checks the optional result contract on
+every numeric input. It keeps symbolic call
 arguments and proves that a family of rewrites preserves all three verdicts
 inside larger programs. It runs alongside `verify` for comparison.
 
