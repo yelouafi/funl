@@ -26,6 +26,12 @@ follows the same analysis through numeric case splits and recursion.
 It proves where the count can become inconclusive and gives two definitions
 with identical runs on opposite sides of that boundary.
 
+[Can an unknown number still identify a call?](CALL-PATHS.md) takes up
+[Review 10](REVIEW-10.md). The experimental `decideOpen` checks the
+optional result contract on every numeric input. It keeps symbolic call
+arguments and proves that a family of rewrites preserves all three verdicts
+inside larger programs. It runs alongside `verify` for comparison.
+
 ## Three questions about one definition
 
 The three basic checks inspect the syntax without unfolding recursion. Each is a
@@ -682,7 +688,11 @@ cp *.v "$proofdir/"
   coqc Safety.v
   coqc BinaryCounts.v
   coqc Review9Checks.v
-  coqchk -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks
+  coqc CallPaths.v
+  coqc SharedWorlds.v
+  coqc PathLaws.v
+  coqc Review10Checks.v
+  coqchk -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks Review10Checks
 )
 ```
 
