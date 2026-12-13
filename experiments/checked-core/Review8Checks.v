@@ -211,16 +211,26 @@ Proof.
   now rewrite IHk.
 Qed.
 
-(* A real remaining coherence boundary: adding zero loses identity.
-   Both occurrences of Self receive zero for every interpretation. *)
+(* Once numeric constants survive arithmetic, both forms check. *)
 Definition computedZero :=
   LetIn (Lit (Num 0)) (Then (Lit (Num 0)) (Then (AddVar 0) Self)).
-Example origin_loss k :
+Example computed_constant :
   (forall call env x, evalIn call env computedZero x = evalIn call env atZero x) /\
-  openCheck k computedZero = None /\ openCheck 0 atZero = Some true.
+  openCheck 0 computedZero = Some true /\ openCheck 0 atZero = Some true.
 Proof.
   split; [|split; reflexivity].
   intros call env x. simpl. induction (call (Num 0)); simpl; congruence.
+Qed.
+
+(* An unsplit Entry still loses its identity under arithmetic. *)
+Definition computedEntry := LetIn (Lit (Num 0)) (Then (AddVar 0) Self).
+Example origin_loss k :
+  (forall call env n, evalIn call env computedEntry (Num n) = call (Num n)) /\
+  openCheck k computedEntry = None /\ openCheck k Self = Some true.
+Proof.
+  split; [|split; reflexivity].
+  intros call env n. simpl. rewrite Nat.add_0_r.
+  induction (call (Num n)); simpl; congruence.
 Qed.
 
 (* Demand, order, and scope. There is no global scope claim. *)

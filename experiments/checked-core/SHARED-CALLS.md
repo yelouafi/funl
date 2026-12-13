@@ -126,13 +126,12 @@ the ordered operations. In particular, pushing a continuation through
 a choice preserves both the safety verdict and the batch result, even
 when either is inconclusive. Arbitrary equality of executions is stronger.
 
-- Arithmetic returns a number with no identity proof. Calling on the
-  literal 0 and on a computed `0 + 0` runs identically. One checks
-  successfully with key 0 and the other is inconclusive for every key
-  (`origin_loss`). Changing the key can gain or lose a decision. Any
-  two definite decisions agree (`key_agreement`).
-- `Each`, `Cases` and `TupleCases` produce unknown effects. No size
-  information is assumed. An unreachable operation makes no demand,
+- Arithmetic on known constants now preserves the exact value
+  (`computed_constant`). The unsplit entry value still loses identity
+  under addition of zero (`origin_loss`). Changing the key can gain
+  or lose a decision. Any two definite decisions agree (`key_agreement`).
+- `Each`, `TupleCases` and numeric cases on a number of unknown magnitude
+  produce unknown effects. An unreachable operation makes no demand,
   including a lookup of an unbound variable. A whole-program scope
   policy would be a separate language decision.
 - Ordered sequences can grow exponentially with nested choices.
@@ -143,8 +142,8 @@ The older judgments remain available for comparison. The experiment gives
 a criterion for consolidation. Preserve shared call identity until the
 consumer has used it, prove which observations can be forgotten, and
 report loss of precision separately from a demonstrated violation.
-The next test is whether a size split can preserve those relationships
-when two arguments may coincide only on one branch.
+The [size split experiment](RANKED-CALLS.md) checks what happens when
+two arguments coincide only on one branch.
 
 ## Other Review 8 questions
 

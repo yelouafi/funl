@@ -49,6 +49,13 @@ Fixpoint gather a :=
   | _ => a
   end.
 
+(* Lift arithmetic on exact numbers. A numeric tag without a known
+   magnitude still determines the kind, but cannot guide a size split. *)
+Definition successor t :=
+  match t with Constant k => Constant (S k) | _ => PlainNum end.
+Definition sumTag t u :=
+  match t,u with Constant k,Constant j => Constant (k+j) | _,_ => PlainNum end.
+
 Fixpoint analyze (calls : tag -> effect) (e : expr) (ctx : list tag) (t : tag) :=
   match e with
   | Input => unitEffect t
@@ -56,8 +63,15 @@ Fixpoint analyze (calls : tag -> effect) (e : expr) (ctx : list tag) (t : tag) :
   | Lit (Tup _) => unitEffect PlainTuple
   | Fail _ => Ended
   | FilterNum => if numeric t then unitEffect t else Ended
-  | Inc => if numeric t then unitEffect PlainNum else Faulted
-  | Each | Cases _ _ _ | TupleCases _ _ _ => Unknown
+  | Inc => if numeric t then unitEffect (successor t) else Faulted
+  | Each | TupleCases _ _ _ => Unknown
+  | Cases _ z p =>
+      match t with
+      | Constant 0 => analyze calls z ctx t
+      | Constant (S k) => analyze calls p ctx (Constant k)
+      | PlainTuple => Faulted
+      | Entry | PlainNum => Unknown
+      end
   | Or a b => choice (analyze calls a ctx t) (analyze calls b ctx t)
   | Then a b => sequence (analyze calls a ctx t) (analyze calls b ctx)
   | One a => takeFirst (analyze calls a ctx t)
@@ -67,7 +81,7 @@ Fixpoint analyze (calls : tag -> effect) (e : expr) (ctx : list tag) (t : tag) :
   | Var i => match nth_error ctx i with Some u => unitEffect u | None => Faulted end
   | AddVar i =>
       match nth_error ctx i with
-      | Some u => if numeric t && numeric u then unitEffect PlainNum else Faulted
+      | Some u => if numeric t && numeric u then unitEffect (sumTag t u) else Faulted
       | None => Faulted
       end
   | LetIn a b => sequence (analyze calls a ctx t) (fun u => analyze calls b (u :: ctx) t)
@@ -140,18 +154,20 @@ Proof.
   - now apply mYield.
   - destruct v; apply mYield; constructor.
   - destruct t0, x; simpl in *; try contradiction; auto; now apply mYield.
-  - destruct t0, x; simpl in *; try contradiction; auto; apply mYield; constructor.
+  - destruct t0, x; simpl in *; try contradiction; subst; auto; apply mYield; constructor.
+  - destruct t0,x; cbn [tracks] in X; try contradiction; subst; auto.
+    destruct k; simpl; [apply IHe1 | apply IHe2]; auto; reflexivity.
   - unfold lookup. pose proof (slot _ _ _ index V) as S.
     destruct (nth_error ctx index), (nth_error env index); auto; try contradiction.
     now apply mYield.
   - unfold addLocal. pose proof (slot _ _ _ index V) as S.
     destruct (nth_error ctx index) as [u|], (nth_error env index) as [y|];
       try contradiction; [|destruct x; constructor].
-    destruct t0,x,u,y; simpl in *; try contradiction; auto; apply mYield; constructor.
+    destruct t0,x,u,y; simpl in *; try contradiction; subst; auto; apply mYield; constructor.
   - unfold consLocal. pose proof (slot _ _ _ index V) as S.
     destruct (nth_error ctx index) as [u|], (nth_error env index) as [y|];
       try contradiction; [|destruct x; constructor].
-    destruct t0,x,u,y; simpl in *; try contradiction; auto; apply mYield; constructor.
+    destruct t0,x,u,y; simpl in *; try contradiction; subst; auto; apply mYield; constructor.
 Qed.
 
 (* The experiment fixes one interface. A call on a number can yield

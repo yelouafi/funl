@@ -16,6 +16,11 @@ takes up [Review 8](REVIEW-8.md). It tests a shared call contract, recovers
 the earlier counts and proves exact progress for a repeating stream.
 The [examples](Review8Checks.v) also show where the analysis loses precision.
 
+[What changes when two calls agree only at one size?](RANKED-CALLS.md)
+follows the same analysis through numeric case splits and recursion.
+It proves where the count can become inconclusive and gives two definitions
+with identical runs on opposite sides of that boundary.
+
 ## Three questions about one definition
 
 The three basic checks inspect the syntax without unfolding recursion. Each is a
@@ -656,7 +661,10 @@ cp *.v "$proofdir/"
   coqc Batches.v
   coqc Projections.v
   coqc Review8Checks.v
-  coqchk -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks
+  coqc RankedCalls.v
+  coqc RankBoundary.v
+  coqc RankedChecks.v
+  coqchk -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks
 )
 ```
 

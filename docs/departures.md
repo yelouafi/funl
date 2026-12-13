@@ -50,6 +50,11 @@ assumes that repeated calls on the same input observe the same search.
 Under a numeric input and optional result contract it tracks the entry
 argument and one selected literal. It also uses ordered answers to
 check progress for a repeated search.
+The [numeric recursion experiment](../experiments/checked-core/RANKED-CALLS.md)
+shares replies by numeric argument at a given input. For a closed
+definition it uses results on strictly smaller numbers. A demanded call
+outside this order can leave the count inconclusive. This is a limit on
+static evidence and imposes no cutoff on execution.
 The Coq proofs apply only to the model. The demo is unchanged.
 
 ## Approved departures
