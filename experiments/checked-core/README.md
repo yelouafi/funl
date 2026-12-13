@@ -88,6 +88,10 @@ exponentially even when the program always returns one answer.
 The [response to review 7](REVIEW-7-RESPONSE.md) connects the filtering
 experiment to those laws. [Review7Checks.v](Review7Checks.v) also checks
 a restricted productivity rule and its limits.
+[REVIEW-8.md](REVIEW-8.md) asks when a recursive call contract explains a
+verdict. The [response to review 8](REVIEW-8-RESPONSE.md) compares that
+guarantee with checking the actual recursive definition and identifies
+where the numeric analysis loses precision.
 
 ## One example that decides the design
 
