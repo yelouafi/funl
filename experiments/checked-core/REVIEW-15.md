@@ -77,14 +77,14 @@ push" below, in one paragraph.
   (`labels_invert`). SPEC.md says a symbolic failure is not a refutation.
   It should also say that the label does not rank severity.
 - **The Machine comparison, read as a list of differences.** The 126
-  generated cases are free of faults and of tuples, and use five of the
-  eighteen constructors, so every observation about faults comes from the
+  generated cases are free of faults and of tuples. They use seven of the
+  eighteen constructors, and `Then` and `Inc` only as `+ 1` and `; fail`,
+  so every observation about faults comes from the
   four hand-written probes. Two independent probes were run for this
   review: 40,482 closed programs rendering seventeen constructors (all but
   `TupleCases`) with 24 recursive ones, and 30,000 random deeper programs.
   In all 36,113 of the 70,482 closed programs where the Coq evaluator
-  completes without `Wrong`,
-  the Machine completes with the same answers in the same order. Where Coq
+  completes without `Wrong`, the Machine completes with the same answers in the same order. Where Coq
   says `Wrong`, the Machine is stuck in 28,477 programs and completes in
   5,892. The completions have three causes, and SPEC.md lists only part of
   them:
