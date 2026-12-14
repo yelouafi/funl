@@ -6,16 +6,21 @@ defines a small language, its evaluator, a decidable checker and proofs in Coq.
 It has no dependency on the browser demo. The proofs apply to this language
 alone. In particular there is no translation theorem about funl or Verse.
 
-**For review after [round 15](REVIEW-15.md), see [Which facts belong in a type, and which belong in the assumptions?](VERSE-CONSTRAINTS.md)**
-The note compares Essential Verse's symbolic verification with the Coq
-discipline and asks how ordered answers and value relationships could fit
-together. The proposal leaves the current rules in place.
+**For the current discipline, start with [the typing rules and language laws](DISCIPLINE.md).**
+Import [CheckedCore.v](CheckedCore.v) to use `Typed`, `checkAnnotation`
+and the proofs. Following [Review 16](REVIEW-16.md), the checker considers
+zero, positive numbers, empty tuples and nonempty tuples separately. The
+[decision procedure](ClassPrincipal.v) shares a four-entry table between
+stages. The [coherence theorem](ClassLaws.v) covers all sixteen rewrites.
+[Examples](Review16Checks.v) show both the gains and the remaining limits.
+The [response to Review 16](REVIEW-16-RESPONSE.md) also gives two
+reproducible checks for the ordered word prototype.
 
-**Phase two starts with [the declarative typing rules and language laws](DISCIPLINE.md).**
-This experiment asks which rewrites programmers can rely on and what
-types and answer counts can be proved by composing smaller judgments.
-The Coq evaluator defines the behavior under study. The existing Machine
-provides comparison examples. The evaluator and earlier checker are frozen.
+The [comparison with Essential Verse](VERSE-CONSTRAINTS.md) records the
+questions that motivated the review. Ordered answer types and equations
+between calls remain open. [The original typing rules](Discipline.v)
+remain available for comparison. The Coq evaluator defines the behavior
+under study. The Machine examples provide comparison points.
 
 **For the first phase, start with [the checker specification](SPEC.md).**
 It gives the six guarantees and six known precision limits from
@@ -236,11 +241,11 @@ its declaration. `Self` uses the checked counts at the possible smaller
 ranks. If a row fails, later ranks cannot rely on it. This rejects
 `badBase` even though its recursive arm looks safe in isolation.
 
-| Entry point | Meaning |
-| --- | --- |
+| Entry point                       | Meaning                                                                                            |
+| --------------------------------- | -------------------------------------------------------------------------------------------------- |
 | `countAt d q ctx body r = Some b` | Verification through rank r for every well-shaped fixed environment. Interval b applies at rank r. |
-| `AllRanks d q ctx body` | Every rank has a successful query. Each rank can have a different interval. |
-| `checkRank d q ctx body r f` | One local obligation under assumed smaller counts f. Insufficient on its own to certify a program. |
+| `AllRanks d q ctx body`           | Every rank has a successful query. Each rank can have a different interval.                        |
+| `checkRank d q ctx body r f`      | One local obligation under assumed smaller counts f. Insufficient on its own to certify a program. |
 
 A finite check makes no promise about larger inputs. Rank means the value
 of a natural number or the length of a tuple. A single positive tuple
@@ -249,13 +254,13 @@ length covers infinitely many tuples. Streams still use `accepts` and
 
 ### What the branch-sensitive proofs establish
 
-| Guarantee | Proof |
-| --- | --- |
-| At every depth the declaration holds, with no demanded fault and the reported upper bound. Lower bounds apply on exhaustion, guaranteed at depths greater than the rank. | `countAt_sound`, `allRanks_sound` |
-| A successful query implies success at all smaller ranks. | `countAt_through` |
-| Every previously successful query still succeeds with an equal or tighter interval. Ordinary totality and earlier universal proofs still suffice. | [BranchCompatibility.v](BranchCompatibility.v) — `checkedCount_preserved`, `total_allRanks`, `certified_preserved` |
-| Removing all assertions preserves the exact reported interval and universal verification. Traces can extend at small depths and agree above the rank. | `countAt_erase`, `allRanks_erase`, `countAt_observation` |
-| Every successful public interval is inhabited. At an internal node the same holds given a concrete input and environment satisfying the local facts and valid recursive assumptions. | `countAt_consistent`, `reachable_consistent` |
+| Guarantee                                                                                                                                                                            | Proof                                                                                                              |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| At every depth the declaration holds, with no demanded fault and the reported upper bound. Lower bounds apply on exhaustion, guaranteed at depths greater than the rank.             | `countAt_sound`, `allRanks_sound`                                                                                  |
+| A successful query implies success at all smaller ranks.                                                                                                                             | `countAt_through`                                                                                                  |
+| Every previously successful query still succeeds with an equal or tighter interval. Ordinary totality and earlier universal proofs still suffice.                                    | [BranchCompatibility.v](BranchCompatibility.v) — `checkedCount_preserved`, `total_allRanks`, `certified_preserved` |
+| Removing all assertions preserves the exact reported interval and universal verification. Traces can extend at small depths and agree above the rank.                                | `countAt_erase`, `allRanks_erase`, `countAt_observation`                                                           |
+| Every successful public interval is inhabited. At an internal node the same holds given a concrete input and environment satisfying the local facts and valid recursive assumptions. | `countAt_consistent`, `reachable_consistent`                                                                       |
 
 `checkRank_local` proves that only table entries below the current rank
 can affect a row. Hence `curve_induction` lets us prove a proposed formula
@@ -759,7 +764,19 @@ cp *.v "$proofdir/"
   coqc Review15Checks.v
   coqc Review15Further.v
   coqc Balanced.v
-  coqchk -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks Review10Checks Review11Checks Review12Checks Review13Checks UnknownChecks DisciplineChecks Review15Further Balanced
+  coqc Classes.v
+  coqc ClassOrder.v
+  coqc ClassTyping.v
+  coqc ClassSound.v
+  coqc ClassPrincipal.v
+  coqc ClassSubstitution.v
+  coqc ClassComposition.v
+  coqc ClassZero.v
+  coqc ClassLaws.v
+  coqc ClassInclusion.v
+  coqc CheckedCore.v
+  coqc Review16Checks.v
+  coqchk -bytecode-compiler yes -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks Review10Checks Review11Checks Review12Checks Review13Checks UnknownChecks DisciplineChecks Review15Further Balanced Review16Checks
 )
 ```
 

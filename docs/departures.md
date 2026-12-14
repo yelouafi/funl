@@ -59,6 +59,16 @@ The [safety judgment](../experiments/checked-core/SAFETY.md) combines
 contract and shared-call evidence with a finite partition of numeric
 inputs up to the first demanded call. A separate count query can use
 binary counts directly when the operators need no answer values.
+The [current Coq typing rules](../experiments/checked-core/DISCIPLINE.md)
+check a fixed partition of ground inputs and locals. A number is zero or
+positive and a tuple is empty or nonempty. This lets the checker keep
+case decisions consistent across uses of a value. Essential Verse can
+record assumptions about symbolic values and solve equations between
+them. This experiment uses finite tables to give the rules an exact
+decision procedure. Calls share no inferred equality across uses.
+A search proved to give zero answers requires no evidence for a
+continuation that consumes those answers. A cutoff still differs from
+exhaustion when choosing the next alternative.
 The Coq proofs apply only to the model. The demo is unchanged.
 
 ## Approved departures
