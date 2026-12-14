@@ -6,7 +6,13 @@ defines a small language, its evaluator, a decidable checker and proofs in Coq.
 It has no dependency on the browser demo. The proofs apply to this language
 alone. In particular there is no translation theorem about funl or Verse.
 
-**Start with [the checker specification](SPEC.md).**
+**Phase two starts with [the declarative typing rules and language laws](DISCIPLINE.md).**
+This experiment asks which rewrites programmers can rely on and what
+types and answer counts can be proved by composing smaller judgments.
+The Coq evaluator defines the behavior under study. The existing Machine
+provides comparison examples. The evaluator and earlier checker are frozen.
+
+**For the first phase, start with [the checker specification](SPEC.md).**
 It gives the six guarantees and six known precision limits from
 [Review 14](REVIEW-14.md). [`explainUnknown`](Unknown.v) reports why the
 checker couldn't decide. The [paired probes](MachineProbes.v) compare
@@ -738,7 +744,14 @@ cp *.v "$proofdir/"
   coqc Unknown.v
   coqc MachineProbes.v
   coqc UnknownChecks.v
-  coqchk -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks Review10Checks Review11Checks Review12Checks Review13Checks UnknownChecks
+  coqc Discipline.v
+  coqc ValueSubstitution.v
+  coqc EffectOrder.v
+  coqc Principal.v
+  coqc Composition.v
+  coqc DisciplineLaws.v
+  coqc DisciplineChecks.v
+  coqchk -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks Review10Checks Review11Checks Review12Checks Review13Checks UnknownChecks DisciplineChecks
 )
 ```
 
