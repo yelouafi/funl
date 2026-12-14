@@ -11,7 +11,8 @@ It gives the six guarantees and six known precision limits from
 [Review 14](REVIEW-14.md). [`explainUnknown`](Unknown.v) reports why the
 checker couldn't decide. The [paired probes](MachineProbes.v) compare
 Coq with the funl Machine. Run `npm run test:checked-core` from the
-repository root with `coqc` on the path.
+repository root with `coqc` on the path. The [response to Review 14](REVIEW-14-RESPONSE.md)
+explains the new proofs and the four observed differences.
 
 [One safety contract and its rewrite laws](CONTRACTS.md) explains the design.
 For numeric inputs and no fixed arguments, use `checkContract q body`.
