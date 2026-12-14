@@ -6,7 +6,14 @@ defines a small language, its evaluator, a decidable checker and proofs in Coq.
 It has no dependency on the browser demo. The proofs apply to this language
 alone. In particular there is no translation theorem about funl or Verse.
 
-**Start with [one safety contract and its rewrite laws](CONTRACTS.md).**
+**Start with [the checker specification](SPEC.md).**
+It gives the six guarantees and six known precision limits from
+[Review 14](REVIEW-14.md). [`explainUnknown`](Unknown.v) reports why the
+checker couldn't decide. The [paired probes](MachineProbes.v) compare
+Coq with the funl Machine. Run `npm run test:checked-core` from the
+repository root with `coqc` on the path.
+
+[One safety contract and its rewrite laws](CONTRACTS.md) explains the design.
 For numeric inputs and no fixed arguments, use `checkContract q body`.
 It takes the output shape and count bounds, and returns proved, refuted
 or unknown. [Review 12](REVIEW-12.md) prompted this combination of exact
@@ -726,7 +733,11 @@ cp *.v "$proofdir/"
   coqc Review12Checks.v
   coqc PrefixCoverage.v
   coqc Review13Checks.v
-  coqchk -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks Review10Checks Review11Checks Review12Checks Review13Checks
+  coqc Review14Checks.v
+  coqc Unknown.v
+  coqc MachineProbes.v
+  coqc UnknownChecks.v
+  coqchk -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks Review10Checks Review11Checks Review12Checks Review13Checks UnknownChecks
 )
 ```
 
