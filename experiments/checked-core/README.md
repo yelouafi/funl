@@ -6,6 +6,11 @@ defines a small language, its evaluator, a decidable checker and proofs in Coq.
 It has no dependency on the browser demo. The proofs apply to this language
 alone. In particular there is no translation theorem about funl or Verse.
 
+**For review after [round 15](REVIEW-15.md), see [Which facts belong in a type, and which belong in the assumptions?](VERSE-CONSTRAINTS.md)**
+The note compares Essential Verse's symbolic verification with the Coq
+discipline and asks how ordered answers and value relationships could fit
+together. The proposal leaves the current rules in place.
+
 **Phase two starts with [the declarative typing rules and language laws](DISCIPLINE.md).**
 This experiment asks which rewrites programmers can rely on and what
 types and answer counts can be proved by composing smaller judgments.
@@ -751,7 +756,10 @@ cp *.v "$proofdir/"
   coqc Composition.v
   coqc DisciplineLaws.v
   coqc DisciplineChecks.v
-  coqchk -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks Review10Checks Review11Checks Review12Checks Review13Checks UnknownChecks DisciplineChecks
+  coqc Review15Checks.v
+  coqc Review15Further.v
+  coqc Balanced.v
+  coqchk -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks Review10Checks Review11Checks Review12Checks Review13Checks UnknownChecks DisciplineChecks Review15Further Balanced
 )
 ```
 
