@@ -30,6 +30,12 @@ The short version:
 Every Coq claim below that is not already in the model is in the appendix
 unless the text says otherwise.
 
+> **Owner note, added after the review.** The owner has confirmed the
+> choice: `SetTyped` is the reference typing judgment for the Coq model.
+> The wording of the documents on this point stands, and item 1 of "For
+> the owner" is settled. The other items of that list are still open. The
+> text of the review is otherwise as first pushed.
+
 ## Verified
 
 - The 121 modules compile under Coq 8.16.1. `coqchk -silent` passes on
@@ -218,6 +224,9 @@ under "Separate research model". I report the wording and do not judge
 whether the owner agreed. If the owner did, the documents could say so.
 If not, the first row is the agent's proposal.
 
+The owner has since confirmed the first row (see the owner note at the
+top). The other three rows are as the table says.
+
 ### 6. Proportion
 
 - **Two proofs of one theorem.** `set_typing_sound` through circuits and
@@ -251,7 +260,7 @@ different runs.
 ## For the owner
 
 1. Confirm or reverse the reference judgment, and have the documents say
-   which (finding 5).
+   which (finding 5). Settled: confirmed by the owner.
 2. Decide whether the rules with their operations as functions are the
    definition (finding 1).
 3. Decide whether "an expression written twice" is an accepted limit
