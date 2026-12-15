@@ -12,6 +12,9 @@ Import [SetCore.v](SetCore.v) for `SetTyped` and `checkSets`. Following
 [typing rules](OrderedRules.v). The latest one can keep “zero or the
 empty tuple” across a collector. All earlier four-class typings carry
 over. The [26 laws](SetLaws.v) preserve runs and typing in all contexts.
+The [response to Review 18](REVIEW-18-RESPONSE.md) explains the two
+additional collector equations and the limits of testing with a fixed
+list of consumers.
 
 The [first ordered checker](ORDERED-ANSWERS.md) remains available as
 `checkOrdered` in [OrderedCore.v](OrderedCore.v). It distinguishes
