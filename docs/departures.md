@@ -59,7 +59,7 @@ The [safety judgment](../experiments/checked-core/SAFETY.md) combines
 contract and shared-call evidence with a finite partition of numeric
 inputs up to the first demanded call. A separate count query can use
 binary counts directly when the operators need no answer values.
-The [current Coq typing rules](../experiments/checked-core/DISCIPLINE.md)
+The [provisional Coq typing rules](../experiments/checked-core/DISCIPLINE.md)
 check a fixed partition of ground inputs and locals. A number is zero or
 positive and a tuple is empty or nonempty. This lets the checker keep
 case decisions consistent across uses of a value. Essential Verse can
@@ -69,6 +69,15 @@ decision procedure. Calls share no inferred equality across uses.
 A search proved to give zero answers requires no evidence for a
 continuation that consumes those answers. A cutoff still differs from
 exhaustion when choosing the next alternative.
+The [finite interface](../experiments/checked-core/INTERFACE.md) preserves
+these rules exactly, including their inability to distinguish the order
+of alternatives.
+The [ordered first-answer experiment](../experiments/checked-core/ORDERED-ANSWERS.md)
+checks what a consumer can observe up to the first answer. Following
+demand in the ordered Coq evaluator, it accepts code where `One` stops
+before a later fault. A cutoff still differs from normal failure.
+The experiment adds no scheduling rule.
+These choices remain experimental. They do not settle the design of funl or Verse.
 The Coq proofs apply only to the model. The demo is unchanged.
 
 ## Approved departures

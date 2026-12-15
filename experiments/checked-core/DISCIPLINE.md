@@ -1,5 +1,9 @@
 # Which rewrites can a programmer rely on?
 
+This page describes the four-class baseline. The [ordered experiment](ORDERED-ANSWERS.md)
+adds a second observation for `One` and preserves the laws below. The
+baseline stays available for comparison.
+
 Consider two searches on the same natural number. The first returns 5
 if the input is zero. The second returns 5 if it is positive. Run both,
 in order, with `Or`. How many answers do we get?
@@ -26,6 +30,19 @@ Import [CheckedCore.v](CheckedCore.v) for the current judgment. The
 [original discipline](Discipline.v) remains available for comparison.
 [Core.v](Core.v) defines the semantics under study. The [Machine comparisons](SPEC.md#what-carries-over-to-the-funl-machine)
 help identify choices about demand and failure. No runtime rule changes here.
+
+### Status of the design
+
+[Review 17](REVIEW-17.md) asks which choices the owner has confirmed.
+These five choices describe the **provisional experiment**. The proofs
+establish their consequences. They remain open for language design.
+
+- Case analysis is part of the typing rules.
+- Classes distinguish one step, fixed independently of the program.
+- The evaluator observes order. The baseline static interface forgets it.
+- Separate calls share no inferred equality of their replies.
+- A producer proved to have zero answers exempts its continuation.
+  Both arms of `Or` and the entire argument of a collector are checked.
 
 ## Reading a judgment
 
@@ -60,6 +77,13 @@ and don't inherit the caller's local bindings.
 
 `Self` alone can have an exactly-one contract and cut off at every depth.
 Typing alone gives neither termination nor productivity.
+
+[One-step unfolding](ClassUnfold.v) also preserves every typing of a
+client when the inlined body has its own assumed contract at numeric
+inputs with **no fixed locals**. This is a one-way result under the same
+contract. Copying a body that reads a fixed variable beneath a binder
+can change its meaning. In `fixed_capture`, the original call returns the
+fixed number 9 and the inlined code returns a locally bound empty tuple.
 
 ## How the rules compose
 
@@ -149,6 +173,14 @@ information. For the mixed number and tuple example, it says only that
 there are two answers of shape `Any`. Both could be tuples under that
 contract. The more precise rule `DThen` remains available.
 
+For separate checking at the full precision of `DThen`, the
+[finite interface](INTERFACE.md) retains what the producer does with any
+consumer. [`compile_context`](InterfaceComposition.v) handles all expression
+contexts, including binders. [`checkSame_iff`](ClassInterface.v) decides
+equality for a fixed recursive contract and **all** local assignments
+and consumer tables. This equality guarantees the same typing verdicts.
+Swapping alternatives shows why it cannot guarantee the same executions.
+
 ### Why substituting a value is safe
 
 Suppose `x` is bound once to the answers of `1 | 2` and the body returns
@@ -171,40 +203,48 @@ literal binding, `letLiteral` below gives equivalence in both directions.
 
 ## The rewrite contract
 
-[`coherence`](ClassLaws.v) covers all sixteen equations below in
+[`coherence23`](ClassEquations.v) covers the original
+[sixteen equations](ClassLaws.v) and seven more from Reviews 15 and 17 in
 either direction, chained together, and inside any
 [expression context](PathLaws.v). Contexts may bind locals or use a hole
 multiple times. Both sides have identical ordered traces for every open
 call method, environment and input. They also agree as recursive bodies
 at every depth and have the **same derivable types and counts**.
-[`annotation_coherence`](ClassLaws.v) gives equality of annotation
-decisions. The internal judgments agree for every four-entry consumer
-table, including partial ones. No separate monotonicity condition on the
+The theorem also gives equality of annotation decisions. The internal
+judgments agree for every four-entry consumer table, including partial
+ones. No separate monotonicity condition on the
 consumer is required.
 
-| Law                   | Left                      | Right                        |
-| --------------------- | ------------------------- | ---------------------------- |
-| Left input            | `Then Input a`            | `a`                          |
-| Right input           | `Then a Input`            | `a`                          |
-| Left failure          | `Or (Fail t) a`           | `a`                          |
-| Right failure         | `Or a (Fail t)`           | `a`                          |
-| Return local          | `LetIn a (Var 0)`         | `a`                          |
-| Empty producer        | `Then (Fail t) a`         | `Fail t`                     |
-| Choice grouping       | `Or (Or a b) c`           | `Or a (Or b c)`              |
-| Sequence grouping     | `Then (Then a b) c`       | `Then a (Then b c)`          |
-| Producer distribution | `Then (Or a b) c`         | `Or (Then a c) (Then b c)`   |
-| Nested first          | `One (One a)`             | `One a`                      |
-| Duplicate under first | `One (Or a a)`            | `One a`                      |
-| Nested assertion      | `AssertOne (AssertOne a)` | `AssertOne a`                |
-| First after assertion | `One (AssertOne a)`       | `AssertOne a`                |
-| Literal binding       | `LetIn (Lit v) a`         | `substValues (replace v) a`  |
-| Distribute binding    | `LetIn (Or a b) c`        | `Or (LetIn a c) (LetIn b c)` |
-| Empty binding         | `LetIn (Fail t) a`        | `Fail t`                     |
+| Law                   | Left                       | Right                           |
+| --------------------- | -------------------------- | ------------------------------- |
+| Left input            | `Then Input a`             | `a`                             |
+| Right input           | `Then a Input`             | `a`                             |
+| Left failure          | `Or (Fail t) a`            | `a`                             |
+| Right failure         | `Or a (Fail t)`            | `a`                             |
+| Return local          | `LetIn a (Var 0)`          | `a`                             |
+| Empty producer        | `Then (Fail t) a`          | `Fail t`                        |
+| Choice grouping       | `Or (Or a b) c`            | `Or a (Or b c)`                 |
+| Sequence grouping     | `Then (Then a b) c`        | `Then a (Then b c)`             |
+| Producer distribution | `Then (Or a b) c`          | `Or (Then a c) (Then b c)`      |
+| Nested first          | `One (One a)`              | `One a`                         |
+| Duplicate under first | `One (Or a a)`             | `One a`                         |
+| Nested assertion      | `AssertOne (AssertOne a)`  | `AssertOne a`                   |
+| First after assertion | `One (AssertOne a)`        | `AssertOne a`                   |
+| Literal binding       | `LetIn (Lit v) a`          | `substValues (replace v) a`     |
+| Distribute binding    | `LetIn (Or a b) c`         | `Or (LetIn a c) (LetIn b c)`    |
+| Empty binding         | `LetIn (Fail t) a`         | `Fail t`                        |
+| First input           | `One Input`                | `Input`                         |
+| First literal         | `One (Lit v)`              | `Lit v`                         |
+| Assert literal        | `AssertOne (Lit v)`        | `Lit v`                         |
+| Sequence after cases  | `Then (Cases t a b) c`     | `Cases t (Then a c) (Then b c)` |
+| Filter increment      | `Then Inc FilterNum`       | `Inc`                           |
+| Filter twice          | `Then FilterNum FilterNum` | `FilterNum`                     |
+| First failure         | `One (Fail t)`             | `Fail t`                        |
 
-The operational proofs reuse [the original equations](DisciplineLaws.v).
-The new static proof establishes equality of whole tables, then lifts that
-equality through every context. Arbitrary equality of executions does not
-imply equal typings.
+The operational proofs reuse [the original equations](DisciplineLaws.v)
+and check the seven additions directly. The static proof establishes
+equality of whole tables, then lifts that equality through every context.
+Arbitrary equality of executions does not imply equal typings.
 
 ### Where stronger equations fail
 
@@ -233,7 +273,7 @@ imply equal typings.
 - **Length and order.** `Then (All Input) Each` on numbers has a positive
   minimum but no inferred finite upper bound. Swapping alternatives
   preserves every static table (`order_erased`) even though it can change
-  the result of `One`. Ordered types remain a separate question.
+  the result of `One`. The ordered experiment changes this last result.
 
 ## Checking a claim
 

@@ -6,18 +6,39 @@ defines a small language, its evaluator, a decidable checker and proofs in Coq.
 It has no dependency on the browser demo. The proofs apply to this language
 alone. In particular there is no translation theorem about funl or Verse.
 
-**For the current discipline, start with [the typing rules and language laws](DISCIPLINE.md).**
+**For the latest experiment, start with [ordered first answers](ORDERED-ANSWERS.md).**
+Import [OrderedCore.v](OrderedCore.v) and use `checkOrdered`. The checker
+can distinguish `one{1 | ()}` from `one{() | 1}`, even when it must first
+follow answers through a filter. It preserves all earlier four-class
+typings and the 23 laws. The added observation concerns the first
+answer a consumer can see. Full ordered sequences remain open.
+The [response to Review 17](REVIEW-17-RESPONSE.md) connects both experiments
+to the review findings and lists the questions for the next round.
+
+**For the four-class baseline, start with [the typing rules and language laws](DISCIPLINE.md).**
 Import [CheckedCore.v](CheckedCore.v) to use `Typed`, `checkAnnotation`
 and the proofs. Following [Review 16](REVIEW-16.md), the checker considers
 zero, positive numbers, empty tuples and nonempty tuples separately. The
 [decision procedure](ClassPrincipal.v) shares a four-entry table between
-stages. The [coherence theorem](ClassLaws.v) covers all sixteen rewrites.
-[Examples](Review16Checks.v) show both the gains and the remaining limits.
+stages. The [extended coherence theorem](ClassEquations.v) covers 23
+rewrites. [Examples](Review16Checks.v) show both the gains and the remaining limits.
+
+Following [Review 17](REVIEW-17.md), [one-step unfolding](ClassUnfold.v)
+preserves typing for bodies checked without fixed locals. The
+[finite interface](INTERFACE.md) can be composed and compared without
+reopening the source. Its equality is decidable for a fixed call contract,
+including consumers with unbounded counts. This is a theorem about
+the existing provisional rules. The language and evaluator are unchanged.
+[Review regressions](Review17Checks.v) and [interface tests](InterfaceChecks.v)
+exercise the distinction between public claims, interfaces and ordered runs.
+Import `InterfaceComposition` to use the interface. Import `ClassEquations`
+and `ClassUnfold` for the extended laws and unfolding theorem.
+
 The [response to Review 16](REVIEW-16-RESPONSE.md) also gives two
 reproducible checks for the ordered word prototype.
 
 The [comparison with Essential Verse](VERSE-CONSTRAINTS.md) records the
-questions that motivated the review. Ordered answer types and equations
+questions that motivated the review. Full sequence types and equations
 between calls remain open. [The original typing rules](Discipline.v)
 remain available for comparison. The Coq evaluator defines the behavior
 under study. The Machine examples provide comparison points.
@@ -776,7 +797,29 @@ cp *.v "$proofdir/"
   coqc ClassInclusion.v
   coqc CheckedCore.v
   coqc Review16Checks.v
-  coqchk -bytecode-compiler yes -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks Review10Checks Review11Checks Review12Checks Review13Checks UnknownChecks DisciplineChecks Review15Further Balanced Review16Checks
+  coqc Review17Checks.v
+  coqc ClassUnfold.v
+  coqc ClassEquations.v
+  coqc ClassCircuit.v
+  coqc FiniteObservation.v
+  coqc CountObservation.v
+  coqc CircuitDecision.v
+  coqc ClassInterface.v
+  coqc InterfaceComposition.v
+  coqc ConsumerBoundary.v
+  coqc InterfaceChecks.v
+  coqc FirstAnswer.v
+  coqc OrderedAnswers.v
+  coqc OrderedSound.v
+  coqc OrderedLaws.v
+  coqc OrderedInclusion.v
+  coqc OrderedRefinement.v
+  coqc OrderedDemand.v
+  coqc OrderedInterface.v
+  coqc OrderedCheck.v
+  coqc OrderedCore.v
+  coqc OrderedExamples.v
+  coqchk -bytecode-compiler yes -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks Review10Checks Review11Checks Review12Checks Review13Checks UnknownChecks DisciplineChecks Review15Further Balanced Review16Checks Review17Checks ClassUnfold ClassEquations ConsumerBoundary InterfaceChecks OrderedCore OrderedExamples
 )
 ```
 
