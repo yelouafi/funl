@@ -122,12 +122,27 @@ Lemma four_equal (k h : four A) : (forall x, atRow k x = atRow h x) -> k = h.
 Proof. destruct k,h. intro H. f_equal; [apply (H Zero)|apply (H Pos)|apply (H Empty)|apply (H Cons)]. Qed.
 Lemma solved e : forall G x k, Judge G x e k (atRow (solveRows e G k) x).
 Proof.
-  induction e; intros G x k; cbn [solveRows]; rewrite ?pack_row;
-    try solve [constructor; auto]; try solve [destruct x; constructor; auto; reflexivity].
-  - eapply JThen; eauto.
-  - destruct x; [apply JZero|apply JPos|apply JNotNum|apply JNotNum]; first [apply IHe1|apply IHe2|reflexivity].
+  induction e; intros G x k; cbn [solveRows]; rewrite ?pack_row.
+  - apply JInput.
+  - apply JLit.
+  - apply JFail.
+  - destruct x; apply JFilter.
+  - apply JInc.
+  - destruct x; apply JEach.
+  - apply JOr; [apply IHe1|apply IHe2].
+  - eapply JThen; [apply IHe1|intro; apply IHe2].
+  - apply JOne, IHe.
+  - apply JAll, IHe.
+  - apply JAssert, IHe.
+  - destruct x; [apply JZero|apply JPos|apply JNotNum|apply JNotNum];
+      first [apply IHe1|apply IHe2|reflexivity].
+  - apply JCall.
+  - apply JVar.
+  - apply JAdd.
   - eapply JLet; [apply IHe1|]. intro y. rewrite !pack_row. apply IHe2.
-  - destruct x; [apply JNotTuple|apply JNotTuple|apply JNil|apply JCons]; first [apply IHe1|apply IHe2|reflexivity].
+  - destruct x; [apply JNotTuple|apply JNotTuple|apply JNil|apply JCons];
+      first [apply IHe1|apply IHe2|reflexivity].
+  - apply JPrepend.
 Qed.
 Lemma principal_row G x e k p : Judge G x e k p -> atRow (solveRows e G k) x = p.
 Proof.

@@ -1,8 +1,8 @@
 # Which rewrites can a programmer rely on?
 
-This page describes the four-class baseline. The [ordered experiment](ORDERED-ANSWERS.md)
-adds a second observation for `One` and preserves the laws below. The
-baseline stays available for comparison.
+This page describes the four-class baseline. The [reference judgment](ANSWER-SETS.md)
+keeps sets of classes and a second observation for `One`. It preserves the
+laws below. The baseline stays available for comparison.
 
 Consider two searches on the same natural number. The first returns 5
 if the input is zero. The second returns 5 if it is positive. Run both,
@@ -20,13 +20,13 @@ zero to two answers. But each input takes exactly one of these paths.
 | Zero     | 1            | 0             | 1     |
 | Positive | 0            | 1             | 1     |
 
-The [current rules](ClassTyping.v) add **within a row** before combining
+The [baseline rules](ClassTyping.v) add **within a row** before combining
 rows. This is the key idea from [Review 16](REVIEW-16.md). It also works
 for empty and nonempty tuples, including tuples of unknown length.
 [ClassLaws.v](ClassLaws.v) proves the disjoint case identity for arbitrary
 arms. [Review16Checks.v](Review16Checks.v) checks the example and its limits.
 
-Import [CheckedCore.v](CheckedCore.v) for the current judgment. The
+Import [CheckedCore.v](CheckedCore.v) for the baseline judgment. The
 [original discipline](Discipline.v) remains available for comparison.
 [Core.v](Core.v) defines the semantics under study. The [Machine comparisons](SPEC.md#what-carries-over-to-the-funl-machine)
 help identify choices about demand and failure. No runtime rule changes here.
@@ -331,7 +331,7 @@ contract.
 
 The [frozen first-phase checker](SPEC.md) is a different comparison.
 On the 868 pairs from Review 15, the previous discipline accepted 361.
-The current discipline accepts 438, including 414 of the frozen checker's
+The baseline accepts 438, including 414 of the frozen checker's
 440 approvals and 24 cases it leaves unknown. Both directions of inclusion
 fail, as `beyond_frozen` demonstrates. [`frozen_compatible`](ClassInclusion.v)
 proves that a frozen refutation rules out a derivation at that interface. On the wider 1,925 pairs the count

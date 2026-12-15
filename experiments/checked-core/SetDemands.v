@@ -2,7 +2,7 @@
    For exact sets, construct a single closed source client for any
    requested four rows. This concerns static observations of the client,
    not whether every reported alternative is dynamically possible. *)
-Require Import Review18Checks SetCore.
+Require Import Review18Checks SetCollectors.
 From Coq Require Import List.
 Import ListNotations.
 

@@ -26,7 +26,7 @@ rewriter are in `src/machine.verse.test.ts`.
 The [checked core experiment](../experiments/checked-core/README.md)
 defines its own language on the exploratory branch. It makes a demanded
 broken check a persistent fault, composes searches in order on ground
-answers, and restricts static types to shapes and count intervals.
+answers, and restricts public contracts to shapes and count intervals.
 Local variables receive one ground value per alternative. The model
 leaves out suspension and the rewriter's general equations. In addition
 to safety, it checks termination by tracking decreasing arguments and
@@ -77,13 +77,15 @@ checks what a consumer can observe up to the first answer. Following
 demand in the ordered Coq evaluator, it accepts code where `One` stops
 before a later fault. A cutoff still differs from normal failure.
 The experiment adds no scheduling rule.
-The [answer-set variant](../experiments/checked-core/ANSWER-SETS.md)
-keeps any union of the four classes across `One` and `AssertOne`.
-The proof can exclude a class without excluding its whole shape.
-Both ordered variants have explicit rules for full and first-answer
-demand. This is a proposed static discipline for the separate model.
-These choices remain experimental. They do not settle the design of funl or Verse.
-The Coq proofs apply only to the model. The demo is unchanged.
+The [reference typing judgment](../experiments/checked-core/ANSWER-SETS.md)
+for the separate model is now `SetTyped`. It retains any union of the
+four classes across `One` and `AssertOne`. The rules distinguish a full
+search from a request for its first answer. The choice to exempt faults
+beyond the demand of `One` remains provisional. Interface equality
+captures all public typing distinctions in the model's source contexts.
+It can equate expressions whose runs differ at a recursive cutoff.
+These proofs apply only to the research model. The demo and Verse
+semantics are unchanged.
 
 ## Approved departures
 

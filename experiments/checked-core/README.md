@@ -6,15 +6,21 @@ defines a small language, its evaluator, a decidable checker and proofs in Coq.
 It has no dependency on the browser demo. The proofs apply to this language
 alone. In particular there is no translation theorem about funl or Verse.
 
-**For the latest experiment, start with [ordered typing with sets of answer classes](ANSWER-SETS.md).**
-Import [SetCore.v](SetCore.v) for `SetTyped` and `checkSets`. Following
-[Review 18](REVIEW-18.md), the two ordered checkers have independent
-[typing rules](OrderedRules.v). The latest one can keep “zero or the
-empty tuple” across a collector. All earlier four-class typings carry
-over. The [26 laws](SetLaws.v) preserve runs and typing in all contexts.
-The [response to Review 18](REVIEW-18-RESPONSE.md) explains the two
-additional collector equations and the limits of testing with a fixed
-list of consumers.
+**[SetTyped](ANSWER-SETS.md) is the reference typing judgment for this Coq model.**
+Import [SetCore.v](SetCore.v). For valid contracts, `checkSets` decides
+whether a typing exists. The [rules](OrderedRules.v) describe the whole
+search and its first answer. The checker can keep “zero or the empty
+tuple” across a collector. The earlier checkers remain available for
+comparison and their four-class typings carry over.
+
+Following [Review 19](REVIEW-19.md), [soundness](ReadingSound.v) follows
+by induction on the rules. [SetRuleSound.v](SetRuleSound.v) proves the
+operations satisfy the required laws. [PublicContexts.v](PublicContexts.v)
+shows that interface equality captures exactly what surrounding
+programs can distinguish by typing at a fixed valid call contract.
+[CollectorCut.v](CollectorCut.v) shows why programs with the same
+typings can still have different runs. The [26 rewrite laws](SetLaws.v)
+preserve both runs and typing.
 
 The [first ordered checker](ORDERED-ANSWERS.md) remains available as
 `checkOrdered` in [OrderedCore.v](OrderedCore.v). It distinguishes
@@ -35,7 +41,7 @@ preserves typing for bodies checked without fixed locals. The
 [finite interface](INTERFACE.md) can be composed and compared without
 reopening the source. Its equality is decidable for a fixed call contract,
 including consumers with unbounded counts. This is a theorem about
-the existing provisional rules. The language and evaluator are unchanged.
+the four-class baseline. The language and evaluator are unchanged.
 [Review regressions](Review17Checks.v) and [interface tests](InterfaceChecks.v)
 exercise the distinction between public claims, interfaces and ordered runs.
 Import `InterfaceComposition` to use the interface. Import `ClassEquations`
@@ -722,8 +728,9 @@ could not establish its contract. It need not have a failing execution.
 
 ## Reproduce
 
-With Coq 8.16.1 and its standard library, from this directory, run in a
-temporary directory to keep generated files out of the repository.
+Use Coq 8.16.1 or 8.18.0 with its standard library. Run these commands
+from this directory. They build in a temporary directory to keep
+generated files out of the repository.
 
 ```sh
 proofdir=$(mktemp -d)
@@ -841,13 +848,30 @@ cp *.v "$proofdir/"
   coqc SetMeaning.v
   coqc SetCollectors.v
   coqc SetProbes.v
+  coqc ReadingSound.v
+  coqc SetRuleSound.v
+  coqc SingleAnswer.v
+  coqc SetDemands.v
+  coqc FullConsumers.v
+  coqc PublicContexts.v
   coqc SetCore.v
+  coqc CollectorCut.v
+  coqc Review19Checks.v
   coqc SetChecks.v
   coqc SetBattery.v
-  coqc SetDemands.v
-  coqchk -bytecode-compiler yes -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks Review10Checks Review11Checks Review12Checks Review13Checks UnknownChecks DisciplineChecks Review15Further Balanced Review16Checks Review17Checks ClassUnfold ClassEquations ConsumerBoundary InterfaceChecks OrderedCore OrderedExamples SetCore SetProbes SetChecks SetBattery SetDemands
+  coqchk -bytecode-compiler yes -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks Review10Checks Review11Checks Review12Checks Review13Checks UnknownChecks DisciplineChecks Review15Further Balanced Review16Checks Review17Checks ClassUnfold ClassEquations ConsumerBoundary InterfaceChecks OrderedCore OrderedExamples SetCore SetProbes SetChecks SetBattery CollectorCut Review19Checks
 )
 ```
 
 All `Print Assumptions` commands should report `Closed under the global context`.
 The example proofs are checked alongside the general theorems.
+
+To repeat the optional 1,614-producer collector test from
+[Review 19](REVIEW-19.md), use the same proof directory. The test
+takes several minutes. [SingleAnswer.v](SingleAnswer.v) contains
+the general proof and is part of the normal build.
+
+```sh
+sed -n '280,283p;899,950p' REVIEW-19.md > "$proofdir/Sweep19.v"
+(cd "$proofdir" && coqc Sweep19.v && coqchk -bytecode-compiler yes -silent Sweep19)
+```

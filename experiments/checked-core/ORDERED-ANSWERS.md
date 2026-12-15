@@ -9,7 +9,7 @@ The ordered experiment can prove the first result positive and the second
 an empty tuple. It uses the same evaluator and recursive contracts. It
 changes what the checker remembers about a search.
 
-This page covers the seven-category version. The [next experiment](ANSWER-SETS.md)
+This page covers the earlier seven-category version. The [reference judgment](ANSWER-SETS.md)
 keeps exact sets of answer classes at a collector. Both versions now have
 [declarative rules](OrderedRules.v).
 
@@ -105,7 +105,7 @@ substituting compiled components. `orderedEqual` also performs compilation.
 
 ## What Coq proves
 
-The candidate judgment [`OrderedTyped`](OrderedAnswers.v) compares the
+The seven-category judgment [`OrderedTyped`](OrderedAnswers.v) compares the
 circuit's full result with the claim on every matching assignment of
 classes. [OrderedDerivation.v](OrderedDerivation.v) proves that this
 interpretation coincides with the independent judgment `OrderedDerivable`.

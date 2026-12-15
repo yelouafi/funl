@@ -1,4 +1,5 @@
-(* Entry point for the provisional ordered rules with exact answer sets.
-   SetTyped is the judgment. checkSets decides it for valid contracts. *)
-Require Export SetAnswers SetSound SetMeaning SetRefinement SetSubstitution SetLaws
-  SetInterface SetCollectors.
+(* Reference typing for the checked-core experiment. SetTyped is the
+   judgment. checkSets decides it for valid contracts. *)
+Require Export SetAnswers SetSound SetMeaning SetRuleSound SetRefinement
+  SetSubstitution SetLaws SetInterface SetCollectors SingleAnswer
+  SetDemands FullConsumers PublicContexts.

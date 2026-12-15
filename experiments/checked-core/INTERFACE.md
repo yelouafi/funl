@@ -1,7 +1,8 @@
 # What must a separately checked expression tell its caller?
 
 This note describes the four-class baseline. The [ordered extension](ORDERED-ANSWERS.md)
-reuses its circuits and resolves the opening example.
+reuses its circuits and resolves the opening example. For the reference
+judgment, see [which interface differences a source context can observe](ANSWER-SETS.md#can-a-program-observe-every-interface-difference).
 
 Suppose a library returns two answers. The public claim says `Any`, exactly
 two. A client keeps only numbers. How many answers can it count on?
