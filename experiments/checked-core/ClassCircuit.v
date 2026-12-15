@@ -183,8 +183,9 @@ Lemma materialized n f G x :
 Proof.
   revert f G. induction n; intros f G.
   - induction G; cbn [selectRows materialize descend root]; auto using pack_row.
-  - destruct G; cbn [selectRows materialize descend root firstn]; rewrite pack_row; auto.
-    rewrite IHn. reflexivity.
+  - destruct G; cbn [selectRows materialize descend root firstn]; rewrite pack_row.
+    + reflexivity.
+    + rewrite IHn. reflexivity.
 Qed.
 Lemma prefix_agree n G : agree n (firstn n G) G.
 Proof.

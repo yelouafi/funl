@@ -77,6 +77,11 @@ checks what a consumer can observe up to the first answer. Following
 demand in the ordered Coq evaluator, it accepts code where `One` stops
 before a later fault. A cutoff still differs from normal failure.
 The experiment adds no scheduling rule.
+The [answer-set variant](../experiments/checked-core/ANSWER-SETS.md)
+keeps any union of the four classes across `One` and `AssertOne`.
+The proof can exclude a class without excluding its whole shape.
+Both ordered variants have explicit rules for full and first-answer
+demand. This is a proposed static discipline for the separate model.
 These choices remain experimental. They do not settle the design of funl or Verse.
 The Coq proofs apply only to the model. The demo is unchanged.
 

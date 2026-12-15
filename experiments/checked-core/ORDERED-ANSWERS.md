@@ -9,6 +9,10 @@ The ordered experiment can prove the first result positive and the second
 an empty tuple. It uses the same evaluator and recursive contracts. It
 changes what the checker remembers about a search.
 
+This page covers the seven-category version. The [next experiment](ANSWER-SETS.md)
+keeps exact sets of answer classes at a collector. Both versions now have
+[declarative rules](OrderedRules.v).
+
 ## The test that shaped the design
 
 Let `bad` mean an attempt to increment a tuple. Consider two producers and
@@ -103,8 +107,10 @@ substituting compiled components. `orderedEqual` also performs compilation.
 
 The candidate judgment [`OrderedTyped`](OrderedAnswers.v) compares the
 circuit's full result with the claim on every matching assignment of
-classes. It is defined directly by this interpretation. The earlier
-inductive judgment `Typed` remains available.
+classes. [OrderedDerivation.v](OrderedDerivation.v) proves that this
+interpretation coincides with the independent judgment `OrderedDerivable`.
+For valid contracts, rejection by `checkOrdered` excludes a derivation.
+The earlier inductive judgment `Typed` remains available.
 
 | Result                                                                                  | Scope                                                                                                                                                                                                                          |
 | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
