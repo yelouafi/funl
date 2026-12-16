@@ -31,10 +31,51 @@ For example, let `candidates` give the empty tuple followed by 42.
 | `One (Then candidates FilterNum)` | The filter discards `()`. The first surviving answer is 42. | 1             |
 | `Then (One candidates) FilterNum` | `One` stops at `()`. The filter discards it.                | 0             |
 
-At `Then a b`, the rules check `b` once per input class and use those four
-results as the continuation for `a`. That one rule accounts for the
-difference. The analysis remembers enough order to reason about the
-first answer. It can still forget the order of two positive numbers.
+### Does `() | 42` need to know about `FilterNum`?
+
+**No.** The producer specifies the same order either way. What changes
+is which answer reaches `One`. The checker can describe the producer
+once and use that description with different consumers.
+
+Why keep the consumer in the picture at all? Consider two longer searches.
+
+| Producer        | First answer | First answer after `FilterNum` |
+| --------------- | ------------ | ------------------------------ |
+| `() \| 0 \| 42` | `()`         | 0                              |
+| `() \| 42 \| 0` | `()`         | 42                             |
+
+Both produce three answers from the same three classes. Even adding the
+first answer to that summary leaves the two searches indistinguishable.
+Yet after filtering, one starts with zero and the other with a positive
+number. We could record the entire sequence of classes for these examples.
+The reference model takes another approach.
+
+For a fixed call contract, local assignment and input class, think of
+the producer's meaning as a function. In Haskell-like pseudocode,
+`k` is the continuation and `append` combines two summaries in order.
+
+```haskell
+type Consumer = Class -> Summary
+type Meaning  = Consumer -> Summary
+
+candidates :: Meaning
+candidates k = append (k EmptyTuple) (k Positive)
+```
+
+When the filter is **inside** `One`, `k EmptyTuple` reports no answers
+and `k Positive` passes the number through. The first answer seen by
+`One` is positive. When the filter is **outside**, `One` asks about
+`candidates` with the identity consumer, which lets every answer through.
+It takes the empty tuple and stops. The filter sees only that tuple.
+
+In [`JThen`](OrderedRules.v), the checker gets the four entries of `k`
+by analyzing the second expression once per input class. The producer
+only needs those entries. [`set_context_compiles`](SetInterface.v) proves
+that a surrounding program can use the producer's finite interface
+without reopening its source. A single summary computed with the identity
+consumer is just one observation of that interface.
+
+### What does acceptance guarantee?
 
 There are three separate questions.
 
@@ -179,7 +220,7 @@ compiled and passed `coqchk` against the updated model on 8.16.1.
 `npm run test:checked-core` reported 131 exact matches and four expected
 differences.
 
-To check the filter example, run this in the proof directory after the build.
+To check both filter examples, run this in the proof directory after the build.
 
 ```coq
 Require Import DisciplineChecks SetCore.
@@ -197,4 +238,19 @@ Proof. vm_compute. split; reflexivity. Qed.
 Example outside : run 1 before (Num 0) = Done /\
     checkSets oneNum [] Number before (Number,zero) = true.
 Proof. vm_compute. split; reflexivity. Qed.
+
+Definition zeroBefore42 := Or (Lit (Tup [])) (Or (Lit (Num 0)) (Lit (Num 42))).
+Definition zeroAfter42 := Or (Lit (Tup [])) (Or (Lit (Num 42)) (Lit (Num 0))).
+Definition observe e k := atRow (analyzeSets oneNum e [] k) Zero.
+Definition keepAll := pack identityView.
+Definition keepNumbers := analyzeSets oneNum FilterNum [] keepAll.
+
+Example same_unfiltered_summary :
+    observe zeroBefore42 keepAll = observe zeroAfter42 keepAll.
+Proof. reflexivity. Qed.
+
+Example different_filtered_heads :
+    snd (observe zeroBefore42 keepNumbers) = Found (singleton Zero) true /\
+    snd (observe zeroAfter42 keepNumbers) = Found (singleton Pos) true.
+Proof. split; reflexivity. Qed.
 ```
