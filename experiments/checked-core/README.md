@@ -30,6 +30,8 @@ and can improve a typing. The [counterexample](SharingBoundary.v)
 proves why every sound checker respecting this interface must sometimes
 reject the copied version, even without a recursive call.
 [Review20Checks.v](Review20Checks.v) records the limits of these laws.
+The [response to Review 20](REVIEW-20-RESPONSE.md) summarizes how the
+verifier works, what it guarantees and where it loses precision.
 
 The [first ordered checker](ORDERED-ANSWERS.md) remains available as
 `checkOrdered` in [OrderedCore.v](OrderedCore.v). It distinguishes
