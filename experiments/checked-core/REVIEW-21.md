@@ -30,6 +30,14 @@ The short version:
 Every Coq claim below that is not already in the model is in the appendix
 unless the text says otherwise.
 
+> **Owner note, added after the review.** The owner has confirmed two
+> choices. The rules together with the functions of `setReading` are the
+> definition of the type system. Independent analysis of repeated
+> expressions is an accepted limit of this version. The wording of the
+> documents on both points stands, and items 1 and 2 of "For the owner"
+> are settled. Items 3 and 4 are still open. The text of the review is
+> otherwise as first pushed.
+
 ## Verified
 
 - The 125 modules compile under Coq 8.16.1 and under Coq 8.18.0. All 718
@@ -257,6 +265,9 @@ Both choices are reasonable and reversible. I report the wording and do not judg
 agreed. The reference judgment is confirmed, and the documents are right
 about it.
 
+The owner has since confirmed the first two rows (see the owner note at
+the top). The last two rows are as the table says.
+
 ### 6. A law the sweep left open, and proportion
 
 - **Schema 19 is a law.** `Then (Cases t a b) c` and
@@ -295,9 +306,10 @@ is not a theorem.
 ## For the owner
 
 1. Confirm or reverse: the rules with the functions of `setReading` are
-   the definition (finding 5).
+   the definition (finding 5). Settled: confirmed by the owner.
 2. Confirm or reverse: independent analysis of repeated expressions is an
-   accepted limit of this version (finding 5).
+   accepted limit of this version (finding 5). Settled: confirmed by the
+   owner.
 3. Decide whether the sharing guarantee should be stated for `shareable`
    producers and for a second binding, or stay at collectors under `Or`
    (finding 2).
