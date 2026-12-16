@@ -53,8 +53,14 @@ example and shows how `All` can lose the class of a tuple element.
 
 ## The rules
 
-[OrderedRules.v](OrderedRules.v) defines the judgment independently of
-the checker. Each row has the form
+The definition consists of the [rules](OrderedRules.v) with the
+[operations of `setReading`](SetAnswers.v). The operations are ordinary
+mathematical functions on the two observations. For example, `addFirst`
+defines which answer can come first when both alternatives may run.
+The soundness laws constrain those functions. The chosen functions
+determine the exact precision of the reference judgment.
+
+Each row has the form
 
 ```text
 Judge reading q locals input expression consumer result
@@ -82,8 +88,14 @@ derives this example by the rules alone. Moving a filter that discards
 the zero **inside** the collector can make the fault reachable. This
 policy for code beyond the demand of `One` remains provisional.
 
-Each internal judgment has one principal result. Weakening happens at
-the public claim. For every matching assignment of input and local
+`intrinsic_principal` proves directly that every internal judgment
+has exactly one result. For `Then` and `LetIn`, four derivations of
+the body give the intermediate consumer. Two derivations must agree
+at each entry, so they determine the same table. This proof precedes
+the definition of `solveRows`. The solver constructs a derivation
+(`solved`), and uniqueness proves it found the required row.
+
+Weakening happens at the public claim. For every matching assignment of input and local
 classes, there must be a derivation whose whole result satisfies the
 claim. For valid contracts, rejection means there is no such derivation.
 A rejected program can still run safely.
@@ -122,7 +134,10 @@ example, appending two searches must describe their ordered concatenation.
 Joining exclusive cases must cover either case. The designated `badRow`
 must allow every trace, including `Wrong`, so its public promise cannot
 guarantee safety. This rules out the dummy interpretation
-([`junk_fails_laws`](Review19Checks.v)).
+([`junk_fails_laws`](Review19Checks.v)). Assigning every row the
+meaning “all traces” would force every public result to be
+`Unproved` and make every public typing impossible
+([`vacuous_types_nothing`](ReadingSound.v)).
 
 1. `judge_sound` proves the guarantee by induction on a derivation.
    At `Then a b`, the proof for `b` supplies precisely the consumer
@@ -139,21 +154,38 @@ guarantee safety. This rules out the dummy interpretation
    representation. [SetSound.v](SetSound.v) retains the earlier proof
    through circuits.
 
-| Result                                   | Scope                                                                                                                                                          |
-| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Retention](SetRefinement.v)             | Every earlier four-class and ordered typing carries over. The comparison works at arbitrary consumers.                                                         |
-| [Composition](SetInterface.v)            | Every source context acts on finite interfaces, including under binders. Equality agrees with equality at all exact-set consumers.                             |
-| [Substitution](SetSubstitution.v)        | Typed value substitution and one unfolding of a closed body checked at its own contract preserve typing.                                                       |
-| [26 laws](SetLaws.v)                     | The earlier 23 and three from Review 18 preserve runs and both ordered observations in all contexts. The new judgment and checker agree across those rewrites. |
-| [Demand and collectors](SetCollectors.v) | A guaranteed first answer after the consumer makes a later alternative irrelevant to `One`. Two further equations below hold for the set version.              |
+| Result                                   | Scope                                                                                                                                             |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Retention](SetRefinement.v)             | Every earlier four-class and ordered typing carries over. The comparison works at arbitrary consumers.                                            |
+| [Composition](SetInterface.v)            | Every source context acts on finite interfaces, including under binders. Equality agrees with equality at all exact-set consumers.                |
+| [Substitution](SetSubstitution.v)        | Typed value substitution and one unfolding of a closed body checked at its own contract preserve typing.                                          |
+| [32 laws](SetCases.v)                    | The [26 earlier laws](SetLaws.v) and six collector laws preserve runs, both observations, typing and verdicts in every context.                   |
+| [Sharing](SetSharing.v)                  | Sharing a collector result between two alternatives preserves runs and every existing approval. Copying it can lose an approval.                  |
+| [Demand and collectors](SetCollectors.v) | A guaranteed first answer after the consumer makes a later alternative irrelevant to `One`. Two further equations below hold for the set version. |
 
-The three added laws are
+## Which rewrites hold in both directions?
+
+The three laws added in Review 18 concern the first answer.
 
 ```text
 One (Then a (One b))  = One (Then a b)
 One (Or (One a) b)    = One (Or a b)
 One (Or a (One b))    = One (Or a b)
 ```
+
+[Review 20](REVIEW-20.md) proposed moving `One` through a numeric case
+split. [SetCases.v](SetCases.v) proves the whole family. For each of
+`One`, `AssertOne` and `All`, write `K` for that collector.
+
+```text
+K (Cases t z s)       = Cases t (K z) (K s)
+K (TupleCases t z s)  = TupleCases t (K z) (K s)
+```
+
+Exactly one branch runs on a matching input. The static operation for
+each collector respects the join of those possibilities. `coherence32`
+closes the six laws and the earlier 26 under source contexts, symmetry
+and transitivity. This applies to the reference judgment.
 
 The failing call and binder examples from Review 18 also have a general answer.
 Once the producer supplies at most one answer by construction, the
@@ -203,7 +235,7 @@ Use each of `loop`, `One loop` and `AssertOne loop` as its own recursive
 definition. All three check at `(Number,single)` and agree in every
 public typing test below. On input zero at every positive unfolding depth,
 their executions follow the last row. This is why the collector result
-is a typing law and cannot be added to the 26 run-preserving laws.
+is a typing law and cannot be added to the 32 run-preserving laws.
 
 ## Can a program observe every interface difference?
 
@@ -217,8 +249,19 @@ statements are equivalent by [PublicContexts.v](PublicContexts.v).
 - In every such context `checkSets` returns the same verdict for either
   expression, for every claim.
 
-`typing_characterization` proves the first equivalence directly for the
-typing relation. `public_characterization` gives the executable version.
+`raw_typing_characterization` proves the first equivalence **even if
+the call contract is inconsistent**. The public claims used to probe
+the typing relation are always valid. For instance, to observe the
+endpoints of a raw interval `[3,2]`, we can ask separately about
+`[3,∞]` and `[0,2]`. Each question uses a consistent interval.
+
+The executable version, `public_characterization`, needs a valid call
+contract. `checkSets` rejects every expression at an invalid contract,
+so even `Input` and `Fail Number` then give identical verdicts.
+`all_public_verdicts` gives the exact condition for agreement of
+verdicts in every context. Either the call contract is invalid or the
+interfaces agree.
+
 Here a context means [PathLaws.context](PathLaws.v). It can use binders,
 repeat the expression, ignore it or leave local slots missing. There is
 no separate well-scopedness or safety check on the surrounding program.
@@ -266,8 +309,17 @@ can differ in both directions.
   But `Each` forgets which number it produced, so the same client now
   fails the check ([`same_runs_different_typings`](Review19Checks.v)).
 
-This is why the list of rewrite laws still matters. It specifies which
-changes of spelling must preserve both guarantees.
+[Review20Checks.v](Review20Checks.v) also shows that literals 1 and 2
+have equal interfaces, as do their two possible orderings in a choice.
+The cutoff result above concerns a search compared with its own
+collectors under a single-answer typing.
+
+[Sharing an answer](SHARING.md) is a useful one-way principle. Two
+copies of an expression can lose the fact that their answers agree.
+Keeping one answer in a local lets both alternatives use the same
+class. `sharing_in_context` proves preservation of existing typings
+for the stated rewrites. `forced_rejection` explains why their converse
+cannot hold in general at the current interface.
 
 ## What still costs or loses information
 
@@ -288,8 +340,8 @@ client separates their public typings. This leaves open faster methods
 that choose observations using the programs.
 
 The [regressions](SetChecks.v) keep the known limits visible. An
-unknown positive predecessor still loses depth, two calls need not
-agree, and `Each` forgets individual tuple elements. The older batteries
+unknown positive predecessor still loses depth, separate occurrences
+are analyzed independently, and `Each` forgets individual tuple elements. The older batteries
 still accept 444 of 868 and 870 of 1,925. The collector examples exercise
 a distinction those batteries miss.
 

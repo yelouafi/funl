@@ -7,9 +7,11 @@ It has no dependency on the browser demo. The proofs apply to this language
 alone. In particular there is no translation theorem about funl or Verse.
 
 **[SetTyped](ANSWER-SETS.md) is the reference typing judgment for this Coq model.**
-Import [SetCore.v](SetCore.v). For valid contracts, `checkSets` decides
-whether a typing exists. The [rules](OrderedRules.v) describe the whole
-search and its first answer. The checker can keep “zero or the empty
+Import [SetCore.v](SetCore.v). The [rules](OrderedRules.v) together with
+[the operations of `setReading`](SetAnswers.v) define which programs
+type-check. The rules determine one result for each input and consumer
+before any solver is defined. For valid contracts, `checkSets` decides
+whether a typing exists. The checker can keep “zero or the empty
 tuple” across a collector. The earlier checkers remain available for
 comparison and their four-class typings carry over.
 
@@ -19,8 +21,15 @@ operations satisfy the required laws. [PublicContexts.v](PublicContexts.v)
 shows that interface equality captures exactly what surrounding
 programs can distinguish by typing at a fixed valid call contract.
 [CollectorCut.v](CollectorCut.v) shows why programs with the same
-typings can still have different runs. The [26 rewrite laws](SetLaws.v)
-preserve both runs and typing.
+typings can still have different runs.
+
+[Review 20](REVIEW-20.md) led to a distinction between two kinds of
+rewrite. The [32 laws](SetCases.v) preserve runs and typings in both
+directions. [Sharing a collector result](SHARING.md) preserves runs
+and can improve a typing. The [counterexample](SharingBoundary.v)
+proves why every sound checker respecting this interface must sometimes
+reject the copied version, even without a recursive call.
+[Review20Checks.v](Review20Checks.v) records the limits of these laws.
 
 The [first ordered checker](ORDERED-ANSWERS.md) remains available as
 `checkOrdered` in [OrderedCore.v](OrderedCore.v). It distinguishes
@@ -854,12 +863,16 @@ cp *.v "$proofdir/"
   coqc SetDemands.v
   coqc FullConsumers.v
   coqc PublicContexts.v
+  coqc SetCases.v
+  coqc SetSharing.v
   coqc SetCore.v
   coqc CollectorCut.v
   coqc Review19Checks.v
+  coqc SharingBoundary.v
+  coqc Review20Checks.v
   coqc SetChecks.v
   coqc SetBattery.v
-  coqchk -bytecode-compiler yes -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks Review10Checks Review11Checks Review12Checks Review13Checks UnknownChecks DisciplineChecks Review15Further Balanced Review16Checks Review17Checks ClassUnfold ClassEquations ConsumerBoundary InterfaceChecks OrderedCore OrderedExamples SetCore SetProbes SetChecks SetBattery CollectorCut Review19Checks
+  coqchk -bytecode-compiler yes -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks Review10Checks Review11Checks Review12Checks Review13Checks UnknownChecks DisciplineChecks Review15Further Balanced Review16Checks Review17Checks ClassUnfold ClassEquations ConsumerBoundary InterfaceChecks OrderedCore OrderedExamples SetCore SetProbes SetChecks SetBattery CollectorCut Review19Checks SharingBoundary Review20Checks
 )
 ```
 
@@ -875,3 +888,12 @@ the general proof and is part of the normal build.
 sed -n '280,283p;899,950p' REVIEW-19.md > "$proofdir/Sweep19.v"
 (cd "$proofdir" && coqc Sweep19.v && coqchk -bytecode-compiler yes -silent Sweep19)
 ```
+
+The optional [Review 20](REVIEW-20.md) sweep compares 28 proposed rewrites
+on a finite set of operands. It uses sampled runs and consumers. The
+general laws and counterexamples are in the normal build.
+
+````sh
+sed -n '/^```coq$/,/^```$/p' REVIEW-20.md | sed '1d;$d' > "$proofdir/Appendix20.v"
+(cd "$proofdir" && coqc Appendix20.v && coqchk -bytecode-compiler yes -silent Appendix20)
+````

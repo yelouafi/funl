@@ -33,26 +33,53 @@ Proof. destruct b as [l [u|]]; [intros [_ H]; apply Nat.leb_le; exact H|reflexiv
 Lemma can_count s b : admissible (Out s b) ->
     publicTest (Out s b) Zero (Any,b).
 Proof. intro. apply any_test,subcount_refl. Qed.
-Lemma public_separates a b :
-    admissible a -> admissible b ->
+
+(* Test each endpoint independently, always using consistent claims. *)
+Lemma test_endpoints n m :
+  (forall i, valid (Any,i) = true -> subcount m i = true -> subcount n i = true) ->
+  subcount n m = true.
+Proof.
+  intro H.
+  assert (L : subcount n (B (lo m) None) = true).
+  { apply H; [reflexivity|]. unfold subcount. cbn. rewrite Nat.leb_refl. destruct (hi m); reflexivity. }
+  assert (U : subcount n (B 0 (hi m)) = true).
+  { apply H; [unfold valid; cbn; destruct (hi m); reflexivity|].
+    unfold subcount. cbn. destruct (hi m); simpl; auto using Nat.leb_refl. }
+  unfold subcount in *. cbn in L,U.
+  destruct (hi n); cbn in L; rewrite andb_true_r in L; now rewrite L.
+Qed.
+Lemma test_many s n : publicTest (Out s n) Zero (Any,many).
+Proof. apply any_test. unfold subcount. cbn. destruct (hi n); reflexivity. Qed.
+Lemma separate_canonical a b :
+    canonical (totalAs Exact a) -> canonical (totalAs Exact b) ->
     (forall x r, valid r = true -> (publicTest a x r <-> publicTest b x r)) -> a = b.
 Proof.
   intros A B H. destruct a as [| |s n], b as [| |t m]; try reflexivity.
   - exfalso. exact (proj2 (H Zero (Any,zero) eq_refl) (subcount_refl _)).
-  - exfalso. exact (proj2 (H Zero _ (valid_bounds _ _ B)) (can_count _ _ B)).
+  - exfalso. exact (proj2 (H Zero (Any,many) eq_refl) (test_many t m)).
   - exfalso. exact (proj1 (H Zero (Any,zero) eq_refl) (subcount_refl _)).
   - pose proof (proj1 (H Zero (Any,zero) eq_refl) (subcount_refl zero)) as E.
-    apply any_test in E. destruct m as [l [[|u]|]]; cbn in *; try discriminate; lia.
-  - exfalso. exact (proj1 (H Zero _ (valid_bounds _ _ A)) (can_count _ _ A)).
+    apply any_test in E. destruct m as [l [[|u]|]]; cbn in *; congruence.
+  - exfalso. exact (proj1 (H Zero (Any,many) eq_refl) (test_many s n)).
   - pose proof (proj2 (H Zero (Any,zero) eq_refl) (subcount_refl zero)) as E.
-    apply any_test in E. destruct n as [l [[|u]|]]; cbn in *; try discriminate; lia.
+    apply any_test in E. destruct n as [l [[|u]|]]; cbn in *; congruence.
   - f_equal.
     + apply classes_ext. intro x. specialize (H x (Number,many) eq_refl).
       rewrite !membership in H. destruct (contains s x),(contains t x); intuition discriminate.
-    + apply count_equal.
-      * exact (proj1 (any_test s n Zero m) (proj2 (H Zero _ (valid_bounds _ _ B)) (can_count _ _ B))).
-      * exact (proj1 (any_test t m Zero n) (proj1 (H Zero _ (valid_bounds _ _ A)) (can_count _ _ A))).
+    + apply count_equal; apply test_endpoints; intros i I;
+        specialize (H Zero (Any,i) I); rewrite !any_test in H; tauto.
 Qed.
+
+(* The earlier result for consistent intervals follows immediately. *)
+Lemma public_separates a b :
+    admissible a -> admissible b ->
+    (forall x r, valid r = true -> (publicTest a x r <-> publicTest b x r)) -> a = b.
+Proof.
+  assert (C : forall p, admissible p -> canonical (totalAs Exact p)).
+  { intros [| |s [l [[|u]|]]]; cbn; try exact (fun _ => I); try (intros _ E; discriminate); lia. }
+  intros A B. apply separate_canonical; auto.
+Qed.
+
 Definition marker x := fullClient (fun y => Out (singleton (classFlag x y)) single).
 Lemma mark_result q G a e x :
     evalCircuit (setCircuit q (Then e (marker x)) G a) emit =
@@ -106,13 +133,22 @@ Definition same_typings q a b :=
   forall C, context C -> forall r, valid r = true ->
     (SetTyped q [] Number (C a) r <-> SetTyped q [] Number (C b) r).
 
-Lemma public_full q a b (V : valid q = true) (P : same_typings q a b) G x C (X : context C) :
+(* A source never produces a non-silent row with maximum zero, even
+   under a raw call contract. This suffices to separate the rows. *)
+Lemma row_canonical q e G x : canonical (totalAs Exact (full (setCircuit q e G x))).
+Proof. rewrite full_as. apply normalized_canonical,set_normal. Qed.
+Lemma raw_full q a b (P : same_typings q a b) G x C (X : context C) :
     full (setCircuit q (C a) G x) = full (setCircuit q (C b) G x).
 Proof.
-  apply public_separates; try (apply row_admissible; assumption).
+  apply separate_canonical; try apply row_canonical.
   intros j r R. rewrite <- !probe_ok.
   exact (P _ (probe_context G x j C X) r R).
 Qed.
+
+Lemma public_full q a b (V : valid q = true) (P : same_typings q a b) G x C (X : context C) :
+    full (setCircuit q (C a) G x) = full (setCircuit q (C b) G x).
+Proof. exact (raw_full q a b P G x C X). Qed.
+
 Lemma front_faithful a b : full (takeSet a) = full (takeSet b) -> headView a = headView b.
 Proof.
   assert (A : forall c, full (takeSet c) = firstOut (headView c)).
@@ -122,20 +158,25 @@ Proof.
     cbn [firstOut]; intro E; inversion E; reflexivity.
 Qed.
 
-(* The proof uses only the typing relation as the public observation.
-   No claim is made about dynamic contextual equivalence. *)
-Theorem typing_characterization q a b : valid q = true ->
-  (sameSet q a b <-> same_typings q a b).
+(* Even for a malformed call contract the declarative relation can
+   be probed with valid claims. checkSets has a separate validity gate. *)
+Theorem raw_typing_characterization q a b :
+  sameSet q a b <-> same_typings q a b.
 Proof.
-  intro V. split.
+  split.
   - intros H C X r _. apply (set_interchange _ _ _ (set_context _ _ _ C X H) [] Number r).
   - intros P G x. apply abstract_source. intros f _.
     apply injective_projections.
-    + exact (public_full q a b V P G x (fun z => Then z f) (underThen _ _ here (fixed f))).
+    + exact (raw_full q a b P G x (fun z => Then z f) (underThen _ _ here (fixed f))).
     + apply front_faithful.
-      exact (public_full q a b V P G x (fun z => One (Then z f))
+      exact (raw_full q a b P G x (fun z => One (Then z f))
          (underOne _ (underThen _ _ here (fixed f)))).
 Qed.
+
+(* Retain the original valid-contract statement for callers. *)
+Theorem typing_characterization q a b : valid q = true ->
+  (sameSet q a b <-> same_typings q a b).
+Proof. intro. apply raw_typing_characterization. Qed.
 
 Definition same_public q a b :=
   forall C, context C -> forall r,
@@ -144,7 +185,7 @@ Definition same_public q a b :=
 Theorem public_characterization q a b : valid q = true ->
   (setEqual q a b = true <-> same_public q a b).
 Proof.
-  intro V. rewrite setEqual_iff, typing_characterization by exact V. split.
+  intro V. rewrite setEqual_iff, raw_typing_characterization. split.
   - intros H C X r. apply eq_true_iff_eq. rewrite !set_decision.
     destruct (valid r) eqn:R; [specialize (H C X r R); tauto|intuition discriminate].
   - intros H C X r R.
@@ -152,5 +193,18 @@ Proof.
       by now rewrite (H _ X r).
     rewrite !set_decision in T. tauto.
 Qed.
+(* Review 20. Rejection of an invalid contract precedes all analysis. *)
+Lemma invalid_public q a b : valid q = false -> same_public q a b.
+Proof. intros V C _ r. unfold checkSets. now rewrite V. Qed.
+
+Theorem all_public_verdicts q a b :
+    same_public q a b <-> valid q = false \/ sameSet q a b.
+Proof.
+  destruct (valid q) eqn:V.
+  - rewrite <- public_characterization by exact V. rewrite setEqual_iff. intuition discriminate.
+  - split; [auto|intro; now apply invalid_public].
+Qed.
+Print Assumptions raw_typing_characterization.
+Print Assumptions all_public_verdicts.
 Print Assumptions typing_characterization.
 Print Assumptions public_characterization.

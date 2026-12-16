@@ -125,3 +125,27 @@ End Semantics.
 Print Assumptions judge_sound.
 Print Assumptions derivable_sound.
 Print Assumptions derivable_recursion.
+
+(* Review 20. A meaning which admits every trace also admits Wrong.
+   No public promise of safety can be derived from such a meaning. *)
+Lemma vacuous_public A (R : reading A) :
+  SoundReading R (fun _ _ => True) -> forall p, public R p = Unproved.
+Proof.
+  intros L p. pose proof (public_ok L p Wrong I) as H.
+  destruct (public R p) as [| |c b]; [reflexivity|destruct H; discriminate|].
+  destruct H as [G _]. unfold good in G. cbn in G. tauto.
+Qed.
+
+Theorem vacuous_types_nothing A (R : reading A) q G x e r :
+  SoundReading R (fun _ _ => True) -> ~ Derivable R q G x e r.
+Proof.
+  intros L D.
+  pose (sample := fun t => match t with Tuple => Empty | _ => Zero end).
+  assert (S : forall t, matches t (sample t)) by (intros []; reflexivity).
+  assert (V : assigns G (map sample G)).
+  { clear D. induction G; constructor; auto. }
+  destruct (D _ _ V (S x)) as [p [_ H]].
+  rewrite (@vacuous_public _ _ L) in H. exact H.
+Qed.
+Print Assumptions vacuous_public.
+Print Assumptions vacuous_types_nothing.

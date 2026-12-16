@@ -85,6 +85,61 @@ Definition Derivable G x e r :=
   forall D a, assigns G D -> matches x a ->
     exists p, Judge D a e (identityRows R) p /\ precise (public R p) (claimOf r).
 
+Lemma four_equal (k h : four A) : (forall x, atRow k x = atRow h x) -> k = h.
+Proof. destruct k,h. intro H. f_equal; [apply (H Zero)|apply (H Pos)|apply (H Empty)|apply (H Cons)]. Qed.
+
+(* A row exists even when it conveys no guarantee. For Then and LetIn
+   four derivations of the body determine the producer's consumer.
+   This finite construction requires no choice principle. *)
+Lemma package_rows (P : atom -> A -> Prop) :
+  (forall x, exists p, P x p) -> exists h, forall x, P x (atRow h x).
+Proof.
+  intro H. destruct (H Zero) as [a U], (H Pos) as [b V],
+    (H Empty) as [c W], (H Cons) as [d X].
+  exists (Four a b c d). intros []; assumption.
+Qed.
+
+Lemma row_exists e : forall G x k, exists p, Judge G x e k p.
+Proof.
+  induction e; intros G x k;
+    try solve [eexists; constructor].
+  - destruct (IHe1 G x k), (IHe2 G x k). eexists. eapply JOr; eauto.
+  - destruct (package_rows (fun y => Judge G y e2 k) (fun y => IHe2 G y k)) as [h D].
+    destruct (IHe1 G x h). eexists. eapply JThen; eauto.
+  - destruct (IHe G x (identityRows R)). eexists. apply JOne; eauto.
+  - destruct (IHe G x (identityRows R)). eexists. apply JAll; eauto.
+  - destruct (IHe G x (identityRows R)). eexists. apply JAssert; eauto.
+  - destruct x.
+    + destruct (IHe1 G Zero k). eexists. apply JZero; eauto.
+    + destruct (IHe2 G Zero k), (IHe2 G Pos k). eexists. apply JPos; eauto.
+    + eexists. apply JNotNum. reflexivity.
+    + eexists. apply JNotNum. reflexivity.
+  - destruct (package_rows (fun y => Judge (y::G) x e2 k) (fun y => IHe2 (y::G) x k)) as [h D].
+    destruct (IHe1 G x h). eexists. eapply JLet; eauto.
+  - destruct x.
+    + eexists. apply JNotTuple. reflexivity.
+    + eexists. apply JNotTuple. reflexivity.
+    + destruct (IHe1 G Empty k). eexists. apply JNil; eauto.
+    + destruct (IHe2 (Zero::G) Empty k), (IHe2 (Zero::G) Cons k),
+        (IHe2 (Pos::G) Empty k), (IHe2 (Pos::G) Cons k). eexists. apply JCons; eauto.
+Qed.
+
+(* Compare two derivations. In the two binding cases the consumer
+   tables first have to agree at each of their four entries. *)
+Lemma row_unique G x e k p : Judge G x e k p ->
+  forall z, Judge G x e k z -> p = z.
+Proof.
+  intro D. induction D; intros other J; inversion J; subst;
+    try reflexivity; try discriminate;
+    try solve [eauto|f_equal; eauto | f_equal; f_equal; eauto].
+  all: assert (E : h = h0) by (apply four_equal; intro y; apply H0; auto); subst; eauto.
+Qed.
+
+Theorem intrinsic_principal G x e k : exists! p, Judge G x e k p.
+Proof.
+  destruct (row_exists e G x k) as [p D]. exists p. split; [exact D|apply row_unique,D].
+Qed.
+
 (* Shared proof search. Compute each intermediate consumer table once. *)
 Fixpoint solveRows e (G : list atom) (k : four A) : four A :=
   match e with
@@ -118,8 +173,6 @@ Fixpoint solveRows e (G : list atom) (k : four A) : four A :=
   | ConsVar i => pack (fun x => consRow G i x k)
   end.
 
-Lemma four_equal (k h : four A) : (forall x, atRow k x = atRow h x) -> k = h.
-Proof. destruct k,h. intro H. f_equal; [apply (H Zero)|apply (H Pos)|apply (H Empty)|apply (H Cons)]. Qed.
 Lemma solved e : forall G x k, Judge G x e k (atRow (solveRows e G k) x).
 Proof.
   induction e; intros G x k; cbn [solveRows]; rewrite ?pack_row.
@@ -145,20 +198,7 @@ Proof.
   - apply JPrepend.
 Qed.
 Lemma principal_row G x e k p : Judge G x e k p -> atRow (solveRows e G k) x = p.
-Proof.
-  intro D. induction D; cbn [solveRows]; rewrite ?pack_row; try reflexivity;
-    try solve [destruct x; reflexivity | destruct x; try discriminate; reflexivity].
-  - now rewrite IHD1,IHD2.
-  - now rewrite (four_equal _ _ H0).
-  - now rewrite IHD.
-  - now rewrite IHD.
-  - now rewrite IHD.
-  - exact IHD.
-  - cbn [atRow zRow pRow] in *. congruence.
-  - replace (pack _) with h; [exact IHD|]. apply four_equal. intro y. rewrite !pack_row. symmetry. auto.
-  - exact IHD.
-  - cbn [atRow eRow cRow] in *. congruence.
-Qed.
+Proof. intro D. eapply row_unique; [apply solved|exact D]. Qed.
 Theorem judge_exact G x e k p : Judge G x e k p <-> atRow (solveRows e G k) x = p.
 Proof. split; [apply principal_row|intros <-; apply solved]. Qed.
 Theorem derivable_iff G x e r : Derivable G x e r <->
@@ -170,4 +210,5 @@ Proof.
   - eexists. split; [apply solved|exact H].
 Qed.
 End Judgment.
+Print Assumptions intrinsic_principal.
 Print Assumptions judge_exact.

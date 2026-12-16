@@ -78,14 +78,21 @@ demand in the ordered Coq evaluator, it accepts code where `One` stops
 before a later fault. A cutoff still differs from normal failure.
 The experiment adds no scheduling rule.
 The [reference typing judgment](../experiments/checked-core/ANSWER-SETS.md)
-for the separate model is now `SetTyped`. It retains any union of the
-four classes across `One` and `AssertOne`. The rules distinguish a full
+for the separate model is `SetTyped`, defined by the rules and the
+functions in `setReading`. It retains any union of the four classes
+across `One` and `AssertOne`. The rules distinguish a full
 search from a request for its first answer. The choice to exempt faults
-beyond the demand of `One` remains provisional. Interface equality
-captures all public typing distinctions in the model's source contexts.
-It can equate expressions whose runs differ at a recursive cutoff.
-These proofs apply only to the research model. The demo and Verse
-semantics are unchanged.
+beyond the demand of `One` remains provisional. At a valid call contract
+interface equality captures exactly the public typing distinctions
+visible to source contexts, including agreement of checker verdicts.
+An invalid contract makes every verdict negative.
+
+[Sharing a collector result](../experiments/checked-core/SHARING.md)
+preserves existing typings in the proved rewrites. Independent uses of
+the same search can lose the fact that both uses agree, even without
+recursion. This is an explicit limit of the static model. Whether to
+track equations between results remains open. These choices apply
+only to the research model. The demo and Verse semantics are unchanged.
 
 ## Approved departures
 

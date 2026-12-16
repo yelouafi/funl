@@ -66,14 +66,19 @@ Proof.
   - rewrite repeat_one,scale_single. apply select_front.
   - rewrite optional_choice, <- select_front. destruct (scan _ _) as [| |d []]; reflexivity.
 Qed.
-Theorem take_branch a b :
-    alike (takeSet (Branch a b)) (Branch (takeSet a) (takeSet b)).
+(* Passing the result of an exclusive choice to a consumer commutes
+   with consulting that consumer on each branch. *)
+Lemma deliver_join a b :
+  alike (deliver (firstOut (joinFirst a b)))
+    (Branch (deliver (firstOut a)) (deliver (firstOut b))).
 Proof.
-  assert (E : headView (Branch a b) = joinFirst (headView a) (headView b)) by reflexivity.
-  unfold takeSet. rewrite E. split; intro k.
+  split; intro k.
   - apply offer_join.
   - apply front_injective. cbn [scan]. rewrite possibilities_embed,!scan_offer. apply offer_join.
 Qed.
+Theorem take_branch a b :
+    alike (takeSet (Branch a b)) (Branch (takeSet a) (takeSet b)).
+Proof. apply (deliver_join (headView a) (headView b)). Qed.
 
 Definition pushes c := forall f,
     alike (takeSet (wire c f)) (wire c (fun x => takeSet (f x))).
