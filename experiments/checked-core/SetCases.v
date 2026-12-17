@@ -121,18 +121,58 @@ Proof.
   - split; [now apply runs_context|intro q; now apply set_context].
 Qed.
 
-Theorem coherence32 a b : rewrite32 a b ->
+(* Review 21, schema 19 of Review 20. A numeric case split passes
+   answers to the consumer in the original scope. A tuple split can
+   introduce a new local, so the same proof would not apply to it. *)
+Lemma then_over_cases_runs t a b c :
+  runsSame (Then (Cases t a b) c) (Cases t (Then a c) (Then b c)).
+Proof. intros call env [[|n]|xs]; reflexivity. Qed.
+Lemma then_over_cases q t a b c :
+  sameSet q (Then (Cases t a b) c) (Cases t (Then a c) (Then b c)).
+Proof. intros G x. destruct x; cbn [setCircuit seqRows wire]; apply alike_refl. Qed.
+
+Inductive rewrite33 : expr -> expr -> Prop :=
+| previous32 a b : rewrite32 a b -> rewrite33 a b
+| then_numeric t a b c :
+    rewrite33 (Then (Cases t a b) c) (Cases t (Then a c) (Then b c))
+| reverse33 a b : rewrite33 a b -> rewrite33 b a
+| chain33 a b c : rewrite33 a b -> rewrite33 b c -> rewrite33 a c
+| inside33 a b C : context C -> rewrite33 a b -> rewrite33 (C a) (C b).
+
+Lemma observations33 a b :
+  rewrite33 a b -> runsSame a b /\ forall q, sameSet q a b.
+Proof.
+  intro E. induction E as [a b L|t a b c|
+      a b _ [A B]|a b c _ [A B] _ [F G]|a b C X _ [A B]].
+  - now apply observations32.
+  - split; [apply then_over_cases_runs|intro q; apply then_over_cases].
+  - split; [intros call env x; symmetry; apply A|intro q; apply sameSet_sym,B].
+  - split; [intros call env x; rewrite A; apply F|intro q; eapply sameSet_trans; eauto].
+  - split; [now apply runs_context|intro q; now apply set_context].
+Qed.
+
+Definition coherent a b : Prop :=
   runsSame a b /\
   (forall fixed depth v, runIn fixed depth a v = runIn fixed depth b v) /\
   (forall q, sameSet q a b) /\
   (forall q D x k p, Judge setReading q D x a k p <-> Judge setReading q D x b k p) /\
   (forall q G x r, (SetTyped q G x a r <-> SetTyped q G x b r) /\
     checkSets q G x a r = checkSets q G x b r).
+Lemma observations_coherent a b :
+    runsSame a b /\ (forall q, sameSet q a b) -> coherent a b.
 Proof.
-  intro E. destruct (observations32 _ _ E) as [R S].
+  intros [R S].
   split; [exact R|]. split; [now apply run_congruence|]. split; [exact S|]. split.
   - intros q D x k p. rewrite !judge_exact. fold analyzeSets.
     now rewrite (set_rows_equal q a b (S q) D k).
   - intro q. apply set_interchange,S.
 Qed.
+Theorem coherence32 a b : rewrite32 a b -> coherent a b.
+Proof. intro E. apply observations_coherent, observations32, E. Qed.
+Theorem coherence33 a b : rewrite33 a b -> coherent a b.
+Proof. intro E. apply observations_coherent, observations33, E. Qed.
+
 Print Assumptions coherence32.
+Print Assumptions then_over_cases_runs.
+Print Assumptions then_over_cases.
+Print Assumptions coherence33.

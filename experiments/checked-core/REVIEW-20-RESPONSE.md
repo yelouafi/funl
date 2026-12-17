@@ -68,8 +68,10 @@ and `k Positive` passes the number through. The first answer seen by
 `candidates` with the identity consumer, which lets every answer through.
 It takes the empty tuple and stops. The filter sees only that tuple.
 
-In [`JThen`](OrderedRules.v), the checker gets the four entries of `k`
-by analyzing the second expression once per input class. The producer
+The checker represents this abstract continuation `k` as a finite
+table. Each entry maps a class to a static summary. In
+[`JThen`](OrderedRules.v), the checker gets the four entries by
+analyzing the second expression once per input class. The producer
 only needs those entries. [`set_context_compiles`](SetInterface.v) proves
 that a surrounding program can use the producer's finite interface
 without reopening its source. A single summary computed with the identity
@@ -85,7 +87,9 @@ There are three separate questions.
 | Which claims can we prove? | [`SetTyped`](ANSWER-SETS.md) is the reference judgment. Its rules and the functions in `setReading` define the discipline.     |
 | How do we check a claim?   | [`checkSets`](SetAnswers.v) decides the judgment for valid contracts. `set_decision` connects the implementation to the rules. |
 
-An accepted claim excludes a fault in any operation the search demands.
+Assume the input and locals have the declared shapes and calls respect
+the declared contract. An accepted claim then excludes a fault in any
+operation the search demands.
 Every answer has the promised shape. Every prefix respects the upper
 count bound. **The lower bound applies when the search finishes normally.**
 A cutoff can occur before the first answer, even at a count of exactly

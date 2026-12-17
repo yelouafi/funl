@@ -23,13 +23,19 @@ programs can distinguish by typing at a fixed valid call contract.
 [CollectorCut.v](CollectorCut.v) shows why programs with the same
 typings can still have different runs.
 
-[Review 20](REVIEW-20.md) led to a distinction between two kinds of
-rewrite. The [32 laws](SetCases.v) preserve runs and typings in both
-directions. [Sharing a collector result](SHARING.md) preserves runs
-and can improve a typing. The [counterexample](SharingBoundary.v)
-proves why every sound checker respecting this interface must sometimes
-reject the copied version, even without a recursive call.
-[Review20Checks.v](Review20Checks.v) records the limits of these laws.
+The [33 laws](SetCases.v) preserve runs and typings in both directions.
+[Review 21](REVIEW-21.md) adds sequencing through a numeric case split.
+[Sharing an answer](SHARING.md) has a one-way guarantee. Two alternatives
+can share a result under [`shareable`](SetSharing.v). Two consecutive
+bindings can share it when [`One` leaves the producer unchanged](SetBinding.v)
+in both execution and typing. The [counterexample](BindingBoundary.v)
+shows why the first condition alone can lose a count guarantee in the
+second setting.
+
+[SetClaims.v](SetClaims.v) finds a concrete output claim lost by a
+rewrite, or proves that every approval carries over for the given
+input, locals and call contract. [Review21Checks.v](Review21Checks.v)
+exercises this comparison, the sharing laws and the safety guarantee.
 The [response to Review 20](REVIEW-20-RESPONSE.md) summarizes how the
 verifier works, what it guarantees and where it loses precision.
 
@@ -867,14 +873,18 @@ cp *.v "$proofdir/"
   coqc PublicContexts.v
   coqc SetCases.v
   coqc SetSharing.v
+  coqc SetBinding.v
+  coqc SetClaims.v
   coqc SetCore.v
   coqc CollectorCut.v
   coqc Review19Checks.v
   coqc SharingBoundary.v
   coqc Review20Checks.v
+  coqc BindingBoundary.v
+  coqc Review21Checks.v
   coqc SetChecks.v
   coqc SetBattery.v
-  coqchk -bytecode-compiler yes -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks Review10Checks Review11Checks Review12Checks Review13Checks UnknownChecks DisciplineChecks Review15Further Balanced Review16Checks Review17Checks ClassUnfold ClassEquations ConsumerBoundary InterfaceChecks OrderedCore OrderedExamples SetCore SetProbes SetChecks SetBattery CollectorCut Review19Checks SharingBoundary Review20Checks
+  coqchk -bytecode-compiler yes -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks Review10Checks Review11Checks Review12Checks Review13Checks UnknownChecks DisciplineChecks Review15Further Balanced Review16Checks Review17Checks ClassUnfold ClassEquations ConsumerBoundary InterfaceChecks OrderedCore OrderedExamples SetCore SetProbes SetChecks SetBattery CollectorCut Review19Checks SharingBoundary Review20Checks BindingBoundary Review21Checks
 )
 ```
 
@@ -899,3 +909,26 @@ general laws and counterexamples are in the normal build.
 sed -n '/^```coq$/,/^```$/p' REVIEW-20.md | sed '1d;$d' > "$proofdir/Appendix20.v"
 (cd "$proofdir" && coqc Appendix20.v && coqchk -bytecode-compiler yes -silent Appendix20)
 ````
+
+The optional [sharing sweep](sweeps/SharingSweep.v) reuses the 27
+schemas, sampled runs and 45 public settings of [Review 21](REVIEW-21.md).
+It compares **every output claim** at each setting. Extract the review's
+helper modules and operand pool, stopping before its fixed list of claims.
+Run from this directory after the build. This takes several minutes.
+
+```sh
+sed -n '/^Require Core Safety/,/^From Coq Require List Bool Arith Lia\./p; /^Module H\.$/,/^Definition claims :/p' REVIEW-21.md |
+  sed '$d' > "$proofdir/Pool21.v"
+echo 'End Sharing.' >> "$proofdir/Pool21.v"
+cp sweeps/SharingSweep.v "$proofdir/"
+(cd "$proofdir" && coqc Pool21.v && coqc SharingSweep.v)
+```
+
+Each row reports the schema number and four counts of pairs. The first
+counts matching run samples. Among those pairs, the next three count
+losses from sharing, from copying, and in both directions. Across the
+original schemas 26,457 pairs match on sampled runs, 215 lose an
+approval from copying and none lose one from sharing. The additional
+row `(201, (1, 1, 1, 1))` is the example in [BindingBoundary.v](BindingBoundary.v).
+It loses a different approval in each direction. Its runs are proved
+equal for all inputs in the normal build.

@@ -66,9 +66,12 @@ Each row has the form
 Judge reading q locals input expression consumer result
 ```
 
-The locals and input are individual classes. A consumer has one row per
-class. The result pairs a guarantee about the whole search with a
-guarantee about the first answer **after applying that consumer**.
+The locals and input are individual classes. The abstract continuation
+is a table with **four entries**, one summary for each possible class
+of the next answer. The producer can use that table without inspecting
+the consumer's source. Each entry describes the whole search and the
+first answer **after applying that consumer**. The table has a fixed
+size even though its count bounds can be arbitrarily large or unbounded.
 
 | Construct               | How to derive its row                                                                                                  |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------- |
@@ -93,7 +96,9 @@ has exactly one result. For `Then` and `LetIn`, four derivations of
 the body give the intermediate consumer. Two derivations must agree
 at each entry, so they determine the same table. This proof precedes
 the definition of `solveRows`. The solver constructs a derivation
-(`solved`), and uniqueness proves it found the required row.
+(`solved`), and the same uniqueness lemma (`row_unique`) proves it
+found the required row. The decision and interface proofs can then
+use `judge_exact` to compute that result.
 
 Weakening happens at the public claim. For every matching assignment of input and local
 classes, there must be a derivation whose whole result satisfies the
@@ -116,11 +121,13 @@ interpretations share the same bounds, priority and evaluation rules.
 
 ## What the proofs guarantee
 
-For an accepted public claim, every demanded operation avoids `Wrong`,
-every answer has the claimed shape, and every observed prefix respects
-the upper bound. The lower bound applies on normal exhaustion. A cutoff
-can occur before any answer. Termination and productivity require
-separate evidence.
+The input and locals must have their declared shapes, and calls to
+`Self` must respect their contract. Under those assumptions an accepted
+claim guarantees that every demanded operation avoids `Wrong`, every
+answer has the claimed shape, and every observed prefix respects the
+upper bound. The lower bound applies on normal exhaustion. A cutoff can
+occur before any answer. Termination and productivity require separate
+evidence.
 
 **Why trust the rules?** A row always exists, even for incrementing a
 tuple. The question is what that row guarantees. [Review 19](REVIEW-19.md)
@@ -154,14 +161,15 @@ meaning “all traces” would force every public result to be
    representation. [SetSound.v](SetSound.v) retains the earlier proof
    through circuits.
 
-| Result                                   | Scope                                                                                                                                             |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Retention](SetRefinement.v)             | Every earlier four-class and ordered typing carries over. The comparison works at arbitrary consumers.                                            |
-| [Composition](SetInterface.v)            | Every source context acts on finite interfaces, including under binders. Equality agrees with equality at all exact-set consumers.                |
-| [Substitution](SetSubstitution.v)        | Typed value substitution and one unfolding of a closed body checked at its own contract preserve typing.                                          |
-| [32 laws](SetCases.v)                    | The [26 earlier laws](SetLaws.v) and six collector laws preserve runs, both observations, typing and verdicts in every context.                   |
-| [Sharing](SetSharing.v)                  | Sharing a collector result between two alternatives preserves runs and every existing approval. Copying it can lose an approval.                  |
-| [Demand and collectors](SetCollectors.v) | A guaranteed first answer after the consumer makes a later alternative irrelevant to `One`. Two further equations below hold for the set version. |
+| Result                                   | Scope                                                                                                                                                             |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Retention](SetRefinement.v)             | Every earlier four-class and ordered typing carries over. The comparison works at arbitrary consumers.                                                            |
+| [Composition](SetInterface.v)            | Every source context acts on finite interfaces, including under binders. Equality agrees with equality at all exact-set consumers.                                |
+| [Substitution](SetSubstitution.v)        | Typed value substitution and one unfolding of a closed body checked at its own contract preserve typing.                                                          |
+| [33 laws](SetCases.v)                    | The [26 earlier laws](SetLaws.v), six collector laws and sequencing through numeric cases preserve runs, both observations, typing and verdicts in every context. |
+| [Sharing](SHARING.md)                    | Sharing across alternatives and sharing across consecutive bindings preserve approvals under different sufficient conditions.                                     |
+| [Comparing approvals](SetClaims.v)       | At fixed input and local shapes and a fixed call contract, a lost output claim can be found by testing at most three claims.                                      |
+| [Demand and collectors](SetCollectors.v) | A guaranteed first answer after the consumer makes a later alternative irrelevant to `One`. Two further equations below hold for the set version.                 |
 
 ## Which rewrites hold in both directions?
 
@@ -185,7 +193,17 @@ K (TupleCases t z s)  = TupleCases t (K z) (K s)
 Exactly one branch runs on a matching input. The static operation for
 each collector respects the join of those possibilities. `coherence32`
 closes the six laws and the earlier 26 under source contexts, symmetry
-and transitivity. This applies to the reference judgment.
+and transitivity. [Review 21](REVIEW-21.md) proved one more law.
+
+```text
+Then (Cases t a b) c = Cases t (Then a c) (Then b c)
+```
+
+The consumer `c` gets each branch's answer in the original local scope.
+`coherence33` includes this law and the previous 32 for the reference
+judgment. A tuple split introduces a local for the head. Moving `c`
+under that binder without adjusting its free variables can change the
+result ([`schema20_capture`](Review20Checks.v)).
 
 The failing call and binder examples from Review 18 also have a general answer.
 Once the producer supplies at most one answer by construction, the
@@ -235,7 +253,7 @@ Use each of `loop`, `One loop` and `AssertOne loop` as its own recursive
 definition. All three check at `(Number,single)` and agree in every
 public typing test below. On input zero at every positive unfolding depth,
 their executions follow the last row. This is why the collector result
-is a typing law and cannot be added to the 32 run-preserving laws.
+is a typing law and cannot be added to the 33 run-preserving laws.
 
 ## Can a program observe every interface difference?
 
@@ -314,12 +332,13 @@ have equal interfaces, as do their two possible orderings in a choice.
 The cutoff result above concerns a search compared with its own
 collectors under a single-answer typing.
 
-[Sharing an answer](SHARING.md) is a useful one-way principle. Two
-copies of an expression can lose the fact that their answers agree.
-Keeping one answer in a local lets both alternatives use the same
-class. `sharing_in_context` proves preservation of existing typings
-for the stated rewrites. `forced_rejection` explains why their converse
-cannot hold in general at the current interface.
+[Sharing an answer](SHARING.md) can preserve every existing typing
+and allow new ones. For alternatives the premise is `shareable`.
+For two consecutive bindings, [`second_binding`](SetBinding.v)
+uses the stronger premise that taking just the first answer changes
+neither execution nor the interface. With the weaker premise alone,
+the inferred intervals can be incomparable even when every run is
+identical ([BindingBoundary.v](BindingBoundary.v)).
 
 ## What still costs or loses information
 

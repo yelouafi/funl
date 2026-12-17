@@ -87,12 +87,15 @@ interface equality captures exactly the public typing distinctions
 visible to source contexts, including agreement of checker verdicts.
 An invalid contract makes every verdict negative.
 
-[Sharing a collector result](../experiments/checked-core/SHARING.md)
-preserves existing typings in the proved rewrites. Independent uses of
-the same search can lose the fact that both uses agree, even without
-recursion. This is an explicit limit of the static model. Whether to
-track equations between results remains open. These choices apply
-only to the research model. The demo and Verse semantics are unchanged.
+The model analyzes repeated expressions independently, even without
+recursion. [Sharing one answer](../experiments/checked-core/SHARING.md)
+preserves approvals across alternatives under the `shareable` condition.
+For two consecutive bindings we prove preservation when wrapping the
+producer in `One` preserves both execution and its static interface.
+The weaker condition alone can lose a count guarantee. These are laws
+of the existing model. It performs no automatic sharing. Whether to
+track equations between results remains open. The demo and Verse
+semantics are unchanged.
 
 ## Approved departures
 

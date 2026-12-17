@@ -1,7 +1,7 @@
 (* One direction of distribution over ordered choice. Reusing the
-   same answer lets both consumers see the same class. Two independent
-   uses can only lose precision. Neither the evaluator nor the rules
-   recognize repeated syntax. *)
+   same answer lets both alternatives see the same class. This law
+   concerns Or. Repeating a binding requires a separate argument in
+   SetBinding.v. The checker does not recognize repeated syntax. *)
 Require Import ContractLaws PathLaws Review7Checks FilterCoherence.
 Require ShapeCounts.
 Require Export SetCases.
@@ -42,20 +42,24 @@ Proof.
   - cbn [evalCircuit]. rewrite !(proj1 (E _)). apply L, K.
   - cbn [scan]. rewrite !(proj2 (E _)). apply P,K.
 Qed.
+Lemma shares_read x : shares (Read x).
+Proof. intros f g F G. cbn [wire]. apply improves_both; apply improves_refl; [apply F|apply G]. Qed.
+Lemma shares_reject : shares Reject.
+Proof. intros f g F G. split; intros; exact I. Qed.
+Lemma shares_stop : shares Stop.
+Proof. intros f g F G. split; intros; exact I. Qed.
+
 Lemma shares_base s : shares (pickSet Branch s Read).
 Proof.
-  assert (R : forall x, shares (Read x)).
-  { intros x f g F G. cbn [wire]. apply improves_both; apply improves_refl; [apply F|apply G]. }
-  parts s; cbn [pickSet pickPart]; auto using shares_branch.
+  parts s; cbn [pickSet pickPart]; auto using shares_branch, shares_read.
 Qed.
 Lemma shares_result h : shares (deliver (firstOut h)).
 Proof.
   destruct h as [| |s []]; cbn [firstOut deliver].
-  - intros f g F G. split; intros; exact I.
-  - intros f g F G. split; intros; exact I.
+  - apply shares_reject.
+  - apply shares_stop.
   - eapply shares_equiv; [apply alike_single|apply shares_base].
-  - eapply shares_equiv; [apply optional_branch|]. apply shares_branch; [apply shares_base|].
-    intros f g F G. split; intros; exact I.
+  - eapply shares_equiv; [apply optional_branch|]. apply shares_branch; [apply shares_base|apply shares_stop].
 Qed.
 
 (* Compare the observations after any consumer. These comparisons
@@ -96,12 +100,13 @@ Proof.
   split; [exact T|]. intros q G x r. rewrite !set_decision. intuition.
 Qed.
 
-(* At run time a collector either returns a single finished answer
+(* At run time the producer either returns a single finished answer
    or stops before giving one. In particular Give v Cut is excluded.
    Statically the producer must also satisfy shares. *)
+Notation endsAfterAnswer t :=
+  (match t with Give _ tail => tail = Done | _ => True end).
 Definition shareable a :=
-  (forall call env x, match evalIn call env a x with
-    | Give _ t => t = Done | _ => True end) /\
+  (forall call env x, endsAfterAnswer (evalIn call env a x)) /\
   (forall q G x, shares (setCircuit q a G x)).
 
 Theorem shareable_collector op a : isCollector op -> shareable (op a).
@@ -116,8 +121,74 @@ Proof.
     intros q G x. rewrite E. apply shares_result.
 Qed.
 
+(* Review 21. Sequencing and local binding both substitute a table of
+   continuations. Their operational proofs only differ in which input
+   and local environment the body sees. *)
+Lemma improves_chain a b c : improves a b -> improves b c -> improves a c.
+Proof.
+  intros [A1 A2] [B1 B2]. split; intros k h K.
+  - eapply precise_trans; [apply A1,better_refl|apply B1,K].
+  - eapply precise_trans; [apply A2; intro y; apply precise_refl|apply B2,K].
+Qed.
+Lemma shares_wire c j : normalized c -> (forall y, normalized (j y)) ->
+  shares c -> (forall y, shares (j y)) -> shares (wire c j).
+Proof.
+  intros NC NJ SC SJ f g F G. rewrite !wire_assoc.
+  eapply improves_chain; [|apply (SC (fun y => wire (j y) f) (fun y => wire (j y) g));
+    intro y; apply wire_normal; auto].
+  apply improves_wire; [apply improves_refl,NC|]. intro y. apply (SJ y f g F G).
+Qed.
+
+Lemma ends_bind t f : endsAfterAnswer t -> (forall v, endsAfterAnswer (f v)) ->
+    endsAfterAnswer (bind t f).
+Proof.
+  intros T F. destruct t as [| | |v r]; try exact I.
+  change (r = Done) in T. subst r.
+  change (endsAfterAnswer (bind (ret v) f)). rewrite StreamBounds.bind_ret. apply F.
+Qed.
+
+Lemma shareable_input : shareable Input.
+Proof. split; [intros; exact eq_refl|intros q G x; apply shares_read]. Qed.
+Lemma shareable_lit v : shareable (Lit v).
+Proof. split; [intros; exact eq_refl|intros q G x; apply shares_read]. Qed.
+Lemma shareable_fail t : shareable (Fail t).
+Proof. split; [intros; exact I|intros q G x; apply shares_stop]. Qed.
+Lemma shareable_var i : shareable (Var i).
+Proof.
+  split.
+  - intros call env x. cbn [evalIn]. unfold lookup. destruct (nth_error env i); reflexivity.
+  - intros q G x. cbn [setCircuit compile]. destruct (nth_error G i); auto using shares_read,shares_reject.
+Qed.
+Lemma shareable_cases t a b : shareable a -> shareable b -> shareable (Cases t a b).
+Proof.
+  intros [RA SA] [RB SB]. split.
+  - intros call env [[|n]|xs]; cbn [evalIn]; [apply RA|apply RB|exact I].
+  - intros q G x. destruct x; cbn [setCircuit]; auto using shares_branch, shares_reject.
+Qed.
+Lemma shareable_tuple_cases t a b :
+    shareable a -> shareable b -> shareable (TupleCases t a b).
+Proof.
+  intros [A B] [C D]. split.
+  - intros call env [n|[|h t']]; cbn [evalIn]; [exact I|apply A|apply C].
+  - intros q G x. destruct x; cbn [setCircuit]; unfold tupleBranch;
+      auto using shares_branch,shares_reject.
+Qed.
+
+Lemma shareable_then a b : shareable a -> shareable b -> shareable (Then a b).
+Proof.
+  intros [A B] [C D]. split.
+  - intros call env x. cbn [evalIn]. apply ends_bind; [apply A|intro; apply C].
+  - intros q G x. cbn [setCircuit]. unfold seqRows. apply shares_wire; auto using set_normal.
+Qed.
+Lemma shareable_let a b : shareable a -> shareable b -> shareable (LetIn a b).
+Proof.
+  intros [A B] [C D]. split.
+  - intros call env x. cbn [evalIn]. apply ends_bind; [apply A|intro; apply C].
+  - intros q G x. cbn [setCircuit]. unfold bindRows. apply shares_wire; auto using set_normal.
+Qed.
+
 Lemma share_bind t f g :
-    (match t with Give _ u => u = Done | _ => True end) ->
+    endsAfterAnswer t ->
     bind t (fun v => append (f v) (g v)) = append (bind t f) (bind t g).
 Proof.
   destruct t; try reflexivity. intros ->. change (Give v Done) with (ret v).
@@ -174,6 +245,14 @@ Qed.
 
 Print Assumptions sharing_in_context.
 Print Assumptions shareable_collector.
+Print Assumptions shareable_input.
+Print Assumptions shareable_lit.
+Print Assumptions shareable_var.
+Print Assumptions shareable_fail.
+Print Assumptions shareable_cases.
+Print Assumptions shareable_tuple_cases.
+Print Assumptions shareable_then.
+Print Assumptions shareable_let.
 Print Assumptions share_then.
 Print Assumptions share_let.
 Print Assumptions share_local.

@@ -1,9 +1,19 @@
 # When does sharing an answer help?
 
-**If two alternatives need the same answer, produce it once.** For the
-three rewrites below, sharing a collector's result preserves execution
-and every existing typing. Copying it can lose a typing.
-[Review 20](REVIEW-20.md) found this even in a program with no recursion.
+**If two uses must agree, bind the answer once and read the local.**
+The checker tracks the class of a local through both reads. It analyzes
+two copies of a search independently, even without recursion.
+
+When changing an existing program, the position of the copies matters.
+
+| Where the copies occur                               | Sufficient condition for sharing to preserve runs and every approval |
+| ---------------------------------------------------- | -------------------------------------------------------------------- |
+| Two alternatives of `Or` in the three rewrites below | [`shareable P`](SetSharing.v)                                        |
+| Two consecutive bindings of the same search          | [`unchanged_by_one P`](SetBinding.v)                                 |
+
+The second condition implies the first. All three collectors (`One`,
+`AssertOne`, `All`) satisfy both. The [counterexample](#when-sharing-loses-a-count)
+shows why we need to distinguish the two questions.
 
 ## One search, three spellings
 
@@ -46,10 +56,10 @@ Eval vm_compute in checkSets oneNum [] Number bound (Any,single).
 (* true *)
 ```
 
-## What can be rewritten safely?
+## Sharing across alternatives
 
-Let `P` be `One a`, `AssertOne a` or `All a`. Each arrow goes from
-copied to shared. The checker performs no source rewrite.
+Suppose `shareable P` holds. Each arrow goes from copied to shared. The
+checker performs no source rewrite.
 
 ```text
 Or (Then P b)  (Then P c)   →  Then P (Or b c)
@@ -62,7 +72,14 @@ input with a new local. Keeping the binding in the same scope matters
 for programs that already use locals.
 
 [SetSharing.v](SetSharing.v) proves these statements for arbitrary
-operands. `shareable_collector` establishes the common premise.
+consumers. Following [Review 21](REVIEW-21.md), we can establish the
+premise for inputs, literals, locals, failure and collectors. Numeric
+and tuple case splits, sequencing and local binding preserve it when
+their parts satisfy it. In particular, `d` itself qualifies. Remove
+both occurrences of `One` from the copied example and the single `One`
+from the shared one. The same verdict gap remains
+([`plain_copy_rejected`](Review21Checks.v)).
+
 `share_then`, `share_let` and `share_local` give the three arrows.
 `sharing_in_context` lifts each result through every source context,
 including binders and multiple uses. It guarantees
@@ -70,13 +87,12 @@ including binders and multiple uses. It guarantees
 - Equal runs, including every recursive unfolding depth and fixed environment.
 - Preservation of every `SetTyped` claim and every positive `checkSets` verdict.
 
-At execution time a collector can give one answer and finish, or stop
-without producing an answer. Therefore, when both consumers run, both
-receive the same value. The static proof uses a separate fact. For each
-possible class it combines the two consumer results before joining the
-possibilities. This is at least as precise as joining each consumer's
-possibilities independently and then combining the results. The proof
-tracks both the first answer and the full search.
+`shareable` has two requirements. At execution time, if the search gives
+an answer, it must finish immediately afterward. At verification time,
+giving one result to both alternatives must be at least as precise as
+analyzing them with independent copies. The second requirement, `shares`,
+compares both the first answer and the full search for arbitrary
+consumers. The closure proofs above let us establish it compositionally.
 
 Two boundaries explain the premise.
 
@@ -88,6 +104,91 @@ Two boundaries explain the premise.
   identity consumers the copied spelling gives zero and cuts before
   reaching the second alternative. The shared spelling gives zero
   twice and then cuts ([`single_is_insufficient`](Review20Checks.v)).
+
+## Sharing across consecutive bindings
+
+Here the second evaluation takes place **inside** the first binding.
+The body can inspect both values together.
+
+```text
+repeated = let x = P in let y = P in body(x, y)
+reused   = let x = P in let y = x in body(x, y)
+```
+
+Both copies of `P` must read the same input and outer locals. The model
+uses numbered locals, so [`repeatBinding`](SetBinding.v) shifts free
+indices in the second copy. Without the shift, adding the outer local
+2 to input 1 twice can produce 3 and then 4. The second copy would
+read the newly bound 3 ([`capture`](Review21Checks.v)).
+
+The execution requirement from `shareable` already gives equal runs
+(`second_binding_runs`). For typing we prove a sufficient condition.
+**Wrapping `P` in `One` must leave both its runs and its interface
+unchanged.** This is `unchanged_by_one`. We have proved it for the same
+basic producers and closure operations listed above, including `d`.
+
+Why does this work? Suppose `P` can give zero or the empty tuple.
+With independent evaluations the checker considers four pairs of
+classes. With one shared value it needs only `(Zero, Zero)` and
+`(Empty, Empty)`. The proof in [`second_binding`](SetBinding.v) shows
+that restricting the pairs this way preserves existing approvals for
+every body. `sharing_in_context` lifts that result to surrounding
+programs. [`twice_verdicts`](Review21Checks.v) shows a strict gain for
+both `d` and `One d`.
+
+## When sharing loses a count
+
+[BindingBoundary.v](BindingBoundary.v) gives a closed producer that
+satisfies `shareable` but fails the stronger condition. In pseudocode,
+
+```text
+P          = take the first element of [1]
+             if it is zero, give 0 twice, otherwise give 1 once
+body(x, y) = if x + y is zero, give 0 once, otherwise give 0 three times
+```
+
+In execution `P` always gives 1, so either spelling gives exactly three
+zeros. The checker remembers that `[1]` is nonempty. `Each` forgets the
+element, so the analysis also considers the branch giving two zeros.
+
+| Spelling | How the two-zero branch contributes                                                                              | Inferred count |
+| -------- | ---------------------------------------------------------------------------------------------------------------- | -------------- |
+| Reused   | Each zero is paired with itself. Each pair gives one answer.                                                     | 2 to 3         |
+| Repeated | Each outer zero can meet two inner zeros or one positive number. That gives two or three answers per outer zero. | 3 to 6         |
+
+The positive outer branch gives three answers with reuse and three to
+six with repetition. Combining the branches gives the intervals above.
+Sharing loses **at least three**. Copying loses **at most three**.
+Both intervals include the actual count. This refutes the extension of
+the `Or` rule to a second binding under `shareable` alone
+(`no_general_arrow`).
+
+### Checking every output claim
+
+All 24 claims sampled by Review 21 agree on this example. The
+[new comparison](SetClaims.v) asks about the two endpoints separately.
+For a numeric stream with bounds 3 to 6, it tests a numeric result
+with at least 3 answers and a numeric result with at most 6. Together
+they imply every public claim that the stream can satisfy. For silence
+it tests all three shapes at zero answers. An unproved result has no
+approvals to lose.
+
+```coq
+Require Import DisciplineChecks SetCore BindingBoundary.
+From Coq Require Import List.
+Import ListNotations.
+
+Eval vm_compute in lostApproval oneNum [] Number twice reuse.
+(* Some (Number, B 3 None) *)
+Eval vm_compute in lostApproval oneNum [] Number reuse twice.
+(* Some (Number, B 0 (Some 3)) *)
+```
+
+For a fixed call contract, locals and input shape, `lostApproval`
+returns a concrete lost claim or `None` exactly when every approval
+carries over. The proof covers arbitrarily large and unbounded counts.
+The [optional sweep](README.md#reproduce) still samples programs and
+runs. Equality of run samples alone cannot establish a rewrite law.
 
 ## Why the checker has to reject the copied example
 
@@ -113,6 +214,13 @@ Even soundness at unfolding depth one suffices. Approving the copied
 example would require approving the changed program too.
 `copied_rejected` instantiates this argument at `SetTyped` for every
 call contract.
+
+This proves a limitation for **this example**. The depth-one semantic
+predicate itself accepts `copied` and distinguishes it from the changed
+program ([`semantic_not_stable`](Review21Checks.v)). The current input
+partition puts 1 and every larger number in the same class. Separating
+them would distinguish these producers. The theorem leaves open which
+other rejections of copied searches are forced.
 
 ## The open question is correlation
 
