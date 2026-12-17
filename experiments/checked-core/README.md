@@ -6,6 +6,12 @@ defines a small language, its evaluator, a decidable checker and proofs in Coq.
 It has no dependency on the browser demo. The proofs apply to this language
 alone. In particular there is no translation theorem about funl or Verse.
 
+**[What should the verifier promise about a relation?](RELATIONAL-TARGETS.md)**
+starts the next design exercise. One definition of `pick` can generate
+two numbers or test a supplied number. The note gives examples to run
+in Funl and proposed contracts for a future verifier. The ground core
+below stays the baseline.
+
 **[SetTyped](ANSWER-SETS.md) is the reference typing judgment for this Coq model.**
 Import [SetCore.v](SetCore.v). The [rules](OrderedRules.v) together with
 [the operations of `setReading`](SetAnswers.v) define which programs
@@ -711,9 +717,10 @@ versions. For a guarded definition with finite upper bound h,
 
 ## What to try next
 
-The central open question is how much **bidirectional information flow**
-we can regain. A useful experiment should accept something genuinely
-relational, while keeping the existing obligations explicit.
+Start with the [proposed tests for numeric relations](RELATIONAL-TARGETS.md).
+They separate binding, equality and counting from tuple patterns and
+recursion. The longer-term question is how much **bidirectional information
+flow** we can regain.
 
 1. **Patterns and modes.** Introduce a store and a judgment tracking which
    variables are ground before and after a goal. Permit a goal to bind
