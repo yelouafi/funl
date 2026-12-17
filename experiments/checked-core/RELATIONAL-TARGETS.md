@@ -13,12 +13,51 @@ the value it received. [Give the second call its own variable][independent]
 and there are four answers. [Replace the 2 with another 1][duplicate]
 and even the original program gives four answers, all 1.
 
-Our first milestone is to **check one definition as both a generator
-and a test**. The owner accepted [nine recommendations after Review 22](../../docs/departures.md#relational-experiment).
-This revision proposes how to apply them and is open for review.
-The examples run on today's Machine.
-The judgments below are design targets. [SetTyped](ANSWER-SETS.md)
-remains the reference for the ground model.
+The [Coq checker](ModeChecker.v) now certifies **one definition as
+both a generator and a test**. The owner accepted the [decisions after
+Reviews 22 and 23](../../docs/departures.md#relational-experiment).
+The examples above run on the Machine. The Coq language has its own
+semantics. [SetTyped](ANSWER-SETS.md) remains the reference for the
+separate ground model.
+
+## Try the checker
+
+Build just the relational model with Coq 8.16.1 or 8.18.0. Run from
+this directory.
+
+```sh
+proofdir=$(mktemp -d)
+cp Mode*.v "$proofdir/"
+(
+  set -e
+  cd "$proofdir"
+  for m in Core Counts Frames Cases Checker Sound Overlay Agreement Checks
+  do
+    coqc "Mode$m.v"
+  done
+  coqchk -bytecode-compiler yes -silent ModeChecks
+  coqtop -quiet <<'COQ'
+Require Import ModeChecks.
+Import ListNotations.
+Print pick.
+Print generate.
+Print test.
+Eval vm_compute in infer [pick Transparent] mixed fresh.
+Eval vm_compute in infer [pick Declared] mixed fresh.
+Eval vm_compute in infer [onlyOut Transparent] mixed fresh.
+Eval vm_compute in certify [dup].
+Eval vm_compute in countConflicts dup [] test.
+Eval vm_compute in program [dup] 0 [Some 1].
+COQ
+)
+```
+
+Expect `Bounds 3 (Some 3)`, `Bounds 2 (Some 3)`, `Problem MissingMode`,
+then `Problem CountViolation`. The diagnostic identifies input 1 with
+a count of 2. The last command runs the rejected definition at 1 and
+shows the two successes. See [ModeChecks.v](ModeChecks.v)
+for the programs. This interface uses Coq terms. There is no Funl parser
+or translation theorem here.
 
 ## 1. What a mode promises
 
@@ -31,10 +70,24 @@ a complete value, even when the verifier doesn't know which one.
 | `pick(out Number)` | With a fresh variable, give exactly two solutions. Each binds the variable to a number. |
 | `pick(in Number)`  | With a ground number, give zero or one solution. Preserve the input.                    |
 
-Keep the public shapes `Number`, `Tuple` and `Any`. Only `Number` is
-needed in this first experiment. Give each argument a mode and shape,
-and the whole goal a count interval. Count duplicates. The `any` in
-the runnable examples is Funl syntax. Try `pick[2]` and `pick[3]`.
+Every named relation lists its modes, even if transparent. For example,
+the two promises above are written as follows in Coq.
+
+```coq
+Def Transparent [Spec [false] 2 (Some 2); Spec [true] 0 (Some 1)]
+    (Or (Eq (Slot 0) (Lit 1)) (Eq (Slot 0) (Lit 2)))
+```
+
+`false` means out and `true` means in. The last two fields are the
+minimum and optional maximum count. `None` as maximum means unbounded.
+Give at least one mode, one arity, no repeated directions and consistent
+bounds. The only shape here is Number, represented by naturals. The
+`any` in the runnable examples is Funl syntax. A broader contract
+language for tuples and mixed shapes remains open.
+
+Every mode must hold for **every** ground input in its direction.
+The checker refuses the definition if any listed mode fails, even if
+the only caller supplies a value that works. Try `pick[2]` and `pick[3]`.
 The first succeeds once, the second fails normally.
 
 To check the input promise, count both arms under the **same assumption**
@@ -47,9 +100,11 @@ about the input. Then take the lowest and highest totals across rows.
 | Any other number |       0 |       0 |     0 |                         0 |
 
 Both bodies pass the output promise. The duplicate fails the input
-promise. The diagnostic is **“With input 1, both alternatives succeed.”**
-Its four answers in the opening example come from two choices followed
-by two successful tests per choice.
+promise. `certify [dup]` reports a count violation. The
+[duplicate_witness example](ModeChecks.v) uses `countConflicts` to
+find the offending input 1. Both alternatives succeed. Its four answers in the
+opening program come from two choices followed by two successful tests
+per choice.
 
 ### The guarantee that connects the modes
 
@@ -68,18 +123,26 @@ locals. For example, fixing the first argument to 1 must give
 (1,2), (2,9), (1,2), (1,1)    →    (1,2), (1,2), (1,1)
 ```
 
-This is a theorem we want for the fragment, including calls to other
-checked relations. A client can use it across a hidden definition only
-when both modes are certified together, or when their agreement is an
-explicit assumption. Two independent declarations supply no such evidence.
+[ModeAgreement.v](ModeAgreement.v) proves this as `mode_agreement`,
+including calls to other relations. **Certified together** means both
+lookups succeed in the same certified definition. One mode table, one
+body and the same earlier definitions supply the evidence. There are
+no bodyless declarations. Visibility changes what the checker exploits
+at a call. Both visibilities have the agreement theorem.
+
+Two directions such as `in,out` and `out,in` can each specialise to
+`in,in` if that mode is listed. They then give each complete pair the
+same multiplicity. This argument says nothing about the order of
+different pairs across those two directions.
 
 For `pick`, two equal generated values would make the test succeed
 twice on that value. **The two numbers must therefore be distinct.**
-The proof uses agreement and both rows of the contract.
+The corollary `no_double` uses agreement and both rows of the contract.
 
 ## 2. What can be checked
 
-Start with finite numeric relations and an acyclic call graph. Build
+[ModeCore.v](ModeCore.v) defines finite numeric relations with an acyclic
+call graph. Build
 goals from success, failure, fresh locals, equations, calls, sequencing
 and ordered choice. A solution consists of bindings. In the examples
 a discarded literal like `99` succeeds once without binding anything.
@@ -96,6 +159,33 @@ Pairs display several bindings and `x + 1` tests a numeric read.
   have its value when reached. Failure owes no output. Reject an invalid
   read even if later work would fail.
 
+### Which mode does a call use?
+
+**An equation needs one known side when it is reached.** This applies
+inside a definition too. Both of these give 2 on the Machine when
+called with a fresh argument.
+
+```text
+p(x: any) := exists y { x = y; y = 2 }
+p(x: any) := exists y { y = 2; x = y }
+```
+
+Only the second checks for `out`. The first would need to link two
+fresh variables. Move `y = 2` before the link.
+
+**Follow each path separately.** At a call, ground arguments select
+`in` and fresh arguments select `out`. The programmer declares supported
+directions once on the definition. No call-site annotation is needed.
+
+```text
+exists x { ((x = 1) | 99); pick[x]; x }
+```
+
+The left path tests 1. The right path generates 1, then 2. The
+transparent count is exactly 3. The declared count is 2 to 3. If
+only the generating direction is listed, the left path encounters a
+missing mode and the query is unsupported in either visibility.
+
 ### A failed branch and a missing binding
 
 [This program][isolation] must check at exactly one number, 2. The
@@ -111,8 +201,8 @@ exists x { ((x = 1; x = 2) | (x = 2)); x }
 exists x { ((x = 1) | 99); x + 1 }
 ```
 
-Reject it with **“The right alternative can reach `x + 1` with `x`
-still unbound.”** Replacing the final read with `x` still violates a
+The checker reports `BadRead`. The right alternative reaches `x + 1`
+with `x` still unbound. Replacing the final read with `x` still violates a
 ground output promise. The Machine returns 1 and an unbound variable.
 The body `(x = 1) | 99` itself must fail certification for `out Number`
 even without a caller that reads `x`.
@@ -147,13 +237,24 @@ zero answers for 36 relations, one for 36 and two for nine.
 ## 3. What crosses a call
 
 **A declared relation exposes only its checked contract** even if its
-source is nearby. A transparent relation exposes a summary of its
-ordered alternatives and their equality conditions. The programmer
-chooses visibility. The verifier cannot switch when a proof fails.
+source is nearby. The checker considers every numeric completion of
+the outputs consistent with the known inputs. It takes the smallest
+and largest continuation counts over those possibilities and multiplies
+by the declared bounds. A zero upper bound skips the continuation.
+The theorem `hidden_clients` proves that substituting another certified
+body under the same declaration leaves the caller's result unchanged.
 
-Each row below replaces the last line of the opening program. Require
-exact counts for these four transparent examples. For declared calls the
-last column gives the bounds the first checker should at least establish.
+**A transparent relation exposes its ordered computation.** The
+checker first validates its explicit modes universally, then runs the
+same abstract operations at the caller's particular inputs. This
+retains equation order, duplicates, local scopes and any hidden calls
+inside. It has the precision and potential cost of expanding the body.
+There is no compressed summary or memoisation yet. A failed proof
+never changes visibility.
+
+Each row below replaces the last line of the opening program. The
+checker gives exact counts for all four transparent examples. The
+last column shows its bounds for declared calls.
 
 | Caller                                           | Ordered answers            | Transparent | Declared |
 | ------------------------------------------------ | -------------------------- | ----------: | -------: |
@@ -179,13 +280,12 @@ meet(x: any) := (pick[x]; keep[x]);
 exists x { meet[x]; x }
 ```
 
-A candidate transparent summary for `pick` is the ordered list
+Think of the transparent computation for `pick` as the ordered list
 `[x=1, x=2]`. For `keep` it is `[x=2, x=3]`. Supply the same argument
 to both. Try each second constraint for each first one, discarding
 contradictions. Only `x=2` survives. This example needs the facts of
-both definitions. They can travel in summaries without reopening
-either body. Preserve repeated entries and rename private names on
-each use.
+both definitions. The checker passes each successful binding into
+the next call, with a private frame for each invocation.
 
 | Numbers offered by `keep` | Ordered answers with transparent callees | Guaranteed count with declared callees |
 | ------------------------- | ---------------------------------------- | -------------------------------------- |
@@ -194,29 +294,49 @@ each use.
 | 3 and 4                   | None                                     | 0 to 2                                 |
 
 All three versions of `keep` satisfy the same contracts, including
-agreement. Require exact counts for transparent generation in the
-table. With declared callees the best uniform interval is **0 to 2**.
-For `meet(in)` require an upper bound of one in either setting.
+agreement. The checker gives exact counts for transparent generation. With declared callees the best uniform interval is **0 to 2**.
+For `meet(in)` it proves an upper bound of one in either setting.
 If `meet` itself declares 0 to 2 for generation, a caller must respect
 that boundary even in the middle case.
 
 ## 4. Where the first checker stops
 
-**Reject** a mode violation or a count refuted by an example. Report
-**unsupported** for a feature or calling convention outside this trial.
-A count the checker cannot establish or refute is **unproved**.
-Keep all three separate from normal failure, which gives zero solutions.
+Check the earlier definitions first. An invalid library blocks client
+checking. Within a definition or query, inspect only operations reached
+by a path. When several paths give different reports, use this priority.
+
+1. **Reject** a required read without a value, a known shape mismatch,
+   a successful return missing a promised output, or a count interval
+   disjoint from the promise on an input case.
+2. **Unsupported** covers an excluded construct, malformed declaration,
+   missing mode, fresh link or repeated fresh output.
+3. **Unproved** means inferred bounds overlap the promised interval
+   without fitting inside it. For example, declared callees give 0 to 2
+   for `meet`. A promise of exactly 1 remains unproved. A promise of
+   exactly 3 is refuted.
+
+Ordinary failure succeeds at checking with count zero. In a declared
+call a path means one allowed by the interface. A caller must handle
+all such paths, including values that the hidden implementation might
+never generate. A diagnostic at that boundary need not be a witness
+against that particular implementation.
+
 Here `x` starts fresh unless stated otherwise.
 
-| Example                                   | Machine                            | Required report                                                                              |
-| ----------------------------------------- | ---------------------------------- | -------------------------------------------------------------------------------------------- |
-| `x + 1 = 3`                               | Stuck                              | Unsupported equation. A literal on the right cannot make an expression on the left bind `x`. |
-| `y = x; pick[x]; pick[y]` with both fresh | (1,1), (2,2) when both are read    | Unsupported link between two fresh variables.                                                |
-| `y := x + 1; x = 2; y`                    | 3                                  | Reject the read before its binding. The Machine can wait.                                    |
-| `pick[()]`                                | No answers                         | Unsupported input shape.                                                                     |
-| `(() + 1; fail)`                          | No answers                         | Reject the invalid numeric read.                                                             |
-| `p(x) := (x < 3; x)`                      | Fresh call stuck, input 1 succeeds | No generating mode. Comparisons are outside the first checker even on inputs.                |
-| `pick[x]; y = x + 1; pick[y]; (x,y)`      | (1,2)                              | Unsupported arithmetic feeding another goal. Forgetting the sum would give only 0 to 2.      |
+| Example                                   | Machine                            | Required report                                                                         |
+| ----------------------------------------- | ---------------------------------- | --------------------------------------------------------------------------------------- |
+| `x + 1 = 3`                               | Stuck                              | Reject the unbound read of `x`. With `x` bound, the computed argument is unsupported.   |
+| `y = x; pick[x]; pick[y]` with both fresh | (1,1), (2,2) when both are read    | Unsupported link between two fresh variables.                                           |
+| `y := x + 1; x = 2; y`                    | 3                                  | Reject the read before its binding. The Machine can wait.                               |
+| `pick[()]`                                | No answers                         | Reject a tuple where a number is required.                                              |
+| `(() + 1; fail)`                          | No answers                         | Reject the invalid numeric read.                                                        |
+| `p(x) := (x < 3; x)`                      | Fresh call stuck, input 1 succeeds | Unsupported comparison, even on known inputs.                                           |
+| `pick[x]; y = x + 1; pick[y]; (x,y)`      | (1,2)                              | Unsupported arithmetic feeding another goal. Forgetting the sum would give only 0 to 2. |
+
+The Coq syntax models the demanded numeric read with `Read`. The
+`Invalid` forms mark a tuple in a numeric position, a computed argument
+or a comparison at the language boundary. They exercise the report
+rules. The checker does not parse these examples or evaluate sums.
 
 Leave collectors out entirely. The [review's runs](REVIEW-22.md#appendix-runs)
 show why scope matters. `exists x { one{ pick[x] }; x }` gets stuck
@@ -242,46 +362,69 @@ equality cases and a proof obligation connecting modes. The Machine is a
 comparison point. No proof depends on the survey's conjectured Lemma W
 or on reproducing the [scheduler's decisions](../../docs/verify-forks.md).
 
-Keep the [ground model's idea of passing answers to a consumer](REVIEW-20-RESPONSE.md).
-Now pass binding environments. The four ground classes merge 1 and 2.
-Instead, separate equality patterns among inputs and the literals exposed
-by transparent summaries. Two inputs and two distinct literals already
-give ten cases. Classifying each input as first literal, second or
-other gives nine. When both are other they can still be equal or
-unequal, so split that case in two. Cases can multiply quickly. Keep
-order **within** each case. An interval alone loses it. The old tables,
-laws and interface proofs do not automatically carry over.
+### Why a finite check covers all numbers
+
+The checker keeps the [ground model's idea of passing answers to a
+consumer](REVIEW-20-RESPONSE.md). Now the consumer receives bindings.
+Unlike the ground classes, equality can distinguish 1 from 2 and can
+compare two otherwise unknown numbers.
+
+For two inputs and two literal values there are ten equality patterns.
+Classifying each input as first literal, second or other gives nine.
+When both are other they can still be equal or unequal. Split that case
+in two. [ModeCases.v](ModeCases.v) proves coverage by renaming numbers
+injectively while keeping the literal values fixed. Each unknown can
+reuse a number already reserved or take one new number. This works
+because the fragment can only observe numbers through equality.
+
+The implementation reserves every number from zero through the largest
+visible literal or relevant saved value, so it can try redundant cases.
+Large literals and many unknowns are expensive. This is a finite proof
+procedure without a user-chosen input bound. It is still a prototype.
 
 ## 5. When to stop
 
-1. Check the examples in sections 1–4, including both visibility choices,
-   the four modes of `edge` and the negative reports. [Replay the comparisons](sweeps/RELATIONAL.md).
-2. Prove safety and the mode and count promises for every permitted
-   entry. Every accepted goal finishes, preserves ground inputs, binds
-   its outputs and avoids invalid operations and unbound reads. Finiteness
-   follows from finite choice and acyclic calls. Prove mode agreement
-   under the stated hypotheses.
-3. Prove isolation. For any starting environment `s`, the solutions of
-   `A | B` are the ordered concatenation of running `A` from `s` and
-   running `B` from that same `s`, even if `A` bound variables before
-   failing. In a sequence, start the continuation separately from
-   each solution. No later branch sees its sibling's changes.
-4. Use these seven regressions for the new goals. Compare ordered bindings
-   and mode/count verdicts for operands drawn from `skip` (one unchanged
-   solution), `fail`, `x = 1`, `x = 2` and the two visibilities of `pick[x]`.
-   Start `x` fresh or ground. Check ground runs at 1, 2 and 3.
-   Separately rerun the [ground build and sweeps](README.md#reproduce)
-   for the 33 laws and Reviews 19–21.
-5. Do one adversarial review. Fix soundness failures and missed acceptance
-   tests. Record other precision limits and move on.
+1. [ModeChecks.v](ModeChecks.v) checks the examples, counts, negative
+   reports and a three-argument relation. [Replay the comparisons](sweeps/RELATIONAL.md).
+   The direct comparison checks 1,296 Coq calls against the Machine.
+   The 107,672-program Review 23 corpus uses the reviewer's independent
+   interpreter.
+2. [ModeSound.v](ModeSound.v) proves `certified_modes` and `infer_sound`.
+   Certified calls preserve ground inputs, bind every promised output,
+   stay within the count interval and have no faults. A query checked
+   with `infer` has no output declaration. Its answers preserve known
+   bindings and can leave unused slots fresh. Use `Read` to require a
+   value. Evaluation terminates by structural recursion on finite goals
+   and earlier definitions. [ModeAgreement.v](ModeAgreement.v) proves
+   ordered specialisation.
+3. [ModeCore.v](ModeCore.v) proves `branch_isolation` and `resume_each`.
+   Both alternatives start from the same frame. Sequencing resumes once
+   per successful binding. [ModeFrames.v](ModeFrames.v) and
+   [ModeOverlay.v](ModeOverlay.v) cover call frames and copying results.
+4. The eight regressions below compare ordered bindings and the entire
+   checker result, including exact bounds. Choose each operand from
+   `skip`, `fail`, `x = 1`, `x = 2` and both visibilities of `pick[x]`.
+   Start fresh or at 1, 2 or 3. That gives 24 instances per unary law and
+   864 per ternary law. The [ground build and sweeps](README.md#reproduce)
+   remain separate.
+5. Do one adversarial review of this implementation. Fix soundness
+   failures and missed acceptance tests. Record other precision limits
+   and move on.
 
 ```text
 A | fail          = A                 fail | A          = A
 A ; skip          = A                 skip ; A          = A
+fail ; A          = fail
 (A | B) | C       = A | (B | C)
 (A ; B) ; C       = A ; (B ; C)
 (A | B) ; C       = (A ; C) | (B ; C)
 ```
+
+Two tempting rewrites deliberately stay out. `A ; fail` discards
+solutions, but it cannot erase an earlier fault or unsupported link.
+And distributing `A ; (B | C)` over the right choice can change order.
+For `pick[x]; (skip | skip)` the answers are 1, 1, 2, 2. Running
+`pick[x]` once per arm gives 1, 2, 1, 2.
 
 ## 6. What remains before append
 

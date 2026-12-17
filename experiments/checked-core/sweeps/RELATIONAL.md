@@ -1,8 +1,8 @@
 # Replay the relational examples
 
-Run both blocks at the repository root with Node 24. These are checks
-of the existing Machine and verifier. The [design targets](../RELATIONAL-TARGETS.md)
-describe a separate verifier that has yet to be built.
+Run from the repository root with Node 24. The first two blocks check
+the existing Machine and verifier. The [direct comparison](#compare-coq-directly-with-the-machine)
+also runs the separate [Coq checker](../RELATIONAL-TARGETS.md).
 
 ## Review 22
 
@@ -116,3 +116,72 @@ Expect 379 runs in this block. The counts also follow by hand. Of nine
 possible rows, three have equal components and six have different
 components. There are `6 × 6 = 36` choices with no equal row,
 `2 × 6 × 3 = 36` with one and `3 × 3 = 9` with two.
+
+## Compare Coq directly with the Machine
+
+Use the proof directory from the [build](../README.md#reproduce). Run
+from the repository root, with `proofdir` set to its absolute path.
+This block generates Coq assertions from the Machine's answers. It
+covers all 81 two-row relations above in all four modes. For each slot
+try fresh and the inputs 1, 2 and 3. Require the entire ordered list,
+including repeated rows, and the exact transparent count. The general
+proof about the checker is independent of this comparison.
+
+```sh
+node --input-type=module > "$proofdir/ModeProbes.v" <<'PROBES'
+import assert from "node:assert/strict";
+import { Machine, parse } from "./src/index.ts";
+
+console.log(`Require Import ModeChecks.
+Import ListNotations.
+Definition range2 a b := Spec [a;b] 0 (Some 2).
+Definition binary a b c d := Def Transparent
+  [Spec [false;false] 2 (Some 2);range2 true false;
+   range2 false true;range2 true true]
+  (Or (Then (bindTo x a) (bindTo y b)) (Then (bindTo x c) (bindTo y d))).
+Definition inspectRow d s :=
+  (run (program [d]) edgeXY s, infer [d] edgeXY s).
+`);
+const ns = [1,2,3];
+const entries = [null, ...ns];
+const cell = n => n == null ? "None" : "Some " + n;
+const arms = ns.flatMap(x => ns.map(y => [x,y]));
+let runs = 0;
+for (const [a,b] of arms) for (const [c,d] of arms) {
+  const def = "edge(x: any, y: any) := (x = " + a + "; y = " + b +
+    ") | (x = " + c + "; y = " + d + ");\n";
+  const checks = [];
+  for (const x of entries) for (const y of entries) {
+    const query = "exists x,y { " + (x == null ? "" : "x = " + x + "; ") +
+      (y == null ? "" : "y = " + y + "; ") + "edge[x,y]; (x,y) }";
+    const result = new Machine(parse(def + query)).run();
+    assert.equal(result.status, "complete", def + query);
+    const rows = result.answers.map(answer => {
+      const m = /^\(([1-3]), ([1-3])\)$/.exec(answer.text);
+      assert(m, answer.text);
+      return "row " + m[1] + " " + m[2];
+    });
+    const entry = "[" + cell(x) + ";" + cell(y) + "]";
+    checks.push("inspectRow rel " + entry + " = ([" + rows.join(";") +
+      "], exact " + rows.length + ")");
+    runs++;
+  }
+  const args = [a,b,c,d];
+  console.log("Example probe" + args.join("") + " : let rel := binary " +
+    args.join(" ") + " in\n" + checks.join(" /\\\n") +
+    ".\nProof. vm_compute. repeat split. Qed.");
+}
+assert.equal(runs, 1296);
+PROBES
+(cd "$proofdir" && coqc ModeProbes.v && coqchk -bytecode-compiler yes -silent ModeProbes)
+```
+
+A successful run checks 1,296 calls. This sample covers the selected
+numeric arguments only. The [Review 23 interpreter](../REVIEW-23.md#appendix-interpreter-and-tests)
+has a larger, separate corpus. To replay it expect 63 checks and zero
+mismatches.
+
+````sh
+sed -n '/^```ts$/,/^```$/p' experiments/checked-core/REVIEW-23.md |
+  sed '1d;$d' | node --input-type=module-typescript
+````

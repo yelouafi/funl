@@ -6,14 +6,17 @@ defines a small language, its evaluator, a decidable checker and proofs in Coq.
 It has no dependency on the browser demo. The proofs apply to this language
 alone. In particular there is no translation theorem about funl or Verse.
 
-**[What should the verifier promise about a relation?](RELATIONAL-TARGETS.md)**
-sets the next milestone after [Review 22](REVIEW-22.md). Check one
-definition as both a generator and a test. The revised proposal builds
-on [nine decisions accepted by the owner](../../docs/departures.md#relational-experiment)
-and includes [runnable comparisons](sweeps/RELATIONAL.md) and acceptance
-tests. The ground core below stays the baseline.
+**[One relation as generator and test](RELATIONAL-TARGETS.md)** is a
+separate Coq model after [Review 23](REVIEW-23.md). In
+[ModeChecks.v](ModeChecks.v), `pick` generates two numbers and tests
+a given number at most once. Every named relation declares its modes.
+[ModeSound.v](ModeSound.v) proves the promises for all permitted inputs.
+[ModeAgreement.v](ModeAgreement.v) proves that fixing outputs filters the
+generated answers in order, preserving duplicates. Try the
+[examples](RELATIONAL-TARGETS.md#try-the-checker) or
+[compare directly with the Machine](sweeps/RELATIONAL.md#compare-coq-directly-with-the-machine).
 
-**[SetTyped](ANSWER-SETS.md) is the reference typing judgment for this Coq model.**
+**[SetTyped](ANSWER-SETS.md) is the reference typing judgment for the ground model.**
 Import [SetCore.v](SetCore.v). The [rules](OrderedRules.v) together with
 [the operations of `setReading`](SetAnswers.v) define which programs
 type-check. The rules determine one result for each input and consumer
@@ -718,10 +721,8 @@ versions. For a guarded definition with finite upper bound h,
 
 ## What to try next
 
-Start with [finite numeric relations](RELATIONAL-TARGETS.md). Check
-input and output modes, branch isolation and agreement of the modes
-before adding tuple patterns or recursion. The following questions
-come after that experiment.
+Review the [finite numeric checker](RELATIONAL-TARGETS.md) against its
+acceptance tests. The following questions remain beyond that fragment.
 
 1. **Tuple patterns and recursion.** Use `forwardAppend_exact` as the
    specification of `append(in,in,out)` and try to run the same equations
@@ -890,7 +891,16 @@ cp *.v "$proofdir/"
   coqc Review21Checks.v
   coqc SetChecks.v
   coqc SetBattery.v
-  coqchk -bytecode-compiler yes -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks Review10Checks Review11Checks Review12Checks Review13Checks UnknownChecks DisciplineChecks Review15Further Balanced Review16Checks Review17Checks ClassUnfold ClassEquations ConsumerBoundary InterfaceChecks OrderedCore OrderedExamples SetCore SetProbes SetChecks SetBattery CollectorCut Review19Checks SharingBoundary Review20Checks BindingBoundary Review21Checks
+  coqc ModeCore.v
+  coqc ModeCounts.v
+  coqc ModeFrames.v
+  coqc ModeCases.v
+  coqc ModeChecker.v
+  coqc ModeSound.v
+  coqc ModeOverlay.v
+  coqc ModeAgreement.v
+  coqc ModeChecks.v
+  coqchk -bytecode-compiler yes -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks Review10Checks Review11Checks Review12Checks Review13Checks UnknownChecks DisciplineChecks Review15Further Balanced Review16Checks Review17Checks ClassUnfold ClassEquations ConsumerBoundary InterfaceChecks OrderedCore OrderedExamples SetCore SetProbes SetChecks SetBattery CollectorCut Review19Checks SharingBoundary Review20Checks BindingBoundary Review21Checks ModeChecks
 )
 ```
 

@@ -102,9 +102,7 @@ The project owner accepted the nine recommendations in section 5,
 “My recommendations on the owner's decisions”, of the assessment of
 [Review 22](../experiments/checked-core/REVIEW-22.md). This approval
 is limited to the decisions below for the exploratory branch. The
-[revised design note](../experiments/checked-core/RELATIONAL-TARGETS.md)
-remains open for review. The demo, its verifier and the ground Coq model
-are unchanged.
+demo, its verifier and the ground Coq model are unchanged.
 
 1. **Mode declarations.** Essential Verse verifies effects on ground
    arguments. The experiment allows separate contracts for each
@@ -130,6 +128,35 @@ are unchanged.
 8. **Transparent definitions.** Allow richer summaries that callers
    can combine with the summaries of other goals.
 9. **`One` and `All`.** Defer both collectors in the relational fragment.
+
+#### Decisions after Review 23
+
+The owner agreed to explicit modes and the additional restrictions for
+this [finite numeric experiment](../experiments/checked-core/RELATIONAL-TARGETS.md)
+following [Review 23](../experiments/checked-core/REVIEW-23.md). These
+choices apply to the experiment on `explore/checked-core`. They do not
+prescribe which restrictions a larger language should keep.
+
+- Every named relation lists the modes it supports, including a
+  transparent relation. Each promises a count interval and fully bound
+  numeric answers for all inputs in that direction. All modes are
+  checked together against one body. A call selects a listed mode on
+  each incoming path. A missing direction is unsupported.
+- No linking two fresh variables and no repeated fresh variable among
+  a call's output positions. The Machine can link variables and run
+  `edge[x,x]`. Here one side of an equation must be known when reached.
+  Callers can generate separately and then test equality.
+- A successful return must bind every promised output. The Machine
+  can return an open variable and let the caller bind it later.
+- Comparisons, even on known inputs, and arithmetic feeding a goal
+  are outside this first fragment. The Machine can evaluate both.
+- Reject a reached fault even if a subsequent failure would discard
+  the branch. The Machine can finish `(() + 1; fail)` with no answers.
+  An earlier failure leaves the next goal unreachable.
+
+The [report rule](../experiments/checked-core/RELATIONAL-TARGETS.md#4-where-the-first-checker-stops)
+distinguishes a violation, an unsupported construct or direction, and
+insufficient evidence for a count. Ordinary failure has count zero.
 
 ## Approved departures
 
