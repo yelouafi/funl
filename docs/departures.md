@@ -94,8 +94,42 @@ For two consecutive bindings we prove preservation when wrapping the
 producer in `One` preserves both execution and its static interface.
 The weaker condition alone can lose a count guarantee. These are laws
 of the existing model. It performs no automatic sharing. Whether to
-track equations between results remains open. The demo and Verse
-semantics are unchanged.
+track equations between results in this ground model remains open.
+
+### Relational experiment
+
+The project owner accepted the nine recommendations in section 5,
+“My recommendations on the owner's decisions”, of the assessment of
+[Review 22](../experiments/checked-core/REVIEW-22.md). This approval
+is limited to the decisions below for the exploratory branch. The
+[revised design note](../experiments/checked-core/RELATIONAL-TARGETS.md)
+remains open for review. The demo, its verifier and the ground Coq model
+are unchanged.
+
+1. **Mode declarations.** Essential Verse verifies effects on ground
+   arguments. The experiment allows separate contracts for each
+   supported mix of inputs and fresh outputs.
+2. **Unbound reads.** A Verse operation can wait for a missing value.
+   Funl [reports findings and still runs](#findings-are-reported-not-rejected).
+   The checked fragment rejects reads of unbound variables.
+3. **Order of checking.** Start with left-to-right static checking and
+   defer scheduling. Verse can use equations out of order. This choice
+   excludes some programs that resume in Funl, such as
+   `exists x { y := x + 1; x = 2; y }`.
+4. **Termination.** Require every accepted goal in this finite fragment
+   to finish. Funl's [intended count guarantee](verify.md#what-proved-claims)
+   applies when execution ends.
+5. **Execution.** Give each alternative its own copy of the incoming
+   bindings. Each solution supplies its bindings to the next goal.
+6. **Relationship to the Machine.** Give the experiment independent
+   semantics and compare runs with the Machine through differential
+   tests. The [survey's Lemma W](verify-survey.md#3-three-designs-for-funl-proposals)
+   about wait-free runs on ground arguments remains a conjecture.
+7. **Declared definitions.** Callers rely solely on the declaration,
+   even when the source is available.
+8. **Transparent definitions.** Allow richer summaries that callers
+   can combine with the summaries of other goals.
+9. **`One` and `All`.** Defer both collectors in the relational fragment.
 
 ## Approved departures
 

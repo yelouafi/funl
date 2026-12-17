@@ -7,10 +7,11 @@ It has no dependency on the browser demo. The proofs apply to this language
 alone. In particular there is no translation theorem about funl or Verse.
 
 **[What should the verifier promise about a relation?](RELATIONAL-TARGETS.md)**
-starts the next design exercise. One definition of `pick` can generate
-two numbers or test a supplied number. The note gives examples to run
-in Funl and proposed contracts for a future verifier. The ground core
-below stays the baseline.
+sets the next milestone after [Review 22](REVIEW-22.md). Check one
+definition as both a generator and a test. The revised proposal builds
+on [nine decisions accepted by the owner](../../docs/departures.md#relational-experiment)
+and includes [runnable comparisons](sweeps/RELATIONAL.md) and acceptance
+tests. The ground core below stays the baseline.
 
 **[SetTyped](ANSWER-SETS.md) is the reference typing judgment for this Coq model.**
 Import [SetCore.v](SetCore.v). The [rules](OrderedRules.v) together with
@@ -717,14 +718,12 @@ versions. For a guarded definition with finite upper bound h,
 
 ## What to try next
 
-Start with the [proposed tests for numeric relations](RELATIONAL-TARGETS.md).
-They separate binding, equality and counting from tuple patterns and
-recursion. The longer-term question is how much **bidirectional information
-flow** we can regain.
+Start with [finite numeric relations](RELATIONAL-TARGETS.md). Check
+input and output modes, branch isolation and agreement of the modes
+before adding tuple patterns or recursion. The following questions
+come after that experiment.
 
-1. **Patterns and modes.** Introduce a store and a judgment tracking which
-   variables are ground before and after a goal. Permit a goal to bind
-   fresh outputs in each alternative. Use `forwardAppend_exact` as the
+1. **Tuple patterns and recursion.** Use `forwardAppend_exact` as the
    specification of `append(in,in,out)` and try to run the same equations
    in mode `append(out,out,in)`. A known tuple of length n
    admits n+1 ordered splits in the second mode. Prove each answer satisfies
