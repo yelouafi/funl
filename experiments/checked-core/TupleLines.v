@@ -23,6 +23,60 @@ Qed.
 Definition describes b k :=
   match b with Bounds l u => l <= k /\ within u k | Problem _ => True end.
 Definition inside r n k := describes (boundsFor r n) k.
+
+(* The private invariant is checked by the existing verifier. Only allow
+   widening it in a published mode, at every natural input size. *)
+Definition refines inner outer :=
+  lineCheck true 0 (minimum outer) (minimum inner) &&
+  match maximum outer, maximum inner with
+  | None, _ => true
+  | Some s, Some t => lineCheck true 0 t s
+  | Some _, None => false
+  end.
+Lemma inclusion inner outer n k :
+  refines inner outer = true -> inside inner n k -> inside outer n k.
+Proof.
+  unfold refines. rewrite andb_true_iff. intros [L U] [B C].
+  assert (M : fromHere true 0 n) by (right;split;auto;lia).
+  split.
+  - eapply Nat.le_trans; [apply (proj1 (line_spec _ _ _ _) L); exact M|exact B].
+  - unfold upperAt in *. destruct (maximum outer), (maximum inner);
+      cbn [within option_map] in *; try discriminate; auto.
+    eapply Nat.le_trans; [exact C|apply (proj1 (line_spec _ _ _ _) U); exact M].
+Qed.
+Print Assumptions inclusion.
+
+(* For an inhabited private interval, the endpoint test is also necessary.
+   A proved invariant has such an inhabitant at every size, namely a run's
+   actual count. This qualification excludes vacuous empty intervals. *)
+Definition contained inner outer :=
+  forall n k, inside inner n k -> inside outer n k.
+Theorem refines_spec inner outer :
+  (forall n, exists k, inside inner n k) ->
+  (refines inner outer = true <-> contained inner outer).
+Proof.
+  intro inhabited. split; [intros R n k; apply inclusion,R|].
+  intro H. unfold refines. apply andb_true_iff. split.
+  - apply line_spec. intros n _. destruct (inhabited n) as [k [B C]].
+    assert (K:inside inner n (atSize (minimum inner) n)).
+    { split; [auto|]. destruct (upperAt inner n); cbn [within] in *; auto;lia. }
+    exact (proj1 (H _ _ K)).
+  - destruct (maximum outer) as [u|] eqn:U; [|reflexivity].
+    assert (A:forall n k, inside inner n k -> k <= atSize u n).
+    { intros n k K. pose proof (proj2 (H n k K)) as E.
+      unfold upperAt in E. now rewrite U in E. }
+    destruct (maximum inner) as [v|] eqn:V.
+    + apply line_spec. intros n _. apply A. destruct (inhabited n) as [k [B C]].
+      unfold upperAt in C. rewrite V in C. split.
+      * exact (Nat.le_trans _ _ _ B C).
+      * unfold upperAt. rewrite V. exact (le_n _).
+    + exfalso. specialize (A 0 (atSize (minimum inner) 0 + S (atSize u 0))).
+      assert (K:inside inner 0 (atSize (minimum inner) 0 + S (atSize u 0))).
+      { split; [lia|]. unfold upperAt. rewrite V. exact I. }
+      specialize (A K). lia.
+Qed.
+Print Assumptions refines_spec.
+
 Definition zeroCheck r b :=
   match b with
   | Bounds l u => (atSize (minimum r) 0 <=? l) && upto u (upperAt r 0)

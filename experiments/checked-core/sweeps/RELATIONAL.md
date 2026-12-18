@@ -326,14 +326,14 @@ sed -n '/^```ts$/,/^```$/p' experiments/checked-core/REVIEW-23.md |
 ## Recursive relations
 
 From the repository root, use the same absolute `proofdir` with
-`Review26Checks.vo` compiled.
+`Review27Checks.vo` compiled.
 
 ```sh
 node scripts/checked-recursive.ts > "$proofdir/RecursiveProbes.v"
 (cd "$proofdir" && coqc RecursiveProbes.v && coqchk -bytecode-compiler yes -silent RecursiveProbes)
 ```
 
-[checked-recursive.ts](../../../scripts/checked-recursive.ts) turns 1,291
+[checked-recursive.ts](../../../scripts/checked-recursive.ts) turns 1,547
 completed Machine runs into Coq trace assertions.
 
 - Append, repeated base, bit flip and swapped suffix each have 169 joins
@@ -344,7 +344,15 @@ completed Machine runs into Coq trace assertions.
   because the answer count grows exponentially.
 - The two stopping rules have 121 splits each, over 0, 1 and 2 through
   length four. These compare even the relation with a refuted count.
-  All earlier cases use 0, 1 and 7.
+  The original append and transformation cases use 0, 1 and 7.
+- Review 27 adds 256 runs. Try the repeated head with and without a
+  three-element base clause that always fails. Each version has 32 splits
+  (binary inputs through length four and `[1,2,3,0]`) and 96 joins on the
+  same prefixes with three middle tuples. These compare raw evaluations,
+  including joins outside the split-only declaration. They use a 100,000
+  step allowance because the extra clause can take a four-element split
+  past the default 10,000 steps. This checks ordered answers, leaving
+  evaluation cost unconstrained.
 
 A mismatch of order, multiplicity, contents or completion fails the
 comparison. These finite tests complement the
@@ -381,3 +389,39 @@ A missing result for an accepted direction also fails the test.
 verified finite range in each direction. This is a statement about
 the proposed ranges. For a copying base and a doubled head the
 [general proof](../Review26Checks.v) rules out any affine upper bound.
+
+## Review 27
+
+After the [relational build](../RELATIONAL-TARGETS.md#try-the-checker),
+run from `experiments/checked-core`.
+
+```sh
+bash sweeps/Review27.sh "$proofdir"
+```
+
+[Review27.sh](Review27.sh) extracts the search from the
+[review appendix](../REVIEW-27.md#appendix-tests). It keeps the original
+unit relation private in this pool so that changing the examples to use
+a transparent helper does not change the test. The single examples now
+live in [Review27Checks.v](../Review27Checks.v).
+
+[Outcomes27.v](Outcomes27.v) uses a successful certificate once per
+declaration across its concrete requests. `cached_outcome` proves that
+this computes the review's original outcome for every candidate.
+The review's observation set is independent of the diagnostic budget.
+It includes 160 joins and 121 splits, each tried in its own direction.
+
+| Check                                                    | Result |
+| -------------------------------------------------------- | -----: |
+| 33 bases × 28 heads × 39 contracts × 2 directions        | 72,072 |
+| Accepted, all sampled calls within their declared bounds | 10,993 |
+| Accepted with a bad sampled call                         |      0 |
+| Rejected with a real witness                             | 57,887 |
+| Rejected with a bad witness                              |      0 |
+| Unproved                                                 |  3,192 |
+| Other                                                    |      0 |
+
+These totals exercise the default list of requests. The
+[coherence theorem](../TupleCertificates.v) covers any shared list
+under its component and visibility assumptions. The finite sweep
+also includes hidden definitions.

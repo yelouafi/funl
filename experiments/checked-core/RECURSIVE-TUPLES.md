@@ -23,7 +23,7 @@ run this in the same shell.
 
 ```sh
 (cd "$proofdir" && coqtop -quiet <<'COQ'
-Require Import TupleRecursiveChecks TupleRecursiveAgreement TupleCertificates Review26Checks.
+Require Import TupleRecursiveChecks TupleRecursiveAgreement TupleCertificates Review26Checks Review27Checks.
 Import ListNotations.
 Print appendRel.
 Eval vm_compute in certifyRecursive appendLib appendRel.
@@ -37,6 +37,14 @@ Eval vm_compute in diagnoseRecursive appendLib falseSplit.
 Eval vm_compute in diagnoseRecursive alphabet (stop 1).
 Eval vm_compute in diagnoseRecursive alphabet (stop 0).
 Eval vm_compute in rejectAt appendLib delayed (Join [1;2;3;4] []).
+Eval vm_compute in certifyRecursive appendLib silentTwice.
+Eval vm_compute in certifyWith zeroJoin appendLib silentTwice.
+Eval vm_compute in inferWith zeroJoin appendLib silentTwice (Join [1;2] []).
+Eval vm_compute in inferWith zeroJoin appendLib silentTwice (Split []).
+Eval vm_compute in diagnoseRecursive deadLib (atMostSplits paddedBase 15).
+Eval vm_compute in diagnoseOn [longer] deadLib (atMostSplits paddedBase 15).
+Eval vm_compute in diagnoseRecursive [guard 7] (stop 0).
+Eval vm_compute in diagnoseOn (sampleRequests 2 [7]) [guard 7] (stop 0).
 COQ
 )
 ```
@@ -45,13 +53,15 @@ The first result, `Bounds 0 (Some 0)`, is the existing success code for
 checking a declaration. The next two pairs show the call's count and
 ordered answers. `Built` carries a whole tuple and `Parts` carries the
 two outputs of a split. `Some 1` represents a slot bound to 1.
-The bit example gives three answers, stopping before the 7. The last
-five commands exercise [Review 26](REVIEW-26.md).
+The bit example gives three answers, stopping before the 7. The next
+five commands exercise [Review 26](REVIEW-26.md). The final eight try
+[private proofs](#private-induction-hypotheses) and
+[explicit diagnostic inputs](#when-a-proof-fails) from Review 27.
 
 | Example                                                | Expected result                                |
 | ------------------------------------------------------ | ---------------------------------------------- |
 | A step with two successes                              | `Bounds 4 None`                                |
-| Claim one split for append                             | `(Problem CountViolation, Some (Split [1]))`   |
+| Claim one split for append                             | `(Problem CountViolation, Some (Split [2]))`   |
 | Stop on 1, step on 0                                   | `(Bounds 0 (Some 0), None)`                    |
 | Stop and step on 0                                     | `(Problem CountViolation, Some (Split [0;0]))` |
 | Supply a longer input to refute a proposed upper bound | `true`                                         |
@@ -124,14 +134,14 @@ For example, duplicate the **head** of append. At each element both
 copies continue. [`doubling_traces`](Review26Checks.v) proves that joining
 gives exactly `2^n` answers and splitting gives `2^(n+1) - 1`.
 `beats_every_line` exhibits a size exceeding any proposed line and
-`no_finite_upper` rules out every such certificate. We can still certify
+`no_finite_upper` rules out every such certificate, even with private hints. We can still certify
 `duplicateEach` for safety when joining and at least `n+1` when splitting.
 On a three-element split the actual count is 15. The guarantee is 4 or
 more. There is no resource or running-time bound here.
 
 ## How the verifier checks a count for all lengths
 
-The [induction check](TupleInduction.v) tests the proposed interval
+By default the [induction check](TupleInduction.v) tests the proposed interval
 `C(n)` as an induction hypothesis for the tail. For append, the base
 gives one answer and the head copies one element once. The checker
 therefore proves `C(n) = 1` forward and `C(n) = 1+n` backward.
@@ -181,38 +191,122 @@ and head counts agree on singletons in the listed directions. These
 conditions concern the components. They do not cover all rewrites that
 preserve the final result of a recursive program.
 
+## Private induction hypotheses
+
+A promise can be true and too weak to prove by induction. Take a base
+that always fails and a step that copies an element **twice**. Every
+join has zero answers. Suppose we publish “at most one”. The tail
+hypothesis permits one answer, so the step could give two. The verifier
+leaves the promise unproved. With “exactly zero” as the hypothesis, the
+base gives zero and twice zero is still zero.
+
+The author can now give that stronger fact just to the verifier.
+[Review27Checks.v](Review27Checks.v) calls this relation `silentTwice`
+and its proof annotation `zeroJoin`.
+
+| Coq expression                                             | Result                 |
+| ---------------------------------------------------------- | ---------------------- |
+| `certifyRecursive appendLib silentTwice`                   | `Problem Inconclusive` |
+| `certifyWith zeroJoin appendLib silentTwice`               | `Bounds 0 (Some 0)`    |
+| `inferWith zeroJoin appendLib silentTwice (Join [1;2] [])` | `Bounds 0 (Some 1)`    |
+| `inferWith zeroJoin appendLib silentTwice (Split [])`      | `Problem MissingMode`  |
+
+`Using joinHint splitHint` takes an optional interval in each direction.
+A missing hint uses the public promise itself. A supplied hint must
+pass the same induction check and imply the public promise at **every**
+size. A hint on an absent mode fails the check. A bad hint can leave
+even a true promise unproved. The checker never silently discards it.
+
+[TupleLines.v](TupleLines.v) compares the two lower bounds and the
+two upper bounds in opposite directions. A private interval with no
+upper bound cannot establish a finite public maximum. `refines_spec`
+proves this comparison is exactly interval inclusion when the private
+interval contains a count at each size. A successful induction supplies
+such a count by running on a tuple of zeros of that length.
+[`transparent_with`](TupleCertificates.v) characterizes acceptance
+by these two obligations under the same visibility and prerequisite
+conditions as `transparent_certificate`.
+
+[`published_safe` and `published_interface`](TupleRecursion.v)
+prove safety and the public bounds and show exactly what a caller gets.
+[`agreement_with`](TupleRecursiveAgreement.v) extends the two-direction
+multiplicity theorem to checked hints. The evaluator receives no hints.
+
 ## When a proof fails
 
-[`diagnoseRecursive`](TupleRecursion.v) checks prerequisites first. An
-invalid component declaration has its own report and no enclosing
-witness. Once those checks pass, a recursive count rejection always
-includes a particular request. `recursive_witness` proves the real run
-on that request has fully bound answers and violates the declared count.
+[`certifyRecursive` and `certifyWith`](TupleRecursion.v) check the
+declaration without searching for counterexamples. If a component
+fails its own check, the verifier returns that problem. Otherwise an
+unsuccessful proof gives `Problem Inconclusive`. No choice of test inputs
+can change certification or the count returned by inference.
 
-For example, promising **exactly one** split for append gives
-`Some (Split [1])`. The two answers are `([], [1])` and `([1], [])`.
-The diagnostic computes counts on that input through the same numeric
-interfaces. It reports a violation only if the estimated interval and
-the promised interval are disjoint.
+[`diagnoseRecursive`](TupleWitness.v) adds a finite search. For example,
+promising **exactly one** split for append gives `Some (Split [2])`.
+The two answers are `([], [2])` and `([2], [])`. The search estimates the
+count through the same numeric interfaces as the proof. It reports a
+violation only if this estimate and the **public** promise are disjoint.
+A component error has no enclosing witness.
 
-The [default search](TupleWitness.v) is finite. For joins it pairs each
-sampled middle tuple with an empty prefix or one or two copies of a
-sampled head. For splits it samples prefixes through the larger of two
-and the base width, including a representative for longer inputs.
-Samples can disprove a claim. Only the proof can establish it.
-`rejectAt` checks an arbitrary supplied request. With valid prerequisites,
-a listed direction and full transparency it detects exactly the count
-violations on that request. Otherwise a negative answer can be inconclusive.
+The budget is an **ordered list of concrete requests**. Use
+`diagnoseOn tests ds d`, or `diagnoseWith tests hints ds d` when supplying
+private hypotheses. An empty list disables search. `rejectAt` checks one
+request directly. A negative result can be inconclusive. With valid
+prerequisites, a listed mode and a transparent library,
+`transparent_rejection` detects exactly the violations on that request.
 
-Two examples explain **unproved**.
+The default list uses `sampleRequests 2 [0;1]` for every definition.
+The tuple sampler distinguishes 0, 1 and fresh values, including equality
+between the first two positions. It keeps one representative suffix
+`[0]` beyond that depth. Each of the 24 sampled tuples serves as the middle
+of seven joins (an empty prefix or one or two copies of 2, 0 or 1), then
+as the whole of one split. These 192 requests are a diagnostic choice.
+A larger input or a different value can expose a missed violation.
+For example, let the base and step both accept a leading 7. The default
+list leaves “at most one split” unproved. With the same depth and
+`sampleRequests 2 [7]`, the verifier finds two splits of `[7,7]`. The last
+two commands above show this trade-off. A program-specific budget can
+find more witnesses, but comparing reports requires the same list.
 
-- A doubled step with a base that always fails gives no answers. An
-  upper promise of one is true, yet the induction hypothesis permits
-  one answer for the tail and the step could double it. The stronger
-  promise of zero proves itself.
-- With a copying base, a doubled step and an upper promise of eight
-  joins, the small probes miss the problem. A four-element prefix
-  gives sixteen answers. `rejectAt` detects the violation.
+Fixing the diagnostic budget does not bound verification cost. The
+induction proof still considers the constants visible in the library.
+[Review 27](REVIEW-27.md#5-smaller-points) measured a substantial
+slowdown when adding unrelated constants to a two-element base.
+
+[Review 27](REVIEW-27.md) shows why this matters. A step with two
+successes gives 15 splits at length three and 31 at length four. The
+old search got deeper when the author added a three-element base clause
+ending in failure. Both spellings now give the same reports.
+
+| Promise and search                          | Result                                   |
+| ------------------------------------------- | ---------------------------------------- |
+| At most 14 splits, default requests         | Rejected on `Split [2;3;0]`              |
+| At most 15 splits, default requests         | Unproved                                 |
+| At most 15 splits, supply `Split [1;2;3;0]` | Rejected on that request with 31 answers |
+
+`diagnostic_acceptance` proves search preserves acceptance.
+`first_witness` shows the returned input is exactly the first request
+that `rejectAt` flags, independently of any private hypothesis.
+`witness_sound` proves that its real run has fully bound answers and
+violates the public count. [`shared_reports`](TupleCertificates.v)
+extends `recursive_count_coherence` to the complete report, including
+the first witness, for any shared request list and the same hints.
+[`dead_stable` and `append_spellings_agree`](Review27Checks.v) apply
+it to the extra failing clause and the two definitions of append.
+
+## What a hidden interface can lose
+
+The zero-argument helper `unchanged` now has a visible body. This puts
+both append examples, bit flip and the swapped suffix under the general
+transparency theorems. Explicitly declared definitions still hide their
+bodies. A declared guard promising zero or one answer can hide whether it
+accepts 0 or 1. The checker can then lose both the proof for the exclusive
+stopping rule and the witness for its overlapping variant.
+
+Even an **exact** count can hide information. Two generators each promise
+one answer. One returns 1 and the other returns 2. A caller that keeps
+only 1 gets different counts. [`exact_hidden_counts_insufficient`](Review27Checks.v)
+proves that knowing every hidden count exactly cannot replace visibility
+in `transparent_certificate`. The general safety theorem still applies.
 
 ## What else is proved?
 
@@ -232,10 +326,12 @@ Two examples explain **unproved**.
   proves agreement with the earlier ground programs `forwardAppend`
   and `splitBody` given enough fuel there, and proves the two output
   lengths sum to the original length.
-- [1,291 Machine comparisons](sweeps/RELATIONAL.md#recursive-relations)
-  check seven encodings, including the order of answers. The
+- [1,547 Machine comparisons](sweeps/RELATIONAL.md#recursive-relations)
+  check nine encodings, including the order of answers. The
   [Review 26 replay](sweeps/RELATIONAL.md#review-26) checks another
-  2,760 runs and two contract sweeps.
+  2,760 runs and two contract sweeps. The
+  [Review 27 replay](sweeps/RELATIONAL.md#review-27) checks the public
+  reports on 72,072 declarations.
 
 The two clauses are built into the recursive syntax. The verifier does
 not yet infer decreasing arguments in arbitrary equations, schedule

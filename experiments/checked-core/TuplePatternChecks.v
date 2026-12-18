@@ -30,7 +30,7 @@ Proof. destruct h as [|[|[|h]]]; reflexivity. Qed.
 (* swap([],[]). swap([a],[a]). swap(a::b::t,b::a::t).
    At lengths zero and one, exactly one End pattern applies.
    At every greater length, exactly one Rest pattern applies. *)
-Definition unchanged := Def Declared [Spec [] 1 (Some 1)] Skip.
+Definition unchanged := Def Transparent [Spec [] 1 (Some 1)] Skip.
 Definition cross := Def Transparent
   [Spec [true;true;false;false] 1 (Some 1);
    Spec [false;false;true;true] 1 (Some 1);

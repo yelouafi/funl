@@ -74,7 +74,7 @@ Qed.
 (* Finding 4. A false promise. The tuple layer rejects one, with a witness. *)
 Definition falseSplit := Recur (copyAt 0) (copyAt 0) None (Some (exactlyLine oneAnswer)).
 Example a_false_promise_is_refuted :
-  diagnoseRecursive appendLib falseSplit = (Problem CountViolation,Some (Split [1])) /\
+  diagnoseRecursive appendLib falseSplit = (Problem CountViolation,Some (Split [2])) /\
   rejectAt appendLib falseSplit (Split [1]) = true /\
   rejectAt appendLib falseSplit (Split []) = false /\
   rejectAt appendLib falseSplit (Join [1] []) = false /\
@@ -171,18 +171,18 @@ Theorem duplicate_agrees xs ys zs :
   occurrences Backward xs ys (runRecursive appendLib duplicateEach (Split zs)).
 Proof. apply recursive_agreement; reflexivity. Qed.
 
-Theorem no_finite_upper w l u :
+Theorem no_finite_upper h w l u :
   let d := match w with
            | Forward => Recur (copyAt 0) twoHeads (Some (Between l u)) None
            | Backward => Recur (copyAt 0) twoHeads None (Some (Between l u))
            end in
-  ok (certifyRecursive appendLib d) = false.
+  ok (certifyWith h appendLib d) = false.
 Proof.
-  intro d. destruct (certifyRecursive appendLib d) eqn:E; [|reflexivity].
+  intro d. destruct (certifyWith h appendLib d) eqn:E; [|reflexivity].
   destruct (beats_every_line (intercept u) (slope u)) as [xs [F B]].
-  pose proof (recursive_sound appendLib d
+  pose proof (published_safe h appendLib d
     (match w with Forward => Join xs [] | Backward => Split xs end)) as S.
-  unfold inferRecursive,recursiveBounds in S. rewrite E in S.
+  unfold inferWith,boundsWith in S. rewrite E in S.
   destruct w; destruct S as [_ [_ H]];
     rewrite (recursive_erasure appendLib appendLib d doubling _ eq_refl eq_refl eq_refl) in H;
     cbn [within upperAt option_map Between maximum atSize sizeOfCall] in H; unfold atSize in H; lia.

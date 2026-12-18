@@ -1,7 +1,7 @@
 (* Compute count intervals on one concrete request using only the visible
    tuple patterns and the numeric interfaces. Even a diagnostic never
    evaluates a private body. *)
-Require Export TupleInduction.
+Require Export TupleRecursion.
 Import ListNotations.
 
 Definition plusProduct b h t :=
@@ -86,29 +86,147 @@ Proof.
   destruct (upperAt r (sizeOfCall q)); cbn [within below]; rewrite ?Nat.ltb_lt; intuition lia.
 Qed.
 
-(* A finite default search only changes the diagnostic for failed
-   induction. The caller can also submit an arbitrary concrete request.
-   Try every sampled base input with zero to two copies of a head.
-   For splits include every pair of visible head classes and cover the
-   base's lookahead. The last sample may carry a sentinel suffix. *)
-Definition probes ds d w :=
-  let env := visibleValues ds in
-  match w with
-  | Forward =>
-      flat_map (fun z => Join [] (snd z) ::
-        flat_map (fun a => [Join [a] (snd z); Join [a;a] (snd z)]) (choices env))
-        (casesFor ds Forward (rules (baseCase d)))
-  | Backward =>
-      map (fun z => Split (snd z))
-        (samples (Nat.max 2 (widest Backward (rules (baseCase d)))) env)
-  end.
-Lemma probe_direction ds d w q : In q (probes ds d w) -> wayOf q = w.
-Proof.
-  destruct w; cbn [probes]; intro H.
-  - apply in_flat_map in H as [z [_ [<-|H]]]; auto.
-    apply in_flat_map in H as [a [_ [<-|[<-|[]]]]]; auto.
-  - apply in_map_iff in H as [z [<- _]]. reflexivity.
-Qed.
 Print Assumptions estimate_sound.
 Print Assumptions disproves_sound.
 Print Assumptions disproves_exact.
+
+(* Check a caller-provided witness, including inputs beyond the default
+   search. False conveys no evidence either way. *)
+Definition against ds d q :=
+  match claimFor d (wayOf q) with
+  | Some r => disproves ds d r q
+  | None => false
+  end.
+Definition rejectAt ds d q := ok (prerequisites ds d) && against ds d q.
+Theorem reject_at_sound ds d q : rejectAt ds d q = true ->
+  Forall (validSolution (wayOf q)) (runRecursive ds d q) /\
+  exists r, claimFor d (wayOf q) = Some r /\ violation ds d r q.
+Proof.
+  unfold rejectAt,against. destruct (ok (prerequisites ds d)) eqn:P; [|discriminate].
+  destruct (claimFor d (wayOf q)) as [r|] eqn:M; [|discriminate].
+  pose proof (proj2 (permitted _ _ _ _ P M)) as C. intro H. split.
+  - destruct q; apply safe_from_components; apply C.
+  - exists r. split; auto. apply disproves_sound; auto.
+Qed.
+Theorem transparent_rejection ds d q r :
+  clearLib ds -> ok (prerequisites ds d) = true ->
+  claimFor d (wayOf q) = Some r ->
+  (rejectAt ds d q = true <-> violation ds d r q).
+Proof.
+  intros V P M. unfold rejectAt,against. rewrite P,M. apply disproves_exact; auto.
+  exact (proj2 (permitted _ _ _ _ P M)).
+Qed.
+Print Assumptions reject_at_sound.
+Print Assumptions transparent_rejection.
+
+(* The budget is the ordered list itself. Build a small default using
+   the equality cases already used for tuples, with a fixed support and
+   depth chosen independently of the library and both clauses. *)
+Definition sampleRequests depth symbols :=
+  let inputs := map (@snd _ _) (samples depth symbols) in
+  let joins := fun ys => Join [] ys ::
+    flat_map (fun a => [Join [a] ys; Join [a;a] ys]) (choices symbols) in
+  flat_map joins inputs ++ map Split inputs.
+Definition defaultRequests := sampleRequests 2 [0;1].
+
+(* Hoist the prerequisite check out of the loop. A component problem,
+   including an inconclusive component, never yields a recursive witness. *)
+Definition search tests ds d :=
+  if ok (prerequisites ds d) then find (against ds d) tests else None.
+Lemma search_spec tests ds d :
+  search tests ds d = find (rejectAt ds d) tests.
+Proof.
+  unfold search,rejectAt. destruct (ok (prerequisites ds d)); [reflexivity|].
+  induction tests; auto.
+Qed.
+Definition diagnoseWith tests h ds d : result * option request :=
+  match certifyWith h ds d with
+  | Problem Inconclusive =>
+      match search tests ds d with
+      | Some q => (Problem CountViolation,Some q)
+      | None => (Problem Inconclusive,None)
+      end
+  | c => (c,None)
+  end.
+Definition diagnoseOn tests := diagnoseWith tests noHints.
+Definition diagnoseRecursive := diagnoseOn defaultRequests.
+Definition recursiveConflict ds d := snd (diagnoseRecursive ds d).
+
+Theorem diagnostic_acceptance tests h ds d :
+  ok (fst (diagnoseWith tests h ds d)) = ok (certifyWith h ds d).
+Proof.
+  unfold diagnoseWith. destruct (certifyWith h ds d) as [|[]]; try reflexivity.
+  destruct (search tests ds d); reflexivity.
+Qed.
+(* Even a bad private hypothesis can neither cause nor conceal a public
+   counterexample. Successful proofs need not run the search at all. *)
+Lemma certified_no_witness h ds d q :
+  ok (certifyWith h ds d) = true -> rejectAt ds d q = false.
+Proof.
+  intro C. destruct (rejectAt ds d q) eqn:E; [|reflexivity].
+  destruct (reject_at_sound _ _ _ E) as [_ [r [M N]]].
+  pose proof (published_safe h ds d q) as G. unfold inferWith in G.
+  rewrite (published_interface _ _ _ _ _ C), M in G.
+  exfalso. apply N. exact (proj2 G).
+Qed.
+Theorem first_witness tests h ds d :
+  snd (diagnoseWith tests h ds d) = find (rejectAt ds d) tests.
+Proof.
+  rewrite <- search_spec. unfold diagnoseWith.
+  destruct (ok (prerequisites ds d)) eqn:P.
+  - destruct (bothProved h ds d) eqn:B.
+    + assert (C : ok (certifyWith h ds d) = true) by (apply verified_modes;auto).
+      rewrite search_spec.
+      assert (F : find (rejectAt ds d) tests = None).
+      { induction tests; [reflexivity|]. cbn [find].
+        now rewrite (certified_no_witness _ _ _ _ C). }
+      rewrite F. destruct (certifyWith h ds d) as [|[]];reflexivity.
+    + assert (C:certifyWith h ds d = Problem Inconclusive).
+      { unfold certifyWith. rewrite B. destruct (prerequisites ds d); [reflexivity|discriminate]. }
+      rewrite C. destruct (search tests ds d); reflexivity.
+  - unfold search. rewrite P. destruct (certifyWith h ds d) as [|[]];reflexivity.
+Qed.
+Print Assumptions first_witness.
+
+Theorem witness_sound tests h ds d q :
+  snd (diagnoseWith tests h ds d) = Some q ->
+  diagnoseWith tests h ds d = (Problem CountViolation,Some q) /\
+  In q tests /\ Forall (validSolution (wayOf q)) (runRecursive ds d q) /\
+  exists r, claimFor d (wayOf q) = Some r /\ violation ds d r q.
+Proof.
+  unfold diagnoseWith. destruct (certifyWith h ds d) as [|[]]; try discriminate.
+  rewrite search_spec. destruct (find _ _) as [p|] eqn:F; [|discriminate].
+  intros [= <-]. apply find_some in F as [I R].
+  split; [reflexivity|]. split; [exact I|apply reject_at_sound,R].
+Qed.
+Theorem counterexample tests h ds d :
+  ok (prerequisites ds d) = true ->
+  fst (diagnoseWith tests h ds d) = Problem CountViolation ->
+  exists q, snd (diagnoseWith tests h ds d) = Some q /\
+    exists r, claimFor d (wayOf q) = Some r /\ violation ds d r q.
+Proof.
+  intros P E. assert (H:exists q, snd (diagnoseWith tests h ds d) = Some q).
+  { unfold diagnoseWith,certifyWith in *. destruct (prerequisites ds d); [|discriminate].
+    destruct (bothProved h ds d); [discriminate|].
+    destruct (search tests ds d); [eexists;reflexivity|discriminate]. }
+  destruct H as [q H]. exists q. split; auto.
+  exact (proj2 (proj2 (proj2 (witness_sound _ _ _ _ _ H)))).
+Qed.
+Corollary recursive_witness ds d q :
+  recursiveConflict ds d = Some q ->
+  diagnoseRecursive ds d = (Problem CountViolation,Some q) /\
+  exists r, claimFor d (wayOf q) = Some r /\
+    Forall (validSolution (wayOf q)) (runRecursive ds d q) /\ violation ds d r q.
+Proof.
+  intro H. destruct (witness_sound defaultRequests noHints ds d q H)
+    as [E [_ [T [r [M V]]]]]. split; [exact E|exists r;auto].
+Qed.
+Corollary recursive_counterexample ds d :
+  ok (prerequisites ds d) = true ->
+  fst (diagnoseRecursive ds d) = Problem CountViolation ->
+  exists q, recursiveConflict ds d = Some q /\
+    exists r, claimFor d (wayOf q) = Some r /\ violation ds d r q.
+Proof. apply counterexample. Qed.
+Print Assumptions diagnostic_acceptance.
+Print Assumptions witness_sound.
+Print Assumptions counterexample.

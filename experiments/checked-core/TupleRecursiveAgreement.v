@@ -84,20 +84,20 @@ Proof.
   unfold hits. simpl. destruct (b =? x); simpl; auto.
 Qed.
 
-Lemma calls_checked ds d w n : ok (recursiveBounds ds d w n) = true ->
+Lemma calls_checked h ds d w n : ok (boundsWith h ds d w n) = true ->
   forallb sameWidth (rules (headCase d)) = true /\
   ok (inferTuples ds (baseCase d) w) = true /\
   ok (inferTuples ds (headCase d) w) = true.
 Proof.
-  unfold recursiveBounds. destruct (certifyRecursive ds d) eqn:E; [|discriminate].
+  unfold boundsWith. destruct (certifyWith h ds d) eqn:E; [|discriminate].
   destruct (claimFor d w) as [r|] eqn:M; [|discriminate].
-  destruct (recursive_entry ds d w r ltac:(rewrite E;auto) M) as [W [C _]].
+  destruct (recursive_entry h ds d w r ltac:(rewrite E;auto) M) as [W [C _]].
   exact (fun _ => conj W C).
 Qed.
 
-Theorem recursive_agreement ds d xs ys zs :
-  ok (inferRecursive ds d (Join xs ys)) = true ->
-  ok (inferRecursive ds d (Split zs)) = true ->
+Theorem agreement_with h ds d xs ys zs :
+  ok (inferWith h ds d (Join xs ys)) = true ->
+  ok (inferWith h ds d (Split zs)) = true ->
   occurrences Forward zs [] (runRecursive ds d (Join xs ys)) =
   occurrences Backward xs ys (runRecursive ds d (Split zs)).
 Proof.
@@ -111,4 +111,12 @@ Proof.
     try (apply accepted_directions_agree; assumption).
   rewrite IH, (accepted_directions_agree _ _ [x] [z] HF HB). reflexivity.
 Qed.
+Print Assumptions agreement_with.
+
+Theorem recursive_agreement ds d xs ys zs :
+  ok (inferRecursive ds d (Join xs ys)) = true ->
+  ok (inferRecursive ds d (Split zs)) = true ->
+  occurrences Forward zs [] (runRecursive ds d (Join xs ys)) =
+  occurrences Backward xs ys (runRecursive ds d (Split zs)).
+Proof. apply agreement_with. Qed.
 Print Assumptions recursive_agreement.

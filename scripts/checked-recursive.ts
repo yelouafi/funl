@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { Machine, parse } from "../src/index.ts";
 
 const base = "(xs = (); zs = ys)";
+const dead = "(exists p,q,r,s,t,u { xs = (); ys = (p,(q,(r,()))); zs = (s,(t,(u,()))); fail })";
 const copy = "(exists a,t,r { xs = (a,t); zs = (a,r); rel[t,ys,r] })";
 const flip =
   "(exists a,b,t,r { xs = (a,t); zs = (b,r); ((a = 0; b = 1) | (a = 1; b = 0)); rel[t,ys,r] })";
@@ -16,7 +17,7 @@ const stop = (h: number) => "(xs = (); exists t { zs = (" + h + ",t); ys = zs })
 type Program = {
   coq: string;
   clauses: readonly string[];
-  calls?: "branching" | "stopping";
+  calls?: "branching" | "stopping" | "deadClause";
 };
 const programs: readonly Program[] = [
   { coq: "appendLib appendRel", clauses: [base, copy] },
@@ -25,6 +26,13 @@ const programs: readonly Program[] = [
   { coq: "swapLib swappedSuffix", clauses: [swap, copy] },
   // Keep the duplicating example small. Its split trace grows exponentially.
   { coq: "appendLib duplicateEach", clauses: [base, copy, copy], calls: "branching" },
+  // REVIEW-27. Only the extra width-three base clause differs.
+  { coq: "deadLib (atMostSplits (copyAt 0) 15)", clauses: [base, copy, copy], calls: "deadClause" },
+  {
+    coq: "deadLib (atMostSplits paddedBase 15)",
+    clauses: [base, dead, copy, copy],
+    calls: "deadClause",
+  },
   ...[0, 1].map((h): Program => ({
     coq: "alphabet (stop " + h + ")",
     clauses: [stop(h), stepZero],
@@ -64,12 +72,15 @@ function inputs(depth: number, alphabet = [0, 1, 7]): number[][] {
 
 let runs = 0;
 console.log(
-  "Require Import TupleRecursiveChecks TupleRecursion TuplePatternAgreement TuplePatternChecks Review26Checks. Import ListNotations.",
+  "Require Import TupleRecursiveChecks TupleRecursion TuplePatternAgreement TuplePatternChecks Review26Checks Review27Checks. Import ListNotations.",
 );
 for (const { coq, clauses, calls } of programs) {
   const source = "rel(xs: any, ys: any, zs: any) := " + clauses.join(" | ") + "; ";
   function compare(query: string, request: string, decode: (text: string) => string) {
-    const result = new Machine(parse(source + query)).run();
+    // The failing base consumes extra steps on a four-element split.
+    const result = new Machine(parse(source + query)).run(
+      calls === "deadClause" ? 100_000 : undefined,
+    );
     assert.equal(result.status, "complete", source + query);
     const trace = result.answers.map((answer) => decode(answer.text));
     console.log(
@@ -84,8 +95,11 @@ for (const { coq, clauses, calls } of programs) {
         ". Proof. vm_compute. reflexivity. Qed.",
     );
   }
-  for (const xs of calls === "stopping" ? [] : inputs(2)) {
-    for (const ys of inputs(2)) {
+  const repeated = calls === "deadClause" ? [...inputs(4, [0, 1]), [1, 2, 3, 0]] : undefined;
+  const prefixes = calls === "stopping" ? [] : (repeated ?? inputs(2));
+  const middles = repeated ? [[], [0], [1, 2, 3]] : inputs(2);
+  for (const xs of prefixes) {
+    for (const ys of middles) {
       compare(
         "exists z { rel[" + nested(xs) + "," + nested(ys) + ",z]; z }",
         "Join " + list(xs) + " " + list(ys),
@@ -93,10 +107,10 @@ for (const { coq, clauses, calls } of programs) {
       );
     }
   }
-  const splits = calls === "stopping" ? inputs(4, [0, 1, 2]) : inputs(3);
+  const splits = calls === "stopping" ? inputs(4, [0, 1, 2]) : (repeated ?? inputs(3));
   if (!calls) splits.push(Array.from({ length: 12 }, (_, i) => i % 2));
   for (const zs of splits) {
     compare("exists x,y { rel[x,y," + nested(zs) + "]; (x,y) }", "Split " + list(zs), parts);
   }
 }
-assert.equal(runs, 4 * 210 + 209 + 2 * 121);
+assert.equal(runs, 4 * 210 + 209 + 2 * 121 + 2 * 128);

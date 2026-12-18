@@ -217,6 +217,22 @@ These [static guarantees](../experiments/checked-core/RECURSIVE-TUPLES.md)
 extend the experiment for arbitrary finite lengths. The runtime, the
 order of answers and the complete-output rule are unchanged.
 
+#### Follow-up to Review 27
+
+The owner approved the [Review 27](../experiments/checked-core/REVIEW-27.md)
+follow-up for the exploratory Coq model. The author may supply a
+stronger [private induction hypothesis](../experiments/checked-core/RECURSIVE-TUPLES.md#private-induction-hypotheses)
+per recursive mode. The verifier checks it and proves that its count
+interval lies inside the published one at every size. Callers receive
+the public bounds. This extends the static experiment for arbitrary
+finite tuples. Evaluation and the Funl demo are unchanged.
+
+Certification runs without counterexample search. Diagnostics can try
+an ordered list of concrete requests against the public promise. The
+default list is independent of the program. The examples make the
+always-successful unit helper transparent. Declared bodies retain the
+privacy agreed above.
+
 ## Approved departures
 
 ### Syntax and parsing

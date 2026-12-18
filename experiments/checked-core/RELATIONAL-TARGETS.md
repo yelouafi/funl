@@ -15,7 +15,7 @@ and even the original program gives four answers, all 1.
 
 The [Coq checker](ModeChecker.v) now certifies **one definition as
 both a generator and a test**. The owner accepted the [decisions after
-Reviews 22–26](../../docs/departures.md#relational-experiment).
+Reviews 22–27](../../docs/departures.md#relational-experiment).
 The examples above run on the Machine. The Coq language has its own
 semantics. [SetTyped](ANSWER-SETS.md) remains the reference for the
 separate ground model. [Tuple patterns](TUPLE-PATTERNS.md) are the
@@ -28,7 +28,7 @@ this directory.
 
 ```sh
 proofdir=$(mktemp -d)
-cp Mode*.v Review24Checks.v Review25Checks.v Review26Checks.v Tuple*.v "$proofdir/"
+cp Mode*.v Review24Checks.v Review25Checks.v Review26Checks.v Review27Checks.v Tuple*.v "$proofdir/"
 (
   set -e
   cd "$proofdir"
@@ -47,13 +47,14 @@ cp Mode*.v Review24Checks.v Review25Checks.v Review26Checks.v Tuple*.v "$proofdi
   coqc TupleTraversal.v
   coqc TupleLines.v
   coqc TupleInduction.v
-  coqc TupleWitness.v
   coqc TupleRecursion.v
+  coqc TupleWitness.v
   coqc TupleCertificates.v
   coqc TupleRecursiveAgreement.v
   coqc TupleRecursiveChecks.v
   coqc Review26Checks.v
-  coqchk -bytecode-compiler yes -silent Review24Checks TuplePatternChecks Review25Checks TuplePrecision TupleRecursiveChecks Review26Checks
+  coqc Review27Checks.v
+  coqchk -bytecode-compiler yes -silent Review24Checks TuplePatternChecks Review25Checks TuplePrecision TupleRecursiveChecks Review26Checks Review27Checks
   coqtop -quiet <<'COQ'
 Require Import ModeChecks Review24Checks.
 Import ListNotations.
@@ -552,6 +553,10 @@ tuple respectively. [Review 26](REVIEW-26.md) led to
 [separate safety and count guarantees](RECURSIVE-TUPLES.md#safety-and-counts).
 A recursive declaration can promise fully bound answers without specifying
 an upper count. Append still satisfies the exact counts in the table.
+[Review 27](REVIEW-27.md) separates a
+[private induction hypothesis](RECURSIVE-TUPLES.md#private-induction-hypotheses)
+from the public promise and gives the search for counterexamples an
+explicit list of requests.
 [TupleBridge.v](TupleBridge.v) proves agreement
 with the earlier [ground programs](README.md#ordered-splits). The
 recursive syntax fixes the order of the two clauses and exposes the
