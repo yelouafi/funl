@@ -39,7 +39,8 @@ Definition outputs s ts :=
 Definition allowed s ts := forallb (validTerm s) ts && distinct (outputs s ts).
 
 Inductive issue := Outside | MissingMode | Aliased | FreshLink
-  | BadRead | WrongShape | OpenReturn | CountViolation | Inconclusive.
+  | BadRead | WrongShape | OpenReturn | CountViolation | Inconclusive | UncertainPath.
+Definition issueEq : forall a b:issue, {a=b}+{a<>b}. decide equality. Defined.
 Inductive answer := Give (s:frame) | Fault (why:issue).
 Definition trace := list answer.
 Definition unit s := [Give s].
@@ -85,8 +86,7 @@ Fixpoint sameMode (xs ys:list bool) :=
   end.
 Definition lookup ms s := find (fun c => sameMode (directions c) (mode s)) ms.
 
-(* Execution does not count via contracts. A call checks its entry mode,
-   runs its body, then checks its outputs before resuming the caller. *)
+(* The operational semantics is parameterised by the bodies of callees. *)
 Definition implementation := nat -> frame -> trace.
 Definition invoke (f:implementation) id ts s :=
   if allowed s ts then bind (f id (load s ts)) (fun r => unit (save s ts r))
@@ -102,17 +102,35 @@ Fixpoint run (f:implementation) g (s:frame) : trace :=
   | Local a => bind (run f a (None::s)) (fun r => unit (tl r))
   | Call id ts => invoke f id ts s
   end.
+(* The public evaluator sees only goals. Neither mode lookup nor an
+   output contract can change the answers of a program. *)
+Fixpoint bare (bs:list goal) : implementation :=
+  match bs with
+  | [] => fun _ _ => error MissingMode
+  | g::rest => fun i => match i with
+    | 0 => run (bare rest) g
+    | S j => bare rest j end
+  end.
+
+Definition program ds := bare (map body ds).
+
+Theorem same_bodies ds ds' :
+  map body ds = map body ds' -> program ds = program ds'.
+Proof. unfold program. intros ->. reflexivity. Qed.
+
+(* Instrumentation for checking. A monitor records a missing direction
+   or incomplete return even if the enclosing goal subsequently fails. *)
 Definition execute f d s :=
   match lookup (modes d) s with
   | None => error MissingMode
   | Some _ => bind (run f (body d) s) finish
   end.
-Fixpoint program (ds:list definition) : implementation :=
+Fixpoint monitored (ds:list definition) : implementation :=
   match ds with
   | [] => fun _ _ => error MissingMode
   | d::rest => fun i => match i with
-    | 0 => execute (program rest) d
-    | S j => program rest j end
+    | 0 => execute (monitored rest) d
+    | S j => monitored rest j end
   end.
 
 Theorem branch_isolation f a b s :

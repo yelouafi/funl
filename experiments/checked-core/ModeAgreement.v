@@ -144,21 +144,21 @@ Proof.
   destruct (full b); [|apply no_fault in M; contradiction].
   rewrite restrict_unit. unfold select. now rewrite E.
 Qed.
-Lemma program_returns ds : returns (program ds).
+Lemma monitored_returns ds : returns (monitored ds).
 Proof.
-  induction ds as [|d ds IH]; intros [|i] s r H; cbn [program] in H;
+  induction ds as [|d ds IH]; intros [|i] s r H; cbn [monitored] in H;
     try (destruct H as [H|[]]; discriminate); try (eapply IH; exact H).
   unfold execute in H. destruct (lookup _ _) in H; [|destruct H as [H|[]]; discriminate].
-  eapply finish_stable; [apply run_stable,program_stable|exact H].
+  eapply finish_stable; [apply run_stable,monitored_stable|exact H].
 Qed.
-Theorem program_agrees ds : forall i, agrees (program ds i).
+Theorem monitored_agrees ds : forall i, agrees (monitored ds i).
 Proof.
-  induction ds as [|d ds IH]; intros [|i]; cbn [program]; try apply IH;
+  induction ds as [|d ds IH]; intros [|i]; cbn [monitored]; try apply IH;
     intros s p b E N M; try (apply no_fault in N; contradiction).
   unfold execute in *. destruct (lookup _ s); [|apply no_fault in N; contradiction].
   destruct (lookup _ b); [|apply no_fault in M; contradiction].
   eapply commute with (p:=p); try eassumption.
-  - apply run_agrees; auto using program_returns.
+  - apply run_agrees; auto using monitored_returns.
   - intros r u _ G. apply finish_agrees,G.
   - intros r _ G H. unfold finish in *. destruct (full r);
       [|apply no_fault in H; contradiction].
@@ -193,32 +193,16 @@ Qed.
 
 (* There is no deduplication, permutation or premise about sharing
    a particular intermediate mode. Both lookups name the same body. *)
-Theorem mode_agreement d ds s b c c' :
+Theorem monitored_mode_agreement d ds s b c c' :
   ok (certify (d::ds)) = true ->
   lookup (modes d) s = Some c -> lookup (modes d) b = Some c' ->
   extends s b ->
-  program (d::ds) 0 b = filter (matches b) (program (d::ds) 0 s).
+  monitored (d::ds) 0 b = filter (matches b) (monitored (d::ds) 0 s).
 Proof.
-  intros C L R E. pose proof (certified_modes d ds C) as A.
+  intros C L R E. pose proof (monitored_certified_modes d ds C) as A.
   destruct (A _ _ L) as [S _]. destruct (A _ _ R) as [B _].
   rewrite <- (restrict_full s b _ S).
-  apply program_agrees; auto using overlay_more; eapply clean_normal; eauto.
+  apply monitored_agrees; auto using overlay_more; eapply clean_normal; eauto.
 Qed.
 
-(* Consequence of the two unary promises. Even hidden implementations
-   cannot generate the same number twice if every test returns at most one. *)
-Corollary no_double d ds a :
-  ok (certify (d::ds)) = true ->
-  lookup (modes d) [None] = Some (Spec [false] 2 (Some 2)) ->
-  lookup (modes d) [Some a] = Some (Spec [true] 0 (Some 1)) ->
-  program (d::ds) 0 [None] <> [Give [Some a]; Give [Some a]].
-Proof.
-  intros C L R D.
-  pose proof (mode_agreement d ds _ _ _ _ C L R
-    ltac:(constructor; [left; auto|constructor])) as E.
-  rewrite D in E. cbn [filter matches overlay compatible] in E. rewrite Nat.eqb_refl in E.
-  destruct (certified_modes d ds C _ _ R) as [_ [_ B]]. rewrite E in B.
-  simpl in B. lia.
-Qed.
-Print Assumptions mode_agreement.
-Print Assumptions no_double.
+Print Assumptions monitored_mode_agreement.

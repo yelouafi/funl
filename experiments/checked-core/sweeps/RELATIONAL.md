@@ -185,3 +185,79 @@ mismatches.
 sed -n '/^```ts$/,/^```$/p' experiments/checked-core/REVIEW-23.md |
   sed '1d;$d' | node --input-type=module-typescript
 ````
+
+## Review 24 and the hidden counts
+
+From `experiments/checked-core` with the current relational modules
+compiled in `$proofdir`, run the [Review 24 corpus](../REVIEW-24.md#appendix-comparison-harness)
+and [visibility check](ModeVisibility.v).
+
+```sh
+JOBS=3 bash sweeps/Review24.sh "$proofdir"
+```
+
+The script uses the review's generator and expected totals. On refused
+programs the reference interpreter reports an offending operation. The
+corresponding comparison is against the **monitor**, which still checks
+output promises. Accepted traces and the safety sweep use the public
+evaluator. [Review24Checks.v](../Review24Checks.v) replaces the old
+single cases with the revised diagnostics and erasure tests.
+
+The corpus has 107,672 programs. All 74,552 accepted transparent queries
+have exact counts. In the comparison using contracts of zero to
+unbounded, 63 of those queries lose acceptance when definitions are
+hidden. The last test keeps the directions fixed and checks that all
+63 become acceptable with every definition still hidden if the oldest
+generator, `fail | fail`, promises zero answers.
+
+## Tuple patterns on the Machine
+
+Run from the **repository root** using an absolute `proofdir` containing
+`TuplePatternChecks.vo`. The Machine represents lists by nested pairs
+ending in `()`. Coq uses flat lists of numbers. The script reads the
+Machine's ordered answers, including duplicates, and turns them into
+Coq assertions. It covers both directions of three relations on every
+list over 1, 2 and 3 through length three, plus two longer tails.
+
+```sh
+node --input-type=module > "$proofdir/TupleProbes.v" <<'TUPLES'
+import assert from "node:assert/strict";
+import { Machine, parse } from "./src/index.ts";
+
+const tag = "tag(xs: any, ys: any) := exists h { ys = (h,xs); ((h = 1) | (h = 2)) };";
+const twice = tag + " twice(xs: any, ys: any) := tag[xs,ys] | tag[xs,ys];";
+const swap = "swap2(xs: any, ys: any) := (xs = (); ys = ()) | " +
+  "(exists h { xs = (h, ()); ys = (h, ()) }) | " +
+  "(exists a,b,t { xs = (a,(b,t)); ys = (b,(a,t)) });";
+const nested = xs => xs.reduceRight((t, h) => "(" + h + ", " + t + ")", "()");
+const list = xs => "[" + xs.join(";") + "]";
+function read(text) {
+  const xs = [...text.matchAll(/[0-9]+/g)].map(m => Number(m[0]));
+  assert.equal(nested(xs), text);
+  return "tupleRow " + list(xs);
+}
+const inputs = [[]];
+for (let n = 1; n <= 3; n++) {
+  for (const xs of inputs.filter(xs => xs.length === n - 1))
+    for (const a of [1,2,3]) inputs.push([a,...xs]);
+}
+inputs.push(Array(16).fill(1), Array(32).fill(3));
+console.log("Require Import TuplePatternChecks TuplePatterns ModeChecks. Import ListNotations.");
+let runs = 0;
+for (const [src, name, coq] of [
+  [tag, "tag", "[pick Declared] tag"],
+  [twice, "twice", "[pick Declared] twiceTag"],
+  [swap, "swap2", "swapLib swapTwo"]
+]) for (const xs of inputs) for (const way of ["Forward", "Backward"]) {
+  const args = way === "Forward" ? nested(xs) + ",r" : "r," + nested(xs);
+  const query = src + " exists r { " + name + "[" + args + "]; r }";
+  const result = new Machine(parse(query)).run();
+  assert.equal(result.status, "complete", query);
+  const answers = result.answers.map(a => read(a.text));
+  console.log("Example tupleProbe" + ++runs + " : runTuples " + coq + " " + way +
+    " " + list(xs) + " = " + list(answers) + ". Proof. vm_compute. reflexivity. Qed.");
+}
+assert.equal(runs, 252);
+TUPLES
+(cd "$proofdir" && coqc TupleProbes.v && coqchk -bytecode-compiler yes -silent TupleProbes)
+```

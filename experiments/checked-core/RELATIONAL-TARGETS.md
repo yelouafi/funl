@@ -15,10 +15,11 @@ and even the original program gives four answers, all 1.
 
 The [Coq checker](ModeChecker.v) now certifies **one definition as
 both a generator and a test**. The owner accepted the [decisions after
-Reviews 22 and 23](../../docs/departures.md#relational-experiment).
+Reviews 22–24](../../docs/departures.md#relational-experiment).
 The examples above run on the Machine. The Coq language has its own
 semantics. [SetTyped](ANSWER-SETS.md) remains the reference for the
-separate ground model.
+separate ground model. [Tuple patterns](TUPLE-PATTERNS.md) are the
+next layer on top of the numeric relations.
 
 ## Try the checker
 
@@ -27,17 +28,21 @@ this directory.
 
 ```sh
 proofdir=$(mktemp -d)
-cp Mode*.v "$proofdir/"
+cp Mode*.v Review24Checks.v TuplePattern*.v "$proofdir/"
 (
   set -e
   cd "$proofdir"
-  for m in Core Counts Frames Cases Checker Sound Overlay Agreement Checks
+  for m in Core Counts Frames Cases Checker Sound Overlay Agreement Erasure Evidence Checks
   do
     coqc "Mode$m.v"
   done
-  coqchk -bytecode-compiler yes -silent ModeChecks
+  coqc Review24Checks.v
+  coqc TuplePatterns.v
+  coqc TuplePatternAgreement.v
+  coqc TuplePatternChecks.v
+  coqchk -bytecode-compiler yes -silent Review24Checks TuplePatternChecks
   coqtop -quiet <<'COQ'
-Require Import ModeChecks.
+Require Import ModeChecks Review24Checks.
 Import ListNotations.
 Print pick.
 Print generate.
@@ -48,14 +53,18 @@ Eval vm_compute in infer [onlyOut Transparent] mixed fresh.
 Eval vm_compute in certify [dup].
 Eval vm_compute in countConflicts dup [] test.
 Eval vm_compute in program [dup] 0 [Some 1].
+Eval vm_compute in program [onlyOut Transparent] 0 [Some 1].
+Eval vm_compute in infer [pick Declared] guarded3 fresh.
 COQ
 )
 ```
 
 Expect `Bounds 3 (Some 3)`, `Bounds 2 (Some 3)`, `Problem MissingMode`,
 then `Problem CountViolation`. The diagnostic identifies input 1 with
-a count of 2. The last command runs the rejected definition at 1 and
-shows the two successes. See [ModeChecks.v](ModeChecks.v)
+a count of 2. Running that definition shows both successes. The last
+two evaluations give one success despite an unlisted direction, then
+`Problem UncertainPath` for the three-test example below.
+See [ModeChecks.v](ModeChecks.v) and [Review24Checks.v](Review24Checks.v)
 for the programs. This interface uses Coq terms. There is no Funl parser
 or translation theorem here.
 
@@ -123,7 +132,7 @@ locals. For example, fixing the first argument to 1 must give
 (1,2), (2,9), (1,2), (1,1)    →    (1,2), (1,2), (1,1)
 ```
 
-[ModeAgreement.v](ModeAgreement.v) proves this as `mode_agreement`,
+[ModeErasure.v](ModeErasure.v) proves this as `mode_agreement`,
 including calls to other relations. **Certified together** means both
 lookups succeed in the same certified definition. One mode table, one
 body and the same earlier definitions supply the evidence. There are
@@ -158,6 +167,18 @@ Pairs display several bindings and `x + 1` tests a numeric read.
 - Each successful return must bind every promised output. A read must
   have its value when reached. Failure owes no output. Reject an invalid
   read even if later work would fail.
+
+### Do declarations change a run?
+
+No. `program` runs just the bodies. With only the generating mode
+listed, testing `pick[1]` still succeeds once. The checker reports
+`MissingMode`. The private proof instrument `monitored` records the
+missing mode and checks for unbound outputs at each successful return.
+On accepted programs `erase_accepted` proves that erasing these checks
+keeps exactly the same ordered trace, including duplicates. In fact,
+`same_bodies` makes public execution independent of annotations even for
+refused programs. Other operations such as reading an unbound slot can
+still fault in that evaluator.
 
 ### Which mode does a call use?
 
@@ -301,25 +322,58 @@ that boundary even in the middle case.
 
 ## 4. Where the first checker stops
 
-Check the earlier definitions first. An invalid library blocks client
-checking. Within a definition or query, inspect only operations reached
-by a path. When several paths give different reports, use this priority.
+Check the earlier definitions first. The first refused definition
+blocks every query, including queries that never call it. The priority
+below applies **within one definition or query**. Only reached operations
+matter. Even a comparison after `fail` is skipped.
 
 1. **Reject** a required read without a value, a known shape mismatch,
    a successful return missing a promised output, or a count interval
    disjoint from the promise on an input case.
 2. **Unsupported** covers an excluded construct, malformed declaration,
    missing mode, fresh link or repeated fresh output.
-3. **Unproved** means inferred bounds overlap the promised interval
-   without fitting inside it. For example, declared callees give 0 to 2
-   for `meet`. A promise of exactly 1 remains unproved. A promise of
-   exactly 3 is refuted.
+3. **Unproved** covers both overlapping bounds that do not imply a
+   promise (`Inconclusive`) and uncertainty about reaching a problem
+   (`UncertainPath`). Declared callees give 0 to 2 for `meet`. Exactly
+   1 remains unproved. Exactly 3 is refuted.
 
-Ordinary failure succeeds at checking with count zero. In a declared
-call a path means one allowed by the interface. A caller must handle
-all such paths, including values that the hidden implementation might
-never generate. A diagnostic at that boundary need not be a witness
-against that particular implementation.
+Ordinary failure gives zero solutions. At a hidden call the checker
+proceeds once for each possible completion of the outputs. A specific
+problem propagates only if the call must succeed at least once and
+every completion reports that same problem. If a call may return
+nothing, or its possible answers disagree about the problem, the
+report is unproved. An upper bound of zero skips the continuation.
+
+| Query with declared `pick`, both variables fresh        | Report   | Reason                                                        |
+| ------------------------------------------------------- | -------- | ------------------------------------------------------------- |
+| `pick[x]; read y`                                       | Reject   | Both answers reach the unbound read.                          |
+| `pick[x]; x = 3; read y`                                | Unproved | The declaration alone allows 3. This body never generates it. |
+| `pick[1]; pick[2]; pick[3]; read y`                     | Unproved | The checker treats the three tests independently.             |
+| `pick[x]; pick[x]` promised to give exactly two answers | Unproved | The caller gets bounds of 0 to 2.                             |
+
+The third case has a stronger explanation. Every successful test
+requires an occurrence in the generated list. Three different numbers
+cannot all occur in two positions. [Review24Checks.v](Review24Checks.v)
+proves `impossible_read` for every certified implementation with these
+two modes. It also proves `unproved_for_every_body` for the hidden call.
+The checker can prove safety without seeing this correlation in many
+programs, but it loses precision here. In the fourth case mode agreement
+and distinctness imply exactly two results. The checker still uses the
+separate intervals.
+
+[ModeEvidence.v](ModeEvidence.v) gives the diagnostic guarantees.
+For a certified library, `rejected_query` proves that a rejected query
+contains the reported fault in its public execution. For a rejected
+definition with certified dependencies, `rejected_definition` gives a
+listed mode and concrete input with a monitored violation or a refuted
+count. With a fully transparent certified library, `query_exact` proves
+that successful query bounds equal the actual count. Unproved makes no
+claim about whether an implementation actually faults.
+
+The input here is a Coq term. Malformed slot indices can still give
+misleading causes such as `Aliased`. Unknown relations and wrong arities
+share the missing-mode diagnostic. A front end would need scope and
+arity checks.
 
 Here `x` starts fresh unless stated otherwise.
 
@@ -384,32 +438,30 @@ procedure without a user-chosen input bound. It is still a prototype.
 
 ## 5. When to stop
 
-1. [ModeChecks.v](ModeChecks.v) checks the examples, counts, negative
-   reports and a three-argument relation. [Replay the comparisons](sweeps/RELATIONAL.md).
-   The direct comparison checks 1,296 Coq calls against the Machine.
-   The 107,672-program Review 23 corpus uses the reviewer's independent
-   interpreter.
-2. [ModeSound.v](ModeSound.v) proves `certified_modes` and `infer_sound`.
-   Certified calls preserve ground inputs, bind every promised output,
-   stay within the count interval and have no faults. A query checked
-   with `infer` has no output declaration. Its answers preserve known
-   bindings and can leave unused slots fresh. Use `Read` to require a
-   value. Evaluation terminates by structural recursion on finite goals
-   and earlier definitions. [ModeAgreement.v](ModeAgreement.v) proves
-   ordered specialisation.
-3. [ModeCore.v](ModeCore.v) proves `branch_isolation` and `resume_each`.
-   Both alternatives start from the same frame. Sequencing resumes once
-   per successful binding. [ModeFrames.v](ModeFrames.v) and
-   [ModeOverlay.v](ModeOverlay.v) cover call frames and copying results.
-4. The eight regressions below compare ordered bindings and the entire
-   checker result, including exact bounds. Choose each operand from
-   `skip`, `fail`, `x = 1`, `x = 2` and both visibilities of `pick[x]`.
-   Start fresh or at 1, 2 or 3. That gives 24 instances per unary law and
-   864 per ternary law. The [ground build and sweeps](README.md#reproduce)
-   remain separate.
-5. Do one adversarial review of this implementation. Fix soundness
-   failures and missed acceptance tests. Record other precision limits
-   and move on.
+The finite numeric round closed after [Review 24](REVIEW-24.md).
+[Replay the comparisons](sweeps/RELATIONAL.md) to reproduce the direct
+1,296-call comparison with the Machine, the review's 107,672-program
+comparison with its independent interpreter and the safety sweep over
+129,024 queries. The interpreter accepts 75,740 programs. Of those,
+1,188 cannot meet universal mode obligations. The other 74,552 get
+exact transparent counts. The 63 additional refusals under hiding
+all disappear with a tighter zero bound on one generator per library.
+The [visibility test](sweeps/ModeVisibility.v) keeps the bodies hidden.
+
+[ModeErasure.v](ModeErasure.v) transfers the proofs in
+[ModeSound.v](ModeSound.v) and [ModeAgreement.v](ModeAgreement.v) to
+public execution. Certified calls preserve inputs, bind promised
+outputs, stay within bounds and avoid faults. A query has no output
+declaration and can leave unused slots fresh. Use `Read` to require a
+value. Evaluation terminates by structural recursion on finite goals
+and earlier definitions.
+
+Branch isolation and sequencing are **definitions** of the semantics.
+Each arm starts from the same frame. Each answer supplies a private
+frame to the continuation. [ModeChecks.v](ModeChecks.v) checks ordered
+answers and checker results for eight laws over `skip`, `fail`, `x = 1`,
+`x = 2` and both visibilities of `pick[x]`. Starting fresh or at 1, 2
+and 3 gives 24 instances per unary law and 864 per ternary law.
 
 ```text
 A | fail          = A                 fail | A          = A
@@ -449,9 +501,9 @@ three-argument relation on that representation. The Machine's
 lets even the call-first version finish where leftmost unfolding can
 diverge. Flat tuple addition run backwards gets stuck.
 
-In the Coq model two output bindings could hold flat tuples. We still
-need patterns for arbitrary lengths, a way to handle partially known
-values such as `cons(h,t)` with fresh parts, and separate recursive
+[Tuple patterns](TUPLE-PATTERNS.md) cover arbitrary lengths with
+a shared suffix. We still need independent tuple bindings, partially
+known values such as `cons(h,t)` with fresh parts, and separate recursive
 contracts. Prove descent on the first tuple going forward and the
 third going backward. Exact counts need [length information](README.md#size-indexed-cardinality).
 The existing [ordered splits](README.md#ordered-splits) use a separate

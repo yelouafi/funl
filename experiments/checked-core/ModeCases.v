@@ -85,13 +85,13 @@ Fixpoint visit {A:Type} (branch:list nat -> (nat -> A) -> A)
 
 Definition enumerate := visit (@choose nat).
 
-Lemma enumerate_cases (Q:result -> Prop)
-    (join:forall a b, Q a \/ Q b -> Q (hull a b))
+Lemma visit_cases op (Q:result -> Prop)
+    (join:forall a b, Q a \/ Q b -> Q (op a b))
     L ps s : Forall2 pin ps s ->
   forall n f (k:consumer), L <= n -> injection L f ->
   reserve (rename f ps) <= n ->
   (forall m g, later L n f m g -> Q (k m (code g s))) ->
-  Q (enumerate (rename f ps) n k).
+  Q (visit (@foldCases op nat) (rename f ps) n k).
 Proof.
   intros H. induction H as [|p a ps s A E IH]; intros n f k B F W K.
   - apply (K n f), this_world; auto.
@@ -101,7 +101,7 @@ Proof.
       rewrite (retains_one n f g a) in K by (try apply J; lia). exact K.
     + destruct a as [a|]; [|discriminate].
       destruct (allocate L n f a B F) as [g [D V]].
-      cbn [rename map option_map enumerate visit]. apply choose_cases with (x:=g a); [apply join|apply in_seq; lia|].
+      cbn [rename map option_map visit]. apply fold_cases with (x:=g a); [apply join|apply in_seq; lia|].
       assert (R:rename g ps = rename f ps).
       { clear IH E K. destruct D as [_ [_ R]]. induction ps as [|[u|] ps I]; simpl; auto.
         all: simpl in W; f_equal; try (apply I; lia).
@@ -111,6 +111,7 @@ Proof.
       simpl in K. rewrite (proj2 (proj2 J) a) in K by lia. exact K.
 Qed.
 
+Definition enumerate_cases := visit_cases hull.
 Definition inputs ms : pattern := map (fun b:bool => if b then None else Some None) ms.
 Definition fill (s:frame) : pattern :=
   map (fun a => if present a then Some a else None) s.

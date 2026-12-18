@@ -1,7 +1,7 @@
 (* Executable examples from RELATIONAL-TARGETS and Reviews 22 and 23.
    The head definition uses #0 for the next definition in the list.
    At the top level #0 names the head. All slots contain natural numbers. *)
-Require Export ModeAgreement.
+Require Export ModeErasure.
 Import ListNotations.
 
 Definition x := Slot 0.
@@ -176,7 +176,6 @@ Definition lawLib := [pick Transparent;pick Declared].
 Definition operands := [Skip;Fail;bindTo x 1;bindTo x 2;px;Call 1 [x]].
 Definition starts : list frame := [fresh;[Some 1];[Some 2];[Some 3]].
 Definition observe s g := (run (program lawLib) g s, infer lawLib g s).
-Definition issueEq : forall a b:issue, {a=b}+{a<>b}. decide equality. Defined.
 Definition cellEq : forall a b:cell, {a=b}+{a<>b}. decide equality; apply Nat.eq_dec. Defined.
 Definition answerEq : forall a b:answer, {a=b}+{a<>b}.
 Proof. decide equality; [apply list_eq_dec,cellEq|apply issueEq]. Defined.

@@ -112,9 +112,9 @@ Proof.
     split; auto.
   - intuition discriminate.
 Qed.
-Lemma program_stable ds : forall id s, stable s (program ds id s).
+Lemma monitored_stable ds : forall id s, stable s (monitored ds id s).
 Proof.
-  induction ds as [|d ds I]; intros [|i] s; cbn [program]; try apply I;
+  induction ds as [|d ds I]; intros [|i] s; cbn [monitored]; try apply I;
     try (intros r [H|[]]; discriminate).
   unfold execute. destruct (lookup _ _); [|intros r [H|[]]; discriminate].
   intros r H. eapply (finish_stable s _ (run_stable _ I _ _) r) in H. exact (proj1 H).

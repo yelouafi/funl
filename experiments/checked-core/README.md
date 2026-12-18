@@ -6,15 +6,18 @@ defines a small language, its evaluator, a decidable checker and proofs in Coq.
 It has no dependency on the browser demo. The proofs apply to this language
 alone. In particular there is no translation theorem about funl or Verse.
 
-**[One relation as generator and test](RELATIONAL-TARGETS.md)** is a
-separate Coq model after [Review 23](REVIEW-23.md). In
-[ModeChecks.v](ModeChecks.v), `pick` generates two numbers and tests
-a given number at most once. Every named relation declares its modes.
-[ModeSound.v](ModeSound.v) proves the promises for all permitted inputs.
-[ModeAgreement.v](ModeAgreement.v) proves that fixing outputs filters the
-generated answers in order, preserving duplicates. Try the
-[examples](RELATIONAL-TARGETS.md#try-the-checker) or
-[compare directly with the Machine](sweeps/RELATIONAL.md#compare-coq-directly-with-the-machine).
+**[Relations with explicit modes](RELATIONAL-TARGETS.md)** use a separate
+Coq language. [ModeErasure.v](ModeErasure.v) proves the safety, count and
+ordered agreement guarantees for an evaluator that cannot see modes.
+[ModeEvidence.v](ModeEvidence.v) proves that a rejected query against a
+certified library has a real fault. [Try the examples](RELATIONAL-TARGETS.md#try-the-checker)
+or [replay the comparisons](sweeps/RELATIONAL.md).
+
+**[Tuple patterns](TUPLE-PATTERNS.md)** use these numeric relations to
+relate two arbitrary-length tuples, in either direction. The first
+examples add or remove a tag and swap the first two elements.
+[TuplePatternChecks.v](TuplePatternChecks.v) includes proofs for every
+input length. This fragment has no recursion.
 
 **[SetTyped](ANSWER-SETS.md) is the reference typing judgment for the ground model.**
 Import [SetCore.v](SetCore.v). The [rules](OrderedRules.v) together with
@@ -721,10 +724,11 @@ versions. For a guarded definition with finite upper bound h,
 
 ## What to try next
 
-Review the [finite numeric checker](RELATIONAL-TARGETS.md) against its
-acceptance tests. The following questions remain beyond that fragment.
+The [numeric round](RELATIONAL-TARGETS.md#5-when-to-stop) closed after
+[Review 24](REVIEW-24.md). The [nonrecursive tuple patterns](TUPLE-PATTERNS.md)
+are ready to review. The following questions remain open.
 
-1. **Tuple patterns and recursion.** Use `forwardAppend_exact` as the
+1. **Recursion over tuples.** Use `forwardAppend_exact` as the
    specification of `append(in,in,out)` and try to run the same equations
    in mode `append(out,out,in)`. A known tuple of length n
    admits n+1 ordered splits in the second mode. Prove each answer satisfies
@@ -899,8 +903,14 @@ cp *.v "$proofdir/"
   coqc ModeSound.v
   coqc ModeOverlay.v
   coqc ModeAgreement.v
+  coqc ModeErasure.v
+  coqc ModeEvidence.v
   coqc ModeChecks.v
-  coqchk -bytecode-compiler yes -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks Review10Checks Review11Checks Review12Checks Review13Checks UnknownChecks DisciplineChecks Review15Further Balanced Review16Checks Review17Checks ClassUnfold ClassEquations ConsumerBoundary InterfaceChecks OrderedCore OrderedExamples SetCore SetProbes SetChecks SetBattery CollectorCut Review19Checks SharingBoundary Review20Checks BindingBoundary Review21Checks ModeChecks
+  coqc Review24Checks.v
+  coqc TuplePatterns.v
+  coqc TuplePatternAgreement.v
+  coqc TuplePatternChecks.v
+  coqchk -bytecode-compiler yes -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks Review10Checks Review11Checks Review12Checks Review13Checks UnknownChecks DisciplineChecks Review15Further Balanced Review16Checks Review17Checks ClassUnfold ClassEquations ConsumerBoundary InterfaceChecks OrderedCore OrderedExamples SetCore SetProbes SetChecks SetBattery CollectorCut Review19Checks SharingBoundary Review20Checks BindingBoundary Review21Checks Review24Checks TuplePatternChecks
 )
 ```
 

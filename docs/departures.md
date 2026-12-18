@@ -156,7 +156,29 @@ prescribe which restrictions a larger language should keep.
 
 The [report rule](../experiments/checked-core/RELATIONAL-TARGETS.md#4-where-the-first-checker-stops)
 distinguishes a violation, an unsupported construct or direction, and
-insufficient evidence for a count. Ordinary failure has count zero.
+insufficient evidence for safety or a count. Ordinary failure has count zero.
+
+#### Decisions after Review 24
+
+The owner accepted the [Review 24](../experiments/checked-core/REVIEW-24.md)
+follow-up on the exploratory branch. The earlier experiment consulted
+the mode table during execution. Essential Verse and Funl treat a
+declaration as static. The Coq evaluator now runs bodies alone. A
+separate monitor checks entry directions and complete returns. Erasing
+that instrumentation preserves every accepted trace.
+
+A possible fault behind a hidden call can be an artifact of losing
+information. Report **unproved** when the checker cannot establish
+whether execution reaches it. Reserve **reject** for a demonstrated
+violation. A failed lookup of a required mode remains **unsupported**.
+
+The first [tuple-pattern experiment](../experiments/checked-core/TUPLE-PATTERNS.md)
+extends the static guarantees to unknown tuple lengths. It checks
+nonrecursive relations between flat tuples of naturals. Each clause
+consumes fixed prefixes, then either matches the end or preserves a
+shared suffix. This is a new restricted model. The Machine comparisons
+encode those lists as nested pairs. The demo and its scheduler are
+unchanged.
 
 ## Approved departures
 

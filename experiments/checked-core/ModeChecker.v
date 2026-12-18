@@ -30,7 +30,8 @@ Fixpoint inspect (lib:signatures) g : action :=
 Definition checkedBody lib d : action := fun n s k =>
   inspect lib (body d) n s (fun m r => if full r then k m r else Problem OpenReturn).
 Definition opaque c : action := fun n s k =>
-  scale (lower c) (upper c) (enumerate (fill s) (Nat.max n (limit s)) k).
+  repeatBounds (lower c) (upper c)
+    (visit (@foldCases possible nat) (fill s) (Nat.max n (limit s)) k).
 Definition exportMode lib d : action := fun n s k =>
   match lookup (modes d) s with
   | None => Problem MissingMode
@@ -104,7 +105,7 @@ Inductive report := Accepted | Reject | Unsupported | Unproved.
 Definition verdict b :=
   match b with
   | Bounds _ _ => Accepted
-  | Problem Inconclusive => Unproved
+  | Problem (Inconclusive | UncertainPath) => Unproved
   | Problem (BadRead | WrongShape | OpenReturn | CountViolation) => Reject
   | Problem _ => Unsupported end.
 

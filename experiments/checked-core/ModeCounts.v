@@ -7,10 +7,15 @@ Inductive result := Bounds (lo:nat) (hi:option nat) | Problem (e:issue).
 Definition exact n := Bounds n (Some n).
 Definition priority e :=
   match e with
-  | Inconclusive => 0 | Outside => 1 | MissingMode => 2 | Aliased => 3
+  | Inconclusive | UncertainPath => 0 | Outside => 1 | MissingMode => 2 | Aliased => 3
   | FreshLink => 4 | CountViolation => 5 | OpenReturn => 6
   | WrongShape => 7 | BadRead => 8 end.
-Definition worst e f := if priority e <? priority f then f else e.
+Definition worst e f :=
+  match e,f with
+  | Inconclusive,_ => f | _,Inconclusive => e
+  | _,_ => if priority e <? priority f then f else e end.
+Lemma worst_member e f : worst e f = e \/ worst e f = f.
+Proof. destruct e,f; simpl; auto. Qed.
 Definition both op a b :=
   match a,b with
   | Bounds l u, Bounds m v => op l u m v
@@ -82,22 +87,40 @@ Proof.
   destruct a as [l u|], b as [m v|]; simpl; auto.
   destruct u,v; simpl in *; intuition lia.
 Qed.
-Definition choose {X} (xs:list X) (f:X -> result) :=
+Definition foldCases (join:result -> result -> result) {X} (xs:list X) (f:X -> result) :=
   match xs with
   | [] => Problem Outside
-  | x::tail => fold_right (fun y r => hull (f y) r) (f x) tail
+  | x::tail => fold_right (fun y r => join (f y) r) (f x) tail
   end.
-Lemma choose_cases X (xs:list X) f x (Q:result -> Prop) :
-  (forall a b, Q a \/ Q b -> Q (hull a b)) ->
-  In x xs -> Q (f x) -> Q (choose xs f).
+Definition choose {X} := @foldCases hull X.
+Lemma fold_cases op X (xs:list X) f x (Q:result -> Prop) :
+  (forall a b, Q a \/ Q b -> Q (op a b)) ->
+  In x xs -> Q (f x) -> Q (foldCases op xs f).
 Proof.
-  intro J. destruct xs as [|a xs]; [contradiction|]. unfold choose. induction xs as [|b xs I].
+  intro J. destruct xs as [|a xs]; [contradiction|]. unfold foldCases. induction xs as [|b xs I].
   - intros [->|[]]; auto.
   - intros [E|[E|E]] H; apply J.
     + right. apply I; auto. left; auto.
     + left. congruence.
     + right. apply I; auto. right; auto.
 Qed.
+Definition choose_cases := fold_cases hull.
+
+(* Two alternatives for an unknown result describe the same answer.
+   A fault is definite only when every alternative reports that fault.
+   A call with no lower bound may never reach its continuation. *)
+Definition possible a b :=
+  match a,b with
+  | Bounds _ _,Bounds _ _ => hull a b
+  | Problem e,Problem f => if issueEq e f then Problem e else Problem UncertainPath
+  | _,_ => Problem UncertainPath
+  end.
+Definition repeatBounds l u b :=
+  match l,u,b with
+  | _,Some 0,_ => exact 0
+  | 0,_,Problem _ => Problem UncertainPath
+  | _,_,_ => scale l u b end.
+
 Lemma bind_assoc t f g :
   bind (bind t f) g = bind t (fun s => bind (f s) g).
 Proof.
