@@ -141,7 +141,7 @@ prescribe which restrictions a larger language should keep.
   transparent relation. Each promises a count interval and fully bound
   numeric answers for all inputs in that direction. All modes are
   checked together against one body. A call selects a listed mode on
-  each incoming path. A missing direction is unsupported.
+  each incoming path. A definitely reached missing direction is unsupported.
 - No linking two fresh variables and no repeated fresh variable among
   a call's output positions. The Machine can link variables and run
   `edge[x,x]`. Here one side of an equation must be known when reached.
@@ -170,7 +170,9 @@ that instrumentation preserves every accepted trace.
 A possible fault behind a hidden call can be an artifact of losing
 information. Report **unproved** when the checker cannot establish
 whether execution reaches it. Reserve **reject** for a demonstrated
-violation. A failed lookup of a required mode remains **unsupported**.
+violation. A failed lookup of a required mode is **unsupported** when
+the checker establishes that it occurs. If a hidden call may prevent
+the lookup, the result can be **unproved**.
 
 The first [tuple-pattern experiment](../experiments/checked-core/TUPLE-PATTERNS.md)
 extends the static guarantees to unknown tuple lengths. It checks
@@ -179,6 +181,25 @@ consumes fixed prefixes, then either matches the end or preserves a
 shared suffix. This is a new restricted model. The Machine comparisons
 encode those lists as nested pairs. The demo and its scheduler are
 unchanged.
+
+#### Follow-up to Review 25
+
+The owner approved the [Review 25](../experiments/checked-core/REVIEW-25.md)
+follow-up on the exploratory branch. A possible cause such as a missing
+mode now accompanies an uncertain path. It carries no claim that a real
+execution reaches that operation. The complete-output rule still applies.
+
+[Tuple patterns](../experiments/checked-core/TUPLE-PATTERNS.md) check
+matching clauses on one shared input, using the same visibility rules
+as numeric calls. [Recursive tuples](../experiments/checked-core/RECURSIVE-TUPLES.md)
+add a three-place relation over finite lists of naturals. Its two
+clauses use earlier tuple relations for the base and each head pair.
+The model verifies termination and affine count promises for unknown
+lengths by structural induction. For append it proves one concatenation
+or exactly one split per cut, in order. This extends the static
+experiment to properties left open by the Verse reference. It does
+not change the Funl evaluator or model general suspension, unification
+or scheduling.
 
 ## Approved departures
 

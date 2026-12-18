@@ -79,50 +79,93 @@ equalities. The unbounded part of the input is never enumerated.
 `swap_exact` proves the ordered result for both directions.
 `swap_roundtrip` proves it returns the original tuple on reversing.
 
+## Why clauses share an input
+
+[Review 25](REVIEW-25.md) gives a useful test.
+
+```text
+flip(0 :: t, 1 :: t)
+flip(1 :: t, 0 :: t)
+```
+
+Each clause can produce zero or one answer. Adding those intervals
+immediately would give zero to two. Instead, check both clauses on the
+**same input**. For a nonempty tuple of any length the forward counts
+are as follows.
+
+| First element | First clause | Second clause | Sum |
+| ------------- | -----------: | ------------: | --: |
+| 0             |            1 |             0 |   1 |
+| 1             |            0 |             1 |   1 |
+| Anything else |            0 |             0 |   0 |
+
+An empty tuple gives no answers. The promise of at most one holds.
+It also holds when both alternatives are written inside one numeric
+relation. The same rule handles different prefix widths, such as
+`g(1 :: t, t)` and `g(2 :: a :: t, t)`.
+
+Change the second clause to `flip(0 :: t, 2 :: t)`. Input `[0]` now gives
+`[1]` and `[2]`. The mode tables and individual count intervals are
+identical to those of the original pair. [Review25Checks.v](Review25Checks.v)
+proves `no_interval_only_checker`. Any sound checker restricted to those
+tables and the fixed tuple clauses must withhold approval for the first
+pair too. The checker uses the ordinary numeric interface. Transparent
+guards expose their tests. With both guards hidden, at most one remains
+unproved.
+
 ## What the checker proves
 
-[TuplePatterns.v](TuplePatterns.v) first certifies the numeric library.
-For each declared tuple direction it takes the count interval from
-each matched prefix relation's mode, even for a transparent numeric
-body. It adds the intervals of matching clauses at the **same input
-length** and checks the promised interval. Ignoring that shared length
-would let the checker count all three arms of swap together.
+[TupleSamples.v](TupleSamples.v) enumerates equality cases for **one**
+prefix shared by all clauses in the direction being checked. If the
+largest input width is `k`, every longer input has a representative of
+length `k+1`. Its final zero stands for a nonempty, unexamined suffix.
+Each prefix position can equal a visible literal, an earlier position,
+or a fresh number. `samples_cover` proves coverage for every finite input.
+There is no bound on the numbers or on the length supplied by a caller.
 
-If the widest input prefix has length `k`, check lengths 0 through
-`k+1`. The last row stands for every greater length because the set of
-matching clauses cannot change again. In particular, an `End` pattern
-at width `k` has stopped matching. The theorem `bounds_stable` justifies
-that last case for arbitrary clauses.
+[TuplePatterns.v](TuplePatterns.v) checks the numeric library and the
+required modes. It adds the counts of matching clauses on each sample
+before checking the promise.
 
 - `tuple_erasure` proves that the numeric bodies and tuple clauses
-  alone determine the trace. Changing declarations cannot change it.
+  alone determine the trace.
 - `tuple_sound` proves that accepted calls return only fully bound
   tuples without faults and meet the declared count on **every input**.
 - `clause_sound` gives the output length on each success. Subtract the
   matched prefix width from the input length and add the output width.
-- `tuple_counterexample` proves that, given a certified numeric library,
-  a rejected count has a concrete witness. An all-zero input no longer
-  than the cutoff suffices. A loose interval that overlaps the claim
-  instead gives `Unproved`.
-- [`tuple_agreement`](TuplePatternAgreement.v) connects the directions.
-  When the certified numeric relations list both prefix directions
-  and the all-input test, the number of occurrences of `ys` from `xs`
-  equals the number of occurrences of `xs` from `ys`. The condition is
-  executable as `forallb (linked ds) (rules d)`. It holds for tag, the
-  repeated tag and swap. This compares multiplicities for one fixed
-  pair. It makes no claim about the order of different pairs across
-  directions.
+- `tuple_counterexample` proves that a rejected count against a certified
+  numeric library has a concrete witness in `tupleConflicts` of length
+  at most `k+1`. If two clauses both require a leading 1, the witness
+  can be `[1]`. No tuple of zeros reveals that overlap. A loose interval
+  that overlaps the claim can still give `Unproved`.
 
-The [252 direct comparisons](sweeps/RELATIONAL.md#tuple-patterns-on-the-machine)
-check the order and multiplicity against Funl on examples encoded with
-nested pairs. They do not establish equivalence with the Machine.
+[TuplePrecision.v](TuplePrecision.v) proves a stronger result for a
+**fully transparent, certified numeric library**, with all required
+prefix directions available. For a given direction, `transparent_counts`
+proves that the prefix check passes exactly when the promise holds
+for every input. By `clause_coherence`, two such spellings with equal
+counts on every input have the same acceptance decision for that count
+promise. This is a theorem about one direction's count check. It does
+not equate answer order, diagnostics or unsupported declarations.
+
+[TuplePatternAgreement.v](TuplePatternAgreement.v) connects directions.
+`accepted_directions_agree` needs only successful inference in both
+directions. The number of occurrences of `ys` from `xs` equals the number
+of occurrences of `xs` from `ys`. [Specialising](ModeSpecialise.v) to
+the fully known pair in the proof requires no extra mode. A caller still
+needs an explicit mode to make that call. Different answers can appear
+in different orders in the two directions.
+
+[Review 25's replay](sweeps/RELATIONAL.md#review-25) checks 40,480
+Machine runs. All 506 generated definitions now pass at their observed
+ranges in both directions, up from 498. The [smaller comparison](sweeps/RELATIONAL.md#tuple-patterns-on-the-machine)
+includes longer inputs. These are comparisons on nested pairs.
 
 ## Boundary before recursion
 
-This is a separate layer with two whole-tuple arguments. Each direction
-takes one ground input and generates one tuple per success. Clause bodies
-can call the existing numeric library. Tuple definitions cannot yet call
-one another, decompose a partly known tuple, bind two independent tails,
-or run with both arguments fresh. A general call to `append` needs more
-than a shared suffix. In particular it needs three argument positions
-and a justification for recursive calls on smaller tuples.
+A pattern has one fixed prefix on each side and at most one shared
+suffix. It cannot inspect the last element of an arbitrary tuple or
+bind two fresh tails. [Structural recursion](RECURSIVE-TUPLES.md) uses
+two such definitions as the base and head operations of a three-place
+relation. It adds ordered splits and length-dependent count contracts.
+Composing arbitrary tuple goals in a query remains open.

@@ -3,7 +3,7 @@
    End requires an empty remainder. Rest copies the untouched suffix.
    Only the numeric relation sees prefix slots, always left then right.
    No annotation is consulted at runtime. *)
-Require Export ModeEvidence.
+Require Export TupleSamples.
 Import ListNotations.
 
 Inductive way := Forward | Backward.
@@ -46,8 +46,8 @@ Proof.
   intros E R. unfold runTuples,runClause. rewrite R,(same_bodies _ _ E). reflexivity.
 Qed.
 
-(* Only the mode and count contract of a prefix relation are needed.
-   An unmatched pattern contributes zero, with no call. *)
+(* A prefix mode already guarantees that every output has the right
+   shape. The count proof below also tracks the shared input values. *)
 Definition prefixMode w p :=
   let a := match w with Forward => true | Backward => false end in
   repeat a (leftWidth p) ++ repeat (negb a) (rightWidth p).
@@ -61,38 +61,6 @@ Definition clauseBounds ds w p n :=
         | None => Problem MissingMode end
     | None => Problem MissingMode end
   else exact 0.
-Definition boundsAt ds w ps n :=
-  fold_right (fun p r => plus (clauseBounds ds w p n) r) (exact 0) ps.
-
-(* All larger lengths have exactly the same matched clauses. One
-   successor beyond the largest pattern includes the strict-overflow case. *)
-Fixpoint cutoff w ps :=
-  match ps with
-  | [] => 0
-  | p::tail => Nat.max (S (sourceWidth w p)) (cutoff w tail)
-  end.
-Definition checkLengths ds w ps c :=
-  choose (seq 0 (S (cutoff w ps))) (fun n => assess c (boundsAt ds w ps n)).
-Definition checkDirection ds ps c :=
-  match directions c with
-  | [true;false] => checkLengths ds Forward ps c
-  | [false;true] => checkLengths ds Backward ps c
-  | _ => Problem MissingMode
-  end.
-Definition certifyTuples ds d :=
-  require (certify ds)
-    (if wellFormed 2 (tupleModes d)
-     then choose (tupleModes d) (checkDirection ds (rules d))
-     else Problem Outside).
-Definition inferTuples ds d w :=
-  match certifyTuples ds d with
-  | Problem e => Problem e
-  | _ => match findDirection (tupleModes d) (direction w) with
-         | None => Problem MissingMode
-         | Some c => Bounds (lower c) (upper c)
-         end
-  end.
-
 Lemma indexed_modes ds i d : ok (certify ds) = true ->
   nth_error ds i = Some d -> meets d (program ds i).
 Proof.
@@ -159,64 +127,166 @@ Proof.
     reflexivity.
 Qed.
 
-Lemma fits_cutoff w p n m :
-  sourceWidth w p < n -> sourceWidth w p < m -> fits w p n = fits w p m.
-Proof.
-  intros N M. unfold fits. destruct (endingAt p).
-  - rewrite (proj2 (Nat.eqb_neq (sourceWidth w p) n) ltac:(lia)),
-      (proj2 (Nat.eqb_neq (sourceWidth w p) m) ltac:(lia)). reflexivity.
-  - rewrite (proj2 (Nat.leb_le _ _) (Nat.lt_le_incl _ _ N)),
-      (proj2 (Nat.leb_le _ _) (Nat.lt_le_incl _ _ M)). reflexivity.
-Qed.
-Theorem bounds_stable ds w ps n m :
-  cutoff w ps <= n -> cutoff w ps <= m -> boundsAt ds w ps n = boundsAt ds w ps m.
-Proof.
-  induction ps as [|p ps IH]; [reflexivity|]. cbn [cutoff]. intros N M.
-  change (plus (clauseBounds ds w p n) (boundsAt ds w ps n) =
-          plus (clauseBounds ds w p m) (boundsAt ds w ps m)).
-  unfold clauseBounds. rewrite (fits_cutoff w p n m) by lia. rewrite IH by lia. reflexivity.
-Qed.
 Definition closedTuple (r:frame) := full r = true.
-Lemma bounds_sound ds w ps xs : ok (certify ds) = true ->
-  covers closedTuple (boundsAt ds w ps (length xs))
-    (flat_map (fun p => runClause ds w p xs) ps).
+Definition supports ms dirs :=
+  match findDirection ms dirs with Some _ => true | None => false end.
+Definition supportsClause ds w p :=
+  match nth_error ds (relation p) with
+  | Some d => supports (modes d) (prefixMode w p)
+  | None => false end.
+
+(* Keep alternatives on the same input until after addition. All calls
+   use the numeric interface, which hides declared bodies even here. *)
+Definition armCount ds w p n xs :=
+  if fits w p (length xs) then
+    interfaces ds (relation p) n (inputFrame w p xs) count
+  else exact 0.
+Definition countAt ds w ps n xs :=
+  fold_right (fun p b => plus (armCount ds w p n xs) b) (exact 0) ps.
+Definition widest w ps := fold_right (fun p k => Nat.max (sourceWidth w p) k) 0 ps.
+Definition casesFor ds w ps := samples (widest w ps) (visibleValues ds).
+Definition checkRow ds w ps c (r:sample) :=
+  assess c (countAt ds w ps (fst r) (snd r)).
+Definition checkPrefixes ds w ps c :=
+  if forallb (supportsClause ds w) ps
+  then choose (casesFor ds w ps) (checkRow ds w ps c)
+  else Problem MissingMode.
+Definition checkDirection ds ps c :=
+  match directions c with
+  | [true;false] => checkPrefixes ds Forward ps c
+  | [false;true] => checkPrefixes ds Backward ps c
+  | _ => Problem MissingMode
+  end.
+Definition certifyTuples ds d :=
+  require (certify ds)
+    (if wellFormed 2 (tupleModes d)
+     then choose (tupleModes d) (checkDirection ds (rules d))
+     else Problem Outside).
+Definition inferTuples ds d w :=
+  match certifyTuples ds d with
+  | Problem e => Problem e
+  | _ => match findDirection (tupleModes d) (direction w) with
+         | None => Problem MissingMode
+         | Some c => Bounds (lower c) (upper c)
+         end
+  end.
+
+Lemma indexed_monitor ds i d : ok (certify ds) = true ->
+  nth_error ds i = Some d -> meets d (monitored ds i).
 Proof.
-  intro C. induction ps as [|p ps IH]; [apply empty_exact|].
-  apply plus_sound; [|exact IH].
-  pose proof (clause_sound ds w p xs C) as H.
-  destruct (clauseBounds ds w p (length xs)); [|exact I].
-  destruct H as [A B]. split; auto. eapply Forall_impl; [|exact A].
-  intros [r|e] E; [apply E|contradiction].
+  revert i. induction ds as [|a ds IH]; intros [|i] C N; try discriminate.
+  - inversion N; subst. apply monitored_certified_modes,C.
+  - apply IH; [apply ok_require in C; apply C|exact N].
 Qed.
-Lemma length_checked ds w ps c n :
-  ok (checkLengths ds w ps c) = true ->
-  ok (assess c (boundsAt ds w ps n)) = true.
+
+Lemma represented_fit k f xs ys w p :
+  represents k f xs ys -> sourceWidth w p <= k ->
+  fits w p (length ys) = fits w p (length xs).
 Proof.
-  intros C. set (j:= Nat.min n (cutoff w ps)).
-  assert (B : boundsAt ds w ps n = boundsAt ds w ps j).
-  { unfold j. destruct (le_dec n (cutoff w ps)).
-    - rewrite Nat.min_l by lia; auto.
-    - apply bounds_stable; lia. }
-  rewrite B.
-  eapply (choose_cases _ _ (fun k=> assess c (boundsAt ds w ps k)) j
-    (fun b=>ok b = true -> ok (assess c (boundsAt ds w ps j)) = true));
-    [apply implication_join| |auto|exact C].
-  apply in_seq. unfold j; lia.
+  intros [L _] B. unfold fits. apply eq_true_iff_eq.
+  destruct (endingAt p); [rewrite !Nat.eqb_eq|rewrite !Nat.leb_le]; lia.
 Qed.
-Theorem tuple_modes ds d w c xs : ok (certifyTuples ds d) = true ->
+Lemma represented_frame k f xs ys w p :
+  represents k f xs ys -> sourceWidth w p <= k ->
+  inputFrame w p ys = code f (inputFrame w p xs).
+Proof.
+  intros R J. unfold inputFrame,code. rewrite (prefix_rep _ _ _ _ _ R J).
+  assert (A:forall m,map (option_map f) (repeat (@None nat) m) = repeat None m)
+    by (induction m; simpl; congruence).
+  destruct w; rewrite map_app,A,!map_map; reflexivity.
+Qed.
+
+(* The public evaluator may run the prefix call without its annotations.
+   Certification supplies both the ground outputs and absence of faults.
+   The more precise abstract count comes from the shared sample. *)
+Definition reliable b t := covers closedTuple b t /\ b <> Problem CountViolation.
+Lemma arm_count_sound ds w p n xs ys k f :
+  ok (certify ds) = true -> supportsClause ds w p = true ->
+  incl (visibleValues ds) n -> injection (visibleValues ds) f ->
+  represents k f xs ys -> sourceWidth w p <= k ->
+  reliable (armCount ds w p n ys) (runClause ds w p xs).
+Proof.
+  intros C P N F R W. unfold armCount. rewrite (represented_fit _ _ _ _ w p R W).
+  destruct (fits w p (length xs)) eqn:A.
+  2: { unfold runClause. rewrite A. split; [apply empty_exact|discriminate]. }
+  unfold supportsClause,supports in P.
+  destruct (nth_error ds (relation p)) as [d|] eqn:D; [|discriminate].
+  destruct (findDirection (modes d) (prefixMode w p)) as [c|] eqn:M; [|discriminate].
+  assert (L:lookup (modes d) (inputFrame w p xs) = Some c).
+  { unfold lookup. rewrite entry_mode by exact A. exact M. }
+  pose proof (proj1 (indexed_monitor ds _ d C D _ c L)) as T.
+  pose proof (library_sound ds C _ (incl_refl _) (relation p)
+    n f (inputFrame w p xs) count unit N F (terminal _ _ _)) as H.
+  rewrite bind_return in H.
+  rewrite (represented_frame _ _ _ _ _ _ R W).
+  destruct (interfaces _ _ _ _ _) as [l u|e] eqn:E.
+  - split; [|discriminate]. destruct H as [_ B].
+    pose proof (clause_sound ds w p xs C) as S.
+    unfold clauseBounds in S. rewrite A,D,M in S.
+    split.
+    + eapply Forall_impl; [|exact (proj1 S)]. intros [r|e] G; [apply G|contradiction].
+    + unfold runClause. rewrite A,map_length, <- (bare_library _ _ _ (clean_normal _ _ T)).
+      exact B.
+  - split; [exact I|]. intro X. inversion X; subst. destruct H as [H|H]; [discriminate|].
+    rewrite Forall_forall in T. apply (T _ H).
+Qed.
+Lemma reliable_plus b c t u : reliable b t -> reliable c u ->
+  reliable (plus b c) (t++u).
+Proof.
+  intros [A B] [D E]. split; [apply plus_sound; auto|].
+  destruct b as [l h|e],c as [m v|a]; try discriminate; auto.
+  cbn [plus both]. destruct (worst_member e a) as [-> | ->]; auto.
+Qed.
+Lemma count_at_sound ds w ps n xs ys k f :
+  ok (certify ds) = true -> forallb (supportsClause ds w) ps = true ->
+  incl (visibleValues ds) n -> injection (visibleValues ds) f ->
+  represents k f xs ys -> widest w ps <= k ->
+  reliable (countAt ds w ps n ys) (flat_map (fun p => runClause ds w p xs) ps).
+Proof.
+  intros C P N F R. induction ps as [|p ps IH]; intro W.
+  - split; [apply empty_exact|discriminate].
+  - apply andb_true_iff in P as [A B]. cbn [widest fold_right] in W.
+    apply reliable_plus.
+    + eapply arm_count_sound; [exact C|exact A|exact N|exact F|exact R|lia].
+    + apply IH; auto. unfold widest; lia.
+Qed.
+
+Lemma tuple_checked ds d w c :
+  ok (certifyTuples ds d) = true ->
   findDirection (tupleModes d) (direction w) = Some c ->
-  covers closedTuple (Bounds (lower c) (upper c)) (runTuples ds d w xs).
+  ok (certify ds) = true /\ ok (checkPrefixes ds w (rules d) c) = true.
 Proof.
-  intros C E. apply ok_require in C as [A B].
+  intros C E. apply ok_require in C as [A B]. split; auto.
   destruct (wellFormed _ _) eqn:F; [|discriminate].
   apply find_some in E as [I D]. apply same_true in D.
   assert (H: ok (checkDirection ds (rules d) c) = true).
   { eapply (choose_cases _ _ (checkDirection ds (rules d)) c
       (fun b => ok b = true -> ok (checkDirection ds (rules d) c) = true));
       [apply implication_join|exact I|auto|exact B]. }
-  unfold checkDirection in H. rewrite D in H.
-  eapply pass; [|apply bounds_sound,A].
-  apply length_checked. destruct w; exact H.
+  unfold checkDirection in H. rewrite D in H. destruct w; exact H.
+Qed.
+Lemma prefixes_sound ds w ps c xs :
+  ok (certify ds) = true -> ok (checkPrefixes ds w ps c) = true ->
+  covers closedTuple (Bounds (lower c) (upper c)) (flat_map (fun p => runClause ds w p xs) ps).
+Proof.
+  intros A B.
+  unfold checkPrefixes in B.
+  destruct (forallb _ _) eqn:P; [|discriminate].
+  destruct (samples_cover (widest w ps) _ _ _ xs
+     (incl_refl (visibleValues ds)) (identity _))
+    as [n [g [ys [I [[N [F _]] R]]]]].
+  pose proof (count_at_sound _ _ _ _ _ _ _ _ A P N F R (le_n _)) as S.
+  eapply pass; [|exact (proj1 S)].
+  eapply (choose_cases _ _ (checkRow ds w ps c) (n,ys)
+     (fun b => ok b = true -> ok (checkRow ds w ps c (n,ys)) = true));
+     [apply implication_join|exact I|auto|exact B].
+Qed.
+Theorem tuple_modes ds d w c xs : ok (certifyTuples ds d) = true ->
+  findDirection (tupleModes d) (direction w) = Some c ->
+  covers closedTuple (Bounds (lower c) (upper c)) (runTuples ds d w xs).
+Proof.
+  intros C E. destruct (tuple_checked ds d w c C E) as [A B].
+  apply prefixes_sound; auto.
 Qed.
 Theorem tuple_sound ds d w xs :
   covers closedTuple (inferTuples ds d w) (runTuples ds d w xs).
@@ -225,33 +295,20 @@ Proof.
   destruct (findDirection _ _) eqn:L; [|exact I]. apply (tuple_modes ds d w _ xs); auto.
   rewrite C; reflexivity.
 Qed.
-Print Assumptions tuple_erasure.
-Print Assumptions tuple_sound.
-Print Assumptions clause_sound.
-Print Assumptions bounds_stable.
 
-(* The length analysis never invents a count error. A missing numeric
-   interface blocks that case. A disjoint interval provides a concrete
-   counterexample using zeros, without revealing a hidden body. *)
-Lemma bounds_form ds w ps n :
-  boundsAt ds w ps n = Problem MissingMode \/
-  exists l u, boundsAt ds w ps n = Bounds l u.
-Proof.
-  induction ps as [|p ps IH]; [right; exists 0,(Some 0); reflexivity|].
-  change (plus (clauseBounds ds w p n) (boundsAt ds w ps n) = Problem MissingMode \/
-    exists l u, plus (clauseBounds ds w p n) (boundsAt ds w ps n) = Bounds l u).
-  assert (A : clauseBounds ds w p n = Problem MissingMode \/
-              exists l u, clauseBounds ds w p n = Bounds l u).
-  { unfold clauseBounds. destruct (fits _ _ _); [|right; exists 0,(Some 0); reflexivity].
-    destruct (nth_error _ _) as [d|]; [|auto].
-    destruct (findDirection _ _); [right; eexists; eexists; reflexivity|auto]. }
-  destruct IH as [->|[l [u ->]]], A as [->|[m [v ->]]]; simpl; eauto.
-Qed.
+(* A count refutation now needs a concrete prefix, not just a length.
+   Extract it from the same finite cases used by the checker. *)
+Definition badRow ds w ps c r :=
+  match checkRow ds w ps c r with Problem CountViolation => true | _ => false end.
+Definition tupleConflicts ds w ps c :=
+  map snd (filter (badRow ds w ps c) (casesFor ds w ps)).
 Theorem tuple_counterexample ds d :
   ok (certify ds) = true -> certifyTuples ds d = Problem CountViolation ->
-  exists w c n,
-    In c (tupleModes d) /\ directions c = direction w /\ n <= cutoff w (rules d) /\
-    let size := length (runTuples ds d w (repeat 0 n)) in
+  exists w c xs,
+    In c (tupleModes d) /\ directions c = direction w /\
+    In xs (tupleConflicts ds w (rules d) c) /\
+    length xs <= S (widest w (rules d)) /\
+    let size := length (runTuples ds d w xs) in
     size < lower c \/ ~ within (upper c) size.
 Proof.
   intros C T. unfold certifyTuples in T. destruct (certify ds) eqn:L; [|discriminate].
@@ -259,21 +316,29 @@ Proof.
   destruct (tupleModes d) as [|a ms]; [discriminate|].
   apply chosen_problem in T as [c [I E]]; [|discriminate].
   assert (A:exists w, directions c = direction w /\
-                   checkLengths ds w (rules d) c = Problem CountViolation).
+                   checkPrefixes ds w (rules d) c = Problem CountViolation).
   { unfold checkDirection in E.
     destruct (directions c) as [|[|] [|[|] [|b rest]]]; try discriminate;
       [exists Forward|exists Backward]; auto. }
-  destruct A as [w [W D]]. unfold checkLengths in D.
-  apply chosen_problem in D as [n [N H]]; [|discriminate].
-  apply in_seq in N. exists w,c,n. split;auto. split;auto. split;[lia|].
-  pose proof (bounds_sound ds w (rules d) (repeat 0 n) ltac:(rewrite L; reflexivity)) as B.
-  rewrite repeat_length in B. destruct (bounds_form ds w (rules d) n) as [J|[l [u J]]];
-    rewrite J in H; [discriminate|]. rewrite J in B.
-  destruct B as [F X].
-  assert (R : accounts (Bounds l u) (runTuples ds d w (repeat 0 n))).
-  { split; [eapply clean_normal; exact F|exact X]. }
-  destruct (assessed_problem _ _ _ _ R H ltac:(discriminate) ltac:(discriminate))
-    as [P|[_ P]]; auto.
-  rewrite Forall_forall in F. exact (False_rect _ (F _ P)).
+  destruct A as [w [W D]]. unfold checkPrefixes in D.
+  destruct (forallb _ _) eqn:P; [|discriminate].
+  apply chosen_problem in D as [[n xs] [J H]]; [|unfold casesFor;destruct (widest _ _); discriminate].
+  destruct (sample_bound _ _ _ _ J) as [N B].
+  exists w,c,xs. split;auto. split;auto. split.
+  - apply in_map_iff. exists (n,xs). split;auto. apply filter_In. unfold badRow. rewrite H. auto.
+  - split;auto.
+    assert (R:represents (widest w (rules d)) (fun x=>x) xs xs).
+    { split; [auto|rewrite map_id;auto]. }
+    destruct (count_at_sound _ _ _ _ _ _ _ _ ltac:(rewrite L;reflexivity)
+      P N (identity _) R (le_n _)) as [S NE].
+    unfold checkRow in H. cbn [fst snd] in H.
+    destruct (countAt _ _ _ _ _) as [low u|e]; [|simpl in H;congruence].
+    pose proof (assessed_problem c (Bounds low u) _ _ (conj (clean_normal _ _ (proj1 S)) (proj2 S))
+      H ltac:(discriminate) ltac:(discriminate)) as V.
+    destruct V as [V|[_ V]]; [|exact V].
+    destruct S as [S _]. rewrite Forall_forall in S. exact (False_rect _ (S _ V)).
 Qed.
+Print Assumptions tuple_erasure.
+Print Assumptions tuple_sound.
+Print Assumptions clause_sound.
 Print Assumptions tuple_counterexample.

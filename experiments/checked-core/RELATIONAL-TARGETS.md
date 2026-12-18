@@ -15,7 +15,7 @@ and even the original program gives four answers, all 1.
 
 The [Coq checker](ModeChecker.v) now certifies **one definition as
 both a generator and a test**. The owner accepted the [decisions after
-Reviews 22–24](../../docs/departures.md#relational-experiment).
+Reviews 22–25](../../docs/departures.md#relational-experiment).
 The examples above run on the Machine. The Coq language has its own
 semantics. [SetTyped](ANSWER-SETS.md) remains the reference for the
 separate ground model. [Tuple patterns](TUPLE-PATTERNS.md) are the
@@ -28,7 +28,7 @@ this directory.
 
 ```sh
 proofdir=$(mktemp -d)
-cp Mode*.v Review24Checks.v TuplePattern*.v "$proofdir/"
+cp Mode*.v Review24Checks.v Review25Checks.v Tuple*.v "$proofdir/"
 (
   set -e
   cd "$proofdir"
@@ -37,10 +37,17 @@ cp Mode*.v Review24Checks.v TuplePattern*.v "$proofdir/"
     coqc "Mode$m.v"
   done
   coqc Review24Checks.v
+  coqc ModeSpecialise.v
+  coqc TupleSamples.v
   coqc TuplePatterns.v
+  coqc TuplePrecision.v
   coqc TuplePatternAgreement.v
   coqc TuplePatternChecks.v
-  coqchk -bytecode-compiler yes -silent Review24Checks TuplePatternChecks
+  coqc Review25Checks.v
+  coqc TupleRecursion.v
+  coqc TupleRecursiveAgreement.v
+  coqc TupleRecursiveChecks.v
+  coqchk -bytecode-compiler yes -silent Review24Checks TuplePatternChecks Review25Checks TuplePrecision TupleRecursiveChecks
   coqtop -quiet <<'COQ'
 Require Import ModeChecks Review24Checks.
 Import ListNotations.
@@ -54,7 +61,7 @@ Eval vm_compute in certify [dup].
 Eval vm_compute in countConflicts dup [] test.
 Eval vm_compute in program [dup] 0 [Some 1].
 Eval vm_compute in program [onlyOut Transparent] 0 [Some 1].
-Eval vm_compute in infer [pick Declared] guarded3 fresh.
+Eval vm_compute in explainQuery [pick Declared] guarded3 fresh.
 COQ
 )
 ```
@@ -63,7 +70,7 @@ Expect `Bounds 3 (Some 3)`, `Bounds 2 (Some 3)`, `Problem MissingMode`,
 then `Problem CountViolation`. The diagnostic identifies input 1 with
 a count of 2. Running that definition shows both successes. The last
 two evaluations give one success despite an unlisted direction, then
-`Problem UncertainPath` for the three-test example below.
+`(Problem UncertainPath, Some BadRead)` for the three-test example below.
 See [ModeChecks.v](ModeChecks.v) and [Review24Checks.v](Review24Checks.v)
 for the programs. This interface uses Coq terms. There is no Funl parser
 or translation theorem here.
@@ -139,10 +146,13 @@ body and the same earlier definitions supply the evidence. There are
 no bodyless declarations. Visibility changes what the checker exploits
 at a call. Both visibilities have the agreement theorem.
 
-Two directions such as `in,out` and `out,in` can each specialise to
-`in,in` if that mode is listed. They then give each complete pair the
-same multiplicity. This argument says nothing about the order of
-different pairs across those two directions.
+[ModeSpecialise.v](ModeSpecialise.v) proves a stronger property of
+the public evaluator. Once a mode certifies, supplying extra inputs
+just filters its trace, even when that specialisation has no listed
+mode. A program still needs a listed direction for every call. This
+lets the proof compare `in,out` and `out,in` on any fully known pair
+without a third declaration. It compares multiplicities for one pair,
+leaving the order of different pairs across directions open.
 
 For `pick`, two equal generated values would make the test succeed
 twice on that value. **The two numbers must therefore be distinct.**
@@ -344,6 +354,16 @@ every completion reports that same problem. If a call may return
 nothing, or its possible answers disagree about the problem, the
 report is unproved. An upper bound of zero skips the continuation.
 
+Use `explainQuery` or `explainLibrary` to see a possible cause alongside
+`UncertainPath`. The diagnostic fold uses the same interfaces and retains
+a high-priority problem from a possible completion. It cannot open a
+declared body and the official verdict is unchanged. For example, if
+`q` lists only a test, `pick[1]; q[y]` with fresh `y` gives
+`(Problem UncertainPath, Some MissingMode)` when `pick` is hidden.
+If the first call must succeed, the same missing mode is unsupported.
+The hint describes the abstract path. It can name an operation that
+no concrete body will ever reach, as the three-test example shows.
+
 | Query with declared `pick`, both variables fresh        | Report   | Reason                                                        |
 | ------------------------------------------------------- | -------- | ------------------------------------------------------------- |
 | `pick[x]; read y`                                       | Reject   | Both answers reach the unbound read.                          |
@@ -364,9 +384,12 @@ separate intervals.
 [ModeEvidence.v](ModeEvidence.v) gives the diagnostic guarantees.
 For a certified library, `rejected_query` proves that a rejected query
 contains the reported fault in its public execution. For a rejected
-definition with certified dependencies, `rejected_definition` gives a
-listed mode and concrete input with a monitored violation or a refuted
-count. With a fully transparent certified library, `query_exact` proves
+definition with certified dependencies, `public_rejected_definition`
+gives a listed mode and concrete input. The public body exhibits the
+fault, returns an incomplete row, or gives a fault-free trace outside
+the declared count. Incomplete returns violate the declaration even
+though running the body can succeed. With a fully transparent
+certified library, `query_exact` proves
 that successful query bounds equal the actual count. Unproved makes no
 claim about whether an implementation actually faults.
 
@@ -431,21 +454,37 @@ injectively while keeping the literal values fixed. Each unknown can
 reuse a number already reserved or take one new number. This works
 because the fragment can only observe numbers through equality.
 
-The implementation reserves every number from zero through the largest
-visible literal or relevant saved value, so it can try redundant cases.
-Large literals and many unknowns are expensive. This is a finite proof
-procedure without a user-chosen input bound. It is still a prototype.
+The checker reserves just the visible literals and values saved by
+the caller. It tries each distinct reserved value and one new value.
+The number of cases depends on how many values equality distinguishes.
+[Review25Checks.v](Review25Checks.v) counts 877 rows for six unknown
+inputs and one literal, whether that literal is 2, 6, 10 or 100.
+The former enumeration tried 8,910,720 rows at 10. These are counts
+of cases. Coq still pays for operations on natural numbers, and many
+different constants or slots can still make the search expensive.
 
 ## 5. When to stop
 
-The finite numeric round closed after [Review 24](REVIEW-24.md).
-[Replay the comparisons](sweeps/RELATIONAL.md) to reproduce the direct
-1,296-call comparison with the Machine, the review's 107,672-program
-comparison with its independent interpreter and the safety sweep over
-129,024 queries. The interpreter accepts 75,740 programs. Of those,
-1,188 cannot meet universal mode obligations. The other 74,552 get
-exact transparent counts. The 63 additional refusals under hiding
-all disappear with a tighter zero bound on one generator per library.
+[Replay the comparisons](sweeps/RELATIONAL.md#review-25) on the
+107,672-program corpus. [Review 25](REVIEW-25.md) distinguishes the
+public evaluator from the monitor used in [Review 24](REVIEW-24.md).
+
+| Observation                                  | Programs |
+| -------------------------------------------- | -------: |
+| Public run finishes without a fault          |   83,065 |
+| Accepted with the exact transparent count    |   74,552 |
+| Fault-free public run refused by the checker |    8,513 |
+| Public run contains a fault                  |   24,607 |
+
+The monitor counted 75,740 clean runs, including 1,188 that failed
+universal mode obligations. Another 7,325 now run cleanly with a return
+that leaves an output fresh. For example, `d(x) := 99` can return and
+let `d[x]; x = 1; x` produce 1. The output promise still fails at the
+return from `d`. [Open25.v](sweeps/Open25.v) splits those 7,325 into
+6,506 nonempty final traces and 819 empty ones. These figures measure
+the generated sample alone. The accepted set has the same size.
+Hiding bodies loses another 63 acceptances under loose bounds.
+They return with a tighter zero bound on one generator per library.
 The [visibility test](sweeps/ModeVisibility.v) keeps the bodies hidden.
 
 [ModeErasure.v](ModeErasure.v) transfers the proofs in
@@ -478,9 +517,9 @@ And distributing `A ; (B | C)` over the right choice can change order.
 For `pick[x]; (skip | skip)` the answers are 1, 1, 2, 2. Running
 `pick[x]` once per arm gives 1, 2, 1, 2.
 
-## 6. What remains before append
+## 6. One recursive append
 
-The destination is one relation with these two clauses. `cons` adds a
+The [recursive model](RECURSIVE-TUPLES.md) checks one relation with these two clauses. `cons` adds a
 head to a tuple.
 
 ```text
@@ -488,10 +527,10 @@ append([], ys, ys)
 append(cons(h,xs), ys, cons(h,zs))  if  append(xs, ys, zs)
 ```
 
-| Mode           | Contract                                                              | Further property                                                           |
-| -------------- | --------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| `in, in, out`  | Exactly one solution binding the result tuple                         | The result concatenates the inputs.                                        |
-| `out, out, in` | At least one solution binding two distinct output variables to tuples | Every split once, shortest prefix first. Length `n` gives `n+1` solutions. |
+| Mode           | Contract                                                                        | Further property                                                           |
+| -------------- | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `in, in, out`  | Exactly one solution binding the result tuple                                   | The result concatenates the inputs.                                        |
+| `out, out, in` | Exactly n+1 solutions for an input of length n, each binding both output tuples | Every split once, shortest prefix first. Length `n` gives `n+1` solutions. |
 
 For `[1,2]` expect `([], [1,2])`, `([1], [2])`, `([1,2], [])`.
 The [documented Machine program](../../docs/language.md#running-backwards)
@@ -501,13 +540,13 @@ three-argument relation on that representation. The Machine's
 lets even the call-first version finish where leftmost unfolding can
 diverge. Flat tuple addition run backwards gets stuck.
 
-[Tuple patterns](TUPLE-PATTERNS.md) cover arbitrary lengths with
-a shared suffix. We still need independent tuple bindings, partially
-known values such as `cons(h,t)` with fresh parts, and separate recursive
-contracts. Prove descent on the first tuple going forward and the
-third going backward. Exact counts need [length information](README.md#size-indexed-cardinality).
-The existing [ordered splits](README.md#ordered-splits) use a separate
-program.
+[Tuple patterns](TUPLE-PATTERNS.md) implement the base and head
+operations. The two recursive modes descend on the first and third
+tuple respectively. [TupleBridge.v](TupleBridge.v) proves agreement
+with the earlier [ground programs](README.md#ordered-splits). The
+recursive syntax fixes the order of the two clauses and exposes the
+tail call directly. General recursion, partially known tuples and a
+store shared between goals remain open.
 
 [twice]: https://yelouafi.github.io/funl/debugger.html?example=sharedChoice#program=cGljayh4OiBhbnkpIDo9ICh4ID0gMSkgfCAoeCA9IDIpOwpleGlzdHMgeCB7IHBpY2tbeF07IHBpY2tbeF07IHggfQ
 [independent]: https://yelouafi.github.io/funl/debugger.html?example=sharedChoice#program=cGljayh4OiBhbnkpIDo9ICh4ID0gMSkgfCAoeCA9IDIpOwpleGlzdHMgeCwgeSB7IHBpY2tbeF07IHBpY2tbeV07ICh4LHkpIH0

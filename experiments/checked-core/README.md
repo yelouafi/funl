@@ -17,7 +17,13 @@ or [replay the comparisons](sweeps/RELATIONAL.md).
 relate two arbitrary-length tuples, in either direction. The first
 examples add or remove a tag and swap the first two elements.
 [TuplePatternChecks.v](TuplePatternChecks.v) includes proofs for every
-input length. This fragment has no recursion.
+input length. [TuplePrecision.v](TuplePrecision.v) proves exact acceptance
+of count promises for supported directions in transparent libraries.
+
+**[Recursive tuples](RECURSIVE-TUPLES.md)** use one three-place relation to
+join or split tuples. The checker verifies affine bounds by induction.
+For append, joining has one answer and splitting a tuple of length `n`
+has exactly `n+1`, shortest prefix first. [Try it](RECURSIVE-TUPLES.md#try-it).
 
 **[SetTyped](ANSWER-SETS.md) is the reference typing judgment for the ground model.**
 Import [SetCore.v](SetCore.v). The [rules](OrderedRules.v) together with
@@ -724,18 +730,16 @@ versions. For a guarded definition with finite upper bound h,
 
 ## What to try next
 
-The [numeric round](RELATIONAL-TARGETS.md#5-when-to-stop) closed after
-[Review 24](REVIEW-24.md). The [nonrecursive tuple patterns](TUPLE-PATTERNS.md)
-are ready to review. The following questions remain open.
+[Review 25](REVIEW-25.md) led to [shared input cases](TUPLE-PATTERNS.md)
+and [structural recursion](RECURSIVE-TUPLES.md).
+[TupleBridge.v](TupleBridge.v) connects both append modes to the earlier
+ground specifications. The following questions remain open.
 
-1. **Recursion over tuples.** Use `forwardAppend_exact` as the
-   specification of `append(in,in,out)` and try to run the same equations
-   in mode `append(out,out,in)`. A known tuple of length n
-   admits n+1 ordered splits in the second mode. Prove each answer satisfies
-   the same concatenation relation and no bindings leak between alternatives.
-   This tests backwards execution without a general suspension scheduler.
-2. **Refinements.** Track the lengths of both components of a split and
-   prove their sum is the input length. Explore automatic proofs of
+1. **Composing calls.** Let a query feed the output of a split to
+   another tuple goal. Prove that the output bindings remain isolated
+   across alternatives when the caller reuses them.
+2. **Refinements.** Carry the proved component length relation into
+   contracts for callers. Explore automatic proofs of
    all-rank obligations for a decidable subset of recurrences. Keep
    arbitrary executable predicates as filters. Using one as an assertion requires evidence that
    it succeeds exactly once on the inputs reaching it.
@@ -907,10 +911,18 @@ cp *.v "$proofdir/"
   coqc ModeEvidence.v
   coqc ModeChecks.v
   coqc Review24Checks.v
+  coqc ModeSpecialise.v
+  coqc TupleSamples.v
   coqc TuplePatterns.v
+  coqc TuplePrecision.v
   coqc TuplePatternAgreement.v
   coqc TuplePatternChecks.v
-  coqchk -bytecode-compiler yes -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks Review10Checks Review11Checks Review12Checks Review13Checks UnknownChecks DisciplineChecks Review15Further Balanced Review16Checks Review17Checks ClassUnfold ClassEquations ConsumerBoundary InterfaceChecks OrderedCore OrderedExamples SetCore SetProbes SetChecks SetBattery CollectorCut Review19Checks SharingBoundary Review20Checks BindingBoundary Review21Checks Review24Checks TuplePatternChecks
+  coqc Review25Checks.v
+  coqc TupleRecursion.v
+  coqc TupleRecursiveAgreement.v
+  coqc TupleRecursiveChecks.v
+  coqc TupleBridge.v
+  coqchk -bytecode-compiler yes -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks Review10Checks Review11Checks Review12Checks Review13Checks UnknownChecks DisciplineChecks Review15Further Balanced Review16Checks Review17Checks ClassUnfold ClassEquations ConsumerBoundary InterfaceChecks OrderedCore OrderedExamples SetCore SetProbes SetChecks SetBattery CollectorCut Review19Checks SharingBoundary Review20Checks BindingBoundary Review21Checks Review24Checks TuplePatternChecks Review25Checks TuplePrecision TupleRecursiveChecks TupleBridge
 )
 ```
 

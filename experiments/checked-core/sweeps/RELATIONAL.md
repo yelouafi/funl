@@ -216,8 +216,13 @@ Run from the **repository root** using an absolute `proofdir` containing
 `TuplePatternChecks.vo`. The Machine represents lists by nested pairs
 ending in `()`. Coq uses flat lists of numbers. The script reads the
 Machine's ordered answers, including duplicates, and turns them into
-Coq assertions. It covers both directions of three relations on every
-list over 1, 2 and 3 through length three, plus two longer tails.
+Coq assertions. The original 252 runs cover both directions of three
+relations on every list over 1, 2 and 3 through length three, plus two
+longer tails. Another 88 runs address a gap from Review 25. Three
+clauses rotate a prefix of width three, each testing a different tag.
+The checker must see that at most one succeeds, whether the tag is
+first on the left or second on the right. Two extra inputs put the
+sparse tag 100 on each side with a nonempty tail.
 
 ```sh
 node --input-type=module > "$proofdir/TupleProbes.v" <<'TUPLES'
@@ -229,6 +234,9 @@ const twice = tag + " twice(xs: any, ys: any) := tag[xs,ys] | tag[xs,ys];";
 const swap = "swap2(xs: any, ys: any) := (xs = (); ys = ()) | " +
   "(exists h { xs = (h, ()); ys = (h, ()) }) | " +
   "(exists a,b,t { xs = (a,(b,t)); ys = (b,(a,t)) });";
+const rotate = "rotate(xs: any, ys: any) := " + [1,2,100].map(n =>
+  "(exists a,b,t { xs = (" + n + ",(a,(b,t))); ys = (b,(" + n + ",(a,t))) })"
+).join(" | ") + ";";
 const nested = xs => xs.reduceRight((t, h) => "(" + h + ", " + t + ")", "()");
 const list = xs => "[" + xs.join(";") + "]";
 function read(text) {
@@ -243,12 +251,24 @@ for (let n = 1; n <= 3; n++) {
 }
 inputs.push(Array(16).fill(1), Array(32).fill(3));
 console.log("Require Import TuplePatternChecks TuplePatterns ModeChecks. Import ListNotations.");
+console.log(`
+Definition rotateCase n := Def Transparent
+  [Spec [true;true;true;false;false;false] 0 (Some 1);
+   Spec [false;false;false;true;true;true] 0 (Some 1)]
+  (Then (bindTo (Slot 0) n) (Then (bindTo (Slot 4) n)
+    (Then (Eq (Slot 1) (Slot 5)) (Eq (Slot 2) (Slot 3))))).
+Definition rotateLib := map rotateCase [1;2;100].
+Definition rotate3 := TuplesOf [fwd 0 1;TuplePatternChecks.rev 0 1]
+  [Pattern 3 3 Rest 0;Pattern 3 3 Rest 1;Pattern 3 3 Rest 2].
+Example rotateBounds : certifyTuples rotateLib rotate3 = exact 0.
+Proof. vm_compute. reflexivity. Qed.`);
 let runs = 0;
-for (const [src, name, coq] of [
-  [tag, "tag", "[pick Declared] tag"],
-  [twice, "twice", "[pick Declared] twiceTag"],
-  [swap, "swap2", "swapLib swapTwo"]
-]) for (const xs of inputs) for (const way of ["Forward", "Backward"]) {
+for (const [src, name, coq, cases] of [
+  [tag, "tag", "[pick Declared] tag", inputs],
+  [twice, "twice", "[pick Declared] twiceTag", inputs],
+  [swap, "swap2", "swapLib swapTwo", inputs],
+  [rotate, "rotate", "rotateLib rotate3", [...inputs,[100,7,4,8],[4,100,7,8]]]
+]) for (const xs of cases) for (const way of ["Forward", "Backward"]) {
   const args = way === "Forward" ? nested(xs) + ",r" : "r," + nested(xs);
   const query = src + " exists r { " + name + "[" + args + "]; r }";
   const result = new Machine(parse(query)).run();
@@ -257,7 +277,66 @@ for (const [src, name, coq] of [
   console.log("Example tupleProbe" + ++runs + " : runTuples " + coq + " " + way +
     " " + list(xs) + " = " + list(answers) + ". Proof. vm_compute. reflexivity. Qed.");
 }
-assert.equal(runs, 252);
+assert.equal(runs, 340);
 TUPLES
 (cd "$proofdir" && coqc TupleProbes.v && coqchk -bytecode-compiler yes -silent TupleProbes)
 ```
+
+## Review 25
+
+Use an absolute `proofdir` from the [relational build](../RELATIONAL-TARGETS.md#try-the-checker).
+Use separate directories for the Review 24 and 25 corpora since each
+generates modules named `CmpBase` and `Cmp0` through `Cmp7` with
+different expectations. Run from `experiments/checked-core`.
+
+```sh
+JOBS=3 bash sweeps/Review25.sh "$proofdir"
+```
+
+Append `numeric` or `tuple` for just that part. [The script](Review25.sh)
+uses the [Review 25 appendix](../REVIEW-25.md#appendix-tests) with two
+changes for tuple checking. The revised single examples are part of
+[Review25Checks.v](../Review25Checks.v), leaving the appendix's
+adversarial sweeps and law checks intact. The expected number of
+definitions passing both observed ranges increases from 498 to 506.
+
+- The numeric comparison runs 107,672 programs. The public evaluator
+  runs 83,065 without a fault. All 74,552 accepted transparent queries
+  have exact counts. [Open25.v](Open25.v) checks the additional split
+  of 7,325 examples involving open returns.
+- The tuple comparison checks 40,480 Machine runs and 36,432 count
+  promises over 506 definitions. The count comparison allows uncertainty.
+  A separate assertion checks acceptance of both observed ranges for
+  **every** definition. The other sweeps check 11,088 candidate cases,
+  agreement for 264 relations and the eight laws with problematic operands.
+
+The numeric comparison uses the independent interpreter. To compare
+it directly with the Machine, run the differential portion of the
+[Review 23 script](../REVIEW-23.md#appendix-interpreter-and-tests) from
+the repository root, as modified for the public evaluator. Expect
+83,065 agreements. Stop before the old interpreter's assertions.
+
+````sh
+sed -n '/^```ts$/,/^```$/p' experiments/checked-core/REVIEW-23.md |
+  sed '1d;$d' |
+  sed '/throw new Refused("reject", "an arm returns/d; /const sortedClasses =/,$d' |
+  node --input-type=module-typescript
+````
+
+## Recursive relations
+
+From the repository root, use the same absolute `proofdir` with
+`TupleRecursiveChecks.vo` compiled.
+
+```sh
+node scripts/checked-recursive.ts > "$proofdir/RecursiveProbes.v"
+(cd "$proofdir" && coqc RecursiveProbes.v && coqchk -bytecode-compiler yes -silent RecursiveProbes)
+```
+
+[checked-recursive.ts](../../../scripts/checked-recursive.ts) turns 630 completed Machine runs into Coq
+trace assertions. Each of append, duplicate append and the bit-flipping
+relation has 169 forward calls on pairs of lists through length two and
+41 backward calls through length three plus a length-12 input. The
+alphabet is 0, 1 and 7. A mismatch of order, multiplicity, contents or
+completion fails the comparison. These finite tests complement the
+[proofs for arbitrary lengths](../RECURSIVE-TUPLES.md).

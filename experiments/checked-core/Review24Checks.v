@@ -183,7 +183,7 @@ Theorem unproved_for_every_body d ds :
 Proof.
   intros C V R. unfold infer.
   destruct (certify (d::ds)); [|discriminate].
-  cbn [guarded3 probe inspect interfaces exportMode].
+  cbn [guarded3 probe inspect interfaces interfacesUsing exportMode].
   unfold exportMode. rewrite V.
   assert (U: forall n, lookup (modes d) [Some n] = Some test) by (intros; exact R).
   cbn [map load get]. now rewrite !U.

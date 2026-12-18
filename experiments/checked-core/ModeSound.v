@@ -1,12 +1,12 @@
 Require Export ModeChecker.
 Import ListNotations.
 
-Lemma get_code L f t s : injection L f -> litLimit t <= L ->
+Lemma get_code L f t s : injection L f -> incl (termValues t) L ->
   get (code f s) t = option_map f (get s t).
 Proof.
   intros [I F] H. destruct t as [i|n]; simpl in *.
   - revert i. induction s; intros [|i]; simpl; auto.
-  - rewrite F by lia. reflexivity.
+  - rewrite F by (apply H; now left). reflexivity.
 Qed.
 Lemma write_code f t a s :
   write (code f s) t (option_map f a) = code f (write s t a).
@@ -21,11 +21,11 @@ Proof.
   change (save (write (code f s) a (option_map f x)) ts (code f xs) = code f (save (write s a x) ts xs)).
   rewrite write_code. auto.
 Qed.
-Lemma load_code L f ts s : injection L f -> argLimit ts <= L ->
+Lemma load_code L f ts s : injection L f -> incl (argValues ts) L ->
   load (code f s) ts = code f (load s ts).
 Proof.
-  intros F. induction ts; simpl; auto. intros H. unfold argLimit in H. simpl in H.
-  f_equal; [apply (get_code L); auto;lia|apply IHts; unfold argLimit; lia].
+  intros F. induction ts; simpl; auto. intros H. unfold argValues in H. simpl in H.
+  f_equal; [apply (get_code L); [auto|eapply included_left;exact H]|apply IHts;eapply included_right;exact H].
 Qed.
 Lemma full_code f s : full (code f s) = full s.
 Proof. induction s as [|[|] s IH]; simpl; auto. Qed.
@@ -40,7 +40,7 @@ Proof.
   { induction ts; simpl; auto. rewrite valid_code,IHts; auto. }
   unfold allowed,outputs. rewrite V. f_equal. f_equal. rewrite !flat_map_concat_map.
   f_equal. apply map_ext. intros [i|a]; auto.
-  rewrite (get_code L f (Slot i) s F) by (simpl; lia).
+  rewrite (get_code L f (Slot i) s F) by (intros v []).
   destruct (get s (Slot i)) as [|]; reflexivity.
 Qed.
 
@@ -87,7 +87,7 @@ Qed.
 Definition respects L n f (k:consumer) (h:frame -> trace) :=
   forall m g, later L n f m g -> forall s, accounts (k m (code g s)) (h s).
 Definition soundAction L (act:action) (impl:frame -> trace) :=
-  forall n f s k h, L <= n -> injection L f -> respects L n f k h ->
+  forall n f s k h, incl L n -> injection L f -> respects L n f k h ->
     accounts (act n (code f s) k) (bind (impl s) h).
 
 Lemma bind_unit s k : bind (unit s) k = k s.
@@ -106,7 +106,7 @@ Proof.
   change (accounts (k n (code f s)) (bind (unit s) h)). rewrite bind_unit.
   apply K,this_world,F.
 Qed.
-Lemma eq_code L f s x y : injection L f -> litLimit x <= L -> litLimit y <= L ->
+Lemma eq_code L f s x y : injection L f -> incl (termValues x) L -> incl (termValues y) L ->
   equate (code f s) x y = map (liftAnswer f) (equate s x y).
 Proof.
   intros F X Y. unfold equate. rewrite !valid_code.
@@ -124,23 +124,23 @@ Qed.
 
 Theorem inspect_sound L lib impl g :
   (forall i, soundAction L (lib i) (impl i)) ->
-  literals g <= L -> soundAction L (inspect lib g) (run impl g).
+  incl (literals g) L -> soundAction L (inspect lib g) (run impl g).
 Proof.
   intros Library. induction g; intros B n f s k h N F K; cbn [literals] in B;
     cbn [inspect run].
   - rewrite bind_unit. eapply K,this_world; auto.
   - apply empty_exact.
-  - rewrite (eq_code L) by (auto;lia). eapply forward_sound; eauto.
+  - rewrite (eq_code L) by (eauto using included_left,included_right). eapply forward_sound; eauto.
     unfold equate. destruct (_ && _); [|simpl;lia].
     destruct (get s x), (get s y), x,y; try destruct (_ =? _); simpl; lia.
   - unfold readSlot. rewrite (get_code L) by auto.
     destruct (get s x) as [|]; [|right;left;reflexivity].
     cbn [option_map present forward].
     rewrite bind_unit. apply (K n f (this_world L n f F)).
-  - rewrite bind_app. apply accounts_plus; [eapply IHg1|eapply IHg2]; eauto;lia.
-  - rewrite bind_assoc. eapply IHg1; [lia|eauto|exact F|].
-    intros m u E r. apply (IHg2 ltac:(lia) m u r k h).
-    + destruct E as [M _]. lia.
+  - rewrite bind_app. apply accounts_plus; [eapply IHg1|eapply IHg2]; eauto using included_left,included_right.
+  - rewrite bind_assoc. eapply IHg1; [eapply included_left;exact B|eauto|exact F|].
+    intros m u E r. apply (IHg2 (included_right _ _ _ B) m u r k h).
+    + destruct E as [M _]. eapply incl_tran; eauto.
     + apply E.
     + intros p v D. apply K. eapply later_trans; eauto.
   - rewrite bind_assoc. change (None::code f s) with (code f (None::s)).
@@ -148,16 +148,16 @@ Proof.
     destruct r as [|a r]; [exact (K m u E [])|exact (K m u E r)].
   - rewrite (allowed_code L f args s F). unfold invoke.
     destruct (allowed s args); [|right;left;reflexivity]. rewrite bind_assoc.
-    rewrite (load_code L f args s F B). eapply Library; [lia|exact F|].
+    rewrite (load_code L f args s F B). eapply Library; [apply incl_appl,N|exact F|].
     intros m u [M [U R]] r. rewrite bind_unit.
-    rewrite <- (retains_frame _ _ _ s R (Nat.le_max_r _ _)),save_code.
-    apply K. split; [lia|]. split; auto. intros a E. apply R;lia.
+    rewrite <- (retains_frame _ _ _ s R ltac:(apply incl_appr,incl_refl)),save_code.
+    apply K. split; [eapply included_left;exact M|]. split; auto. intros a E. apply R,in_or_app;auto.
   - right;left;reflexivity.
 Qed.
 
 Lemma checked_sound L lib impl d :
   (forall i, soundAction L (lib i) (impl i)) ->
-  literals (body d) <= L ->
+  incl (literals (body d)) L ->
   soundAction L (checkedBody lib d) (fun s => bind (run impl (body d) s) finish).
 Proof.
   intros S B n f s k h N F K. unfold checkedBody. rewrite bind_assoc.
@@ -167,18 +167,18 @@ Proof.
 Qed.
 
 Theorem opaque_sound L c impl :
-  forall n f s k h, L <= n -> injection L f -> respects L n f k h ->
+  forall n f s k h, incl L n -> injection L f -> respects L n f k h ->
   covers (complete s) (Bounds (lower c) (upper c)) (impl s) ->
   accounts (opaque c n (code f s) k) (bind (impl s) h).
 Proof.
   intros n f s k h N F K C. unfold opaque. eapply accounts_repeat; [exact C|].
   intros r R. rewrite <- code_fill.
   eapply (visit_cases possible (fun b => accounts b (h r)) (fun a b => accounts_possible a b (h r)) L _ r (pin_fill _ _ R)).
-  - lia.
+  - apply incl_appl,N.
   - exact F.
-  - rewrite code_fill,reserve_fill. lia.
-  - intros m g [G [I T]]. apply K. split; [lia|]. split; auto.
-    intros a A. apply T;lia.
+  - rewrite code_fill,reserve_fill. apply incl_appr,incl_refl.
+  - intros m g [G [I T]]. apply K. split; [eapply included_left;exact G|]. split; auto.
+    intros a A. apply T,in_or_app;auto.
 Qed.
 
 
@@ -224,7 +224,7 @@ Definition meets d (impl:frame -> trace) := forall s c,
 Theorem definition_sound L lib impl d :
   (forall i, soundAction L (lib i) (impl i)) ->
   (forall i s, stable s (impl i s)) ->
-  literals (body d) <= L ->
+  incl (literals (body d)) L ->
   ok (checkDef lib L d) = true -> meets d (execute impl d).
 Proof.
   intros S T B D s c E. destruct (check_entry _ _ _ _ _ D E) as [A H].
@@ -233,8 +233,8 @@ Proof.
           (bind (run impl (body d) s) finish)).
   refine (enumerate_cases (fun b => ok b = true -> P) (implication_join P) L _
     s (pin_inputs s) L (fun x=>x) (fun n r=>assess c (checkedBody lib d n r count))
-    (le_n _) (identity L) _ _ _).
-  - rewrite static_inputs,empty_inputs; lia.
+    (incl_refl _) (identity L) _ _ _).
+  - rewrite static_inputs,empty_inputs; intros v [].
   - intros m g [M [G R]] O. eapply pass; [exact O|].
     apply covered_complete; [|apply run_stable,T].
     pose proof (checked_sound L lib impl d S B m g s count unit M G (terminal _ _ _)) as V.
@@ -245,8 +245,8 @@ Qed.
 
 Lemma export_sound L lib impl d :
   (forall i, soundAction L (lib i) (impl i)) ->
-  exposed d <= L -> meets d (execute impl d) ->
-  soundAction L (exportMode lib d) (execute impl d).
+  incl (exposed d) L -> meets d (execute impl d) ->
+  soundAction L (exportMode opaque lib d) (execute impl d).
 Proof.
   intros I B A n f s k h N F K. unfold exportMode,lookup. rewrite mode_code.
   fold (lookup (modes d) s). destruct (lookup (modes d) s) eqn:E; [|unfold execute; rewrite E; right; left; reflexivity].
@@ -256,15 +256,15 @@ Proof.
 Qed.
 
 Theorem library_sound ds : ok (certify ds) = true ->
-  forall L, ceiling ds <= L -> forall i, soundAction L (interfaces ds i) (monitored ds i).
+  forall L, incl (visibleValues ds) L -> forall i, soundAction L (interfaces ds i) (monitored ds i).
 Proof.
   induction ds as [|d ds IH]; intros C L B i.
   - intros n f s k h N F K. right; left; reflexivity.
-  - apply ok_require in C as [T H]. specialize (IH T). cbn [ceiling] in B.
-    destruct i; cbn [interfaces monitored]; [|apply IH; lia].
-    apply export_sound; [apply IH; lia|lia|].
-    eapply (definition_sound (budget d ds) (interfaces ds) (monitored ds) d);
-      [apply IH|apply monitored_stable| |exact H]; unfold budget; lia.
+  - apply ok_require in C as [T H]. specialize (IH T). cbn [visibleValues] in B.
+    destruct i; cbn [interfaces interfacesUsing monitored]; [|apply IH; eapply included_right;exact B].
+    apply export_sound; [apply IH; eapply included_right;exact B|eapply included_left;exact B|].
+    eapply (definition_sound (basis d ds) (interfaces ds) (monitored ds) d);
+      [apply IH|apply monitored_stable| |exact H]; unfold basis; auto using incl_appl,incl_appr,incl_refl.
 Qed.
 
 (* The lookup and the proof refer to one definition and one library.
@@ -272,18 +272,18 @@ Qed.
 Theorem monitored_certified_modes d ds : ok (certify (d::ds)) = true ->
   meets d (monitored (d::ds) 0).
 Proof.
-  intros C. apply ok_require in C as [T H]. eapply (definition_sound (budget d ds) (interfaces ds) (monitored ds) d);
-    [apply (library_sound ds T); unfold budget; lia|apply monitored_stable| |exact H];
-    unfold budget; lia.
+  intros C. apply ok_require in C as [T H]. eapply (definition_sound (basis d ds) (interfaces ds) (monitored ds) d);
+    [apply (library_sound ds T); unfold basis; auto using incl_appl,incl_appr,incl_refl|apply monitored_stable| |exact H];
+    unfold basis; auto using incl_appl,incl_appr,incl_refl.
 Qed.
 Theorem query_evidence ds g s : ok (certify ds) = true ->
   accounts (infer ds g s) (run (monitored ds) g s).
 Proof.
   intro T. unfold infer. destruct (certify ds) eqn:C; [|discriminate].
-  set (L:= Nat.max (ceiling ds) (literals g)).
+  set (L:= visibleValues ds ++ literals g).
   pose proof (inspect_sound L _ _ g (library_sound ds ltac:(rewrite C; reflexivity)
-    L (Nat.le_max_l _ _)) (Nat.le_max_r _ _) L (fun x => x) s count unit
-    (le_n _) (identity _) (terminal _ _ _)) as H.
+    L ltac:(apply incl_appl,incl_refl)) ltac:(apply incl_appr,incl_refl) L (fun x => x) s count unit
+    (incl_refl _) (identity _) (terminal _ _ _)) as H.
   assert (E:code (fun x => x) s = s).
   { clear. unfold code. induction s as [|[|] s IH]; simpl; auto; f_equal; exact IH. }
   rewrite bind_return,E in H. exact H.
@@ -303,13 +303,13 @@ Print Assumptions monitored_infer_sound.
 
 (* Replacing a certified hidden implementation cannot change a client's
    answer, even through intervening transparent definitions. Private
-   literals are excluded from the client's enumeration budget as well. *)
+   literals are excluded from the client's enumeration basis as well. *)
 Lemma hidden_interface newer earlier ms g h :
   let left := newer ++ Def Declared ms g :: earlier in
   let right := newer ++ Def Declared ms h :: earlier in
-  interfaces left = interfaces right /\ ceiling left = ceiling right.
+  interfaces left = interfaces right /\ visibleValues left = visibleValues right.
 Proof.
-  induction newer as [|d newer IH]; cbn [app interfaces ceiling].
+  induction newer as [|d newer IH]; cbn [app interfaces interfacesUsing visibleValues].
   - split; reflexivity.
   - destruct IH as [A B]. now rewrite A,B.
 Qed.

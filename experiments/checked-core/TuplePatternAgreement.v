@@ -1,7 +1,6 @@
-(* A pair of fully specified tuples can be tested from either side.
-   If each prefix relation offers both directions and the all-input
-   test, the two traversals count the same occurrences of that pair. *)
-Require Export TuplePatterns.
+(* Both certified directions determine multiplicities for a pair.
+   Specialising either public run to that pair needs no third mode. *)
+Require Export TuplePatterns ModeSpecialise.
 Import ListNotations.
 
 Definition ground := map (@Some nat).
@@ -130,23 +129,11 @@ Proof.
   destruct (aligns w p xs ys), (matches (joined w p xs ys) (Give r)); simpl; congruence.
 Qed.
 
-Lemma indexed_agreement ds i d s b c k :
-  ok (certify ds) = true -> nth_error ds i = Some d ->
-  lookup (modes d) s = Some c -> lookup (modes d) b = Some k -> extends s b ->
-  program ds i b = filter (matches b) (program ds i s).
-Proof.
-  revert i. induction ds as [|a ds IH]; intros [|i] C N L R E; try discriminate.
-  - inversion N; subst. eapply mode_agreement; eauto.
-  - apply IH; auto. apply ok_require in C. apply C.
-Qed.
 Definition testMode p := repeat true (leftWidth p) ++ repeat true (rightWidth p).
-Definition supports ms dirs :=
-  match findDirection ms dirs with Some _ => true | _ => false end.
 Definition linked ds p :=
   match nth_error ds (relation p) with
   | Some d => let ms := modes d in
       supports ms (prefixMode Forward p) && supports ms (prefixMode Backward p)
-        && supports ms (testMode p)
   | None => false end.
 Lemma joined_entry w p xs ys :
   fits w p (length xs) = true -> fits (other w) p (length ys) = true ->
@@ -174,9 +161,9 @@ Proof.
   intros C L. unfold runClause. destruct (fits w p (length xs)) eqn:F.
   2: { unfold aligns. rewrite F. reflexivity. }
   unfold linked in L. destruct (nth_error ds (relation p)) as [d|] eqn:N; [|discriminate].
-  apply andb_true_iff in L as [A T]. apply andb_true_iff in A as [P Q].
+  apply andb_true_iff in L as [P Q].
   assert (D:supports (modes d) (prefixMode w p) = true) by (destruct w;auto).
-  unfold supports in D,T.
+  unfold supports in D.
   destruct (findDirection _ (prefixMode w p)) as [c|] eqn:M; [|discriminate].
   assert (E: lookup (modes d) (inputFrame w p xs) = Some c).
   { unfold lookup. rewrite entry_mode by exact F. exact M. }
@@ -184,9 +171,7 @@ Proof.
   destruct (aligns _ _ _ _) eqn:G; [|reflexivity].
   unfold aligns in G. apply andb_true_iff in G as [B _].
   apply andb_true_iff in B as [_ B]. destruct (joined_entry _ _ _ _ F B) as [J X].
-  destruct (findDirection _ (testMode p)) as [k|] eqn:K; [|discriminate].
-  f_equal. symmetry. apply (indexed_agreement _ _ _ _ _ _ k C N E); auto.
-  unfold lookup. rewrite J. exact K.
+  f_equal. symmetry. apply (without_test _ _ _ _ _ _ C N E); auto.
 Qed.
 Theorem tuple_agreement ds d xs ys :
   ok (certify ds) = true -> forallb (linked ds) (rules d) = true ->
@@ -203,3 +188,25 @@ Proof.
     try congruence; reflexivity.
 Qed.
 Print Assumptions tuple_agreement.
+
+Lemma inferred_support ds d w :
+  ok (inferTuples ds d w) = true ->
+  ok (certify ds) = true /\ forallb (supportsClause ds w) (rules d) = true.
+Proof.
+  unfold inferTuples. destruct (certifyTuples ds d) eqn:T; [|discriminate].
+  destruct (findDirection _ _) as [c|] eqn:E; [|discriminate]. intros _.
+  destruct (tuple_checked ds d w c ltac:(rewrite T;auto) E) as [A B].
+  unfold checkPrefixes in B. destruct (forallb _ _); [auto|discriminate].
+Qed.
+Corollary accepted_directions_agree ds d xs ys :
+  ok (inferTuples ds d Forward) = true -> ok (inferTuples ds d Backward) = true ->
+  hits ys (runTuples ds d Forward xs) = hits xs (runTuples ds d Backward ys).
+Proof.
+  intros F B. apply inferred_support in F as [C F].
+  apply inferred_support in B as [_ B]. apply tuple_agreement; auto.
+  rewrite forallb_forall in *. intros p P.
+  specialize (F p P). specialize (B p P).
+  unfold supportsClause in *. unfold linked.
+  destruct (nth_error ds _); [rewrite F,B;auto|discriminate].
+Qed.
+Print Assumptions accepted_directions_agree.

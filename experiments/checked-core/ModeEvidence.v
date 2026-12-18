@@ -56,7 +56,7 @@ Definition clearLib := Forall (fun d => visible d = Transparent).
 Lemma visible_faithful ds :
   clearLib ds -> forall i, faithfulAction (interfaces ds i) (monitored ds i).
 Proof.
-  intros H. induction H as [|d ds V H IH]; intros [|i]; cbn [interfaces monitored];
+  intros H. induction H as [|d ds V H IH]; intros [|i]; cbn [interfaces interfacesUsing monitored];
     try apply IH; intros n s k h K; try apply fault_ok.
   unfold exportMode,execute. destruct (lookup _ _); [|apply fault_ok].
   rewrite V. unfold checkedBody. rewrite bind_assoc. apply inspect_faithful; auto.
@@ -116,16 +116,16 @@ Qed.
    The independent completion of a hidden call uses 'possible' instead. *)
 Lemma row_problem ms n k e :
   enumerate (inputs ms) n k = Problem e ->
-  exists m s, n <= m /\ mode s = ms /\ k m s = Problem e.
+  exists m s, incl n m /\ mode s = ms /\ k m s = Problem e.
 Proof.
   revert n k. induction ms as [|[|] ms IH]; intros n k H.
-  - exists n,[]. repeat split; auto.
-  - change (choose (seq 0 (S n)) (fun a =>
-      enumerate (inputs ms) (S n) (fun j r => k j (Some a::r))) = Problem e) in H.
+  - exists n,[]. repeat split; auto using incl_refl.
+  - change (choose (choices n) (fun a =>
+      enumerate (inputs ms) (a::n) (fun j r => k j (Some a::r))) = Problem e) in H.
     apply chosen_problem in H as [a [_ H]]; [|discriminate].
-    destruct (IH _ _ H) as [m [s [B [E K]]]]. exists m,(Some a::s). simpl. rewrite E. repeat split; auto; lia.
+    destruct (IH _ _ H) as [m [s [B [E K]]]]. exists m,(Some a::s). simpl. rewrite E. repeat split; auto. intros v J. apply B. right;auto.
   - change (enumerate (inputs ms) n (fun j r => k j (None::r)) = Problem e) in H.
-    destruct (IH _ _ H) as [m [s [B [E K]]]]. exists m,(None::s). simpl. rewrite E. repeat split; auto; lia.
+    destruct (IH _ _ H) as [m [s [B [E K]]]]. exists m,(None::s). simpl. rewrite E. repeat split; auto.
 Qed.
 
 
@@ -152,20 +152,46 @@ Definition counterexample d ds c s e :=
   (In (Fault e) t \/ (e = CountViolation /\
        (length t < lower c \/ ~ within (upper c) (length t)))).
 
-Theorem mode_witness d ds c e :
+Lemma checked_row d ds c e :
   ok (certify ds) = true ->
-  checkMode (budget d ds) (interfaces ds) d c = Problem e ->
-  e <> Inconclusive -> e <> UncertainPath ->
-  exists s, counterexample d ds c s e.
+  checkMode (basis d ds) (interfaces ds) d c = Problem e ->
+  exists s b, mode s = directions c /\ assess c b = Problem e /\
+    accounts b (bind (run (monitored ds) (body d) s) finish).
 Proof.
-  intros C H A B. unfold checkMode in H.
-  apply row_problem in H as [m [s [M [V T]]]]. exists s. split; [exact V|].
-  pose proof (checked_sound (budget d ds) _ _ d
-     (library_sound ds C _ (Nat.le_max_r _ _)) (Nat.le_max_l _ _)
+  intros C H. unfold checkMode in H.
+  apply row_problem in H as [m [s [M [V T]]]].
+  pose proof (checked_sound (basis d ds) _ _ d
+     (library_sound ds C _ ltac:(unfold basis;apply incl_appr,incl_refl)) ltac:(unfold basis;apply incl_appl,incl_refl)
      m _ s count unit M (identity _) (terminal _ _ _)) as E.
   assert (I : code (fun x=>x) s = s).
   { clear. unfold code. induction s as [|[|] s IH]; simpl; auto; f_equal; exact IH. }
-  rewrite bind_return,I in E. eapply assessed_problem; eauto.
+  rewrite bind_return,I in E.
+  exists s, (checkedBody (interfaces ds) d m s count). auto.
+Qed.
+
+Theorem mode_witness d ds c e :
+  ok (certify ds) = true ->
+  checkMode (basis d ds) (interfaces ds) d c = Problem e ->
+  e <> Inconclusive -> e <> UncertainPath ->
+  exists s, counterexample d ds c s e.
+Proof.
+  intros C H. destruct (checked_row _ _ _ _ C H) as [s [b [V [T A]]]].
+  intros. exists s. split; [exact V|]. eapply assessed_problem; eauto.
+Qed.
+
+Lemma rejected_entry d ds e :
+  ok (certify ds) = true -> certify (d::ds) = Problem e ->
+  verdict (Problem e) = Reject ->
+  exists c, In c (modes d) /\ checkMode (basis d ds) (interfaces ds) d c = Problem e.
+Proof.
+  intros C H R. change (require (certify ds)
+    (checkDef (interfaces ds) (basis d ds) d) = Problem e) in H.
+  assert (D : checkDef (interfaces ds) (basis d ds) d = Problem e).
+  { destruct (certify ds); [exact H|discriminate]. }
+  unfold checkDef in D. destruct (modes d) as [|a ms]; [inversion D; subst; discriminate|].
+  destruct (wellFormed _ _); [|inversion D; subst; discriminate].
+  apply chosen_problem in D as [c [I E]]; [|discriminate].
+  exists c; auto.
 Qed.
 
 Theorem rejected_definition d ds e :
@@ -173,13 +199,7 @@ Theorem rejected_definition d ds e :
   verdict (Problem e) = Reject ->
   exists c s, In c (modes d) /\ counterexample d ds c s e.
 Proof.
-  intros C H R. change (require (certify ds)
-    (checkDef (interfaces ds) (budget d ds) d) = Problem e) in H.
-  assert (D : checkDef (interfaces ds) (budget d ds) d = Problem e).
-  { destruct (certify ds); [exact H|discriminate]. }
-  unfold checkDef in D. destruct (modes d) as [|a ms]; [inversion D; subst; discriminate|].
-  destruct (wellFormed _ _); [|inversion D; subst; discriminate].
-  apply chosen_problem in D as [c [I E]]; [|discriminate].
+  intros C H R. destruct (rejected_entry _ _ _ C H R) as [c [I E]].
   destruct (mode_witness d ds c e C E) as [s W];
     [intros ->;discriminate|intros ->;discriminate|].
   exists c,s. auto.
@@ -226,36 +246,37 @@ Proof.
   - intros a R [E|[]]. subst; contradiction.
 Qed.
 
-Lemma no_open_bind t k : ~ In (Fault OpenReturn) t ->
-  (forall r, ~ In (Fault OpenReturn) (k r)) -> ~ In (Fault OpenReturn) (bind t k).
+Lemma excludes_bind e t k : ~ In (Fault e) t ->
+  (forall r, ~ In (Fault e) (k r)) -> ~ In (Fault e) (bind t k).
 Proof.
-  intros N K I. apply in_flat_map in I as [[r|e] [H A]].
+  intros N K I. apply in_flat_map in I as [[r|f] [H A]].
   - apply (K r), A.
   - destruct A as [A|[]]. rewrite <- A in N. auto.
 Qed.
-Lemma no_open_query ds g : ok (certify ds) = true ->
-  forall s, ~ In (Fault OpenReturn) (run (monitored ds) g s).
+Lemma excludes_query e ds g :
+  (e = OpenReturn \/ e = CountViolation) -> ok (certify ds) = true ->
+  forall s, ~ In (Fault e) (run (monitored ds) g s).
 Proof.
-  intro C. assert (N : forall i s, ~ In (Fault OpenReturn) (monitored ds i s)).
+  intros W C. assert (N : forall i s, ~ In (Fault e) (monitored ds i s)).
   { clear g. induction ds as [|d ds IH]; intros [|i] s; cbn [monitored];
-      try (intros [E|[]]; discriminate).
+      try (destruct W as [-> | ->]; intros [E|[]]; discriminate).
     - destruct (lookup (modes d) s) eqn:E.
       + destruct (monitored_certified_modes _ _ C s _ E) as [T _].
-        rewrite Forall_forall in T. intro I. apply (T (Fault OpenReturn)), I.
-      + unfold execute. rewrite E. intros [D|[]]. discriminate.
+        rewrite Forall_forall in T. intro I. apply (T (Fault e)), I.
+      + unfold execute. rewrite E. destruct W as [-> | ->]; intros [D|[]]; discriminate.
     - apply IH. apply ok_require in C. apply C. }
-  induction g; intros s; cbn [run]; try (intros [E|[]]; discriminate).
+  induction g; intros s; cbn [run]; try (destruct W as [-> | ->]; intros [E|[]]; discriminate).
   - simpl; tauto.
-  - unfold equate. destruct (_ && _); [|intros [E|[]];discriminate].
+  - destruct W as [-> | ->]; unfold equate; destruct (_ && _); try (intros [E|[]];discriminate);
     destruct (get s x), (get s y), x,y; try destruct (_ =? _);
       simpl; intuition discriminate.
-  - unfold readSlot. destruct (present _); intros [E|[]]; discriminate.
+  - destruct W as [-> | ->]; unfold readSlot; destruct (present _); intros [E|[]]; discriminate.
   - rewrite in_app_iff. specialize (IHg1 s). specialize (IHg2 s). tauto.
-  - apply no_open_bind; auto.
-  - apply no_open_bind; auto. intros r [E|[]]; discriminate.
-  - unfold invoke. destruct (allowed _ _); [apply no_open_bind;auto|intros [E|[]];discriminate].
+  - apply excludes_bind; auto.
+  - apply excludes_bind; auto. intros r [E|[]]; discriminate.
+  - unfold invoke. destruct (allowed _ _); [apply excludes_bind;auto|destruct W as [-> | ->];intros [E|[]];discriminate].
     intros r [E|[]]; discriminate.
-  - destruct form; intros [E|[]]; discriminate.
+  - destruct W as [-> | ->]; destruct form; intros [E|[]]; discriminate.
 Qed.
 
 Theorem rejected_query ds g s e :
@@ -265,9 +286,69 @@ Theorem rejected_query ds g s e :
 Proof.
   intros C H R.
   pose proof (query_problem ds g s e C H ltac:(intros ->;discriminate)) as T.
-  assert (D : e <> OpenReturn) by (intros ->; apply (no_open_query ds g C s),T).
+  assert (D : e <> OpenReturn) by (intros ->; apply (excludes_query _ ds g (or_introl eq_refl) C s),T).
   apply (preserve_run _ _ g (preserve_library ds) s).
   - destruct e; simpl in *; intuition discriminate.
   - exact T.
 Qed.
 Print Assumptions rejected_query.
+
+
+(* In the public run, an open return is an actual incomplete row.
+   A count error witnesses a fault-free trace of the wrong length. *)
+Definition publicBad (c:contract) (e:issue) (t:trace) :=
+  match e with
+  | CountViolation => normal t /\ (length t < lower c \/ ~ within (upper c) (length t))
+  | OpenReturn => exists r, In (Give r) t /\ full r = false
+  | _ => In (Fault e) t
+  end.
+Lemma public_assess c b e ds g s :
+  ok (certify ds) = true ->
+  accounts b (bind (run (monitored ds) g s) finish) ->
+  assess c b = Problem e ->
+  verdict (Problem e) = Reject ->
+  publicBad c e (run (program ds) g s).
+Proof.
+  intros C A E R.
+  pose proof (assessed_problem c _ _ e A E
+    ltac:(intros ->;discriminate) ltac:(intros ->;discriminate)) as W.
+  destruct b as [l u|f].
+  - destruct A as [N _].
+    destruct W as [I|[-> W]].
+    + rewrite Forall_forall in N. exact (False_rect _ (N _ I)).
+    + rewrite (finish_transparent _ N) in W.
+      pose proof (normal_bind _ _ N) as B. rewrite <- (erase_clean _ _ _ B). split; auto.
+  - cbn [assess] in E. inversion E; subst.
+    destruct A as [->|I]; [discriminate|].
+    apply in_flat_map in I as [[r|v] [H K]].
+    + cbn [follow] in K. unfold finish in K. destruct (full r) eqn:D;
+        destruct K as [K|[]]; inversion K; subst.
+      exists r; split; auto. eapply preserve_run; [apply preserve_library|exact Logic.I|exact H].
+    + destruct K as [K|[]]. inversion K; subst.
+      destruct e; try discriminate.
+      * eapply preserve_run; [apply preserve_library|exact Logic.I|exact H].
+      * eapply preserve_run; [apply preserve_library|exact Logic.I|exact H].
+      * exfalso. apply (excludes_query _ _ g (or_introl eq_refl) C s), H.
+      * exfalso. apply (excludes_query _ _ g (or_intror eq_refl) C s), H.
+Qed.
+Theorem public_mode_witness d ds c e :
+  ok (certify ds) = true ->
+  checkMode (basis d ds) (interfaces ds) d c = Problem e ->
+  verdict (Problem e) = Reject ->
+  exists s, (mode s = directions c /\ publicBad c e (run (program ds) (body d) s)).
+Proof.
+  intros C H. destruct (checked_row _ _ _ _ C H) as [s [b [V [T A]]]].
+  intros. exists s. split; [exact V|]. eapply public_assess; eauto.
+Qed.
+
+Theorem public_rejected_definition d ds e :
+  ok (certify ds) = true -> certify (d::ds) = Problem e ->
+  verdict (Problem e) = Reject ->
+  exists c s, In c (modes d) /\ (mode s = directions c /\ publicBad c e (run (program ds) (body d) s)).
+Proof.
+  intros C H R. destruct (rejected_entry _ _ _ C H R) as [c [I E]].
+  destruct (public_mode_witness d ds c e C E R) as [s W].
+  exists c,s. auto.
+Qed.
+
+Print Assumptions public_rejected_definition.
