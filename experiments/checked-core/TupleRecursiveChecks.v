@@ -106,13 +106,13 @@ Example missing_or_bad_contracts :
     (Split []) = Problem MissingMode /\
   certifyRecursive appendLib (Recur (copyAt 0) (copyAt 0) None None) = Problem MissingMode /\
   certifyRecursive appendLib (Recur (copyAt 0) (copyAt 0) None
-    (Some (exactlyLine oneAnswer))) = Problem Inconclusive /\
+    (Some (exactlyLine oneAnswer))) = Problem CountViolation /\
   certifyRecursive appendLib (Recur (copyAt 0) (copyAt 0) None
-    (Some (exactlyLine (Line 0 1)))) = Problem Inconclusive /\
+    (Some (exactlyLine (Line 0 1)))) = Problem CountViolation /\
   certifyRecursive appendLib (Recur (copyAt 0) doubled (forwardMode appendRel) None)
-    = Problem Inconclusive /\
+    = Problem CountViolation /\
   certifyRecursive bitLib (Recur (copyAt 2) flip (forwardMode appendRel) None)
-    = Problem Inconclusive /\
+    = Problem CountViolation /\
   certifyRecursive [pick Declared] (Recur tag tag (forwardMode appendRel) None)
     = Problem Outside.
 Proof. vm_compute. repeat split. Qed.

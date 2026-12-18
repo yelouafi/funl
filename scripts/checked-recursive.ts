@@ -7,10 +7,29 @@ const base = "(xs = (); zs = ys)";
 const copy = "(exists a,t,r { xs = (a,t); zs = (a,r); rel[t,ys,r] })";
 const flip =
   "(exists a,b,t,r { xs = (a,t); zs = (b,r); ((a = 0; b = 1) | (a = 1; b = 0)); rel[t,ys,r] })";
-const programs = [
+const swap =
+  "(xs = (); ((ys = (); zs = ()) | (exists a { ys = (a,()); zs = (a,()) }) | " +
+  "(exists a,b,t { ys = (a,(b,t)); zs = (b,(a,t)) })))";
+const stepZero = "(exists t,r { xs = (0,t); zs = (0,r); rel[t,ys,r] })";
+const stop = (h: number) => "(xs = (); exists t { zs = (" + h + ",t); ys = zs })";
+
+type Program = {
+  coq: string;
+  clauses: readonly string[];
+  calls?: "branching" | "stopping";
+};
+const programs: readonly Program[] = [
   { coq: "appendLib appendRel", clauses: [base, copy] },
   { coq: "appendLib twiceAppend", clauses: [base, base, copy] },
   { coq: "bitLib mapBits", clauses: [base, flip] },
+  { coq: "swapLib swappedSuffix", clauses: [swap, copy] },
+  // Keep the duplicating example small. Its split trace grows exponentially.
+  { coq: "appendLib duplicateEach", clauses: [base, copy, copy], calls: "branching" },
+  ...[0, 1].map((h): Program => ({
+    coq: "alphabet (stop " + h + ")",
+    clauses: [stop(h), stepZero],
+    calls: "stopping",
+  })),
 ];
 
 const list = (xs: readonly (number | string)[]) => "[" + xs.join(";") + "]";
@@ -37,17 +56,17 @@ function parts(text: string) {
   throw new Error("Expected two tuples in " + text);
 }
 
-function inputs(depth: number): number[][] {
+function inputs(depth: number, alphabet = [0, 1, 7]): number[][] {
   if (depth === 0) return [[]];
-  const tails = inputs(depth - 1);
-  return [[], ...[0, 1, 7].flatMap((h) => tails.map((t) => [h, ...t]))];
+  const tails = inputs(depth - 1, alphabet);
+  return [[], ...alphabet.flatMap((h) => tails.map((t) => [h, ...t]))];
 }
 
 let runs = 0;
 console.log(
-  "Require Import TupleRecursiveChecks TupleRecursion TuplePatternAgreement. Import ListNotations.",
+  "Require Import TupleRecursiveChecks TupleRecursion TuplePatternAgreement TuplePatternChecks Review26Checks. Import ListNotations.",
 );
-for (const { coq, clauses } of programs) {
+for (const { coq, clauses, calls } of programs) {
   const source = "rel(xs: any, ys: any, zs: any) := " + clauses.join(" | ") + "; ";
   function compare(query: string, request: string, decode: (text: string) => string) {
     const result = new Machine(parse(source + query)).run();
@@ -65,7 +84,7 @@ for (const { coq, clauses } of programs) {
         ". Proof. vm_compute. reflexivity. Qed.",
     );
   }
-  for (const xs of inputs(2)) {
+  for (const xs of calls === "stopping" ? [] : inputs(2)) {
     for (const ys of inputs(2)) {
       compare(
         "exists z { rel[" + nested(xs) + "," + nested(ys) + ",z]; z }",
@@ -74,8 +93,10 @@ for (const { coq, clauses } of programs) {
       );
     }
   }
-  for (const zs of [...inputs(3), Array.from({ length: 12 }, (_, i) => i % 2)]) {
+  const splits = calls === "stopping" ? inputs(4, [0, 1, 2]) : inputs(3);
+  if (!calls) splits.push(Array.from({ length: 12 }, (_, i) => i % 2));
+  for (const zs of splits) {
     compare("exists x,y { rel[x,y," + nested(zs) + "]; (x,y) }", "Split " + list(zs), parts);
   }
 }
-assert.equal(runs, 630);
+assert.equal(runs, 4 * 210 + 209 + 2 * 121);

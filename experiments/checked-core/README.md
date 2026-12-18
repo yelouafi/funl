@@ -21,7 +21,8 @@ input length. [TuplePrecision.v](TuplePrecision.v) proves exact acceptance
 of count promises for supported directions in transparent libraries.
 
 **[Recursive tuples](RECURSIVE-TUPLES.md)** use one three-place relation to
-join or split tuples. The checker verifies affine bounds by induction.
+join or split tuples. A mode can promise fully bound answers and no
+faults on its own. Optional count bounds are checked by induction.
 For append, joining has one answer and splitting a tuple of length `n`
 has exactly `n+1`, shortest prefix first. [Try it](RECURSIVE-TUPLES.md#try-it).
 
@@ -733,7 +734,10 @@ versions. For a guarded definition with finite upper bound h,
 [Review 25](REVIEW-25.md) led to [shared input cases](TUPLE-PATTERNS.md)
 and [structural recursion](RECURSIVE-TUPLES.md).
 [TupleBridge.v](TupleBridge.v) connects both append modes to the earlier
-ground specifications. The following questions remain open.
+ground specifications. The [Review 26 examples](Review26Checks.v) cover
+safety without an upper count, shared input cases in recursive steps and
+[concrete counterexamples](RECURSIVE-TUPLES.md#when-a-proof-fails).
+The following questions remain open.
 
 1. **Composing calls.** Let a query feed the output of a split to
    another tuple goal. Prove that the output bindings remain isolated
@@ -918,11 +922,17 @@ cp *.v "$proofdir/"
   coqc TuplePatternAgreement.v
   coqc TuplePatternChecks.v
   coqc Review25Checks.v
+  coqc TupleTraversal.v
+  coqc TupleLines.v
+  coqc TupleInduction.v
+  coqc TupleWitness.v
   coqc TupleRecursion.v
+  coqc TupleCertificates.v
   coqc TupleRecursiveAgreement.v
   coqc TupleRecursiveChecks.v
+  coqc Review26Checks.v
   coqc TupleBridge.v
-  coqchk -bytecode-compiler yes -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks Review10Checks Review11Checks Review12Checks Review13Checks UnknownChecks DisciplineChecks Review15Further Balanced Review16Checks Review17Checks ClassUnfold ClassEquations ConsumerBoundary InterfaceChecks OrderedCore OrderedExamples SetCore SetProbes SetChecks SetBattery CollectorCut Review19Checks SharingBoundary Review20Checks BindingBoundary Review21Checks Review24Checks TuplePatternChecks Review25Checks TuplePrecision TupleRecursiveChecks TupleBridge
+  coqchk -bytecode-compiler yes -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks Review10Checks Review11Checks Review12Checks Review13Checks UnknownChecks DisciplineChecks Review15Further Balanced Review16Checks Review17Checks ClassUnfold ClassEquations ConsumerBoundary InterfaceChecks OrderedCore OrderedExamples SetCore SetProbes SetChecks SetBattery CollectorCut Review19Checks SharingBoundary Review20Checks BindingBoundary Review21Checks Review24Checks TuplePatternChecks Review25Checks TuplePrecision TupleRecursiveChecks Review26Checks TupleBridge
 )
 ```
 

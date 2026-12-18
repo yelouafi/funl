@@ -201,6 +201,22 @@ experiment to properties left open by the Verse reference. It does
 not change the Funl evaluator or model general suspension, unification
 or scheduling.
 
+#### Follow-up to Review 26
+
+The owner approved the [Review 26](../experiments/checked-core/REVIEW-26.md)
+follow-up on the exploratory branch. A recursive mode can promise
+termination, fault freedom and fully bound answers without giving an
+upper count. An absent mode still forbids the call. Tuple patterns
+are visible to this analysis. Numeric definitions with declared
+interfaces remain private. The checker uses the actual input shapes
+of each call and keeps the base and step on the same suffix when
+splitting. It can reject a recursive count with a concrete witness.
+Failure of the induction proof alone gives **unproved**.
+
+These [static guarantees](../experiments/checked-core/RECURSIVE-TUPLES.md)
+extend the experiment for arbitrary finite lengths. The runtime, the
+order of answers and the complete-output rule are unchanged.
+
 ## Approved departures
 
 ### Syntax and parsing

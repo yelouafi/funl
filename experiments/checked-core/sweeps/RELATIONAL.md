@@ -326,17 +326,58 @@ sed -n '/^```ts$/,/^```$/p' experiments/checked-core/REVIEW-23.md |
 ## Recursive relations
 
 From the repository root, use the same absolute `proofdir` with
-`TupleRecursiveChecks.vo` compiled.
+`Review26Checks.vo` compiled.
 
 ```sh
 node scripts/checked-recursive.ts > "$proofdir/RecursiveProbes.v"
 (cd "$proofdir" && coqc RecursiveProbes.v && coqchk -bytecode-compiler yes -silent RecursiveProbes)
 ```
 
-[checked-recursive.ts](../../../scripts/checked-recursive.ts) turns 630 completed Machine runs into Coq
-trace assertions. Each of append, duplicate append and the bit-flipping
-relation has 169 forward calls on pairs of lists through length two and
-41 backward calls through length three plus a length-12 input. The
-alphabet is 0, 1 and 7. A mismatch of order, multiplicity, contents or
-completion fails the comparison. These finite tests complement the
+[checked-recursive.ts](../../../scripts/checked-recursive.ts) turns 1,291
+completed Machine runs into Coq trace assertions.
+
+- Append, repeated base, bit flip and swapped suffix each have 169 joins
+  on lists through length two, 40 splits through length three and one
+  split at length 12. The swapped suffix exercises a two-element
+  prefix in the base.
+- Repeated head has 169 joins and 40 splits. The long split is omitted
+  because the answer count grows exponentially.
+- The two stopping rules have 121 splits each, over 0, 1 and 2 through
+  length four. These compare even the relation with a refuted count.
+  All earlier cases use 0, 1 and 7.
+
+A mismatch of order, multiplicity, contents or completion fails the
+comparison. These finite tests complement the
 [proofs for arbitrary lengths](../RECURSIVE-TUPLES.md).
+
+## Review 26
+
+Use the absolute `proofdir` from the [relational build](../RELATIONAL-TARGETS.md#try-the-checker).
+Run from `experiments/checked-core`.
+
+```sh
+bash sweeps/Review26.sh "$proofdir"
+```
+
+[Review26.sh](Review26.sh) reuses the
+[review's generator](../REVIEW-26.md#appendix-tests), replacing the
+finite upper projection in its comparison with the equivalent optional
+one. The single examples are now in [Review26Checks.v](../Review26Checks.v).
+The replay keeps the adversarial candidate pool and request sets.
+[Safety26.v](Safety26.v) shares each certificate across requests. Its
+`same_inference` lemma checks the cached lookup against `inferRecursive`.
+A missing result for an accepted direction also fails the test.
+
+| Check                                                                        | Result                                                           |
+| ---------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| Machine on 30 relations, 52 joins and 40 splits each                         | 2,760 ordered traces agree                                       |
+| 144 finite ranges per relation and direction                                 | All accepted proposals cover the observations across 8,640 tests |
+| Relations with at least one accepted finite range in each direction          | 22 of 30                                                         |
+| Both directions with safety alone                                            | 30 of 30                                                         |
+| 71,280 candidate modes from 20 bases, 22 heads, 81 ranges and two directions | 5,044 accepted, previously 628                                   |
+| All accepted modes on the sampled requests                                   | No faults, incomplete answers or count violations                |
+
+[Coverage26.v](Coverage26.v) checks that the same eight rows lack a
+verified finite range in each direction. This is a statement about
+the proposed ranges. For a copying base and a doubled head the
+[general proof](../Review26Checks.v) rules out any affine upper bound.

@@ -90,10 +90,9 @@ Lemma calls_checked ds d w n : ok (recursiveBounds ds d w n) = true ->
   ok (inferTuples ds (headCase d) w) = true.
 Proof.
   unfold recursiveBounds. destruct (certifyRecursive ds d) eqn:E; [|discriminate].
-  destruct (recursive_entry ds d w ltac:(rewrite E;auto)) as [W H].
-  unfold checkRecursiveMode in H. destruct (claimFor d w); [|discriminate].
-  destruct (inferTuples ds (baseCase d) w) as [l [u|]|],
-           (inferTuples ds (headCase d) w) as [m [v|]|]; try discriminate; auto.
+  destruct (claimFor d w) as [r|] eqn:M; [|discriminate].
+  destruct (recursive_entry ds d w r ltac:(rewrite E;auto) M) as [W [C _]].
+  exact (fun _ => conj W C).
 Qed.
 
 Theorem recursive_agreement ds d xs ys zs :
@@ -104,7 +103,7 @@ Theorem recursive_agreement ds d xs ys zs :
 Proof.
   intros F B. apply calls_checked in F as [W [BF HF]].
   apply calls_checked in B as [_ [BB HB]].
-  cbn [runRecursive]. revert zs. induction xs as [|x xs IH]; intros [|z zs];
+  cbn [wayOf] in BF,HF,BB,HB. cbn [runRecursive]. revert zs. induction xs as [|x xs IH]; intros [|z zs];
     cbn [traverse]; try rewrite occurrences_app; rewrite !base_occurrences;
     try rewrite (step_occurrences _ _ Forward _ _ _ _ HF W);
     try rewrite (step_occurrences _ _ Backward _ _ _ _ HB W);
