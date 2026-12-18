@@ -26,6 +26,12 @@ faults on its own. Optional count bounds are checked by induction.
 For append, joining has one answer and splitting a tuple of length `n`
 has exactly `n+1`, shortest prefix first. [Try it](RECURSIVE-TUPLES.md#try-it).
 
+**[Composing tuple calls](TUPLE-COMPOSITION.md)** lets a query pass
+each pair to the next call. Rotate splits, exchanges the pieces and
+joins them. The public contracts prove that every input of length `n`
+has `n+1` answers of length `n`. A separate proof gives the order,
+including the repeated original tuple for nonempty inputs.
+
 **[SetTyped](ANSWER-SETS.md) is the reference typing judgment for the ground model.**
 Import [SetCore.v](SetCore.v). The [rules](OrderedRules.v) together with
 [the operations of `setReading`](SetAnswers.v) define which programs
@@ -741,13 +747,14 @@ The [Review 27 checks](Review27Checks.v) exercise
 [private induction hypotheses](RECURSIVE-TUPLES.md#private-induction-hypotheses)
 and a shared list of diagnostic inputs. Both the proof result and the
 first reported witness agree for the two spellings of append.
-The following questions remain open.
+[Rotate](TUPLE-COMPOSITION.md) composes split and join with isolated
+bindings. The following questions remain open.
 
-1. **Composing calls.** Let a query feed the output of a split to
-   another tuple goal. Prove that the output bindings remain isolated
-   across alternatives when the caller reuses them.
-2. **Refinements.** Carry the proved component length relation into
-   contracts for callers. Explore automatic proofs of
+1. **Keeping variables across calls.** Can a query retain one part of a
+   split while the other goes through more calls, and then reuse both?
+2. **Refinements.** Track length changes such as adding a single tag
+   and retain information about the individual parts of a split.
+   Explore automatic proofs of
    all-rank obligations for a decidable subset of recurrences. Keep
    arbitrary executable predicates as filters. Using one as an assertion requires evidence that
    it succeeds exactly once on the inputs reaching it.
@@ -761,9 +768,10 @@ The following questions remain open.
    semantics that exposes requests for bindings. Require a new composition
    proof before reusing the count rules.
 
-These are research questions. The model has one first-order recursive
-definition, no higher-order values, no shared heap, no general unification,
-and no arbitrary type calculations. A rejected term means the checker
+The ground model has one first-order recursive definition. Tuple queries
+can use several separately checked recursive definitions. Neither model
+has higher-order values, a shared heap, general unification or arbitrary
+type calculations. A rejected term means the checker
 could not establish its contract. It need not have a failing execution.
 
 ## Reproduce
@@ -936,8 +944,13 @@ cp *.v "$proofdir/"
   coqc TupleRecursiveChecks.v
   coqc Review26Checks.v
   coqc Review27Checks.v
+  coqc TupleLengths.v
+  coqc TupleComposition.v
+  coqc TupleCompositionSound.v
+  coqc TupleRotate.v
+  coqc TupleCompositionChecks.v
   coqc TupleBridge.v
-  coqchk -bytecode-compiler yes -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks Review10Checks Review11Checks Review12Checks Review13Checks UnknownChecks DisciplineChecks Review15Further Balanced Review16Checks Review17Checks ClassUnfold ClassEquations ConsumerBoundary InterfaceChecks OrderedCore OrderedExamples SetCore SetProbes SetChecks SetBattery CollectorCut Review19Checks SharingBoundary Review20Checks BindingBoundary Review21Checks Review24Checks TuplePatternChecks Review25Checks TuplePrecision TupleRecursiveChecks Review26Checks Review27Checks TupleBridge
+  coqchk -bytecode-compiler yes -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks Review10Checks Review11Checks Review12Checks Review13Checks UnknownChecks DisciplineChecks Review15Further Balanced Review16Checks Review17Checks ClassUnfold ClassEquations ConsumerBoundary InterfaceChecks OrderedCore OrderedExamples SetCore SetProbes SetChecks SetBattery CollectorCut Review19Checks SharingBoundary Review20Checks BindingBoundary Review21Checks Review24Checks TuplePatternChecks Review25Checks TuplePrecision TupleRecursiveChecks Review26Checks Review27Checks TupleCompositionChecks TupleBridge
 )
 ```
 

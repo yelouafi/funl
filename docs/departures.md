@@ -233,6 +233,17 @@ default list is independent of the program. The examples make the
 always-successful unit helper transparent. Declared bodies retain the
 privacy agreed above.
 
+#### Composing recursive tuple calls
+
+The owner chose [rotate](../experiments/checked-core/TUPLE-COMPOSITION.md)
+as the first composition example on the exploratory branch. This extends
+the static guarantees for tuples of unknown length beyond the Verse
+reference. Each recursive mode can publish a checked equation equating
+the length of the whole to the sum of the two parts. Each answer passes
+its own fully bound values to the next call. The caller sees public
+counts and any certified length equation. This adds no new evaluation
+rule to Funl or Verse.
+
 ## Approved departures
 
 ### Syntax and parsing

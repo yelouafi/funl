@@ -54,7 +54,12 @@ cp Mode*.v Review24Checks.v Review25Checks.v Review26Checks.v Review27Checks.v T
   coqc TupleRecursiveChecks.v
   coqc Review26Checks.v
   coqc Review27Checks.v
-  coqchk -bytecode-compiler yes -silent Review24Checks TuplePatternChecks Review25Checks TuplePrecision TupleRecursiveChecks Review26Checks Review27Checks
+  coqc TupleLengths.v
+  coqc TupleComposition.v
+  coqc TupleCompositionSound.v
+  coqc TupleRotate.v
+  coqc TupleCompositionChecks.v
+  coqchk -bytecode-compiler yes -silent Review24Checks TuplePatternChecks Review25Checks TuplePrecision TupleRecursiveChecks Review26Checks Review27Checks TupleCompositionChecks
   coqtop -quiet <<'COQ'
 Require Import ModeChecks Review24Checks.
 Import ListNotations.
@@ -562,6 +567,11 @@ with the earlier [ground programs](README.md#ordered-splits). The
 recursive syntax fixes the order of the two clauses and exposes the
 tail call directly. General recursion, partially known tuples and a
 store shared between goals remain open.
+
+[Rotate](TUPLE-COMPOSITION.md) uses both modes in one query. Each
+split gives the next call its own pair of fully bound tuples. A checked
+equation on their combined length lets the caller prove exactly `n+1`
+answers of length `n` from the public contracts alone.
 
 [twice]: https://yelouafi.github.io/funl/debugger.html?example=sharedChoice#program=cGljayh4OiBhbnkpIDo9ICh4ID0gMSkgfCAoeCA9IDIpOwpleGlzdHMgeCB7IHBpY2tbeF07IHBpY2tbeF07IHggfQ
 [independent]: https://yelouafi.github.io/funl/debugger.html?example=sharedChoice#program=cGljayh4OiBhbnkpIDo9ICh4ID0gMSkgfCAoeCA9IDIpOwpleGlzdHMgeCwgeSB7IHBpY2tbeF07IHBpY2tbeV07ICh4LHkpIH0

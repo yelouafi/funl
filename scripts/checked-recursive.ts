@@ -5,7 +5,9 @@ import { Machine, parse } from "../src/index.ts";
 
 const base = "(xs = (); zs = ys)";
 const dead = "(exists p,q,r,s,t,u { xs = (); ys = (p,(q,(r,()))); zs = (s,(t,(u,()))); fail })";
-const copy = "(exists a,t,r { xs = (a,t); zs = (a,r); rel[t,ys,r] })";
+const copyStep = (name: string) =>
+  "(exists a,t,r { xs = (a,t); zs = (a,r); " + name + "[t,ys,r] })";
+const copy = copyStep("rel");
 const flip =
   "(exists a,b,t,r { xs = (a,t); zs = (b,r); ((a = 0; b = 1) | (a = 1; b = 0)); rel[t,ys,r] })";
 const swap =
@@ -114,3 +116,63 @@ for (const { coq, clauses, calls } of programs) {
   }
 }
 assert.equal(runs, 4 * 210 + 209 + 2 * 121 + 2 * 128);
+
+// The Machine gets ordinary definitions and local variables. The Coq
+// side uses a sequence of calls, with one pair of outputs per branch.
+const append = "ap(xs: any, ys: any, zs: any) := " + base + " | " + copyStep("ap") + "; ";
+const rotation = "rotate(z: any, out: any) := exists p,q { ap[p,q,z]; ap[q,p,out] }; ";
+const inserted = "(xs = (); ((zs = (1,ys)) | (zs = (2,ys))))";
+const second = (clauses: readonly string[]) =>
+  "rel(xs: any, ys: any, zs: any) := " + clauses.join(" | ") + "; ";
+
+let composed = 0;
+console.log("Require Import TupleCompositionChecks TupleRotate.");
+function checkQuery(library: string, query: string, xs: number[], source: string) {
+  const result = new Machine(parse(append + source)).run(100_000);
+  assert.equal(result.status, "complete", source);
+  const trace = result.answers.map((answer) => "Built " + frame(answer.text));
+  console.log(
+    "Example composed" +
+      ++composed +
+      " : runQuery " +
+      library +
+      " " +
+      query +
+      " " +
+      list(xs) +
+      " = " +
+      list(trace) +
+      ". Proof. vm_compute. reflexivity. Qed.",
+  );
+}
+
+const small = inputs(3);
+const longer = [...inputs(4), [1, 2, 3]];
+for (const xs of longer) {
+  checkQuery(
+    "rotationLibrary",
+    "rotate",
+    xs,
+    rotation + "exists r { rotate[" + nested(xs) + ",r]; r }",
+  );
+}
+for (const xs of small) {
+  const z = nested(xs);
+  const cut = "exists p,q,r { ap[p,q," + z + "]; ";
+  checkQuery(
+    "rotationLibrary",
+    "(rotate ++ rotate)",
+    xs,
+    rotation + "exists m,r { rotate[" + z + ",m]; rotate[m,r]; r }",
+  );
+  checkQuery("rotationLibrary", "cutThenJoin", xs, cut + "ap[p,q,r]; r }");
+  checkQuery("bitEntries", "reverseIntoNext", xs, second([base, flip]) + cut + "rel[q,p,r]; r }");
+  checkQuery(
+    "twiceEntries",
+    "reverseIntoNext",
+    xs,
+    second([base, base, copy]) + cut + "rel[q,p,r]; r }",
+  );
+  checkQuery("tagEntries", "insertAtCut", xs, second([inserted, copy]) + cut + "rel[p,q,r]; r }");
+}
+assert.equal(composed, 122 + 5 * 40);

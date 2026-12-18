@@ -326,14 +326,14 @@ sed -n '/^```ts$/,/^```$/p' experiments/checked-core/REVIEW-23.md |
 ## Recursive relations
 
 From the repository root, use the same absolute `proofdir` with
-`Review27Checks.vo` compiled.
+`TupleCompositionChecks.vo` compiled.
 
 ```sh
 node scripts/checked-recursive.ts > "$proofdir/RecursiveProbes.v"
 (cd "$proofdir" && coqc RecursiveProbes.v && coqchk -bytecode-compiler yes -silent RecursiveProbes)
 ```
 
-[checked-recursive.ts](../../../scripts/checked-recursive.ts) turns 1,547
+[checked-recursive.ts](../../../scripts/checked-recursive.ts) turns 1,869
 completed Machine runs into Coq trace assertions.
 
 - Append, repeated base, bit flip and swapped suffix each have 169 joins
@@ -353,6 +353,13 @@ completed Machine runs into Coq trace assertions.
   step allowance because the extra clause can take a four-element split
   past the default 10,000 steps. This checks ordered answers, leaving
   evaluation cost unconstrained.
+- [Composed queries](../TUPLE-COMPOSITION.md) add 322 runs with the
+  same 100,000 step allowance. Rotate uses all 121 inputs over 0, 1 and
+  7 through length four, plus `[1,2,3]`. On the 40 inputs through length
+  three we also rotate twice, rejoin in the original order, flip the bits
+  of the suffix before joining, return two copies per cut and insert one
+  of two tags. Each of these five queries has its own trace assertion
+  per input.
 
 A mismatch of order, multiplicity, contents or completion fails the
 comparison. These finite tests complement the

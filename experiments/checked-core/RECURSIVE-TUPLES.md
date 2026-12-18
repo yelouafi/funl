@@ -326,8 +326,12 @@ in `transparent_certificate`. The general safety theorem still applies.
   proves agreement with the earlier ground programs `forwardAppend`
   and `splitBody` given enough fuel there, and proves the two output
   lengths sum to the original length.
-- [1,547 Machine comparisons](sweeps/RELATIONAL.md#recursive-relations)
-  check nine encodings, including the order of answers. The
+- [Composing calls](TUPLE-COMPOSITION.md) exports a checked equation on
+  the combined length of each pair. Rotate reuses that fact when it
+  passes both outputs of a split to a join in the opposite order.
+- [1,869 Machine comparisons](sweeps/RELATIONAL.md#recursive-relations)
+  check nine encodings in 1,547 runs and composed queries in 322 more,
+  including the order of answers. The
   [Review 26 replay](sweeps/RELATIONAL.md#review-26) checks another
   2,760 runs and two contract sweeps. The
   [Review 27 replay](sweeps/RELATIONAL.md#review-27) checks the public
