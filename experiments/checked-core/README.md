@@ -6,6 +6,13 @@ defines a small language, its evaluator, a decidable checker and proofs in Coq.
 It has no dependency on the browser demo. The proofs apply to this language
 alone. In particular there is no translation theorem about funl or Verse.
 
+**[First-order recursion with explicit modes](FIRST-ORDER.md)** lets
+an author choose where a recursive call goes in a body. Start here for
+reverse, filtering, length, sum, a changing accumulator and one append
+run in both directions. The checker proves termination and fully bound,
+well-typed answers. Separate theorems prove what each example returns.
+[Try the checker](FIRST-ORDER.md#try-it).
+
 **[Relations with explicit modes](RELATIONAL-TARGETS.md)** use a separate
 Coq language. [ModeErasure.v](ModeErasure.v) proves the safety, count and
 ordered agreement guarantees for an evaluator that cannot see modes.
@@ -748,10 +755,15 @@ The [Review 27 checks](Review27Checks.v) exercise
 and a shared list of diagnostic inputs. Both the proof result and the
 first reported witness agree for the two spellings of append.
 [Rotate](TUPLE-COMPOSITION.md) composes split and join with isolated
-bindings. The following questions remain open.
+bindings. [Review 28](REVIEW-28.md) led to
+[additional base cases](RECURSIVE-TUPLES.md#starting-induction-later)
+and structural query checks. In the [first-order language](FIRST-ORDER.md),
+`rotateSuffix` keeps a prefix across calls, rotates the suffix and joins
+the two. The following questions remain open.
 
-1. **Keeping variables across calls.** Can a query retain one part of a
-   split while the other goes through more calls, and then reuse both?
+1. **Contracts for general bodies.** Which count and length facts can
+   we check from the calls in a first-order body? Which conditions
+   guarantee that two declared modes agree on answer multiplicity?
 2. **Refinements.** Track length changes such as adding a single tag
    and retain information about the individual parts of a split.
    Explore automatic proofs of
@@ -768,11 +780,12 @@ bindings. The following questions remain open.
    semantics that exposes requests for bindings. Require a new composition
    proof before reusing the count rules.
 
-The ground model has one first-order recursive definition. Tuple queries
-can use several separately checked recursive definitions. Neither model
-has higher-order values, a shared heap, general unification or arbitrary
-type calculations. A rejected term means the checker
-could not establish its contract. It need not have a failing execution.
+The ground model has one recursive definition. Both tuple pipelines
+and first-order bodies can use several separately checked definitions.
+The latter may call themselves and earlier definitions. None of these
+models has higher-order values, a shared heap, general unification or
+arbitrary type calculations. Failure to establish a contract need not
+indicate a failing execution.
 
 ## Reproduce
 
@@ -949,8 +962,22 @@ cp *.v "$proofdir/"
   coqc TupleCompositionSound.v
   coqc TupleRotate.v
   coqc TupleCompositionChecks.v
+  coqc TupleStarts.v
+  coqc TupleQueryShape.v
+  coqc TupleStartQueries.v
+  coqc Review28Checks.v
+  coqc FirstOrderCore.v
+  coqc FirstOrderChecker.v
+  coqc FirstOrderFrames.v
+  coqc FirstOrderSound.v
+  coqc FirstOrderDepth.v
+  coqc FirstOrderBindings.v
+  coqc FirstOrderExamples.v
+  coqc FirstOrderResults.v
+  coqc FirstOrderChecks.v
+  coqc FirstOrderBridge.v
   coqc TupleBridge.v
-  coqchk -bytecode-compiler yes -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks Review10Checks Review11Checks Review12Checks Review13Checks UnknownChecks DisciplineChecks Review15Further Balanced Review16Checks Review17Checks ClassUnfold ClassEquations ConsumerBoundary InterfaceChecks OrderedCore OrderedExamples SetCore SetProbes SetChecks SetBattery CollectorCut Review19Checks SharingBoundary Review20Checks BindingBoundary Review21Checks Review24Checks TuplePatternChecks Review25Checks TuplePrecision TupleRecursiveChecks Review26Checks Review27Checks TupleCompositionChecks TupleBridge
+  coqchk -bytecode-compiler yes -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks Review10Checks Review11Checks Review12Checks Review13Checks UnknownChecks DisciplineChecks Review15Further Balanced Review16Checks Review17Checks ClassUnfold ClassEquations ConsumerBoundary InterfaceChecks OrderedCore OrderedExamples SetCore SetProbes SetChecks SetBattery CollectorCut Review19Checks SharingBoundary Review20Checks BindingBoundary Review21Checks Review24Checks TuplePatternChecks Review25Checks TuplePrecision TupleRecursiveChecks Review26Checks Review27Checks TupleCompositionChecks Review28Checks FirstOrderBridge TupleBridge
 )
 ```
 

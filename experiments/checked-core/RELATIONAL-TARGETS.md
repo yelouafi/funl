@@ -19,7 +19,9 @@ Reviews 22–27](../../docs/departures.md#relational-experiment).
 The examples above run on the Machine. The Coq language has its own
 semantics. [SetTyped](ANSWER-SETS.md) remains the reference for the
 separate ground model. [Tuple patterns](TUPLE-PATTERNS.md) are the
-next layer on top of the numeric relations.
+next layer on top of the numeric relations. For bodies with arbitrary
+placements of recursive calls and a selectable decreasing argument,
+see [first-order recursion](FIRST-ORDER.md).
 
 ## Try the checker
 
@@ -28,7 +30,7 @@ this directory.
 
 ```sh
 proofdir=$(mktemp -d)
-cp Mode*.v Review24Checks.v Review25Checks.v Review26Checks.v Review27Checks.v Tuple*.v "$proofdir/"
+cp Mode*.v Review24Checks.v Review25Checks.v Review26Checks.v Review27Checks.v Review28Checks.v Tuple*.v FirstOrder*.v "$proofdir/"
 (
   set -e
   cd "$proofdir"
@@ -59,7 +61,21 @@ cp Mode*.v Review24Checks.v Review25Checks.v Review26Checks.v Review27Checks.v T
   coqc TupleCompositionSound.v
   coqc TupleRotate.v
   coqc TupleCompositionChecks.v
-  coqchk -bytecode-compiler yes -silent Review24Checks TuplePatternChecks Review25Checks TuplePrecision TupleRecursiveChecks Review26Checks Review27Checks TupleCompositionChecks
+  coqc TupleStarts.v
+  coqc TupleQueryShape.v
+  coqc TupleStartQueries.v
+  coqc Review28Checks.v
+  coqc FirstOrderCore.v
+  coqc FirstOrderChecker.v
+  coqc FirstOrderFrames.v
+  coqc FirstOrderSound.v
+  coqc FirstOrderDepth.v
+  coqc FirstOrderBindings.v
+  coqc FirstOrderExamples.v
+  coqc FirstOrderResults.v
+  coqc FirstOrderChecks.v
+  coqc FirstOrderBridge.v
+  coqchk -bytecode-compiler yes -silent Review24Checks TuplePatternChecks Review25Checks TuplePrecision TupleRecursiveChecks Review26Checks Review27Checks TupleCompositionChecks Review28Checks FirstOrderBridge
   coqtop -quiet <<'COQ'
 Require Import ModeChecks Review24Checks.
 Import ListNotations.
@@ -565,13 +581,24 @@ explicit list of requests.
 [TupleBridge.v](TupleBridge.v) proves agreement
 with the earlier [ground programs](README.md#ordered-splits). The
 recursive syntax fixes the order of the two clauses and exposes the
-tail call directly. General recursion, partially known tuples and a
-store shared between goals remain open.
+tail call directly. This syntax remains useful for checking counts
+automatically.
 
 [Rotate](TUPLE-COMPOSITION.md) uses both modes in one query. Each
 split gives the next call its own pair of fully bound tuples. A checked
 equation on their combined length lets the caller prove exactly `n+1`
 answers of length `n` from the public contracts alone.
+
+## 7. First-order bodies
+
+[First-order recursion](FIRST-ORDER.md) lets each mode choose the
+argument that decreases. A single body may contain choices, local
+variables, calls to earlier definitions and several self calls.
+[The bridge](FirstOrderBridge.v) proves that both append modes and
+rotate reproduce the earlier ordered answers for all finite inputs.
+The general checker establishes safety and termination. General count
+inference, agreement between arbitrary modes, open answers and
+scheduling are still open.
 
 [twice]: https://yelouafi.github.io/funl/debugger.html?example=sharedChoice#program=cGljayh4OiBhbnkpIDo9ICh4ID0gMSkgfCAoeCA9IDIpOwpleGlzdHMgeCB7IHBpY2tbeF07IHBpY2tbeF07IHggfQ
 [independent]: https://yelouafi.github.io/funl/debugger.html?example=sharedChoice#program=cGljayh4OiBhbnkpIDo9ICh4ID0gMSkgfCAoeCA9IDIpOwpleGlzdHMgeCwgeSB7IHBpY2tbeF07IHBpY2tbeV07ICh4LHkpIH0

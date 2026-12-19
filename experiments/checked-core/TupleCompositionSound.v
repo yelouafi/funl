@@ -50,30 +50,40 @@ Proof.
     cbn [option_map within] in *. unfold atSize in *. nia.
   - destruct b; unfold atSize; simpl;auto;lia.
 Qed.
-Lemma call_sound fs i q total :
+(* Composition depends only on these obligations. Different ways of
+   proving a declaration can share the same caller and the same proof. *)
+Definition justifies table lib := forall i q r keep,
+  lookupWay table i (wayOf q) = Available r keep ->
+  let t := dispatch lib i q in
+  guarantees (wayOf q) (boundsFor r (sizeOfCall q)) t /\
+  (keep = true -> Forall (fun a => totalLength a = inputLength q) t).
+Section CertifiedTable.
+Context (table:list interface) (lib:list (request -> list solution)).
+Hypothesis certified : justifies table lib.
+Lemma call_certified i q total :
   knownSize total (inputLength q) ->
-  respectsSummary (callSummary (map publish fs) i (wayOf q) total)
-           (dispatch (map runEntry fs) i q).
+  respectsSummary (callSummary table i (wayOf q) total)
+           (dispatch lib i q).
 Proof.
   intro S. unfold callSummary. destruct (lookupWay _ _ _) as [r keep|] eqn:E; [|exact I].
-  destruct (lookup_sound _ _ _ _ _ E) as [[T [L U]] K]. split.
+  destruct (certified _ _ _ _ E) as [[T [L U]] K]. split.
   - rewrite Forall_forall in *. intros a A. split; [apply T,A|].
     destruct keep; [|exact I]. specialize (K eq_refl).
     now rewrite (K a A).
   - split; [|eapply size_upper; eauto].
     pose proof (size_lower _ _ S) as B. unfold atSize in *. nia.
 Qed.
-Lemma single_sound fs op w total a :
+Lemma single_certified op w total a :
   validRow w total a ->
-  respectsSummary (singleStep (map publish fs) op w total) (send (map runEntry fs) op a).
+  respectsSummary (singleStep table op w total) (send lib op a).
 Proof.
   intros [V S]. destruct op as [i [|]|],w,a as [z|x y|e]; try contradiction; try exact I.
   - destruct V as [F G]. destruct (full_ground _ F) as [xs ->].
     destruct (full_ground _ G) as [ys ->]. cbn [send]. rewrite !read_ground.
-    apply (call_sound fs i (Join xs ys)). unfold ground in S.
+    apply (call_certified i (Join xs ys)). unfold ground in S.
     cbn [totalLength] in S. now rewrite !map_length in S.
   - destruct (full_ground _ V) as [zs ->]. cbn [send]. rewrite read_ground.
-    apply (call_sound fs i (Split zs)). unfold ground in S.
+    apply (call_certified i (Split zs)). unfold ground in S.
     cbn [totalLength] in S. now rewrite map_length in S.
   - split; [|split;constructor]. constructor; [|constructor].
     split; [destruct V;split;assumption|]. cbn [totalLength]. now rewrite Nat.add_comm.
@@ -109,27 +119,39 @@ Proof.
       all: first [specialize (C 0 eq_refl) | specialize (C (S j) eq_refl)]; nia.
     + destruct u as [[|n]|], l; try contradiction; exact I.
 Qed.
-Lemma advance_sound fs op s t :
+Lemma advance_certified op s t :
   respectsSummary s t ->
-  respectsSummary (advance (map publish fs) s op) (flat_map (send (map runEntry fs) op) t).
+  respectsSummary (advance table s op) (flat_map (send lib op) t).
 Proof.
   destruct s as [w total [l u|e]]; [|intros;exact I]. intro H.
   apply (repeat_rows (validRow w total)); [exact H|].
-  intros a A. apply single_sound,A.
+  intros a A. apply single_certified,A.
 Qed.
-Theorem rows_sound fs p s t :
+Theorem rows_certified p s t :
   respectsSummary s t ->
-  respectsSummary (analyzeRows (map publish fs) p s) (runRows (map runEntry fs) p t).
+  respectsSummary (analyzeRows table p s) (runRows lib p t).
 Proof.
-  revert s t. induction p; intros s t H; [exact H|]. apply IHp,advance_sound,H.
+  revert s t. induction p; intros s t H; [exact H|]. apply IHp,advance_certified,H.
 Qed.
+Theorem pipeline_sound p xs :
+  respectsSummary (analyzeQuery table p (length xs)) (runRows lib p [Built (ground xs)]).
+Proof.
+  apply rows_certified. split; [|split;constructor]. constructor; [|constructor].
+  split; [apply full_known|]. unfold ground. apply map_length.
+Qed.
+End CertifiedTable.
+
+Definition call_sound fs := call_certified _ _ (lookup_sound fs).
+Definition single_sound fs := single_certified _ _ (lookup_sound fs).
+Definition advance_sound fs := advance_certified _ _ (lookup_sound fs).
+Definition rows_sound fs := rows_certified _ _ (lookup_sound fs).
 Theorem query_sound fs p xs :
   respectsSummary (inferQuery fs p (length xs)) (runQuery fs p xs).
 Proof.
-  apply rows_sound. split; [|split;constructor]. constructor; [|constructor].
-  split; [apply full_known|]. unfold ground. apply map_length.
+  apply pipeline_sound. exact (lookup_sound fs).
 Qed.
 Print Assumptions lookup_sound.
+Print Assumptions pipeline_sound.
 Print Assumptions advance_sound.
 Print Assumptions rows_sound.
 Print Assumptions query_sound.

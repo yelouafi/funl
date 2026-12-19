@@ -1,5 +1,9 @@
 # Composing calls with rotate
 
+This note covers the specialized pipeline. The
+[first-order language](FIRST-ORDER.md) also supports keeping a prefix
+aside while the suffix passes through other calls.
+
 A rotation cuts a tuple in two and puts the suffix first. Use one
 [append definition](RECURSIVE-TUPLES.md) in both directions.
 
@@ -120,6 +124,16 @@ This handles an extra clause that always fails. With certified components,
 equal head widths and visible numeric bodies, `length_exact` proves this
 test succeeds exactly when every answer obeys the equation. Hidden
 numeric relations keep their declared interfaces.
+
+After [Review 28](REVIEW-28.md), use [`checkQuery`](TupleQueryShape.v)
+as the entry point for a pipeline. It checks the layout and existence
+of relation slots throughout the query, then calls `inferQuery`.
+A double split has the wrong layout even after a proved empty result.
+A missing direction of an existing relation is still checked on the
+paths that reach it. The examples below the structural layer retain
+`inferQuery` so the two policies can be compared. For a library that
+includes [extra base cases](RECURSIVE-TUPLES.md#starting-induction-later)
+use [`checkPlans`](TupleStartQueries.v). Both use the same composition proof.
 
 `analyzeQuery` receives only published interfaces. `inferQuery` builds
 those interfaces from implementations before analysis. A private proof

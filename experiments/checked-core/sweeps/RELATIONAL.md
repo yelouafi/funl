@@ -432,3 +432,55 @@ These totals exercise the default list of requests. The
 [coherence theorem](../TupleCertificates.v) covers any shared list
 under its component and visibility assumptions. The finite sweep
 also includes hidden definitions.
+
+## Review 28
+
+Use the [relational build](../RELATIONAL-TARGETS.md#try-the-checker).
+In the experiment directory run the following command.
+
+```sh
+bash sweeps/Review28.sh "$proofdir"
+```
+
+The replay extracts both searches from the [review](../REVIEW-28.md).
+[Outcomes28.v](Outcomes28.v) shares the declaration check across the
+363 requests for each accepted declaration. `cached_reports` proves
+that the original and cached checks flag exactly the same declarations
+in the same order. Both final statements are the reviewer's. Coq
+checks the totals and `coqchk` rechecks the proofs. Of 110,160 candidate declarations, 2,116 pass,
+including 12 that require the hint. No checked declaration breaks
+its promise on the tested inputs. Of 21,881 pipelines, 1,290 pass
+at some tested size. No accepted summary is broken by a tested run.
+This reproduces the original `analyzeQuery` experiment. The newer
+structural checks, the individual examples, the proof ruling out every
+old hint for the last element and the new private starts are in
+[Review28Checks.v](../Review28Checks.v).
+
+## First-order recursion
+
+From the repository root, after the relational build, run
+
+```sh
+node scripts/checked-first-order.ts > "$proofdir/Orders.v"
+(cd "$proofdir" && coqc Orders.v && coqchk -bytecode-compiler yes -silent Orders)
+```
+
+[checked-first-order.ts](../../../scripts/checked-first-order.ts)
+produces 818 assertions. Each Machine run must finish within 400,000
+steps. The assertions compare all returned rows in order, including
+duplicates. Flat tuples in the Coq model use the existing nested pair
+encoding on the Machine.
+
+- For each of the 40 tuples over 0, 1 and 7 through length three and
+  the extra tuple `[1,2,3]`, compare splitting, reverse, filtering
+  zeros, length, sum, the two-call recurrence, rotate and rotateSuffix.
+  Compare append and reverse with an accumulator on the same inputs
+  paired with each of three second arguments. These 574 comparisons
+  use [the first-order language](../FIRST-ORDER.md).
+- For the 121 tuples through length four and `[1,2,3]`, compare
+  splitting off the last element and moving it to the front. These
+  244 runs use the earlier traversal and composition models.
+
+The Machine uses positive and zero guards on naturals in the filter.
+The comparisons test specific encodings. They do not prove a general
+translation from Funl.

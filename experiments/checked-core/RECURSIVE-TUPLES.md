@@ -337,7 +337,46 @@ in `transparent_certificate`. The general safety theorem still applies.
   [Review 27 replay](sweeps/RELATIONAL.md#review-27) checks the public
   reports on 72,072 declarations.
 
-The two clauses are built into the recursive syntax. The verifier does
-not yet infer decreasing arguments in arbitrary equations, schedule
-blocked calls, or support two freely recursive definitions calling one
-another. These Coq terms have no Funl parser or translation theorem.
+The two clauses are built into this recursive syntax. For more general
+bodies see [first-order recursion](FIRST-ORDER.md). Neither model
+schedules blocked calls or admits mutual recursion. These Coq terms
+have no Funl parser or translation theorem.
+
+## Starting induction later
+
+[Review 28](REVIEW-28.md) asks for the last element and everything
+before it. The split has zero answers at length zero and one at every
+positive length. At length one the base contributes one answer and
+the step copies the count of the empty tail. The public interval
+`0..1` allows one answer for that empty tail. Ordinary induction must
+then allow two. A straight line that can grow by one here cannot
+stay below one forever. [`no_possible_hint`](Review28Checks.v) proves
+the failure for every old hint, beyond the 272 examples in the review.
+
+[TupleStarts.v](TupleStarts.v) lets the author give exact private
+counts for lengths 0 through k−1. The checker verifies those counts,
+their inclusion in the public range and the transition into ordinary
+induction. It uses the existing finite representatives for every head
+and suffix the clauses can distinguish. An explicit cutoff keeps the
+proof choice independent of counterexample search. A wrong hint fails.
+The general proof rule `start_later` also accepts directly proved base
+cases without requiring exact counts.
+
+```coq
+certifyStarts sameLib (lastOne atMostOneSplit) [] [0] = true
+certifyStarts swapLib (lastTwo atMostOneSplit) [] [0;0] = true
+```
+
+In each case the first list is for joins, which are absent here.
+The second list gives split counts. The caller sees only `0..1`.
+[`checkPlans`](TupleStartQueries.v) mixes these certificates with
+ordinary declarations in one query. Moving the last element to the
+front now has a verified range of zero to one for every size, in
+place of zero to n. The [exact result](Review28Checks.v) is no answer
+on the empty tuple and one on every nonempty tuple.
+
+Certification is the verdict. Searching for a counterexample is an
+optional diagnostic. The same false promise with a renamed constant
+can receive different evidence from the default 192 requests.
+[`the_constant_decides_the_word`](Review28Checks.v) reproduces this for
+six constants. All six fail certification in the same way.

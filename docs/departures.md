@@ -244,6 +244,33 @@ its own fully bound values to the next call. The caller sees public
 counts and any certified length equation. This adds no new evaluation
 rule to Funl or Verse.
 
+#### First-order structural recursion and Review 28
+
+The owner approved [first-order structural recursion with explicit
+modes](../experiments/checked-core/FIRST-ORDER.md) on the exploratory
+branch. This extends the experiment's static guarantees for tuples
+of unknown length beyond the Verse reference. Each mode can designate
+a tuple input as its measure. Each self call must use a declared mode
+with a strictly shorter measure. Earlier definitions are callable by
+their public modes. Other arguments can change, including a growing
+accumulator. All successful returns are fully bound.
+
+One scoped cons equation matches a known whole on entry and checks or
+constructs it on exit. This gives append one body for both directions.
+The first-order examples use natural addition and zero tests on known
+numbers, including arithmetic on a recursive result. The earlier
+numeric fragment retains its restrictions. There is no general
+suspension, equation scheduling or mutual recursion in this model.
+
+Following [Review 28](../experiments/checked-core/REVIEW-28.md), the
+specialized tuple verifier can check private counts at initial lengths
+before starting ordinary induction. Public promises are unchanged.
+Certification determines acceptance. Search can supply diagnostic
+evidence. Structural checks cover relation references and argument
+layouts even on unreachable paths. Availability of modes remains
+path dependent. These choices concern the Coq experiment. The Funl
+parser, verifier and runtime are unchanged.
+
 ## Approved departures
 
 ### Syntax and parsing
