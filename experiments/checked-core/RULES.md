@@ -69,7 +69,10 @@ the checker tries the body again with some of the outputs known, and
 offers the versions that pass. `succeeds` becomes `decides` there. So
 `x = rev[x]` tests for a palindrome. The translator adds the result of a
 function as a last argument, compared after the body has run, since the
-Machine runs `f[x]` before it looks at the other side of `5 = f[x]`. A
+Machine compares the two sides of `5 = f[x]` after the call. (Before a
+choice, the Machine also tries the pending comparison and can skip the
+choice. The model leaves that out, so it can refuse a program that ends
+on the Machine.) A
 known argument of a relation, as in `ap[x,y,z]`, is there from the
 start, on the Machine and in Coq, and it can prune the search. The owner
 approved "call, then compare" as the meaning. For an argument both
@@ -170,7 +173,7 @@ refuses everything else with a message.
   before the call is enough. A test inside a helper doesn't separate two
   branches either.
 - A known result of a function can't guide the calls in its body. So
-  append written as a function, with `(a, ap[t,y])` as its value, only
-  runs forwards.
+  append written as a function, with `(a, ap[t,y])` as its value, is only
+  approved forwards. The Machine can also run it backwards.
 - `if`, `one`, `all`, `for`, function values, references, subtraction,
   comparisons other than with zero and negative numbers are missing.
