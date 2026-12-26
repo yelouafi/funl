@@ -378,6 +378,12 @@ ahead of a fork (departures.md) can fail a branch before its alternatives
 run; the lemma must be stated for outcomes of runs that end, not step for
 step.
 
+> **Added later.** Speaking of runs that end is not enough. In the first
+> example of [verify-forks.md](verify-forks.md) the Machine's run ends with no
+> answer and never waits, while Seq as defined here recurses forever. Seq
+> would have to include the check ahead of a fork, and a clean world could
+> still miss a run.
+
 ### Design A: a moded determinism judgement (Mercury style, static)
 
 - **Judgement.** `Γ ⊢ e : Γ′, [lo, hi], w` over the Core. `Γ` gives each

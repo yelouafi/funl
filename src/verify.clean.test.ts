@@ -311,6 +311,11 @@ describe("clean worlds: a concrete fork can disappear before a range discharges 
     expect(ran(stuck, "f[1]")).toBe("stuck");
   });
 
+  // An expected failure passes on any throw, so check here that f has a report.
+  it.each([visible, hidden, fallback, stuck])("reports on f in %s", (source) => {
+    expect(() => reportOf(source, "f")).not.toThrow();
+  });
+
   it.fails.each([visible, hidden, fallback, stuck])("must not prove f in %s", (source) => {
     expect(reportOf(source, "f").verdict).not.toBe("proved");
   });

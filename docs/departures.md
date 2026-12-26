@@ -156,6 +156,9 @@ all three. Where the alternatives may alias an unknown to a rigid outer one,
 the check stops before the first step that binds it, so
 `x: any; all{ v := (x | x); v = 1; v = 2 }; 5` is stuck, as in Verse.
 
+Verify does not account for every fork this check skips, which gives
+[known false proofs](verify-forks.md).
+
 #### Equations are written as matches only where it matters
 
 Essential Verse matches every equation against a new unknown `u`:
@@ -370,7 +373,7 @@ transition is not clean, even if the task later resumed. Such a world
 proves nothing, and a function with one is inconclusive (`waited`). This
 covers a world discharged after a wait: a range "stuck for good" on a
 skolem does not show that no argument gets there. Only a discharge with no
-wait stands for no argument. For example
+wait is taken to stand for no argument. For example
 `p(n: int) := (n > 0; n); f(x: int)<succeeds> := { q: p := x; p := 7; 1 }`
 waits for the body's own `p` and is inconclusive (`all{f[0]}` is stuck), and
 `t(r: any) := { r + (); r }; f(x: int)<fails> := { z: t := (0,); 1 }` is
@@ -382,6 +385,9 @@ waited the scheduler has no choice of order to make, so we take the world to
 be the sequential evaluation on every argument it stands for (a conjecture,
 argued in the survey and tested by the oracles, not proved); a world that
 waited may hang on an order a run does not take (survey, section 0).
+
+This is not enough: at a fork the Machine skips, a world where nothing waited
+can miss what a call does ([counterexamples](verify-forks.md)).
 
 #### Open captures
 

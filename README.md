@@ -126,6 +126,8 @@ select the TypeScript beta, which ordinary stable peer ranges exclude.
 - [parser.md](docs/parser.md): syntax, lowering, scope, source ranges and
   errors.
 - [verify.md](docs/verify.md): verify as a mode of the machine.
+- [verify-forks.md](docs/verify-forks.md): known false proofs, where the
+  machine skips a fork that verify enters.
 - [verify-survey.md](docs/verify-survey.md): static-analysis approaches
   surveyed for verify, and the clean-worlds design it adopted.
 - [denotational-semantics.md](docs/denotational-semantics.md): the authors'

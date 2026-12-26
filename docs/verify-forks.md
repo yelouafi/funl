@@ -1,8 +1,8 @@
 # What a clean world can miss at a fork
 
-At `6e90f7c` the [soundness claim](verify.md#what-proved-claims) is false.
-The smallest example below needs no suspension, heap, higher-order argument
-or divergent run. The problem is which work the Machine reaches.
+The [soundness claim](verify.md#what-proved-claims) is false. The smallest
+example below needs no suspension, heap, higher-order argument or divergent
+run. The problem is which work the Machine reaches.
 
 ## A fork the verifier sees
 
@@ -35,12 +35,12 @@ value. The invalid inference is from “this call cannot return as declared”
 to “no finished execution of the enclosing search is represented here”.
 The path to the call was never established.
 
-This separates two conjectures in [the survey](verify-survey.md). Even if
-a wait-free **concrete** run agrees with some sequential semantics that
-includes look-ahead, instantiation of a clean **symbolic** run can change
-the decision to fork. Ordinary left-to-right evaluation without look-ahead
-would recurse here. Adding look-ahead to both sides still leaves the
-instantiation problem.
+This separates Lemma W of [the survey](verify-survey.md) from the step that
+instantiates a clean world with an argument. Even if a wait-free **concrete**
+run agrees with some sequential semantics that includes look-ahead,
+instantiation of a clean **symbolic** run can change the decision to fork.
+Ordinary left-to-right evaluation without look-ahead would recurse here. Adding
+look-ahead to both sides still leaves the instantiation problem.
 
 ## A fork the verifier cannot see
 
