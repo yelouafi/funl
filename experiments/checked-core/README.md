@@ -6,8 +6,15 @@ defines a small language, its evaluator, a decidable checker and proofs in Coq.
 It has no dependency on the browser demo. The proofs apply to this language
 alone. In particular there is no translation theorem about funl or Verse.
 
+**[Rules whose equations wait](RULES.md)** is the newest layer, and the
+only one that starts from funl source. Equations run when their values
+are known, so append, reverse and permutations pass as they are usually
+written. A direction declares how many answers it gives, and one theorem
+covers termination, faults, counts, kinds and sizes.
+[Try it](RULES.md#try-it).
+
 **[First-order recursion with explicit modes](FIRST-ORDER.md)** lets
-an author choose where a recursive call goes in a body. Start here for
+an author choose where a recursive call goes in a body. See it for
 reverse, filtering, length, sum, a changing accumulator and one append
 run in both directions. The checker proves termination and fully bound,
 well-typed answers. Separate theorems prove what each example returns.
@@ -764,13 +771,17 @@ the two. The following questions remain open.
 1. **Contracts for general bodies.** Which count and length facts can
    we check from the calls in a first-order body? Which conditions
    guarantee that two declared modes agree on answer multiplicity?
+   [Rules](RULES.md) check exactly one, at most one or any number, and
+   that a result is shorter than the measure. Counts that depend on the
+   length still exist only in the specialized syntax.
 2. **Refinements.** Track length changes such as adding a single tag
    and retain information about the individual parts of a split.
    Explore automatic proofs of
    all-rank obligations for a decidable subset of recurrences. Keep
    arbitrary executable predicates as filters. Using one as an assertion requires evidence that
    it succeeds exactly once on the inputs reaching it.
-3. **Out-of-order equations.** Try scheduling a dependency-respecting
+3. **Out-of-order equations.** [Rules](RULES.md) let an equation wait
+   for its values and never move a call. For the numeric fragment, try scheduling a dependency-respecting
    sequence within a pure deterministic block. Prove the transformation
    preserves the observations. Moving work across choice, a possible fault,
    divergence or `One` needs a separate argument. Reject unsupported modes.
@@ -976,8 +987,13 @@ cp *.v "$proofdir/"
   coqc FirstOrderResults.v
   coqc FirstOrderChecks.v
   coqc FirstOrderBridge.v
+  coqc RuleCore.v
+  coqc RuleChecker.v
+  coqc RuleSound.v
+  coqc RuleRuns.v
+  coqc RuleExamples.v
   coqc TupleBridge.v
-  coqchk -bytecode-compiler yes -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks Review10Checks Review11Checks Review12Checks Review13Checks UnknownChecks DisciplineChecks Review15Further Balanced Review16Checks Review17Checks ClassUnfold ClassEquations ConsumerBoundary InterfaceChecks OrderedCore OrderedExamples SetCore SetProbes SetChecks SetBattery CollectorCut Review19Checks SharingBoundary Review20Checks BindingBoundary Review21Checks Review24Checks TuplePatternChecks Review25Checks TuplePrecision TupleRecursiveChecks Review26Checks Review27Checks TupleCompositionChecks Review28Checks FirstOrderBridge TupleBridge
+  coqchk -bytecode-compiler yes -silent Compatibility ProgressErasure Review6Checks FilterChecks Review8Checks RankBoundary RankedChecks Review9Checks Review10Checks Review11Checks Review12Checks Review13Checks UnknownChecks DisciplineChecks Review15Further Balanced Review16Checks Review17Checks ClassUnfold ClassEquations ConsumerBoundary InterfaceChecks OrderedCore OrderedExamples SetCore SetProbes SetChecks SetBattery CollectorCut Review19Checks SharingBoundary Review20Checks BindingBoundary Review21Checks Review24Checks TuplePatternChecks Review25Checks TuplePrecision TupleRecursiveChecks Review26Checks Review27Checks TupleCompositionChecks Review28Checks FirstOrderBridge RuleRuns RuleExamples TupleBridge
 )
 ```
 

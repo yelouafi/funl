@@ -271,6 +271,33 @@ layouts even on unreachable paths. Availability of modes remains
 path dependent. These choices concern the Coq experiment. The Funl
 parser, verifier and runtime are unchanged.
 
+#### Rules whose equations wait and Review 29
+
+The owner decided the five questions of
+[Review 29](../experiments/checked-core/REVIEW-29.md) for the
+exploratory branch. [A separate Coq layer](../experiments/checked-core/RULES.md)
+implements them:
+
+- An equation waits until its values are known. Calls and choices keep
+  their written order. This brings the model closer to Verse, where the
+  order of equations doesn't matter.
+- A direction declares `succeeds`, `decides` or `iterates`, and the
+  checker verifies the count. A direction can also promise that a result
+  is shorter than the measure, which is what permutations need.
+- A known value where a direction has an output is a test. The owner
+  approved it as shorthand for a call followed by a comparison. The
+  model runs the body with the value known. That both give the same
+  answers is tested, not proved.
+- What is known about one side of an equation holds for the other.
+- The measure is still one argument.
+
+The model differs from Verse, which unifies values that are known in
+part and lets work wait for later calls. Here an equation waits until
+one side is known, a tuple is built once both its parts are known, and a call whose arguments fit
+no direction is refused. A relation must also end on every input. Verse
+verifies a function by running it. These rules are checked statically.
+The Funl parser, verifier and runtime are unchanged.
+
 ## Approved departures
 
 ### Syntax and parsing
