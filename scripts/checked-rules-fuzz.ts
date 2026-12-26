@@ -51,14 +51,30 @@ function goals(depth: number, most: number): string {
 }
 const append = `ap(x: any, y: any, z: any) :=
   (x = (); y = z) | (exists a,t,r { x = (a,t); z = (a,r); ap[t,y,r] });`;
+const shapes = [
+  "+tuple -tuple by 0 iterates",
+  "+tuple -tuple by 0 decides",
+  "+tuple -tuple by 0 succeeds",
+  "-tuple +tuple by 1 iterates",
+  "+tuple +tuple by 0 decides",
+  "+tuple +tuple by 1 decides",
+];
 function program(): Program {
   const branch = () => `(exists a,b,t,q,r { ${goals(1, 5)} })`;
   const base = one(["(x = (); y = ())", "(x = (); y = x)", branch()]);
+  // y is an argument of a relation, or the result of a function.
+  const definition =
+    random() < 0.5
+      ? `f(x: any, y: any) := ${base} | ${branch()};`
+      : `f(x: any) := exists y { (${base} | ${branch()}); y };`.replaceAll(
+          /f\[(\w),(\w)\]/g,
+          "$2 = f[$1]",
+        );
   return {
-    source: `${append} f(x: any, y: any) := ${base} | ${branch()};`,
+    source: `${append} ${definition}`,
     promises: {
       ap: ["+tuple +tuple -tuple by 0 succeeds", "-tuple -tuple +tuple by 2 iterates"],
-      f: ["+tuple -tuple by 0 iterates"],
+      f: [random() < 0.5 ? one(shapes.slice(0, 1)) : one(shapes)],
     },
   };
 }
@@ -81,13 +97,15 @@ const own = compiled.map(({ lines }) => {
   return line;
 });
 const shared = compiled[0]?.lines[0]?.replace("p0_ap", "ap") ?? "";
-// For each program: approved, and whether a call with both known is offered.
+// For each program, the offered directions: 1 forwards, 2 backwards, 4 both known.
 const verdicts = coq(
   `Fuzz${seed}a`,
   `${shared}\n${own.join("\n")}
-Definition both f := existsb (fun m => if kindsEq (wants m) [Some Tuple;Some Tuple] then true else false)
+Definition offers f w := existsb (fun m => if kindsEq (wants m) w then true else false)
   (offered [f;ap] 0).
-Definition word f := if approved [f;ap] then if both f then 2 else 1 else 0.
+Definition word f := (if offers f [Some Tuple;None] then 1 else 0) +
+  (if offers f [None;Some Tuple] then 2 else 0) +
+  (if offers f [Some Tuple;Some Tuple] then 4 else 0).
 Eval vm_compute in [${programs.map((_, at) => `word p${at}_f`).join(";")}].`,
 );
 const words = [...verdicts.slice(0, verdicts.lastIndexOf("]")).matchAll(/\d+/g)].map(Number);
@@ -101,8 +119,10 @@ let runs = 0;
 programs.forEach((each, at) => {
   const word = words[at] ?? 0;
   if (word === 0) return;
-  const requests: (Data | undefined)[][] = small.map((xs) => [xs, undefined]);
-  if (word === 2) requests.push(...small.flatMap((xs) => small.map((ys) => [xs, ys])));
+  const requests: (Data | undefined)[][] = [];
+  if ((word & 1) !== 0) requests.push(...small.map((xs) => [xs, undefined]));
+  if ((word & 2) !== 0) requests.push(...small.map((ys) => [undefined, ys]));
+  if ((word & 4) !== 0) requests.push(...small.flatMap((xs) => small.map((ys) => [xs, ys])));
   for (const given of requests) {
     const run = machineRun(each, given, 200_000);
     runs++;
@@ -116,7 +136,7 @@ programs.forEach((each, at) => {
   }
 });
 // A known value at an output must act as a call followed by a comparison.
-const twins = words.flatMap((word, at) => (word === 2 ? [`(${at}, runs [p${at}_f;ap] 0)`] : []));
+const twins = words.flatMap((word, at) => (word === 5 ? [`(${at}, runs [p${at}_f;ap] 0)`] : []));
 const kept = own.filter((_, at) => (words[at] ?? 0) > 0);
 const differing = coq(
   `Fuzz${seed}b`,
@@ -137,9 +157,10 @@ const bad = [...differing.slice(0, differing.lastIndexOf(":")).matchAll(/\d+/g)]
 for (const at of new Set(bad))
   problems.push(`different answers, or a test unlike its comparison: ${programs[at]?.source}`);
 const approved = words.filter((word) => word > 0).length;
-const tested = words.filter((word) => word === 2).length;
+const tested = words.filter((word) => (word & 4) !== 0).length;
+const backwards = words.filter((word) => (word & 2) !== 0).length;
 console.log(
-  `seed ${seed}: ${wanted} programs, ${approved} approved, ${tested} also as a test, ` +
+  `seed ${seed}: ${wanted} programs, ${approved} approved, ${tested} with both known, ${backwards} backwards, ` +
     `${runs} runs, ${answers} answers, ${problems.length} problems`,
 );
 for (const problem of problems.slice(0, 8)) console.log(problem);

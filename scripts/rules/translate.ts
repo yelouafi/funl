@@ -34,6 +34,8 @@ export interface Definition {
 export class Unsupported extends Error {}
 
 const resultName = "%result";
+/** What the body computes, before the caller compares it with a known result. */
+const valueName = "%value";
 
 /** A definition listed here is a relation: its value is not used. */
 export type Relations = ReadonlySet<string>;
@@ -123,7 +125,9 @@ class Translator {
         const { callee, argument } = expression;
         if (callee.kind === "builtin" && callee.name === "any")
           return this.define(argument, target, scope);
-        if (callee.kind !== "variable") throw new Unsupported("a call to a value");
+        // A local name hides a definition of the same name.
+        if (callee.kind !== "variable" || scope.has(callee.name))
+          throw new Unsupported("a call to a value");
         const arity = this.earlier.get(callee.name);
         if (arity === undefined) throw new Unsupported(`the function ${callee.name}`);
         const given = arity === 1 ? [argument] : argument.kind === "tuple" ? argument.items : [];
@@ -144,6 +148,9 @@ class Scope {
   private readonly names: ReadonlyMap<string, string>;
   constructor(names: ReadonlyMap<string, string>) {
     this.names = names;
+  }
+  has(name: string): boolean {
+    return this.names.has(name);
   }
   lookup(name: string): string {
     const found = this.names.get(name);
@@ -171,7 +178,7 @@ function mentions(goal: Goal): readonly string[] {
     case "either":
       return [...goal.left, ...goal.right].flatMap(mentions);
     case "call":
-      return goal.args;
+      return goal.valueless === undefined ? goal.args : [...goal.args, goal.valueless];
   }
 }
 
@@ -305,12 +312,13 @@ export function translate(source: string, relations: Relations): Definition[] {
     // A declared count doesn't change a run. The promise states it again.
     if (lambda.range !== undefined) throw new Unsupported("a declared range");
     if (lambda.parameter.kind !== "name") throw new Unsupported("a pattern as parameter");
+    if (arities.has(name)) throw new Unsupported(`a second definition of ${name}`);
     const arity = arityOf(lambda.parameter.name, lambda.body);
     arities.set(name, arity);
     const translator = new Translator(arities, relations);
     const whole = "%whole";
     const scope = new Scope(new Map([[lambda.parameter.name, whole]]));
-    let goals = translator.define(lambda.body, resultName, scope);
+    let goals = translator.define(lambda.body, valueName, scope);
     let parameters: readonly string[] = [whole];
     if (arity !== 1) {
       const unpacked = goals.find((goal) => goal.kind === "tuple" && goal.name === whole);
@@ -318,9 +326,14 @@ export function translate(source: string, relations: Relations): Definition[] {
       goals = goals.filter((goal) => goal !== unpacked);
       parameters = unpacked.items;
     }
-    const visible = relations.has(name) ? parameters : [...parameters, resultName];
-    goals = simplify(goals, new Set(visible));
-    refuseValueless(goals, new Set(visible));
+    const relation = relations.has(name);
+    const visible = relation ? parameters : [...parameters, resultName];
+    const kept = new Set(relation ? parameters : [...parameters, valueName]);
+    goals = simplify(goals, kept);
+    refuseValueless(goals, kept);
+    // In `5 = f[x]` the Machine runs the body before it looks at the 5. So a
+    // known result is compared last, and cannot guide the calls of the body.
+    if (!relation) goals = [...goals, { kind: "same", left: resultName, right: valueName }];
     definitions.push({ name, parameters: visible, body: goals });
     program = body.second;
   }

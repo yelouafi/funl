@@ -255,6 +255,8 @@ Definition withTests lib d :=
   let extra := flat_map derived (promises d) in
   promises d ++ prune (S (length extra)) (promises d) lib (body d) extra.
 Definition width (ms:interface) := match ms with [] => 0 | m::_ => length (places m) end.
+(* Names and arities are checked even where no path leads. The proof of
+   soundness doesn't need it. *)
 Fixpoint wellScoped (self:interface) lib g :=
   match g with
   | And a b | Or a b => wellScoped self lib a && wellScoped self lib b

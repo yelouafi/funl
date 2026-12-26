@@ -286,15 +286,19 @@ implements them:
   is shorter than the measure, which is what permutations need.
 - A known value where a direction has an output is a test. The owner
   approved it as shorthand for a call followed by a comparison. The
-  model runs the body with the value known. That both give the same
-  answers is tested, not proved.
+  result of a function is compared after its body. A known argument of a
+  relation is known from the start, as on the Machine. That this gives
+  the same answers as comparing afterwards is tested, not proved.
 - What is known about one side of an equation holds for the other.
 - The measure is still one argument.
 
 The model differs from Verse, which unifies values that are known in
 part and lets work wait for later calls. Here an equation waits until
 one side is known, a tuple is built once both its parts are known, and a call whose arguments fit
-no direction is refused. A relation must also end on every input. Verse
+no direction is refused, as is one with the same unknown twice.
+Values are naturals and flat tuples of them, an equation between the two
+kinds is refused, and a relation without a promised result cannot be
+read for its value. A relation must also end on every input. Verse
 verifies a function by running it. These rules are checked statically.
 The Funl parser, verifier and runtime are unchanged.
 

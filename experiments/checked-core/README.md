@@ -8,8 +8,8 @@ alone. In particular there is no translation theorem about funl or Verse.
 
 **[Rules whose equations wait](RULES.md)** is the newest layer, and the
 only one that starts from funl source. Equations run when their values
-are known, so append, reverse and permutations pass as they are usually
-written. A direction declares how many answers it gives, and one theorem
+are known, so append, reverse and permutations pass with their equations
+in the usual order. A direction declares how many answers it gives, and one theorem
 covers termination, faults, counts, kinds and sizes.
 [Try it](RULES.md#try-it).
 

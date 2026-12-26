@@ -9,6 +9,7 @@ import {
   type Data,
   type Program,
 } from "./rules/program.ts";
+import { translate } from "./rules/translate.ts";
 
 const append = `ap(x: any, y: any, z: any) :=
   (x = (); y = z) | (exists a,t,r { x = (a,t); z = (a,r); ap[t,y,r] });`;
@@ -147,6 +148,23 @@ const cases: readonly Case[] = [
     approved: true,
     calls: ["-t-", "nt-"],
   },
+  {
+    name: "early",
+    // Only a known result stops this recursion, and the Machine compares the
+    // result after the body has run.
+    source: `f(x: any) := exists r,a,q { r = (a,q); q = f[x]; r };`,
+    promises: { f: ["+tuple +tuple by 1 decides"] },
+    approved: false,
+    calls: [],
+  },
+  {
+    name: "guided",
+    // The same recursion on an argument, which is known from the start.
+    source: `f(x: any, r: any) := (r = ()) | exists a,q { r = (a,q); f[x,q] };`,
+    promises: { f: ["+tuple +tuple by 1 decides"] },
+    approved: true,
+    calls: ["tt"],
+  },
 ];
 
 function tuples(values: readonly number[], depth: number): number[][] {
@@ -167,6 +185,15 @@ function requests(call: string): (Data | undefined)[][] {
     [[]],
   );
 }
+
+// Programs outside the subset, with a word of the message.
+for (const [source, relations, word] of [
+  ["r(x: any, y: any) := x = y; t(x: any, y: any) := r[x,x] = r[y,y]; 0", ["r", "t"], "value"],
+  ["r(x: any) := x = (); t(x: any) := r[x] = (); 0", ["r", "t"], "value"],
+  ["inc(x: any) := x + 1; h(inc: any) := inc[0]; 0", [], "call to a value"],
+  ["f(x: any) := x - 1; 0", [], "operator"],
+] as const)
+  assert.throws(() => translate(source, new Set(relations)), new RegExp(word), source);
 
 let runs = 0;
 console.log("Require Import RuleChecker.\nImport ListNotations.");
