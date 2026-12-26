@@ -262,7 +262,7 @@ describe("clean worlds over the guide and the debugger's examples", () => {
       source: snippet.source,
       unfold: snippet.unfoldRecursion === true,
     }));
-    expect(proved(fromGuide)).toBe(70);
+    expect(proved(fromGuide)).toBe(72);
     expect(proved(catalog.map((example) => ({ source: example.source })))).toBe(26);
   }, 60_000);
 });

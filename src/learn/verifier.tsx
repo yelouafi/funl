@@ -463,17 +463,21 @@ export const verifier: Part = {
           <p>
             Why be so strict? In a world that waited, the order in which the work ran is one the
             machine picked, and a call in the program may run it in another order, with another
-            ending (for instance, stuck where the world went on). A world where nothing waited has
-            no such choice to make, so we take it to be the same as a call on any argument it stands
-            for (with the captures known and the callees proved, which we'll see below). To be
-            honest, that's argued and tested against the machine, not proved. So verify counts only
-            the worlds where nothing waited, at any depth, even if it then went on. The same goes
-            for a world discharged after it waited: being stuck for good on a skolem doesn't show
-            that no argument gets there.
+            ending (for instance, stuck where the world went on). So verify counts only the worlds
+            where nothing waited, at any depth, even if it then went on. The same goes for a world
+            discharged after it waited: being stuck for good on a skolem doesn't show that no
+            argument gets there.
+          </p>
+          <p>
+            And a world where nothing waited, is it the same as a call on any argument it stands
+            for? That's how verify takes it (with the captures known and the callees proved, which
+            we'll see below), but it isn't always true. At a choice, a call may go another way than
+            the world did, and then "proved" can be false. We'll see an example when we ask what
+            verified means.
           </p>
           <Aside label="waiting in Verse">
             Here funl departs from Verse, which accepts a function whose verification waits and then
-            goes on. It's the price of a short argument for why "proved" holds of runs.
+            goes on. It's a price funl pays to avoid some false proofs.
           </Aside>
           <p>We'll meet other reasons on the way.</p>
           <Aside label="budgets" inColumn>
@@ -895,12 +899,14 @@ export const verifier: Part = {
             If this looks like an <T k="inductionHypothesis" />, it's because it is one. We assume
             the claim for the recursive calls while we check it for the body. The argument works for
             the property we're claiming, which is <T k="partialCorrectness" />. A run that ends made
-            finitely many steps, each recursive call in it is a strictly shorter run, and the claim
-            is only ever used on those. (It's an argument written in prose, in funl's{" "}
+            finitely many steps, each recursive call that ends in it is a strictly shorter run, and
+            the claim should only be used on those. (It's an argument written in prose, in funl's{" "}
             <a href="https://github.com/yelouafi/funl/blob/main/docs/verify.md#why-taking-a-recursive-call-by-its-own-declaration-is-not-circular">
               notes on the verifier
             </a>
-            , not a mechanized proof checked by a proof assistant.)
+            , not a mechanized proof checked by a proof assistant.) But the argument has a gap:
+            verify also uses the claim on a call that the run may never make, or never finish. We'll
+            come back to it when we ask what verified means.
           </p>
           <Aside label="recursion in Verse">
             The reference rewriter does unfold such a call. On a recursive function with no declared
@@ -1094,15 +1100,15 @@ export const verifier: Part = {
             It's time to say precisely what "proved" claims. We have the core of it already. On
             every ground argument that the parameter accepts, the body gives a number of results
             that the effect allows, it breaks no check inside it, and it doesn't get stuck. Part of
-            what makes this true is built into the verdict, in 3 rules. We've met 2 of them on the
-            way, and the third one is new. The rest are 2 conditions that verify can't check.
+            what it takes is built into the verdict, in 3 rules. We've met 2 of them on the way, and
+            the third one is new. The rest are 2 conditions that verify can't check.
           </p>
           <p>
             <strong>Nothing waited.</strong> Only a world where nothing waited counts towards a
-            proof. With the 2 rules below, that's what lets us take a world for a call on any
-            argument it stands for (argued and tested, not proved). The results have to be known
-            values too: <code>f(x: int) := exists y {"{ y }"}</code> returns an unknown, so it's
-            inconclusive.
+            proof. With the 2 rules below, that's why verify takes a world for a call on any
+            argument it stands for (it isn't always one, as we'll see at the end of this section).
+            The results have to be known values too: <code>f(x: int) := exists y {"{ y }"}</code>{" "}
+            returns an unknown, so it's inconclusive.
           </p>
           <p>
             <strong>Every callee we relied on is proved.</strong> We saw it with the range that
@@ -1176,13 +1182,65 @@ export const verifier: Part = {
             alternative. It's the same in Verse.
           </Aside>
           <p>
-            Now, what is the status of all this? The verifier is <T k="sound" /> by intent. A split
+            Now, what is the status of all this? The verifier aims to be <T k="sound" />. A split
             loses nothing, and an approximation of the facts (a bound instead of a product, a fact
             dropped past the cap of 32 symbols) can only keep a world that no argument takes, i.e.
             add a "may".
           </p>
           <p>
-            To be honest, none of this is proved. In particular "doesn't get stuck" rests on an
+            But it isn't sound yet. We know functions that it reports proved, and that break their
+            claim. Here is the smallest example we have
+          </p>
+          <Run id="verifySkippedFork">
+            <code>f</code> declares <code>&lt;succeeds&gt;</code>, but <code>f[0]</code> gives no
+            result, so <code>all</code> collects an empty tuple. And verify reports nothing: it
+            takes both functions for proved. Now replace <code>x = 0; x = 1</code> with{" "}
+            <code>1 = 0</code>, and <code>f</code> is flagged.
+          </Run>
+          <p>
+            Here's how it happens. Remember from Part II that before a fork, the machine tries the
+            later work that can't fork on a scratch copy of the branch. If that work fails, the
+            branch fails right away, without forking.
+          </p>
+          <Aside label="in Verse">
+            The check ahead of a fork is funl's own, as we saw in Part II. Verse doesn't have it, so
+            it doesn't skip a choice this way.
+          </Aside>
+          <ol>
+            <li>
+              In the call <code>f[0]</code>, <code>x = 0</code> holds and <code>x = 1</code> fails.
+              So the machine skips the choice, <code>f[0]</code> fails, and the recursive call{" "}
+              <code>f[x]</code> never runs
+            </li>
+            <li>
+              On the skolem, neither equation has an answer yet (each one asks for a split, and the
+              scratch copy doesn't split). The machine finds no failure there, so it forks, and the
+              first alternative calls <code>f[x]</code>
+            </li>
+            <li>
+              That call is taken by its declaration: it gives one result that <code>empty</code>{" "}
+              accepts. But <code>empty</code> accepts nothing, so the world is discharged. No other
+              world breaks the claim, and <code>f</code> is proved
+            </li>
+          </ol>
+          <p>
+            So the mistake is in what we read from the discharge. It shows that the call{" "}
+            <code>f[x]</code> can't return, and verify concludes that no run is left to look at. But
+            here the run ends without making that call. And since nothing waited, our first rule
+            doesn't help.
+          </p>
+          <p>
+            The choice can also be inside a callee that is taken by its declaration, and then verify
+            has no fork to look at. In that case even a function whose call gets stuck can be
+            reported proved. The examples are in funl's{" "}
+            <a href="https://github.com/yelouafi/funl/blob/main/docs/verify-forks.md">
+              notes on these forks
+            </a>
+            , and the tests keep them as known failures, until verify is fixed. So for now, "proved"
+            is not a guarantee.
+          </p>
+          <p>
+            To be honest, none of the rest is proved. In particular "doesn't get stuck" rests on an
             argument that the step taken for a call waits wherever the call's own work could wait,
             and that argument is made case by case. So we test against the one thing that is
             authoritative, the machine. Every finished world gives several arguments that satisfy
@@ -1397,7 +1455,11 @@ export const verifier: Part = {
               Heap effects can be written, and nothing checks them. A world that touches a var gives
               up, so a function that does can't be proved
             </li>
-            <li>The soundness of all this is not proved, it's tested against the machine</li>
+            <li>
+              "Proved" is not a guarantee yet. The verifier is tested against the machine, but it
+              isn't sound: because the machine may skip a choice, a function that breaks its claim
+              can be reported proved
+            </li>
           </ol>
           <p>
             I hope this part gave you a better intuition about what "typing" becomes when types are

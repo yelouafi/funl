@@ -191,7 +191,7 @@ export const glossary = {
     term: "discharged",
     means:
       "Said of a world that is thrown away because what it assumes can't hold together: no argument takes it, so it has nothing to say about the function.",
-    also: "A world is also discharged when a callee's declared range rejects the result skolem of a call. That one is relative: it stands for no run only as long as the callee keeps its declaration, which is why the caller is proved only if the callee is.",
+    also: "A world is also discharged when a callee's declared range rejects the result skolem of a call. That one is relative: no call that returns gives such a result, as long as the callee keeps its declaration, which is why the caller is proved only if the callee is.",
   },
   takenByDeclaration: {
     term: "taken by declaration",
@@ -238,7 +238,7 @@ export const glossary = {
   inductionHypothesis: {
     term: "induction hypothesis",
     means:
-      "Assuming the claim for the recursive calls while proving it for the body. The argument works for partial correctness: a run that ends made finitely many steps, each recursive call in it is a shorter run, and the claim is only used on those.",
+      "Assuming the claim for the recursive calls while proving it for the body. The argument works for partial correctness: a run that ends made finitely many steps, each recursive call that ends in it is a shorter run, and the claim is meant only for those.",
   },
   contravariant: {
     term: "contravariant",
