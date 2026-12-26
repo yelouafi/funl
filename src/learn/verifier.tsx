@@ -1189,7 +1189,7 @@ export const verifier: Part = {
           </p>
           <p>
             But it isn't sound yet. We know functions that it reports proved, and that break their
-            claim. Here is the smallest example we have
+            claim. Here is a small example
           </p>
           <Run id="verifySkippedFork">
             <code>f</code> declares <code>&lt;succeeds&gt;</code>, but <code>f[0]</code> gives no
