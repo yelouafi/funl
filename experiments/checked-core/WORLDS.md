@@ -90,7 +90,12 @@ order. The translation saw that `i` gets a value later and gave `(4, 3)`. Now an
 estimate is never relied on. Where the translation takes something as known,
 it adds a goal that asks for it, and the proved checker refuses if it isn't so.
 Where it can't tell, the program isn't covered. The fuzzer now writes such
-programs too.
+programs too. With `--types` it writes recursive types, and functions that take
+their values apart, many with a mistake. Over 160 programs nothing that was
+proved went wrong. 107 functions were refused. For all but 4 of them it found a
+call that goes wrong, of the function or of one that it calls. As a test of the test, a bug was put into a copy of the
+translation (a type that changes its argument was taken for one that doesn't).
+The fuzzer found it within 40 programs.
 
 ## Beyond first-order functions
 
@@ -126,6 +131,54 @@ argument about the Machine, not a theorem**, and it says nothing about Verse.
 Two of the errors found in review were in this argument, so it is
 the first place to look for another.
 
+## A type is a function
+
+In Verse a type is any function. `x: list` says that `list[x]` has an answer.
+So a type may call itself, and the checker has to reason about it as about any
+other recursive function:
+
+```text
+sorted(xs: any)<decides> := if (xs = ()) then { xs } else { exists h, t {
+  xs = (h, t); int[h]; sorted[t];
+  if (t = ()) then { xs } else { h <= int[t[0]]; xs } } };
+sort(xs: ints): sorted := …      # insertion sort, proved to give a sorted list
+```
+
+For each function of the program that can be a type there is a new fact,
+"`sorted` accepts `v`". By definition it is true of the values for which the
+function has an answer, so nothing has to be assumed about it. It is used in
+three ways:
+
+- A promise may **need** it (`xs: ints`) or **give** it (`: sorted`).
+- The function itself gets two more promises. On what it accepts it has one
+  answer, on the rest none.
+- When a run would be refused, the checker **unfolds** such a fact: it runs the
+  type's body on the value. Where that ends otherwise than the fact says, the
+  world is impossible. Where the body asks a question, both answers are tried.
+  So `sorted` accepts `(h, t)` turns into `h` is an integer, `sorted` accepts
+  `t`, and `h <= t[0]` unless `t` is `()`.
+
+Unfolding has to stop, as the tail of a list has a tail. Only facts about
+values at most one or two tuples deep are unfolded, and at most 12 at a time.
+These limits are guesses. They decide what is proved, not what is true.
+
+A type may also ask something of every item, as in `for (k: kids) { rose[k] }`.
+That is a relation of its own: it has one answer, the tuple, if the type has an
+answer for each item. So a node can have a list of children, and
+`(v + 1, for (k: kids) { bump[k] })` is proved to be such a node again.
+
+Limits:
+
+- A function can be such a type if it has at most one answer and ends for every
+  value. Verse doesn't ask for the second, but a type that doesn't end says
+  nothing that could be checked.
+- If a type changes its argument, as `next(x: int) := x + 1` does, then
+  `f(x: next)` gets the changed value, as in Verse.
+- A result type that depends on the arguments has to be written as a function,
+  `((r: any)<decides> => { sorted_from[low, r]; r })`.
+- What is proved is what the type says. That `sort` gives back the same numbers
+  is not in `sorted`, and is not proved.
+
 ## Departures
 
 - A declared range hides nothing. With `inc(x: int): int := x + 1`, Verse knows
@@ -154,6 +207,15 @@ no estimate for other programs. For that, 25 more were written and run once:
 fails on `(1,)`), and two were right: `log`, which is proved now, and `bubble`.
 The same person wrote the programs and the checker, so this is still a kind estimate.
 
+Programs with types of their own were tested the same way. 17 programs guided the
+work (lists, expression trees, search trees, JSON, statements that contain
+expressions). Then 12 more were written, among them lambda terms, a heap, a
+file system, matrices and a zipper. At the first run **36 of their 39 functions
+were proved, and the other three are wrong**. One of those was a surprise: a
+test for regular expressions, `(nullable[a] | nullable[b])`, gives two answers
+if both sides are nullable, though it is declared to give one at most. The same
+warning applies: one person wrote both.
+
 The guide and the catalogue contain many functions that are wrong on purpose.
 `verify` checks something else: it doesn't ask whether a function ends, and it
 keeps ranges opaque. `worlds-corpus.ts` counts more functions than this table, as
@@ -175,16 +237,18 @@ Not covered, and reported as such:
 
 Not proved, though right:
 
-- what needs an invariant that nobody guessed, such as "the result is sorted". Facts
-  are about kinds, sizes, lengths, order and items, with linear arithmetic
-  and a few products,
+- what needs an invariant that nobody guessed. Facts are about kinds, sizes,
+  lengths, order, items and the program's types, with linear arithmetic
+  and a few products. "The result is sorted" has to be declared, and it may have
+  to say more than one would like: for insertion sort, that the first item is the
+  new one or the old first one,
 - a function that ends for a reason that isn't a size, a length, a
   number or a sum of those.
 - functions whose cases are too many, or that take more than 3,000 questions to
   the checker. The search is cut off. It never approves because of that.
 
-Most programs take well under a second. Merge takes about 5, and one random
-program with large conditions took 73.
+Most programs take well under a second. Merge takes about 3. Programs with types
+of their own take 1 to 10, and random ones up to 45.
 
 ## Run it
 
@@ -193,6 +257,7 @@ npm run prove -- FILE                 # a program
 node scripts/worlds-corpus.ts --all   # the guide and the catalogue
 node scripts/worlds-corpus.ts --examples   # the ordinary and the unseen programs
 node scripts/worlds-fuzz.ts 1 100     # 100 random programs from seed 1
+node scripts/worlds-fuzz.ts 1 40 --types   # 40 with random recursive types
 npx vp test run scripts               # examples and refusals
 sh experiments/checked-core/worlds/build.sh DIR   # Coq 8.18, js_of_ocaml
 ```

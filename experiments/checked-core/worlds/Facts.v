@@ -341,30 +341,54 @@ Fixpoint search fuel (rows:list row_of_numbers) : bool :=
   | 0 => false
   | S k => match easiest rows with None => false | Some i => search k (eliminate i rows) end
   end.
-Definition refute fuel (ps:list poly) : bool :=
-  let ms := monomials ps in
-  search fuel (tidy (flat_map (fun p:poly => match numbered ms (snd p) with Some r => [(fst p,r)] | None => [] end) ps) []).
 Definition effort := 60.
-(* x <> y between integers: once one side is impossible, use the other. *)
-Definition apart w (ps:list poly) (f:claim) : list poly :=
-  match f with
-  | (Eq a b,false) =>
-      if both_int w a b then
-        if refute effort (less a b::ps) then less b a::ps
-        else if refute effort (less b a::ps) then less a b::ps else ps
-      else ps
-  | _ => ps
+(* Only rows that share a number with what is asked, or with a row that does,
+   can matter to it. *)
+Definition touches (known:list positive) (r:row_of_numbers) :=
+  match snd r with [] => true | ts => existsb (fun t => existsb (Pos.eqb (fst t)) known) ts end.
+Fixpoint near fuel known (rows:list row_of_numbers) :=
+  match fuel with
+  | 0 => rows
+  | S k =>
+      match partition (touches known) rows with
+      | ([],_) => []
+      | (found,rest) => found ++ near k (flat_map (fun r => map fst (snd r)) found) rest
+      end
   end.
+Definition refute (asked rows:list row_of_numbers) : bool :=
+  match asked with
+  | [] => search effort rows
+  | _ => search effort (tidy asked (near effort (flat_map (fun r => map fst (snd r)) asked) rows))
+  end.
+Definition row_of ms (p:poly) : list row_of_numbers :=
+  match numbered ms (snd p) with Some r => [tighten (fst p,r)] | None => [] end.
+(* x <> y between integers: once one side is impossible, use the other. *)
+Definition sides_apart w (f:claim) : list (poly * poly) :=
+  match f with
+  | (Eq a b,false) => if both_int w a b then [(less a b,less b a)] else []
+  | _ => []
+  end.
+Definition apart (rows:list row_of_numbers) (sides:list row_of_numbers * list row_of_numbers) :=
+  if refute (fst sides) rows then tidy (snd sides) rows
+  else if refute (snd sides) rows then tidy (fst sides) rows else rows.
 Definition known_facts w (extra:list poly) :=
   let ps := extra ++ flat_map stated w in
   let more := always w ps in
   ps ++ more ++ always w more ++ squares ps ++ products ps.
 Definition contradicts w extra :=
   let ps := known_facts w extra in
-  refute effort ps ||
-  (existsb (fun f => match f with (Eq _ _,false) => true | _ => false end) w &&
-   let once := fold_left (apart w) w ps in
-   refute effort (fold_left (apart w) w once)).
+  let pairs := flat_map (sides_apart w) w in
+  let ms := monomials (ps ++ map fst pairs) in
+  let rows := tidy (flat_map (row_of ms) ps) [] in
+  let asked := flat_map (row_of ms) extra in
+  refute asked rows ||
+  match pairs with
+  | [] => false
+  | _ =>
+      let numbered := map (fun p => (row_of ms (fst p),row_of ms (snd p))) pairs in
+      let once := fold_left apart numbered rows in
+      refute asked (fold_left apart numbered once)
+  end.
 (* Whether two expressions are equal by their form: [n + 2 - 2] is [n]. *)
 Definition same_form w a b :=
   exp_eqb a b || both_int w a b && match combine (linear a) (-1) (linear b) with (0%Z,[]) => true | _ => false end.
@@ -378,8 +402,22 @@ Fixpoint recall_type (among w:world) t es : option bool :=
   | (Is u fs,b)::rest => if (t =? u) && all_same w es fs then Some b else recall_type rest w t es
   | _::rest => recall_type rest w t es
   end.
+(* An expression that is said to be a number, such as a tag or a length, is
+   that number. This answers most questions without arithmetic. *)
+Fixpoint known_value (w:world) e :=
+  match w with
+  | [] => e
+  | (Eq a (Const n),true)::rest => if exp_eqb a e then Const n else known_value rest e
+  | _::rest => known_value rest e
+  end.
+Definition by_values w q : option bool :=
+  match q with
+  | Le a b => match known_value w a,known_value w b with Const x,Const y => Some (x <=? y)%Z | _,_ => None end
+  | Eq a b => match known_value w a,known_value w b with Const x,Const y => Some (x =? y)%Z | _,_ => None end
+  | _ => None
+  end.
 Definition decide_plain w q : option bool :=
-  match recall w q with
+  match match recall w q with Some b => Some b | None => by_values w q end with
   | Some b => Some b
   | None =>
       match q with

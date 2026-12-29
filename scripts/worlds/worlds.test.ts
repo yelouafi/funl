@@ -44,6 +44,48 @@ const proved: Readonly<Record<string, string>> = {
     scale[2, (1, 2, 3)]`,
   "a function run from its result": `${append} all { exists a, b { (1, (2, ())) = app[a, b]; (a, b) } }`,
 };
+/** Programs with types of their own, which may call themselves. */
+const typed: Readonly<Record<string, string>> = {
+  "a list": `list(xs: any)<decides> :=
+      if (xs = ()) then { xs } else { exists h, t { xs = (h, t); int[h]; list[t]; xs } };
+    sum(xs: list): int := if (xs = ()) then { 0 } else { exists h, t { xs = (h, t); h + sum[t] } };
+    twice(xs: list): list := if (xs = ()) then { xs } else { exists h, t { xs = (h, t); (2 * h, twice[t]) } };
+    sum[twice[(1, (2, ()))]]`,
+  "a sorted list": `sorted(low: int, xs: any)<decides> :=
+      if (xs = ()) then { xs } else { exists h, t { xs = (h, t); low <= int[h]; sorted[h, t]; xs } };
+    drop(low: int, xs: any)<decides>: ((r: any)<decides> => { sorted[low, r]; r }) := {
+      sorted[low, xs]; exists h, t { xs = (h, t); if (t = ()) then { () } else { (h, drop[h, t]) } } };
+    drop[0, (1, (2, ()))]`,
+  "a node with a list of children": `rose(t: any)<decides> :=
+      { exists v, kids { t = (v, kids); int[v]; tuple[kids]; for (k: kids) { rose[k] }; t } };
+    bump(t: rose): rose :=
+      { exists v, kids { t = (v, kids); (v + 1, for (k: kids) { bump[k] }) } };
+    bump[(1, ((2, ()), (3, ())))]`,
+  "types that need each other": `zeros(xs: any)<decides> :=
+      if (xs = ()) then { xs } else { exists t { xs = (0, t); ones[t]; xs } };
+    ones(xs: any)<decides> :=
+      if (xs = ()) then { xs } else { exists t { xs = (1, t); zeros[t]; xs } };
+    tail(xs: zeros): ones := if (xs = ()) then { xs } else { exists t { xs = (0, t); t } };
+    tail[(0, (1, ()))]`,
+};
+/** Functions named f that a type does not make right. */
+const untrue: Readonly<Record<string, string>> = {
+  "builds what the type does not accept": `list(xs: any)<decides> :=
+      if (xs = ()) then { xs } else { exists h, t { xs = (h, t); int[h]; list[t]; xs } };
+    f(xs: list): list := (xs, xs); 0`,
+  "breaks the order that a type asks for": `sorted(low: int, xs: any)<decides> :=
+      if (xs = ()) then { xs } else { exists h, t { xs = (h, t); low <= int[h]; sorted[h, t]; xs } };
+    f(xs: any)<decides>: ((r: any)<decides> => { sorted[0, r]; r }) :=
+      { sorted[0, xs]; exists h, t { xs = (h, t); (h + 1, t) } }; 0`,
+  "relies on a type that changes its argument": `next(x: int): int := x + 1;
+    f(x: next)<succeeds> := { x = 0; x }; 0`,
+  "relies on a type that never ends": `loop(x: any)<decides> := { loop[x]; x };
+    f(x: loop): int := 1 + x; 0`,
+  "changes only some children": `rose(t: any)<decides> :=
+      { exists v, kids { t = (v, kids); int[v]; tuple[kids]; for (k: kids) { rose[k] }; t } };
+    f(t: rose): rose :=
+      { exists v, kids { t = (v, kids); (v, for (k: kids) { k[0] }) } }; 0`,
+};
 /** Programs with a function that goes wrong, and the call that shows it. */
 const wrong: Readonly<Record<string, readonly [string, string]>> = {
   "gets stuck": ["f(x: int): int := exists y { x + y = 3; 1 }; f[1]", "f[0] gets stuck"],
@@ -144,15 +186,22 @@ describe("the proved checker", () => {
     expect(proveProgram("f(x: int): int := x").map(({ name }) => name)).toEqual(["f"]);
   });
 
-  it.each(Object.entries(proved))("proves %s", { timeout: 30_000 }, (_, source) => {
-    const proofs = proveProgram(source);
-    expect(proofs.map(({ name, outcome }) => [name, outcome.kind])).toEqual(
-      proofs.map(({ name }) => [name, "proved"]),
-    );
-    expect(approved(proofs)).toBe(true);
-    // The proof is about a translation, so the Machine has to agree.
-    expect(proofs.flatMap((proof) => compare(source, proof, 30).problems)).toEqual([]);
+  it.each(Object.entries(untrue))("does not prove a function that %s", (_, source) => {
+    expect(outcomeOf(source)).not.toBe("proved");
   });
+  it.each(Object.entries({ ...proved, ...typed }))(
+    "proves %s",
+    { timeout: 30_000 },
+    (_, source) => {
+      const proofs = proveProgram(source);
+      expect(proofs.map(({ name, outcome }) => [name, outcome.kind])).toEqual(
+        proofs.map(({ name }) => [name, "proved"]),
+      );
+      expect(approved(proofs)).toBe(true);
+      // The proof is about a translation, so the Machine has to agree.
+      expect(proofs.flatMap((proof) => compare(source, proof, 30).problems)).toEqual([]);
+    },
+  );
 
   it.each(Object.entries(wrong))("finds a call where it %s", (_, [source, call]) => {
     const proofs = proveProgram(source);

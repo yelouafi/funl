@@ -105,4 +105,132 @@ code(depth: int, c: any)<decides> := if (c = ()) then { depth = 1; c } else { ex
 stack(depth: int, s: any)<decides> := if (depth = 0) then { s = (); s } else { depth > 0; exists h, t { s = (h, t); int[h]; stack[depth - 1, t]; s } };
 run(depth: int, c: any, s: any)<decides>: int := { code[depth, c]; stack[depth, s]; if (c = ()) then { s[0] } else { exists op, n, rest { c = ((op, n), rest); if (op = 0) then { run[depth + 1, rest, (n, s)] } else { exists a, b, t { s = (a, (b, t)); run[depth - 1, rest, (a + b, t)] } } } } };
 run[0, ((0, 2), ((0, 3), ((1, 0), ()))), ()]`,
+  `ints(xs: any)<decides> := if (xs = ()) then { xs } else { exists h, t { xs = (h, t); int[h]; ints[t]; xs } };
+onto(xs: ints, ys: ints): ints := if (xs = ()) then { ys } else { exists h, t { xs = (h, t); onto[t, (h, ys)] } };
+reverse(xs: ints): ints := onto[xs, ()];
+reverse[(1, (2, (3, ())))]`,
+  `sameLength(xs: any, ys: any)<decides> := if (xs = ()) then { ys = (); ys } else { exists h, t, k, u { xs = (h, t); ys = (k, u); sameLength[t, u]; ys } };
+list(xs: any)<decides> := if (xs = ()) then { xs } else { exists h, t { xs = (h, t); list[t]; xs } };
+double(x: any): any := (x, x);
+mapDouble(xs: list): ((r: any)<decides> => { sameLength[xs, r]; r }) := if (xs = ()) then { () } else { exists h, t { xs = (h, t); (double[h], mapDouble[t]) } };
+mapDouble[(1, (2, ()))]`,
+  `peano(n: any)<decides> := if (n = ()) then { n } else { exists m { n = (m,); peano[m]; n } };
+add(a: peano, b: peano): peano := if (a = ()) then { b } else { exists m { a = (m,); (add[m, b],) } };
+mul(a: peano, b: peano): peano := if (a = ()) then { () } else { exists m { a = (m,); add[b, mul[m, b]] } };
+toInt(a: peano): int := if (a = ()) then { 0 } else { exists m { a = (m,); toInt[m] + 1 } };
+toInt[mul[((),), ((),)]]`,
+  `within(low: int, high: int, xs: any)<decides> := if (xs = ()) then { xs } else { exists h, t { xs = (h, t); low <= int[h]; h <= high; within[low, high, t]; xs } };
+clamp(low: int, high: int, x: int)<decides>: int := { low <= high; if (x < low) then { low } else { if (x > high) then { high } else { x } } };
+clampAll(low: int, high: int, xs: any)<decides>: ((r: any)<decides> => { within[low, high, r]; r }) := { low <= high; if (xs = ()) then { () } else { exists h, t { xs = (h, t); (clamp[low, high, int[h]], clampAll[low, high, t]) } } };
+clampAll[0, 5, (7, (-1, (3, ())))]`,
+  `expr(e: any)<decides> := { exists tag, a, b { e = (tag, a, b); if (tag = 0) then { int[a]; b = (); e } else { if (tag = 1) then { expr[a]; expr[b]; e } else { tag = 2; expr[a]; expr[b]; e } } } };
+eval(e: expr): int := { exists tag, a, b { e = (tag, a, b); if (tag = 0) then { a } else { if (tag = 1) then { eval[a] + eval[b] } else { eval[a] * eval[b] } } } };
+simplify(e: expr): expr := { exists tag, a, b { e = (tag, a, b); if (tag = 1) then { x := simplify[a]; y := simplify[b]; if (x = (0, 0, ())) then { y } else { (1, x, y) } } else { e } } };
+eval[simplify[(1, (0, 0, ()), (2, (0, 3, ()), (0, 4, ())))]]`,
+  `from(low: int, xs: any)<decides> := if (xs = ()) then { xs } else { exists h, t { xs = (h, t); int[h]; low <= h; from[h, t]; xs } };
+merge(low: int, xs: any, ys: any)<decides>: ((r: any)<decides> => { from[low, r]; r }) := { from[low, xs]; from[low, ys]; if (xs = ()) then { ys } else { if (ys = ()) then { xs } else { exists a, s, b, t { xs = (a, s); ys = (b, t); if (a <= b) then { (a, merge[a, s, ys]) } else { (b, merge[b, xs, t]) } } } } };
+merge[0, (1, (3, ())), (2, (4, ()))]`,
+  `list(xs: any)<decides> := if (xs = ()) then { xs } else { exists h, t { xs = (h, t); list[t]; xs } };
+queue(q: any)<decides> := { exists front, back { q = (front, back); list[front]; list[back]; q } };
+onto(xs: list, ys: list): list := if (xs = ()) then { ys } else { exists h, t { xs = (h, t); onto[t, (h, ys)] } };
+push(q: queue, x: any): queue := { exists front, back { q = (front, back); (front, (x, back)) } };
+pop(q: queue)<decides> := { exists front, back { q = (front, back); if (front = ()) then { exists h, t { onto[back, ()] = (h, t); (h, (t, ())) } } else { exists h, t { front = (h, t); (h, (t, back)) } } } };
+pop[push[push[((), ()), 1], 2]]`,
+  `perfect(h: int, t: any)<decides> := if (h = 0) then { t = (); t } else { h > 0; exists l, v, r { t = (l, v, r); perfect[h - 1, l]; perfect[h - 1, r]; t } };
+build(h: int, v: any)<decides>: ((t: any)<decides> => { perfect[h, t]; t }) := { h >= 0; if (h = 0) then { () } else { (build[h - 1, v], v, build[h - 1, v]) } };
+mirror(h: int, t: any)<decides>: ((u: any)<decides> => { perfect[h, u]; u }) := { perfect[h, t]; if (h = 0) then { () } else { exists l, v, r { t = (l, v, r); (mirror[h - 1, r], v, mirror[h - 1, l]) } } };
+mirror[2, build[2, 7]]`,
+  `from(low: int, xs: any)<decides> := if (xs = ()) then { xs } else { exists h, t { xs = (h, t); int[h]; low <= h; from[h, t]; xs } };
+insert(low: int, x: int, xs: any)<decides>: ((r: any)<decides> => { from[low, r]; r }) := { low <= x; from[low, xs]; if (xs = ()) then { (x, ()) } else { exists h, t { xs = (h, t); if (x <= h) then { (h, (x, t)) } else { (h, insert[h, x, t]) } } } };
+insert[0, 1, (3, ())]`,
+  `type_(t: any)<decides> := if (t = 0) then { t } else { exists a, b { t = (a, b); type_[a]; type_[b]; t } };
+order(t: type_): int := if (t = 0) then { 0 } else { exists a, b { t = (a, b); x := order[a] + 1; y := order[b]; if (x < y) then { y } else { x } } };
+result(t: type_)<decides>: type_ := { exists a, b { t = (a, b); b } };
+order[((0, 0), 0)]`,
+  `zeros(xs: any)<decides> := if (xs = ()) then { xs } else { exists t { xs = (0, t); ones[t]; xs } };
+ones(xs: any)<decides> := if (xs = ()) then { xs } else { exists t { xs = (1, t); zeros[t]; xs } };
+make(n: int)<decides>: zeros := { n >= 0; if (n = 0) then { () } else { (0, (1, make[n - 1])) } };
+make[2]`,
+  `rose(t: any)<decides> := { exists v, kids { t = (v, kids); int[v]; tuple[kids]; for (k: kids) { rose[k] }; t } };
+ints(xs: tuple)<decides> := for (x: xs) { int[x] };
+sum(xs: ints): int := if (x := xs[0]) then { rest := for (i: int; y := xs[i]; i > 0) { y }; x + sum[rest] } else { 0 };
+total(t: rose): int := { exists v, kids { t = (v, kids); v + sum[for (k: kids) { total[k] }] } };
+total[(1, ((2, ()), (3, ())))]`,
+  `rose(t: any)<decides> := { exists v, kids { t = (v, kids); int[v]; tuple[kids]; for (k: kids) { rose[k] }; t } };
+bump(t: rose): rose := { exists v, kids { t = (v, kids); (v + 1, for (k: kids) { bump[k] }) } };
+bump[(1, ((2, ()), (3, ())))]`,
+  `expr(e: any)<decides> := { exists tag, a, b { e = (tag, a, b); if (tag = 0) then { int[a]; b = (); e } else { if (tag = 1) then { expr[a]; expr[b]; e } else { tag = 2; block[a]; expr[b]; e } } } };
+block(s: any)<decides> := if (s = ()) then { s } else { exists e, rest { s = (e, rest); expr[e]; block[rest]; s } };
+evalE(e: expr): int := { exists tag, a, b { e = (tag, a, b); if (tag = 0) then { a } else { if (tag = 1) then { evalE[a] + evalE[b] } else { evalB[a] + evalE[b] } } } };
+evalB(s: block): int := if (s = ()) then { 0 } else { exists e, rest { s = (e, rest); evalE[e]; evalB[rest] } };
+evalE[(2, ((0, 1, ()), ()), (0, 5, ()))]`,
+  `json(j: any)<decides> := if (int[j]) then { j } else { exists tag, x { j = (tag, x); if (tag = 0) then { tuple[x]; for (y: x) { json[y] }; j } else { tag = 1; exists k, v { x = (k, v); int[k]; json[v] }; j } } };
+depth(j: json): int := if (int[j]) then { 0 } else { exists tag, x { j = (tag, x); if (tag = 0) then { 1 + maxOf[for (y: x) { depth[y] }] } else { exists k, v { x = (k, v); 1 + depth[v] } } } };
+ints(xs: tuple)<decides> := for (x: xs) { int[x] };
+maxOf(xs: ints): int := if (x := xs[0]) then { rest := for (i: int; y := xs[i]; i > 0) { y }; m := maxOf[rest]; if (m < x) then { x } else { m } } else { 0 };
+depth[(0, (1, (1, (7, (0, (2, 3)))), 4))]`,
+  `even(n: any)<decides> := { m := int[n]; m >= 0; if (m = 0) then { n } else { odd[m - 1]; n } };
+odd(n: any)<decides> := { m := int[n]; m > 0; even[m - 1]; n };
+next(n: even): odd := n + 1;
+back(n: odd): even := n - 1;
+back[next[4]]`,
+  `rose(t: any)<decides> := { exists v, kids { t = (v, kids); int[v]; tuple[kids]; for (k: kids) { rose[k] }; t } };
+leaf(v: int): rose := (v, ());
+node(v: int, a: rose, b: rose): rose := (v, (a, b));
+first(t: rose)<decides>: rose := { exists v, kids { t = (v, kids); kids[0] } };
+first[node[1, leaf[2], leaf[3]]]`,
+];
+/** The same, written afterwards and run once before anything was changed. */
+export const typedUnseen: readonly string[] = [
+  `term(t: any)<decides> := { exists tag, x { t = (tag, x); if (tag = 0) then { n := int[x]; n >= 0; t } else { if (tag = 1) then { term[x]; t } else { tag = 2; exists f, a { x = (f, a); term[f]; term[a]; t } } } } };
+size(t: term): int := { exists tag, x { t = (tag, x); if (tag = 0) then { 1 } else { if (tag = 1) then { 1 + size[x] } else { exists f, a { x = (f, a); size[f] + size[a] } } } } };
+shift(d: int, t: term): term := { exists tag, x { t = (tag, x); if (tag = 0) then { if (x >= d) then { (0, x + 1) } else { t } } else { if (tag = 1) then { (1, shift[d + 1, x]) } else { exists f, a { x = (f, a); (2, (shift[d, f], shift[d, a])) } } } } };
+size[shift[0, (2, ((1, (0, 0)), (0, 3)))]]`,
+  `assoc(xs: any)<decides> := if (xs = ()) then { xs } else { exists k, v, rest { xs = ((k, v), rest); int[k]; int[v]; assoc[rest]; xs } };
+lookup(k: int, xs: assoc)<decides>: int := { exists k2, v, rest { xs = ((k2, v), rest); if (k = k2) then { v } else { lookup[k, rest] } } };
+insert(k: int, v: int, xs: assoc): assoc := if (xs = ()) then { ((k, v), ()) } else { exists k2, v2, rest { xs = ((k2, v2), rest); if (k = k2) then { ((k, v), rest) } else { ((k2, v2), insert[k, v, rest]) } } };
+lookup[2, insert[2, 7, insert[1, 5, ()]]]`,
+  `expr(e: any)<decides> := { exists tag, a, b { e = (tag, a, b); if (tag = 0) then { int[a]; e } else { if (tag = 1) then { int[a]; e } else { tag = 2; expr[a]; expr[b]; e } } } };
+env(xs: any)<decides> := if (xs = ()) then { xs } else { exists k, v, rest { xs = (k, v, rest); int[k]; int[v]; env[rest]; xs } };
+get(k: int, xs: env): int := if (xs = ()) then { 0 } else { exists k2, v, rest { xs = (k2, v, rest); if (k = k2) then { v } else { get[k, rest] } } };
+eval(xs: env, e: expr): int := { exists tag, a, b { e = (tag, a, b); if (tag = 0) then { a } else { if (tag = 1) then { get[a, xs] } else { eval[xs, a] + eval[xs, b] } } } };
+eval[(1, 10, ()), (2, (1, 1, ()), (0, 5, ()))]`,
+  `heap(low: int, t: any)<decides> := if (t = ()) then { t } else { exists l, v, r { t = (l, v, r); int[v]; low <= v; heap[v, l]; heap[v, r]; t } };
+merge(low: int, a: any, b: any)<decides>: ((t: any)<decides> => { heap[low, t]; t }) := { heap[low, a]; heap[low, b]; if (a = ()) then { b } else { if (b = ()) then { a } else { exists l, v, r, m, w, s { a = (l, v, r); b = (m, w, s); if (v <= w) then { (l, v, merge[v, r, b]) } else { (m, w, merge[w, a, s]) } } } } };
+merge[0, ((), 1, ((), 4, ())), ((), 2, ())]`,
+  `row(n: int, xs: any)<decides> := { tuple[xs]; len[xs] = n; for (x: xs) { int[x] }; xs };
+len(xs: tuple): int := if (xs[0]) then { 1 + len[for (i: int; x := xs[i]; i > 0) { x }] } else { 0 };
+ints(xs: tuple)<decides> := for (x: xs) { int[x] };
+matrix(m: tuple)<decides> := for (r: m) { ints[r] };
+scale(k: int, m: matrix): matrix := for (r: m) { for (x: r) { k * x } };
+scale[2, ((1, 2), (3, 4))]`,
+  `file(f: any)<decides> := { exists name, body { f = (name, body); int[name]; if (int[body]) then { f } else { tuple[body]; for (g: body) { file[g] }; f } } };
+sum(xs: tuple, i: int)<decides>: int := { i >= 0; if (x := xs[i]) then { int[x] + sum[xs, i + 1] } else { 0 } };
+usage(f: file)<decides>: int := { exists name, body { f = (name, body); if (int[body]) then { body } else { sum[for (g: body) { usage[g] }, 0] } } };
+rename(k: int, f: file): file := { exists name, body { f = (name, body); if (int[body]) then { (name + k, body) } else { (name + k, for (g: body) { rename[k, g] }) } } };
+usage[rename[10, (1, ((2, 100), (3, ((4, 20), (5, 3)))))]]`,
+  `tree(t: any)<decides> := if (t = ()) then { t } else { exists l, v, r { t = (l, v, r); tree[l]; int[v]; tree[r]; t } };
+forest(ts: any)<decides> := { tuple[ts]; for (t: ts) { tree[t] }; ts };
+count(t: tree): int := if (t = ()) then { 0 } else { exists l, v, r { t = (l, v, r); count[l] + 1 + count[r] } };
+grow(ts: forest): forest := for (t: ts) { (t, count[t], t) };
+grow[((), ((), 5, ()))]`,
+  `re(r: any)<decides> := { exists tag, a, b { r = (tag, a, b); if (tag = 0) then { r } else { if (tag = 1) then { int[a]; r } else { if (tag = 2) then { re[a]; re[b]; r } else { tag = 3; re[a]; re[b]; r } } } } };
+nullable(r: re)<decides> := { exists tag, a, b { r = (tag, a, b); if (tag = 0) then { r } else { if (tag = 2) then { nullable[a]; nullable[b]; r } else { tag = 3; (nullable[a] | nullable[b]); r } } } };
+empty(r: re): int := { exists tag, a, b { r = (tag, a, b); if (tag = 0) then { 1 } else { if (tag = 1) then { 0 } else { if (tag = 2) then { empty[a] * empty[b] } else { empty[a] + empty[b] } } } } };
+empty[(3, (1, 5, ()), (0, (), ()))]`,
+  `rose(t: any)<decides> := { exists v, kids { t = (v, kids); int[v]; tuple[kids]; for (k: kids) { rose[k] }; t } };
+strip(t: rose): rose := { exists v, kids { t = (v, kids); (v, for (k: kids) { k[0] }) } };
+strip[(1, ((2, ()), (3, ())))]`,
+  `expr(e: any)<decides> := if (int[e]) then { e } else { exists a, b { e = (a, b); expr[a]; expr[b]; e } };
+eval(e: expr): int := if (int[e]) then { e } else { exists a, b { e = (a, b); eval[a] + b } };
+eval[(1, 2)]`,
+  `list(xs: any)<decides> := if (xs = ()) then { xs } else { exists h, t { xs = (h, t); int[h]; list[t]; xs } };
+some(xs: list)<decides> := { exists h, t { xs = (h, t); xs } };
+max(xs: some): int := { exists h, t { xs = (h, t); if (t = ()) then { h } else { m := max[t]; if (m < h) then { h } else { m } } } };
+max[(3, (9, (2, ())))]`,
+  `list(xs: any)<decides> := if (xs = ()) then { xs } else { exists h, t { xs = (h, t); list[t]; xs } };
+zipper(z: any)<decides> := { exists l, x, r { z = (l, x, r); list[l]; list[r]; z } };
+right(z: zipper): zipper := { exists l, x, r { z = (l, x, r); if (r = ()) then { z } else { exists h, t { r = (h, t); ((x, l), h, t) } } } };
+left(z: zipper): zipper := { exists l, x, r { z = (l, x, r); if (l = ()) then { z } else { exists h, t { l = (h, t); (t, h, (x, r)) } } } };
+left[right[((), 1, (2, (3, ())))]]`,
 ];

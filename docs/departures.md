@@ -314,6 +314,8 @@ and have not been approved one by one:
   `f(x: int)<succeeds> := inc(x) > x` is rejected there and accepted here.
 - A function has to end on every argument it accepts. Verse has no such
   requirement.
+- A function that is used as a type also has to end for every value, and to
+  have at most one answer. Verse takes any function.
 - Recursive calls are taken by promises that the checker guesses and
   then proves. Verse verifies a function by running it.
 - A call with unknown arguments, such as `(1, 2) = app[a, b]`, is taken to end

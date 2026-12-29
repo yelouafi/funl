@@ -1,13 +1,16 @@
 // Random funl programs. Whatever is proved of them has to be true on the
 // Machine: that a call ends, how many answers it has and which.
-// node scripts/worlds-fuzz.ts [seed] [programs]
+// node scripts/worlds-fuzz.ts [seed] [programs] [--types]
 import { parse } from "../src/index.ts";
 import { compare } from "./worlds/compare.ts";
 import { approved, findCall, unprovedCallee } from "./worlds/explain.ts";
 import { proveProgram } from "./worlds/prove.ts";
+import { typedProgram } from "./worlds/randomTypes.ts";
 
 const seed = Number(process.argv[2] ?? 1);
 const wanted = Number(process.argv[3] ?? 300);
+/** Only programs over recursive types of their own. */
+const withTypes = process.argv.includes("--types");
 
 let state = seed * 7919;
 /** Mulberry32, so that a seed names a run. */
@@ -279,7 +282,7 @@ let proving = 0;
 const began = performance.now();
 const problems: string[] = [];
 for (let at = 0; at < wanted; at++) {
-  const source = program();
+  const source = withTypes ? typedProgram({ chance, one }) : program();
   try {
     parse(source);
   } catch (error) {
@@ -311,7 +314,8 @@ for (let at = 0; at < wanted; at++) {
       problems.push(`${name}: ${problem}\n${source}`);
     if (outcome.kind === "refused" && defined !== undefined) {
       if (unprovedCallee(proof, proofs) !== undefined) continue;
-      if (findCall(source, defined, { most: 60, steps: 1_500 }) !== null) continue;
+      if (findCall(source, defined, { code: proof.code, most: 60, steps: 1_500 }) !== null)
+        continue;
       unexplained++;
       count(`refused without a failing call: ${outcome.complaint.reason}`);
       if (process.env["REFUSED"] === outcome.complaint.reason)

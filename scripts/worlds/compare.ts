@@ -258,7 +258,9 @@ function acceptedBy(code: readonly Relation[], { tag, inputs, width }: Layout): 
       if (inputs <= 3 && isAccepted(value)) next.push(value);
     }
     found.push(...next);
-    parts = [...parts, ...next.slice(-4)];
+    // A list of children is not accepted itself, but a node with it may be.
+    const newest = next.slice(-3);
+    parts = [...parts, ...newest, newest.slice(-1), newest.slice(-2)];
   }
   return found;
 }

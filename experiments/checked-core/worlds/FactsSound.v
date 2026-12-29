@@ -397,40 +397,57 @@ Proof.
   - intros [= <-]. symmetry. now apply mono_eqb_val.
   - destruct (number m ms) as [j|]; [|discriminate]. intros [= <-]. exact (IH _ eq_refl).
 Qed.
-Lemma refute_sound fuel ps : valid ps -> refute fuel ps = true -> False.
+Section Numbered.
+Variable ms : list (list exp).
+Let value (i:positive) := mono_val (nth (pred (Pos.to_nat i)) ms []).
+Let true_rows := rows_hold value.
+Lemma row_of_holds p : 0 <= poly_val p -> true_rows (row_of ms p).
 Proof.
-  intros V H. unfold refute in H. set (ms := monomials ps) in *. clearbody ms.
-  apply (search_sound (fun i => mono_val (nth (pred (Pos.to_nat i)) ms [])) _ _) in H; [exact H|].
-  apply tidy_holds; [|constructor]. apply Forall_flat_map. eapply Forall_impl; [|exact V]. intros [c ts] P. cbn [fst snd].
-  destruct (numbered ms ts) as [r|] eqn:E; constructor; [|constructor]. unfold row_val, poly_val in *. cbn [fst snd] in *.
+  destruct p as [c ts]. intros P. unfold row_of. cbn [fst snd]. destruct (numbered ms ts) as [r|] eqn:E; constructor; [|constructor].
+  apply tighten_holds. unfold row_val, poly_val in *. cbn [fst snd] in *.
   replace (entries _ r) with (terms_val ts); [exact P|]. clear P. revert r E. induction ts as [|[d m] ts IH]; cbn [numbered].
   - intros r [= <-]. reflexivity.
   - intros r. destruct (number m ms) as [n|] eqn:N; [|discriminate]. destruct (numbered ms ts) as [s|]; [|discriminate]. intros [= <-].
-    rewrite put_val,SuccNat2Pos.id_succ. cbn [pred]. rewrite (number_val _ _ _ N),<-(IH s eq_refl). reflexivity.
+    rewrite put_val. unfold value at 1. rewrite SuccNat2Pos.id_succ. cbn [pred]. rewrite (number_val _ _ _ N),<-(IH s eq_refl). reflexivity.
 Qed.
-Lemma apart_valid w ps f : sat en w -> In f w -> valid ps -> valid (apart w ps f).
+Lemma rows_of_hold ps : valid ps -> true_rows (flat_map (row_of ms) ps).
+Proof. intros V. apply Forall_flat_map. eapply Forall_impl; [|exact V]. exact row_of_holds. Qed.
+Lemma near_holds fuel : forall known rows, true_rows rows -> true_rows (near fuel known rows).
 Proof.
-  intros S I V. destruct f as [[e|l m|a b|? ? ?|? ? ?|? ?] truth]; try exact V. destruct truth; try exact V. cbn [apart].
-  destruct (both_int w a b) eqn:B; [|exact V]. unfold both_int in B.
+  induction fuel as [|k IH]; intros known rows H; cbn [near]; [exact H|].
+  destruct (partition (touches known) rows) as [found rest] eqn:P.
+  assert (B: true_rows found /\ true_rows rest).
+  { unfold true_rows,rows_hold in *. rewrite Forall_forall in H. split; apply Forall_forall; intros r R; apply H;
+      apply (elements_in_partition _ _ P); auto. }
+  destruct B as [F R]. destruct found; [constructor|]. apply Forall_app; split; [exact F|now apply IH].
+Qed.
+Lemma refute_sound asked rows : true_rows asked -> true_rows rows -> refute asked rows = true -> False.
+Proof.
+  intros A R H. unfold refute in H.
+  destruct asked; apply (search_sound value) in H; auto. apply tidy_holds; [exact A|now apply near_holds].
+Qed.
+Definition one_holds (sides:list row_of_numbers * list row_of_numbers) := true_rows (fst sides) \/ true_rows (snd sides).
+Lemma apart_holds sides : Forall one_holds sides -> forall rows, true_rows rows -> true_rows (fold_left apart sides rows).
+Proof.
+  intros F; induction F as [|s sides O F IH]; intros rows R; [exact R|]. cbn [fold_left]. apply IH. unfold apart.
+  destruct (refute (fst s) rows) eqn:R1; [|destruct (refute (snd s) rows) eqn:R2; [|exact R]];
+    (apply tidy_holds; [|exact R]); destruct O as [O|O]; auto; exfalso; [apply (refute_sound _ _ O R R1)|apply (refute_sound _ _ O R R2)].
+Qed.
+End Numbered.
+Lemma sides_apart_hold w ms : sat en w ->
+  Forall (one_holds ms) (map (fun p => (row_of ms (fst p),row_of ms (snd p))) (flat_map (sides_apart w) w)).
+Proof.
+  intros S. apply Forall_map,Forall_forall. intros [p q] H. apply in_flat_map in H as (f&I&H).
+  destruct f as [[e|l m|a b|? ? ?|? ? ?|? ?] truth]; try destruct H. destruct truth; [destruct H|]. cbn [sides_apart] in H.
+  destruct (both_int w a b) eqn:B; [|destruct H]. destruct H as [[= <- <-]|[]]. unfold both_int in B.
   destruct (surely_int w a) as [[]|] eqn:A1; try discriminate.
   destruct (surely_int w b) as [[]|] eqn:A2; try discriminate.
   apply (surely_int_sound _ _ _ S) in A1. apply (surely_int_sound _ _ _ S) in A2.
   assert (N: num (eval en a) <> num (eval en b)).
   { unfold sat in S. rewrite forallb_forall in S. specialize (S _ I). unfold fact_holds in S. simpl in S.
     apply eqb_prop in S. destruct (eval en a),(eval en b); try discriminate. simpl in *. now apply Z.eqb_neq. }
-  destruct (refute effort (less a b::ps)) eqn:R1.
-  - constructor; [|exact V]. rewrite less_val.
-    destruct (Z.lt_ge_cases (num (eval en a)) (num (eval en b))); [|lia].
-    exfalso. apply (refute_sound _ _) in R1; auto. constructor; [rewrite less_val; lia|exact V].
-  - destruct (refute effort (less b a::ps)) eqn:R2; [|exact V].
-    constructor; [|exact V]. rewrite less_val.
-    destruct (Z.lt_ge_cases (num (eval en b)) (num (eval en a))); [|lia].
-    exfalso. apply (refute_sound _ _) in R2; auto. constructor; [rewrite less_val; lia|exact V].
-Qed.
-Lemma all_apart w fs : sat en w -> incl fs w -> forall ps, valid ps -> valid (fold_left (apart w) fs ps).
-Proof.
-  intros S; induction fs as [|f fs IH]; intros I ps V; simpl; auto.
-  apply IH; [intros x X; apply I; now right|]. apply apart_valid; auto. apply I; now left.
+  unfold one_holds. cbn [fst snd].
+  destruct (Z.lt_ge_cases (num (eval en a)) (num (eval en b))); [left|right]; apply row_of_holds; rewrite less_val; lia.
 Qed.
 Lemma known_facts_valid w extra : sat en w -> valid extra -> valid (known_facts w extra).
 Proof.
@@ -441,9 +458,13 @@ Local Transparent contradicts.
 Lemma contradicts_sound w extra : sat en w -> valid extra -> contradicts w extra = true -> False.
 Proof.
   intros S V H. pose proof (known_facts_valid w extra S V) as K. unfold contradicts in H.
-  apply orb_true_iff in H as [H|H]; [exact (refute_sound _ _ K H)|].
-  apply andb_true_iff in H as [_ H]. eapply refute_sound; [|exact H].
-  apply all_apart; auto using incl_refl. apply all_apart; auto using incl_refl.
+  set (pairs := flat_map (sides_apart w) w) in *. set (ms := monomials _) in *. set (rows := tidy _ []) in *.
+  assert (R: rows_hold (fun i => mono_val (nth (pred (Pos.to_nat i)) ms [])) rows).
+  { apply tidy_holds; [now apply rows_of_hold|constructor]. }
+  pose proof (rows_of_hold ms _ V) as Asked.
+  apply orb_true_iff in H as [H|H]; [exact (refute_sound ms _ _ Asked R H)|].
+  pose proof (sides_apart_hold w ms S) as A. fold pairs in A. destruct pairs as [|p pairs']; [discriminate|].
+  refine (refute_sound ms _ _ Asked _ H). apply apart_holds; [exact A|]. apply apart_holds; [exact A|exact R].
 Qed.
 Local Opaque contradicts.
 Lemma one_valid p : 0 <= poly_val p -> valid [p]. Proof. repeat constructor; auto. Qed.
@@ -467,9 +488,23 @@ Proof.
   rewrite M. unfold sat in S. rewrite forallb_forall in S. specialize (S _ (I _ (or_introl eq_refl))). unfold fact_holds in S. cbn [fst snd holds] in S.
   now apply eqb_prop in S.
 Qed.
+Lemma known_value_eval w e : sat en w -> eval en (known_value w e) = eval en e.
+Proof.
+  induction w as [|[q b] w IH]; intros S; [reflexivity|]. unfold sat in S. cbn [forallb] in S. apply andb_true_iff in S as [F S].
+  specialize (IH S). cbn [known_value]. destruct q; try exact IH. destruct b0; try exact IH. destruct b; [|exact IH].
+  destruct (exp_eqb a e) eqn:E; [|exact IH]. apply exp_eqb_true in E as <-. unfold fact_holds in F. cbn [fst snd holds] in F.
+  apply eqb_prop,val_eqb_true in F. now symmetry.
+Qed.
+Lemma by_values_sound w q b : sat en w -> by_values w q = Some b -> holds en q = b.
+Proof.
+  intros S H. destruct q; try discriminate; cbn [by_values holds] in *;
+    rewrite <-(known_value_eval w a S),<-(known_value_eval w b0 S);
+    destruct (known_value w a); try discriminate; destruct (known_value w b0); try discriminate; now injection H as <-.
+Qed.
 Theorem decide_plain_sound w q b : sat en w -> decide_plain w q = Some b -> holds en q = b.
 Proof.
   intros S. unfold decide_plain. destruct (recall w q) eqn:R; [intros [= <-]; exact (recall_sound _ _ _ S R)|].
+  destruct (by_values w q) eqn:V; [intros [= <-]; exact (by_values_sound _ _ _ S V)|]. clear V.
   destruct q; [|destruct (contradicts w [less b0 a]) eqn:C1; [|destruct (contradicts w [at_most a b0]) eqn:C2; [|discriminate]]| |discriminate|discriminate|intros H; exact (recall_type_sound w S w _ _ _ (incl_refl w) H)].
   - intros H. exact (surely_int_sound _ _ _ S H).
   - intros [= <-]. simpl. destruct (Z.leb_spec (num (eval en a)) (num (eval en b0))); auto.

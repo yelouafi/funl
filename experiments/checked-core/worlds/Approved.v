@@ -365,7 +365,7 @@ Proof.
     destruct (absurd ((q,true)::_)) eqn:C; [exfalso; eapply absurd_sound; [exact S'|exact C]|].
     destruct (explore _ _ _ _ fuel n learnt ((q,true)::_)) eqn:E1; [discriminate|]. eapply IHfuel; [exact L|exact S'|exact E1].
   - assert (S': sat en ((q,false)::w)) by (unfold sat; cbn [forallb]; unfold fact_holds at 1; cbn [fst snd]; rewrite Q; exact S).
-    destruct (if absurd ((q,true)::_) then _ else _); [discriminate|].
+    match type of E with match ?entered with _ => _ end = None => destruct entered; [discriminate|] end.
     destruct (impossible (learnt ++ w) library own cur q) eqn:Im; [assert (T: holds en q = true) by (eapply (impossible_sound en (learnt ++ w) A library own cur real P); exact Im); congruence|].
     destruct (absurd ((q,false)::w)) eqn:C; [exfalso; eapply absurd_sound; [exact S'|exact C]|]. eapply IHfuel; [exact L|exact S'|exact E].
 Qed.
