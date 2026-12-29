@@ -361,10 +361,18 @@ function reasonOf(text: string): Reason {
   return found;
 }
 
+/** Answers so far. A search asks the same thing again with other guesses. */
+const known = new Map<string, Tree>();
+const mostKnown = 5_000;
 function ask(request: string): Tree {
+  const before = known.get(request);
+  if (before !== undefined) return before;
   const text = checker.answer(request);
   if (text.startsWith("error:")) throw new Error(`The checker said: ${text}`);
-  return parseTree(text);
+  const answer = parseTree(text);
+  if (known.size >= mostKnown) known.clear();
+  known.set(request, answer);
+  return answer;
 }
 
 /** Why a promise cannot be kept, and the latest fact first of a case where. */

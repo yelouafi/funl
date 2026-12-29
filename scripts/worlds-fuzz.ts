@@ -1,0 +1,238 @@
+// Random funl programs. Whatever is proved of them has to be true on the
+// Machine: that a call ends, how many answers it has and which.
+// node scripts/worlds-fuzz.ts [seed] [programs]
+import { parse } from "../src/index.ts";
+import { compare } from "./worlds/compare.ts";
+import { approved, failingCall } from "./worlds/explain.ts";
+import { proveProgram } from "./worlds/prove.ts";
+
+const seed = Number(process.argv[2] ?? 1);
+const wanted = Number(process.argv[3] ?? 300);
+
+let state = seed * 7919;
+/** Mulberry32, so that a seed names a run. */
+function random(): number {
+  state = (state + 0x6d2b79f5) | 0;
+  let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
+  mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+  return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
+}
+function one<T>(choices: readonly T[]): T {
+  const chosen = choices[Math.floor(random() * choices.length)];
+  if (chosen === undefined) throw new Error("No choices");
+  return chosen;
+}
+const chance = (of: number): boolean => random() < of;
+
+/** What the generator believes of a name, right or wrong most of the time. */
+type Kind = "int" | "tuple" | "any";
+interface Known {
+  readonly name: string;
+  readonly kind: Kind;
+}
+interface Callable {
+  readonly name: string;
+  readonly parameters: readonly Kind[];
+  readonly result: Kind;
+  /** In its own body: a call should get closer to the end. */
+  readonly own: boolean;
+}
+interface Scope {
+  readonly names: readonly Known[];
+  readonly functions: readonly Callable[];
+}
+let made = 0;
+const fresh = (): string => `v${made++}`;
+const withName = (scope: Scope, name: string, kind: Kind): Scope => ({
+  ...scope,
+  names: [...scope.names, { name, kind }],
+});
+
+function named(kind: Kind, scope: Scope): string | null {
+  const fitting = scope.names.filter((each) => each.kind === kind || kind === "any");
+  if (chance(0.03) && scope.names.length > 0) return one(scope.names).name;
+  return fitting.length === 0 ? null : one(fitting).name;
+}
+function simple(kind: Kind, scope: Scope): string {
+  const name = named(kind, scope);
+  if (name !== null && chance(0.8)) return name;
+  if (kind === "tuple") return one(["()", "(1,)", "(1, 2)", "(3, (), 1)"]);
+  return one(["0", "1", "2", "3", "-1"]);
+}
+/** An argument for a recursive call: smaller, if the generator is lucky. */
+function smaller(kind: Kind, scope: Scope): string {
+  const name = named(kind, scope) ?? simple(kind, scope);
+  if (kind === "int") return chance(0.85) ? `${name} - 1` : `${name} + 1`;
+  const item = fresh();
+  return one([
+    `${name}[0]`,
+    `for (${item}i: int; ${item} := ${name}[${item}i]; ${item}i > 0) { ${item} }`,
+    `all { ${item} := (:${name}); ${item} }`,
+  ]);
+}
+function call(kind: Kind, scope: Scope, depth: number): string | null {
+  const fitting = scope.functions.filter(({ result }) => result === kind || kind === "any");
+  if (fitting.length === 0) return null;
+  const { name, parameters, own } = one(fitting);
+  const which = Math.floor(random() * parameters.length);
+  const args = parameters.map((parameter, at) =>
+    own && at === which ? smaller(parameter, scope) : value(parameter, scope, depth - 1),
+  );
+  return `${name}[${args.join(", ")}]`;
+}
+/** An expression that should have a value of this kind. */
+function value(kind: Kind, scope: Scope, depth: number): string {
+  if (depth <= 0) return simple(kind, scope);
+  const inner = (of: Kind, within = scope) => value(of, within, depth - 1);
+  const item = fresh();
+  const common = [
+    () => simple(kind, scope),
+    () => call(kind, scope, depth) ?? simple(kind, scope),
+    () => call(kind, scope, depth) ?? simple(kind, scope),
+    () => {
+      const [test, inside] = condition(scope, depth - 1);
+      return `(if (${test}) then { ${inner(kind, inside)} } else { ${inner(kind)} })`;
+    },
+    () => `(${inner(kind)} | ${inner(kind)})`,
+    () => `(${item} := ${inner(kind)}; ${inner(kind, withName(scope, item, kind))})`,
+    () => `(${condition(scope, depth - 1)[0]}; ${inner(kind)})`,
+    () => `one { ${inner(kind)} }`,
+  ];
+  if (kind === "int")
+    return one([
+      ...common,
+      () => `(${inner("int")} ${one(["+", "-", "*"])} ${inner("int")})`,
+      () => `(${inner("int")} ${one(["+", "-"])} ${simple("int", scope)})`,
+      () => `int[${simple("tuple", scope)}[${simple("int", scope)}]]`,
+      () => `int[${inner("any")}]`,
+    ])();
+  if (kind === "tuple")
+    return one([
+      ...common,
+      () => `(${inner("any")}, ${inner("any")})`,
+      () => `(${inner("tuple")} + ${inner("tuple")})`,
+      () =>
+        `for (${item}: ${simple("tuple", scope)}) { ${inner("any", withName(scope, item, "any"))} }`,
+      () => {
+        const from = simple("tuple", scope);
+        const inside = withName(withName(scope, item, "any"), `${item}i`, "int");
+        const test = condition(inside, depth - 1)[0];
+        return `for (${item}i: int; ${item} := ${from}[${item}i]; ${test}) { ${inner("any", inside)} }`;
+      },
+      () => `all { ${inner("any")} }`,
+      () => {
+        const inside = withName(scope, item, "any");
+        return `all { ${item} := (:${simple("tuple", scope)}); ${inner("any", inside)} }`;
+      },
+    ])();
+  return one([...common, () => inner("int"), () => inner("tuple")])();
+}
+/** A test, and what is known after it. */
+function condition(scope: Scope, depth: number): [string, Scope] {
+  const item = fresh();
+  const compare = () =>
+    `${value("int", scope, depth - 1)} ${one(["<", "<=", ">", ">=", "=", "="])} ${simple("int", scope)}`;
+  return one<() => [string, Scope]>([
+    () => [compare(), scope],
+    () => [compare(), scope],
+    () => [`${simple("tuple", scope)} = ()`, scope],
+    () => [
+      `${item} := ${simple("tuple", scope)}[${simple("int", scope)}]`,
+      withName(scope, item, "any"),
+    ],
+    () => {
+      const inside = withName(withName(scope, item, "any"), `${item}t`, "any");
+      const tuple = simple("tuple", scope);
+      return [`exists ${item}, ${item}t { ${tuple} = (${item}, ${item}t) }`, inside];
+    },
+    () => [`${item} := int[${simple("any", scope)}]`, withName(scope, item, "int")],
+  ])();
+}
+
+const kinds = ["int", "int", "tuple", "tuple", "any"] as const;
+const typesOf: Readonly<Record<Kind, readonly string[]>> = {
+  int: ["int", "int", "nat"],
+  tuple: ["tuple", "tuple", "ints", "ints"],
+  any: ["any"],
+};
+function definition(name: string, functions: readonly Callable[]): [string, Callable] {
+  const parameters = Array.from({ length: one([1, 1, 2, 2, 3]) }, () => one(kinds));
+  const result = one(kinds);
+  const own: Callable = { name, parameters, result, own: true };
+  const names = parameters.map((kind, at): Known => ({ name: `p${at}`, kind }));
+  const scope: Scope = { names, functions: chance(0.6) ? [...functions, own] : functions };
+  const typed = names.map((each) => `${each.name}: ${one(typesOf[each.kind])}`).join(", ");
+  const effect = one(["", "", "<decides>", "<decides>", "<iterates>"]);
+  const range = chance(0.8) ? `: ${one(typesOf[result])}` : "";
+  // A test first, so that a recursive call has a chance to end.
+  const [test, inside] = condition(scope, 1);
+  const body = chance(0.7)
+    ? `if (${test}) then { ${value(result, inside, 2)} } else { ${value(result, scope, 2)} }`
+    : value(result, scope, 3);
+  return [`${name}(${typed})${effect}${range} := { ${body} }`, { ...own, own: false }];
+}
+const prelude = `nat(x: int)<decides> := { x >= 0; x };
+ints(xs: tuple)<decides> := for (x: xs) { int[x] };
+map(f: type{(:any)<decides> => :any}, xs: tuple)<decides> := for (x: xs) { f[x] };`;
+function program(): string {
+  made = 0;
+  let functions: readonly Callable[] = [];
+  const texts: string[] = [];
+  for (const name of ["f", "g", "h"].slice(0, one([1, 2, 2, 3]))) {
+    const [text, callable] = definition(name, functions);
+    texts.push(text);
+    functions = [...functions, callable];
+  }
+  const main = chance(0.15)
+    ? `map[${one(functions).name}, ${value("tuple", { names: [], functions }, 1)}]`
+    : value("any", { names: [], functions }, 2);
+  return `${prelude}\n${texts.join(";\n")};\n${main}`;
+}
+
+const totals = { proved: 0, refused: 0, unsupported: 0 };
+const reasons = new Map<string, number>();
+let invalid = 0;
+let runs = 0;
+let unexplained = 0;
+let slowest = 0;
+const problems: string[] = [];
+for (let at = 0; at < wanted; at++) {
+  const source = program();
+  try {
+    parse(source);
+  } catch (error) {
+    invalid++;
+    if (process.env["INVALID"] !== undefined) console.log(String(error), source);
+    continue;
+  }
+  if (process.env["TRACE"] !== undefined) console.log(`${at}:\n${source}`);
+  const start = performance.now();
+  const proofs = proveProgram(source);
+  const took = performance.now() - start;
+  if (took > slowest) slowest = took;
+  if (process.env["SLOW"] !== undefined && took > Number(process.env["SLOW"]))
+    console.log(`SLOW ${Math.round(took)} ms:\n${source}\n`);
+  if (!approved(proofs)) problems.push(`the parts are approved, but not the whole:\n${source}`);
+  for (const proof of proofs.filter(({ name }) => !["nat", "ints", "map"].includes(name))) {
+    const { outcome, definition: defined, name } = proof;
+    totals[outcome.kind]++;
+    const count = (reason: string) => reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
+    if (outcome.kind === "unsupported") count(outcome.what);
+    const compared = compare(source, proof, 30);
+    runs += compared.runs;
+    for (const problem of compared.problems.slice(0, 1))
+      problems.push(`${name}: ${problem}\n${source}`);
+    if (outcome.kind === "refused" && defined !== undefined) {
+      if (failingCall(source, defined, 60) !== null) continue;
+      unexplained++;
+      count(`refused without a failing call: ${outcome.complaint.reason}`);
+      if (process.env["REFUSED"] === outcome.complaint.reason)
+        console.log(`REFUSED ${name} in ${outcome.member}:\n${source}\n`);
+    }
+  }
+}
+for (const problem of problems.slice(0, 5)) console.log(`PROBLEM ${problem}\n`);
+console.log(Object.fromEntries([...reasons].sort((a, b) => b[1] - a[1])));
+console.log({ seed, ...totals, unexplained, invalid, runs, problems: problems.length });
+console.log(`slowest ${Math.round(slowest)} ms`);
+if (problems.length > 0) process.exitCode = 1;

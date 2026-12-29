@@ -397,7 +397,7 @@ function comparison(operator: "<" | "<=" | ">" | ">=", left: number, right: numb
 const matchesOf = (lambda: Lambda): readonly Expression[] =>
   bodySpine(lambda.body, lambda.declared?.domain ?? 0).matches;
 /** The names of the arguments, from the tuple that the parameter equals. */
-function argumentNames(lambda: Lambda): readonly (string | null)[] {
+export function argumentNames(lambda: Lambda): readonly (string | null)[] {
   const parameter = parameterName(lambda);
   for (const match of matchesOf(lambda)) {
     if (match.kind !== "equal" || match.left.kind !== "variable") continue;

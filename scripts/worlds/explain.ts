@@ -1,0 +1,195 @@
+// Say in words what was proved of a program, or why something was not.
+//
+// A refusal alone does not say that the program is wrong: the checker may just
+// fail to see that it is right. So a refused function is run on small
+// arguments, and a call that goes wrong is shown if there is one.
+import { integer, moveClaim, place, same } from "./claims.ts";
+import { argumentsOf, holds, machineRun, valueText } from "./compare.ts";
+import type { Run } from "./compare.ts";
+import { approveAll } from "./core.ts";
+import type { Claim, Count, Reason, Term } from "./core.ts";
+import { fromLayout } from "./groups.ts";
+import type { Definition } from "./meaning.ts";
+import type { Case, Proof, Refusal } from "./prove.ts";
+import { argumentNames, mainName } from "./translate.ts";
+
+type Names = readonly string[];
+/** The source name of each argument, then the result. */
+function namesOf({ lambda, arity }: Definition): Names {
+  const names = argumentNames(lambda).map((name, at) => {
+    const written = name?.replace(/'+$/, "") ?? "";
+    if (written !== "" && !written.startsWith("'")) return written;
+    return arity === 1 ? "the argument" : `argument ${at + 1}`;
+  });
+  return [...names, "the result"];
+}
+
+function termText(term: Term, names: Names): string {
+  const text = (inner: Term) => termText(inner, names);
+  switch (term.kind) {
+    case "place":
+      return names[term.place] ?? "a value";
+    case "constant":
+      return String(term.value);
+    case "tuple":
+      return `(${term.items.map(text).join(", ")}${term.items.length === 1 ? "," : ""})`;
+    case "part":
+      return `${text(term.tuple)}[${text(term.index)}]`;
+    case "length":
+      return `length of ${text(term.of)}`;
+    case "size":
+      return `size of ${text(term.of)}`;
+    case "arithmetic":
+      return `(${text(term.left)} ${term.operator} ${text(term.right)})`;
+    case "join":
+      return `(${text(term.left)} + ${text(term.right)})`;
+    case "result":
+      return `the result of ${term.call.callee}`;
+  }
+}
+export function claimText(claim: Claim, names: Names): string {
+  const text = (term: Term) => termText(term, names);
+  const { truth } = claim;
+  switch (claim.kind) {
+    case "integer":
+      return `${text(claim.of)} is ${truth ? "an integer" : "a tuple"}`;
+    case "at most":
+      return `${text(claim.left)} ${truth ? "<=" : ">"} ${text(claim.right)}`;
+    case "equal":
+      return `${text(claim.left)} ${truth ? "=" : "is not"} ${text(claim.right)}`;
+    case "each": {
+      const item = claimText(claim.item, ["the item", ...names]);
+      const of = text(claim.of);
+      return truth ? `for each item of ${of}, ${item}` : `not for each item of ${of}, ${item}`;
+    }
+    case "answers":
+      return `${claim.call.callee} ${truth ? "gives an answer" : "gives no answer"}`;
+  }
+}
+
+const counts: Readonly<Record<Count, string>> = {
+  succeeds: "one answer",
+  decides: "at most one answer",
+  iterates: "any number of answers",
+  never: "no answer",
+};
+const reasons: Readonly<Record<Reason, string>> = {
+  Waiting: "a step may wait for a value that never comes",
+  NotAnInteger: "something used as a number may be a tuple",
+  NotATuple: "something used as a tuple may be a number",
+  OuterUnknown: "a condition or a loop may have to find the value of an outer name",
+  WrongCount: "a part that has to give one answer may give none, or several",
+  NoDirection: "a call may have arguments that the function is not proved for",
+  NotSmaller: "nothing was found that gets smaller at every recursive call",
+  ManyAnswers: "a part may give several answers where one is expected",
+  BrokenEffect: "the number of answers may differ from what is declared",
+  BrokenRange: "the result may be outside its declared range",
+  BadName: "a call of an unknown function",
+  TooDeep: "there are too many cases to check",
+};
+
+/** What goes wrong in a run, or null. */
+function wrongIn(run: Run, count: Count): string | null {
+  if ("stopped" in run)
+    return run.stopped === "limited" ? "does not end within the step limit" : "gets stuck";
+  const found = run.answers.length;
+  if (count === "iterates" || (count === "decides" && found <= 1)) return null;
+  if (count === "succeeds" && found === 1) return null;
+  return found === 0 ? "gives no answer" : `gives ${found} answers`;
+}
+/** A call that goes wrong although its arguments are accepted. */
+export function failingCall(source: string, definition: Definition, most = 200): string | null {
+  const { name, count, accepts, arity, assumed } = definition;
+  if (assumed.length > 0) return null;
+  let runs = 0;
+  for (const args of argumentsOf(name === mainName ? 0 : arity)) {
+    if (runs >= most) return null;
+    if (!accepts.some((needs) => needs.every((claim) => holds(claim, args)))) continue;
+    runs++;
+    const wrong = wrongIn(machineRun(source, definition, args), count);
+    if (wrong === null) continue;
+    return name === mainName ? wrong : `${name}[${args.map(valueText).join(", ")}] ${wrong}`;
+  }
+  return null;
+}
+
+/** The case that the checker could not deal with, in the function's names. */
+function caseText({ complaint, member, layout }: Refusal, definition: Definition): string {
+  // The places of a loop are not names of the program.
+  if (member !== definition.name) return "";
+  const names = namesOf(definition);
+  const own = complaint.world.flatMap((claim) => {
+    const moved = moveClaim(claim, (at) => {
+      const found = fromLayout(layout, at);
+      return found === null || found >= definition.arity ? null : place(found);
+    });
+    return moved === null || moved.kind === "answers" ? [] : [claimText(moved, names)];
+  });
+  return own.length === 0 ? "" : `, when ${[...new Set(own)].reverse().slice(0, 6).join(" and ")}`;
+}
+
+const sentence = (claims: readonly Claim[], names: Names): string =>
+  [...new Set(claims.map((claim) => claimText(claim, names)))].join("; ");
+/** That `f = f` is all that a claim can say of a function. */
+const isTrivial = (claim: Claim): boolean =>
+  claim.kind === "equal" && same(claim.left, claim.right);
+const isAboutSize = (claim: Claim): boolean =>
+  claim.kind === "at most" && [claim.left, claim.right].some(({ kind }) => kind === "size");
+function provedText(
+  cases: readonly Case[],
+  names: Names,
+  { assumed, arity }: Definition,
+): readonly string[] {
+  const functions = assumed.map(({ parameter }) => `${names[parameter]} is a function of its type`);
+  return cases.flatMap(({ needs, count, gives, found }) => {
+    const all = [...gives, ...found];
+    // The size of an integer is 1, which is no news.
+    const isInteger = all.some((claim) => same(claim, integer(place(arity))));
+    const about = sentence(
+      all.filter((claim) => !(isInteger && isAboutSize(claim))),
+      names,
+    );
+    const asked = [
+      ...functions,
+      ...needs.filter((claim) => !isTrivial(claim)).map((claim) => claimText(claim, names)),
+    ];
+    return [
+      `  accepts: ${asked.length === 0 ? "anything" : [...new Set(asked)].join("; ")}`,
+      `  gives: ${counts[count]}${about === "" ? "" : `; ${about}`}`,
+    ];
+  });
+}
+
+/** A line or more about one function, or about the program itself. */
+export function explain(source: string, { name, definition, outcome }: Proof): string {
+  const title = name === mainName ? "the program" : name;
+  if (outcome.kind === "unsupported") return `${title}: not covered (${outcome.what})`;
+  if (definition === undefined) return `${title}: not covered`;
+  const names = namesOf(definition);
+  if (outcome.kind === "proved") {
+    const { cases, measure } = outcome;
+    if (name === mainName) return `${title}: proved to end without getting stuck`;
+    const smaller = measure.map((term) => termText(term, names)).join(", then ");
+    const lines = [
+      `${title}: proved to end without getting stuck`,
+      ...provedText(cases, names, definition),
+    ];
+    return [...lines, ...(definition.recursive ? [`  gets smaller: ${smaller}`] : [])].join("\n");
+  }
+  const { complaint, member } = outcome;
+  const where = member === definition.name ? "" : " (in a loop)";
+  const why = `${reasons[complaint.reason]}${where}${caseText(outcome, definition)}`;
+  const failing = failingCall(source, definition);
+  return failing === null
+    ? `${title}: not proved, and no small call goes wrong\n  ${why}`
+    : `${title}: WRONG: ${failing}\n  ${why}`;
+}
+
+/** Whether the proved checker approves the code of everything that was proved. */
+export function approved(proofs: readonly Proof[]): boolean {
+  return proofs.every(({ outcome, code, definition }) => {
+    // A function parameter is taken at its word, so there is no whole program.
+    if (outcome.kind !== "proved" || (definition?.assumed.length ?? 0) > 0) return true;
+    return approveAll(code);
+  });
+}

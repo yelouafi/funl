@@ -152,18 +152,33 @@ Qed.
 Lemma explore_sound en library own cur f real :
   (forall who xs p, In p (offers library own who) -> matches en p xs -> allowed en cur who p xs ->
      real who xs = Good (answers en who xs) /\ kept en p xs (answers en who xs)) ->
-  forall fuel w, sat en w -> explore library own cur f fuel w = None -> exists w', sat en w' /\ f w' = Good tt.
+  forall fuel splits learnt w, sat en learnt -> sat en w -> explore library own cur f fuel splits learnt w = None ->
+  exists w', sat en w' /\ f w' = Good tt.
 Proof.
-  intros P fuel; induction fuel; intros w S E; cbn [explore] in E;
-    destruct (absurd w) eqn:C; try (exfalso; eapply absurd_sound; [exact S|exact C]);
-    destruct (f w) as [[]|[q|r]] eqn:F; try discriminate; eauto.
-  destruct (explore _ _ _ _ fuel ((q,true)::_)) eqn:E1; [discriminate|].
-  destruct (holds en q) eqn:Q.
-  - eapply IHfuel; [|exact E1]. unfold sat. cbn [app forallb]. rewrite forallb_app. unfold fact_holds at 1. cbn [fst snd].
-    rewrite Q. cbn [Bool.eqb andb]. apply andb_true_iff; split; [|exact S]. eapply consequences_sat; eauto.
-  - destruct (impossible w library own cur q) eqn:Im.
-    + erewrite impossible_sound in Q; eauto; discriminate.
-    + eapply IHfuel; [|exact E]. unfold sat. cbn [forallb]. unfold fact_holds at 1. cbn [fst snd]. rewrite Q. exact S.
+  intros P fuel; induction fuel; intros splits learnt w L S E; cbn [explore] in E;
+    assert (A: sat en (learnt ++ w)) by (unfold sat in *; rewrite forallb_app,L; exact S);
+    destruct (f (learnt ++ w)) as [[]|[q|r]] eqn:F; try discriminate; eauto.
+  destruct splits as [|n]; [discriminate|]. destruct (decide w q) as [b|] eqn:D.
+  { eapply (IHfuel _ ((q,b)::learnt)); [|exact S|exact E]. unfold sat. cbn [forallb]. unfold fact_holds at 1. cbn [fst snd].
+    rewrite (decide_sound _ _ _ _ S D),eqb_reflx. exact L. }
+  cbv zeta in E. destruct (holds en q) eqn:Q.
+  - assert (S': sat en ((q,true)::consequences (learnt ++ w) library own cur q ++ w)).
+    { unfold sat. cbn [app forallb]. rewrite forallb_app. unfold fact_holds at 1. cbn [fst snd].
+      rewrite Q. cbn [Bool.eqb andb]. apply andb_true_iff; split; [|exact S]. eapply consequences_sat; eauto. }
+    destruct (absurd ((q,true)::_)) eqn:C; [exfalso; eapply absurd_sound; [exact S'|exact C]|].
+    destruct (explore _ _ _ _ fuel n learnt ((q,true)::_)) eqn:E1; [discriminate|]. eapply IHfuel; [exact L|exact S'|exact E1].
+  - assert (S': sat en ((q,false)::w)) by (unfold sat; cbn [forallb]; unfold fact_holds at 1; cbn [fst snd]; rewrite Q; exact S).
+    destruct (if absurd ((q,true)::_) then _ else _); [discriminate|].
+    destruct (impossible (learnt ++ w) library own cur q) eqn:Im; [assert (T: holds en q = true) by (eapply (impossible_sound en (learnt ++ w) A library own cur real P); exact Im); congruence|].
+    destruct (absurd ((q,false)::w)) eqn:C; [exfalso; eapply absurd_sound; [exact S'|exact C]|]. eapply IHfuel; [exact L|exact S'|exact E].
+Qed.
+Lemma first_bad_sound en library own cur f real :
+  (forall who xs p, In p (offers library own who) -> matches en p xs -> allowed en cur who p xs ->
+     real who xs = Good (answers en who xs) /\ kept en p xs (answers en who xs)) ->
+  forall w, sat en w -> first_bad library own cur f w = None -> exists w', sat en w' /\ f w' = Good tt.
+Proof.
+  intros P w S E. unfold first_bad in E. destruct (absurd w) eqn:C; [exfalso; eapply absurd_sound; [exact S|exact C]|].
+  eapply explore_sound; [exact P| |exact S|exact E]. reflexivity.
 Qed.
 
 Section Judge.
@@ -297,7 +312,7 @@ Proof.
     assert (Sat: sat (en c) (needs p)).
     { destruct fit as [_ F]. unfold sat, true_of in *. unfold well_formed in W. apply andb_true_iff in W as [W _]. apply andb_true_iff in W as [W _].
       rewrite <-F. now apply (facts_eval _ _ W). }
-    destruct (explore_sound (en c) _ _ _ _ _ (P c) _ _ Sat checked) as (w&Sw&Jw).
+    destruct (first_bad_sound (en c) _ _ _ _ _ (P c) _ Sat checked) as (w&Sw&Jw).
     destruct (judge_sound (en c) _ _ _ _ _ xs (P c) (proj1 fit) eq_refl _ Sw Jw) as (rows&I1&K). exists rows. split; auto.
     now apply (keeps_kept (en c)). }
   assert (B: exists rows, invoke enact_val (exact by_promise) Tup set_val (body r) (counting p) xs = Good rows /\ keeps_promise p xs rows).

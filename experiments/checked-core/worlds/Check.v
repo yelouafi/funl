@@ -16,8 +16,14 @@ Definition filled (xs:row exp) := map (fun x => match x with Some e => e | None 
 
 Section World.
 Variable w:world.
+(* A run only looks answers up. What it has to ask is worked out once, by
+   [explore], and is then among the facts of the next run. *)
 Definition find_out q : out bool :=
-  match decide w q with Some b => Good b | None => Halt (Ask q) end.
+  match recall w q,q with
+  | Some b,_ => Good b
+  | None,IsInt e => match surely_int w e with Some b => Good b | None => Halt (Ask q) end
+  | None,_ => Halt (Ask q)
+  end.
 Definition part e i :=
   match e with Tuple es => nth i es (Const 0) | _ => Part e (Const (Z.of_nat i)) end.
 Definition has_length e n : out bool :=
@@ -231,23 +237,33 @@ Definition absurd (w:world) :=
   existsb (fun f => match f with
     | (IsInt e,b) => match surely_int w e with Some c => negb (Bool.eqb b c) | None => false end
     | _ => false end) w || contradicts w [].
-(* The first world in which the run goes wrong, if there is one. *)
-Fixpoint explore library own cur (f:world -> out unit) fuel w : option (world * reason) :=
-  if absurd w then None else
-  match f w with
+(* The first world in which the run goes wrong, if there is one. [learnt] are
+   the answers that follow from the facts w: they are kept apart, because more
+   facts make arithmetic slower. Where an answer does not follow, the world
+   splits. *)
+Definition mostSplits := 40.
+Fixpoint explore library own cur (f:world -> out unit) fuel splits learnt w : option (world * reason) :=
+  match f (learnt ++ w) with
   | Good _ => None
   | Halt (Refuse r) => Some (w,r)
   | Halt (Ask q) =>
-      match fuel with
-      | 0 => Some (w,TooDeep)
-      | S k =>
-          match explore library own cur f k ((q,true)::consequences w library own cur q ++ w) with
-          | Some bad => Some bad
-          | None => if impossible w library own cur q then None
-                    else explore library own cur f k ((q,false)::w)
+      match fuel,splits with
+      | S k,S n =>
+          match decide w q with
+          | Some b => explore library own cur f k splits ((q,b)::learnt) w
+          | None =>
+              let enter u := if absurd u then None else explore library own cur f k n learnt u in
+              let all := learnt ++ w in
+              match enter ((q,true)::consequences all library own cur q ++ w) with
+              | Some bad => Some bad
+              | None => if impossible all library own cur q then None else enter ((q,false)::w)
+              end
           end
+      | _,_ => Some (w,TooDeep)
       end
   end.
+Definition first_bad library own cur f w :=
+  if absurd w then None else explore library own cur f 1000 mostSplits [] w.
 
 (* Needs and the measure mention inputs only, and no answers of calls. *)
 Fixpoint over_places (ok:nat -> bool) e : bool :=
@@ -272,7 +288,7 @@ Definition well_formed p :=
   forallb (fact_over (fun k => k <? length (inputs p))) (gives p).
 Definition complaint library r p : option (world * reason) :=
   if well_formed p then
-    explore library (promises r) (measure p) (judge library (promises r) (body r) p) 40 (needs p)
+    first_bad library (promises r) (measure p) (judge library (promises r) (body r) p) (needs p)
   else Some ([],BadName).
 Fixpoint approve_all (code:list relation) : bool :=
   match code with

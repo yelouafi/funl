@@ -147,12 +147,12 @@ export const samples: readonly Value[] = [
   [[], 7n],
   [1n, 2n, 3n],
 ];
-function* choices(count: number): Generator<readonly Value[]> {
+export function* argumentsOf(count: number): Generator<readonly Value[]> {
   if (count === 0) {
     yield [];
     return;
   }
-  for (const first of samples) for (const rest of choices(count - 1)) yield [first, ...rest];
+  for (const first of samples) for (const rest of argumentsOf(count - 1)) yield [first, ...rest];
 }
 
 /** Run a proved function on small arguments, and say what differs. */
@@ -164,7 +164,7 @@ export function compare(source: string, proof: Proof, most = 200) {
   // A function argument cannot be sampled as data.
   if (definition.assumed.length > 0) return { runs, problems };
   const { count } = definition;
-  for (const args of choices(definition.arity)) {
+  for (const args of argumentsOf(definition.arity)) {
     if (runs >= (name === mainName ? 1 : most)) break;
     const fitting = outcome.cases.filter(({ needs }) => needs.every((claim) => holds(claim, args)));
     const fits = fitting.length > 0;

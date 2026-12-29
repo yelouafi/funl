@@ -44,7 +44,10 @@ Variable w : world.
 Hypothesis S : sat en w.
 
 Lemma find_out_sound q b : find_out w q = Good b -> holds en q = b.
-Proof. unfold find_out. destruct (decide w q) eqn:E; [|discriminate]. intros [= <-]. eapply decide_sound; eauto. Qed.
+Proof.
+  unfold find_out. destruct (recall w q) eqn:E; [intros [= <-]; eapply recall_sound; eauto|].
+  destruct q; try discriminate. destruct (surely_int w e) eqn:I; [|discriminate]. intros [= <-]. exact (surely_int_sound _ _ _ _ S I).
+Qed.
 Lemma every_good {A} (f:A -> out bool) (P:A -> bool) xs b :
   (forall x c, In x xs -> f x = Good c -> P x = c) -> every f xs = Good b -> forallb P xs = b.
 Proof.

@@ -177,7 +177,23 @@ function check(library: Library, proposals: readonly Proposal[]): Checked {
   const attempt = (promise: CorePromise, promises: readonly CorePromise[]) =>
     complaint(library.code, { name, promises, body }, promise);
 
-  for (let stable = false; !stable;) {
+  /** The members that go wrong, whatever becomes of the guesses. */
+  const refusalsNow = (withGuesses: boolean): readonly Refusal[] => {
+    const promises = promisesNow();
+    return current.flatMap(({ member, layout, measure, cases }) => {
+      for (const each of cases) {
+        const tried = withGuesses ? each : { ...each, found: [] };
+        const found = attempt(promiseOf(layout, measure, tried), promises);
+        if (found !== null) return [{ complaint: found, member: member.name, layout }];
+      }
+      return [];
+    });
+  };
+
+  // What fails with all guesses granted fails with fewer of them too.
+  let refusals = refusalsNow(false);
+  let stable = false;
+  while (!stable && refusals.length === 0) {
     stable = true;
     const promises = promisesNow();
     current = current.map((proposal) => {
@@ -197,17 +213,10 @@ function check(library: Library, proposals: readonly Proposal[]): Checked {
       if (never.length < proposal.never.length) stable = false;
       return { ...proposal, cases, never };
     });
+    refusals = refusalsNow(stable);
   }
-  const promises = promisesNow();
-  const refusals = current.flatMap(({ member, layout, measure, cases }) => {
-    for (const each of cases) {
-      const found = attempt(promiseOf(layout, measure, each), promises);
-      if (found !== null) return [{ complaint: found, member: member.name, layout }];
-    }
-    return [];
-  });
   return {
-    relation: { name, promises, body },
+    relation: { name, promises: promisesNow(), body },
     results: current.map(({ member, layout, cases, measure, never }, at) => ({
       member,
       layout,
