@@ -3,7 +3,7 @@
 // A refusal alone does not say that the program is wrong: the checker may just
 // fail to see that it is right. So a refused function is run on small
 // arguments, and a call that goes wrong is shown if there is one.
-import { integer, moveClaim, place, same } from "./claims.ts";
+import { constant, each, equal, integer, length, moveClaim, part, place, same } from "./claims.ts";
 import {
   acceptedIn,
   coreRun,
@@ -15,10 +15,10 @@ import {
   valueText,
 } from "./compare.ts";
 import type { Run } from "./compare.ts";
-import { blamedGoal } from "./core.ts";
+import { blamedGoal, complaint } from "./core.ts";
 import type { SourceRange } from "../../src/source.ts";
-import type { Claim, Count, Origin, Reason, Relation, Term, Value } from "./core.ts";
-import { fromLayout } from "./groups.ts";
+import type { Claim, CorePromise, Count, Origin, Reason, Relation, Term, Value } from "./core.ts";
+import { fromLayout, inputCount, isMeant, toLayout } from "./groups.ts";
 import type { Layout } from "./groups.ts";
 import { callsIn } from "./loops.ts";
 import { argumentNames } from "./meaning.ts";
@@ -126,6 +126,7 @@ function wrongIn(run: Run, count: Count): string | null {
 }
 /** How a call of a function that is not proved comes out. */
 export interface Finding {
+  readonly args: readonly Value[];
   /** Whether it is wrong. Otherwise it did not end in the steps it was given. */
   readonly wrong: boolean;
   readonly text: string;
@@ -150,9 +151,9 @@ export function findCall(
   source: string,
   definition: Definition,
   { code = [], layout, most = 200, steps = 10_000, total = 200_000, changes = 1_500 }: Search = {},
-): Finding | null {
+): { readonly finding: Finding | null; readonly tried: number } {
   const { name, count, accepts, arity, assumed, backwards, special } = definition;
-  if (assumed.length > 0 || special !== undefined) return null;
+  if (assumed.length > 0 || special !== undefined) return { finding: null, tried: 0 };
   const callText = (args: readonly Value[], what: string): string => {
     if (name === mainName) return `it ${what}`;
     const given = args.map(valueText).join(", ");
@@ -171,14 +172,14 @@ export function findCall(
     if ("stopped" in run && run.stopped === "limited") {
       endlessRuns++;
       const what = `has not ended after ${run.steps.toLocaleString("en")} steps`;
-      endless ??= { wrong: false, text: callText(args, what) };
+      endless ??= { args, wrong: false, text: callText(args, what) };
       return null;
     }
     const what = wrongIn(run, count);
     // The call is only wrong if the types accept it, whatever was read of them.
     return what === null || rejectedByTypes(source, definition, args)
       ? null
-      : { wrong: true, text: callText(args, what) };
+      : { args, wrong: true, text: callText(args, what) };
   };
   const accepted = acceptedIn(source, definition, code);
   // The core language runs much faster, and the Machine has the last word.
@@ -201,6 +202,7 @@ export function findCall(
     return found;
   };
   const tried: (readonly Value[])[] = [];
+  const result = (finding: Finding | null) => ({ finding, tried: tried.length });
   for (const args of rowsOf(samplesFor(code), name === mainName ? 0 : arity)) {
     if (tried.length >= most) break;
     if (isAccepted(args)) tried.push(args);
@@ -208,9 +210,9 @@ export function findCall(
   // The shortest call that goes wrong says most.
   const lengthOf = (args: readonly Value[]) => args.map(valueText).join().length;
   for (const args of [...tried].sort((one, other) => lengthOf(one) - lengthOf(other))) {
-    if (isOver()) return endless;
+    if (isOver()) return result(endless);
     const found = wrongCall(args);
-    if (found !== null) return found;
+    if (found !== null) return result(found);
   }
   // Then change some of them. A change of a change may be what it takes.
   const random = randomFrom(1);
@@ -224,9 +226,9 @@ export function findCall(
     if (!isAccepted(args, quickly)) continue;
     tried.push(args);
     const found = mayBeWrong(args) ? wrongCall(args) : null;
-    if (found !== null) return simplest(args, found);
+    if (found !== null) return result(simplest(args, found));
   }
-  return endless;
+  return result(endless);
 }
 const isTooDeep = (run: Run): boolean => "stopped" in run && run.stopped === "TooDeep";
 /** Longer arguments than this explain little. */
@@ -245,11 +247,23 @@ function caseText({ complaint, member, layout }: Refusal, definition: Definition
     });
     if (moved === null || moved.kind === "answers") return [];
     // What is always so says nothing about the case, nor does the name of a loop.
-    const isNews = !always.some((other) => same(other, moved)) && !mentionsLoop(moved);
+    const isNews =
+      !always.some((other) => same(other, moved)) && !mentionsLoop(moved) && !isDull(moved);
     return isNews ? [claimText(moved, names)] : [];
   });
   return own.length === 0 ? "" : `when ${[...new Set(own)].reverse().slice(0, 6).join(" and ")}`;
 }
+/** What only the checker needs: sizes, and claims about a value that is written out. */
+const isDull = (claim: Claim): boolean => {
+  const isWritten = (term: Term): boolean =>
+    term.kind === "constant" || (term.kind === "tuple" && term.items.every(isWritten));
+  const hasSize = (term: Term): boolean =>
+    term.kind === "size" ||
+    (term.kind === "arithmetic" && (hasSize(term.left) || hasSize(term.right)));
+  if (claim.kind === "accepted") return claim.args.every(isWritten);
+  if (claim.kind === "at most" && (hasSize(claim.left) || hasSize(claim.right))) return true;
+  return settled(claim) === true;
+};
 const mentionsLoop = (claim: Claim): boolean =>
   claim.kind === "each"
     ? mentionsLoop(claim.item)
@@ -262,7 +276,8 @@ function shown(source: string, { start, end }: SourceRange): { text: string; lin
     .slice(start, end)
     .replace(/\s+/g, " ")
     .replace(/^\{ (.*) \}$/, "$1");
-  const line = source.slice(0, start).split("\n").length;
+  const opening = /^(\{\s*)*/.exec(source.slice(start, end))?.[0] ?? "";
+  const line = source.slice(0, start + opening.length).split("\n").length;
   return { text: text.length > mostShown ? `${text.slice(0, mostShown)}…` : text, line };
 }
 /** Where a step is, from the function itself down to what it calls. */
@@ -279,9 +294,59 @@ function originText(source: string, origin: Origin): string {
 const distinctBy = <Item>(all: readonly Item[], key: (each: Item) => string): readonly Item[] => [
   ...new Map(all.map((each) => [key(each), each])).values(),
 ];
+/** That a term is this value, said of each part of it. */
+const isValue = (of: Term, value: Value): readonly Claim[] =>
+  typeof value === "bigint"
+    ? [equal(of, constant(value)), integer(of)]
+    : [
+        integer(of, false),
+        equal(length(of), constant(BigInt(value.length))),
+        ...value.flatMap((item, at) => isValue(part(of, at), item)),
+      ];
+/**
+ * Why the checker refuses one call, which goes wrong. It may be another step
+ * than the first one that it could not deal with for all calls.
+ */
+function refusalOf(
+  { definition, code, layout }: Proof,
+  refusal: Refusal,
+  args: readonly Value[],
+): Refusal | null {
+  const [relation, ...library] = code;
+  if (definition === undefined || relation === undefined || layout === undefined) return null;
+  const { arity, count, gives, name } = definition;
+  const to = toLayout(layout);
+  const isGiven = args.flatMap((value, at) => isValue(place(at), value));
+  const says = gives.length === 1 ? gives.flat() : [];
+  const promise: CorePromise = {
+    inputs: Array.from({ length: inputCount(layout) + 1 }, (_, at) => at < inputCount(layout)),
+    needs: [...isMeant(layout), ...isGiven.flatMap((claim) => moveClaim(claim, to) ?? [])],
+    count,
+    gives: says.flatMap((claim) => moveClaim(claim, to) ?? []),
+    measure: refusal.member === name ? refusal.promise.measure : [],
+  };
+  // What a refused relation promised is still taken as given in its calls.
+  const itself = refusal.code[0]?.name === relation.name ? (refusal.code[0] ?? relation) : relation;
+  const found = arity === args.length ? complaint(library, itself, promise) : null;
+  return found === null
+    ? null
+    : { complaint: found, code: [itself, ...library], promise, member: name, layout };
+}
+/** The refusal that says most: a measure that gets further shows which call is left. */
+function clearest(refusal: Refusal): Refusal {
+  if (refusal.complaint.reason !== "NotSmaller") return refusal;
+  const placeOf = ({ code, promise, complaint: found }: Refusal): number =>
+    blamedGoal(code, promise, found)?.origin[0]?.start ?? 0;
+  let best = { refusal, at: placeOf(refusal) };
+  for (const other of refusal.others ?? []) {
+    if (other.complaint.reason !== "NotSmaller") continue;
+    const at = placeOf(other);
+    if (at > best.at) best = { refusal: other, at };
+  }
+  return best.refusal;
+}
 /** What the checker could not show, and at which step. */
-function whyText(source: string, refusal: Refusal): string {
-  const { complaint, code, promise } = refusal;
+function whyText(source: string, { complaint, code, promise }: Refusal): string {
   const blamed = blamedGoal(code, promise, complaint);
   if (blamed === null || blamed.origin.length === 0) return reasons[complaint.reason];
   const { kind } = blamed.goal;
@@ -321,13 +386,15 @@ function isEmpty(claim: Claim, among: readonly Claim[]): boolean {
     return isEmpty(claim.item, about);
   }
   if (claim.kind !== "at most" && claim.kind !== "equal") return false;
-  const isTuple = (term: Term): boolean =>
-    known(term, false) ||
-    (term.kind === "arithmetic" && (isTuple(term.left) || isTuple(term.right)));
-  return [claim.left, claim.right].some(
-    (term) =>
-      (term.kind === "length" && known(term.of, true)) ||
-      (claim.kind === "at most" && isTuple(term)),
+  const isNumber = (term: Term): boolean => {
+    if (term.kind === "arithmetic") return isNumber(term.left) && isNumber(term.right);
+    const isAlways = term.kind === "constant" || term.kind === "length" || term.kind === "size";
+    return isAlways || known(term, true);
+  };
+  const sides = [claim.left, claim.right];
+  return (
+    sides.some((term) => term.kind === "length" && known(term.of, true)) ||
+    (claim.kind === "at most" && !sides.every(isNumber))
   );
 }
 function provedText(
@@ -336,30 +403,72 @@ function provedText(
   { assumed, arity }: Definition,
 ): readonly string[] {
   const functions = assumed.map(({ parameter }) => `${names[parameter]} is a function of its type`);
-  return cases.flatMap(({ needs, count, gives, found }) => {
-    if (needs.some((claim) => settled(claim) === false)) return ["  accepts: nothing"];
+  const isPossible = ({ needs }: Case) => !needs.some((claim) => settled(claim) === false);
+  if (!cases.some(isPossible)) return ["  accepts: nothing"];
+  return cases.filter(isPossible).flatMap(({ needs, count, gives, found }) => {
     const all = [...gives, ...found];
     // The size of an integer is 1, which is no news.
     const isInteger = all.some((claim) => same(claim, integer(place(arity))));
+    // Items that are integers and tuples at once are items that there are none of.
+    const isWithoutItems = (claim: Claim): boolean =>
+      claim.kind === "each" &&
+      [true, false].every((truth) =>
+        all.some((other) => same(other, each(claim.of, integer(place(0), truth)))),
+      );
+    const without = all.find(isWithoutItems);
     const about = sentence(
       all.filter(
         (claim) =>
+          !isWithoutItems(claim) &&
           settled(claim) !== true &&
           !(isInteger && isAboutSize(claim)) &&
           !isEmpty(claim, [...needs, ...all]),
       ),
       names,
     );
+    // A result that is both an integer and a tuple is one that never comes.
+    const isNever =
+      count !== "succeeds" &&
+      [true, false].every((truth) =>
+        all.some((claim) => same(claim, integer(place(arity), truth))),
+      );
     const asked = [
       ...functions,
       ...needs.filter((claim) => settled(claim) !== true).map((claim) => claimText(claim, names)),
     ];
     return [
       `  accepts: ${asked.length === 0 ? "any integers and tuples" : [...new Set(asked)].join("; ")}`,
-      `  gives: ${counts[count]}${about === "" ? "" : `; ${about}`}`,
+      isNever
+        ? `  gives: ${counts.never}`
+        : `  gives: ${counts[count]}${about === "" ? "" : `; ${about}`}${
+            without?.kind === "each" ? `; ${termText(without.of, names)} has no items` : ""
+          }`,
     ];
   });
 }
+
+/**
+ * A function that is declared to fail at times is also right if it always fails,
+ * which is seldom meant.
+ */
+function emptyText(source: string, proof: Proof, definition: Definition): readonly string[] {
+  const { count, accepts, arity, assumed } = definition;
+  if (count !== "decides" || assumed.length > 0) return [];
+  const accepted = acceptedIn(source, definition, proof.code, true);
+  let tried = 0;
+  for (const args of rowsOf(samplesFor(proof.code), arity)) {
+    if (tried >= mostTried) break;
+    if (!accepts.some((needs) => needs.every((claim) => holds(claim, args, accepted)))) continue;
+    const run = coreRun(proof, args);
+    if ("stopped" in run) continue;
+    if (run.answers.length > 0) return [];
+    tried++;
+  }
+  return tried < fewTried ? [] : [`  no answer for any of the ${tried} calls that were tried`];
+}
+/** So few calls without an answer say nothing. */
+const fewTried = 10;
+const mostTried = 200;
 
 function titleOf({ name, definition }: Proof): string {
   if (name === mainName) return "the program";
@@ -403,34 +512,52 @@ export function explain(source: string, proof: Proof, proofs: readonly Proof[]):
       `${title}: proved to end without getting stuck`,
       ...provedText(cases, names, definition),
     ];
-    return [...lines, ...(definition.recursive ? [`  gets smaller: ${smaller}`] : [])].join("\n");
+    return [
+      ...lines,
+      ...(definition.recursive ? [`  gets smaller: ${smaller}`] : []),
+      ...emptyText(source, proof, definition),
+    ].join("\n");
   }
   const callee = unprovedCallee(proof, proofs);
-  const when = caseText(outcome, definition);
+  const shownRefusal = callee === undefined ? clearest(outcome) : outcome;
+  const when = caseText(shownRefusal, definition);
+  const step = whyText(source, shownRefusal);
   const why =
     callee === undefined
-      ? `${whyText(source, outcome)}${when === "" ? "" : `\n  ${when}`}`
+      ? `${step}${when === "" ? "" : `\n  ${when}`}`
       : `it calls ${titleOf(callee)}, which is not proved`;
   // Then the function is right for what was read of its types. Any other call is
   // of interest, as the types may get stuck on it.
   const isOutside = outcome.isOutside === true;
-  const finding = findCall(source, isOutside ? { ...definition, accepts: [[]] } : definition, {
-    ...proof,
-    // What goes wrong is more likely to be in the function that is called.
-    ...(callee === undefined ? {} : { most: 60, changes: 0 }),
-  });
+  const { finding, tried } = findCall(
+    source,
+    isOutside ? { ...definition, accepts: [[]] } : definition,
+    {
+      ...proof,
+      // The program is run once, so it may take its time.
+      ...(name === mainName ? { steps: 200_000 } : {}),
+      // What goes wrong is more likely to be in the function that is called.
+      ...(callee === undefined ? {} : { most: 60, changes: 0 }),
+    },
+  );
   if (finding?.wrong === true) {
+    const own = refusalOf(proof, outcome, finding.args);
+    // The case that the checker was at may be another one than this call.
     const reason =
-      callee === undefined ? why : `the reason may be in ${titleOf(callee)}, which is not proved`;
+      callee === undefined
+        ? own === null
+          ? // With the promises of its loops taken as given, this call is fine.
+            `${step.split("\n", 1)[0]}\n  the checker gave up here, which may not be the reason`
+          : whyText(source, own)
+        : `the reason may be in ${titleOf(callee)}, which is not proved`;
     return `${title}: WRONG: ${finding.text}\n  ${reason}`;
   }
   if (isOutside)
     return `${title}: not proved\n  it may accept more than the checker sees in its types\n  ${why}`;
-  const tried =
-    finding === null
-      ? "no call that was tried goes wrong"
-      : `${finding.text}, but no call that was tried goes wrong`;
-  return `${title}: not proved\n  ${why}\n  ${tried}`;
+  const none =
+    tried === 0 ? "no call that its types accept was found" : "no call that was tried goes wrong";
+  const calls = finding === null ? none : `${finding.text}, but ${none}`;
+  return `${title}: not proved\n  ${why}\n  ${calls}`;
 }
 
 /** Whether nothing is wrong or unknown, as far as the checker goes. */

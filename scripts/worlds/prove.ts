@@ -71,6 +71,8 @@ export interface Refusal {
   readonly layout: Layout;
   /** Whether this is about arguments that the types are said not to accept. */
   readonly isOutside?: true;
+  /** What was refused with other measures, for a message to choose from. */
+  readonly others?: readonly Refusal[];
 }
 export type Outcome =
   | {
@@ -548,16 +550,18 @@ function proveGroup(
     ...quick.filter((each) => !each.smaller),
   ];
   let refused: Checked | undefined;
+  const others: Refusal[] = [];
   for (const { measure } of tried.slice(0, 12)) {
     const checked = settle(measure, true);
     if (checked.refusals.length === 0) return checked;
     // Among failures, a measure that works says more than one that does not.
-    refused ??= checked;
+    if (refused === undefined) refused = checked;
+    else others.push(...checked.refusals);
     // Then the reason is another one, which no other measure takes away.
     if (checked.refusals.every(({ complaint: { reason } }) => reason !== "NotSmaller")) break;
   }
   if (refused === undefined) throw new Error("No measure was tried.");
-  return refused;
+  return { ...refused, refusals: refused.refusals.map((each) => ({ ...each, others })) };
 }
 
 /** A function parameter, as a relation that is known by its type alone. */

@@ -21,9 +21,10 @@ export interface Definition {
   readonly arity: number;
   readonly recursive: boolean;
   /**
-   * Taken by its promises where it is called. As in Verse, that is a function
-   * with a declared range; one that calls itself has to be too. The body of
-   * any other function is run at the call.
+   * Taken by its promises where it is called: a function that calls itself, or
+   * one with a declared range that calls others or has a loop. The body of any
+   * other function is run at the call. What `min(a: int, b: int): int` gives is
+   * best said by its body.
    */
   readonly opaque: boolean;
   readonly body: Goal;

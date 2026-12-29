@@ -467,7 +467,8 @@ Definition decide_plain w q : option bool :=
   end.
 
 (* What is known of the items t[j] that are mentioned: an item inside its
-   tuple is smaller than it, and is what every item is said to be. *)
+   tuple is smaller than it, and is what every item is said to be. If j is
+   known, it is what that item is known to be. *)
 Fixpoint parts e : list (exp * exp) :=
   match e with
   | Part t j => parts t ++ parts j ++ [(t,j)]
@@ -488,16 +489,6 @@ Fixpoint unique_parts (ps:list (exp * exp)) :=
   | [] => []
   | (t,j)::rest => (t,j)::filter (fun p => negb (exp_eqb t (fst p) && exp_eqb j (snd p))) (unique_parts rest)
   end.
-Definition about_item w (p:exp * exp) : world :=
-  let (t,j) := p in
-  match decide_plain w (Le (Const 0) j),decide_plain w (Le (Len t) j) with
-  | Some true,Some false =>
-      (Le (Size (Part t j)) (Op Sub (Size t) (Const 1)),true) ::
-      flat_map (fun f => match f with
-        | (Each u q b,true) => if exp_eqb t u then [(subst_query (for_item (Part t j)) q,b)] else []
-        | _ => [] end) w
-  | _,_ => []
-  end.
 (* What is known of one side of an equation holds for the other. *)
 Definition swap a b e := if exp_eqb a e then b else e.
 Definition copies w a b : world :=
@@ -507,6 +498,18 @@ Definition copies w a b : world :=
     | (Each u q t,true) => if exp_eqb a u then [(Each b q t,true)] else []
     | (Is k es,t) => if existsb (exp_eqb a) es then [(Is k (map (swap a b) es),t)] else []
     | _ => [] end) w.
+Definition about_item w (p:exp * exp) : world :=
+  let (t,j) := p in
+  match decide_plain w (Le (Const 0) j),decide_plain w (Le (Len t) j) with
+  | Some true,Some false =>
+      (Le (Size (Part t j)) (Op Sub (Size t) (Const 1)),true) ::
+      flat_map (fun f => match f with
+        | (Each u q b,true) => if exp_eqb t u then [(subst_query (for_item (Part t j)) q,b)] else []
+        | (Eq a (Const k),true) =>
+            if exp_eqb j a then (Eq (Part t j) (item_of t (Const k)),true)::copies w (item_of t (Const k)) (Part t j) else []
+        | _ => [] end) w
+  | _,_ => []
+  end.
 Definition across w : world :=
   flat_map (fun f => match f with
     | (Eq a b,true) => copies w a b ++ copies w b a
@@ -523,13 +526,34 @@ Definition any_item w e : world :=
     | (Each u q t,true) => if exp_eqb e u then [(q,t)] else []
     | _ => [] end) (across w)
   ++ map (fun f => (subst_query (fun k => Arg (S k)) (fst f),snd f)) w.
+(* A tuple of known length that is at most this is looked at item by item. *)
+Definition short := 10.
+Definition known_length (w:world) e : option Z :=
+  match e with
+  | Tuple es => Some (Z.of_nat (length es))
+  | _ => match find (fun f => match f with (Eq (Len a) (Const _),true) => exp_eqb a e | _ => false end) w with
+         | Some (Eq _ (Const n),_) => Some n | _ => None end
+  end.
+(* Where the length is known, something is so of every item if it is so of each. *)
+Definition each_item w e c t : option bool :=
+  match known_length w e with
+  | Some n =>
+      if (n <=? Z.of_nat short)%Z then
+        let of_item k := decide_here w (subst_query (for_item (item_of e (Const (Z.of_nat k)))) c) in
+        let says b k := match of_item k with Some a => Bool.eqb a b | None => false end in
+        let places := seq 0 (Z.to_nat n) in
+        if forallb (says t) places then Some true
+        else if existsb (says (negb t)) places then Some false else None
+      else None
+  | None => None
+  end.
 Definition decide w q : option bool :=
   match decide_here w q,q with
   | Some b,_ => Some b
   | None,Each e c t =>
       match decide_here (any_item w e) c with
-      | Some b => if Bool.eqb b t then Some true else None
-      | None => None
+      | Some b => if Bool.eqb b t then Some true else each_item w e c t
+      | None => each_item w e c t
       end
   | None,_ => None
   end.

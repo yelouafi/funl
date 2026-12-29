@@ -44,10 +44,13 @@ known. It doesn't know what a value is:
   "is `n` equal to 0?", and explores both answers when what it knows doesn't
   settle them. Each combination of answers is a **world**.
 
-A call of a recursive function, or of one with a declared range, isn't
-entered. It is taken by its **promise**: what it needs, how many
+A call of a recursive function, or of one with a declared range that has loops or
+calls in it, isn't entered. It is taken by its **promise**: what it needs, how many
 answers it gives, what is true of them, and what gets smaller. Other
-functions run at their calls. So recursion ends the exploration instead of making it infinite. To check
+functions run at their calls, so of `min(a: int, b: int): int := if (a < b) then { a } else { b }`
+a caller knows all that its body says. This depends on how the function is written, which its
+types don't show. Entering every function that isn't recursive would be simpler to explain, but
+a program with a queue then took 126 seconds instead of 13, and nothing more was proved. So recursion ends the exploration instead of making it infinite. To check
 `fact`:
 
 | World   | What happens                        | To show                      |
@@ -278,6 +281,14 @@ values at most one or two tuples deep are unfolded, and at most 12 at a time.
 What is said of every item of a tuple is said of the items that a run mentions.
 These limits are guesses. They decide what is proved, not what is true.
 
+In the same way the checker **looks at each item** of a tuple whose length is known and
+at most 10, when an index into it isn't known: for `b[i]` in a board of 9 cells it takes
+one case for each value of `i`. And what is known of each of its items is known of
+every item, so `{ for (x: b) { x > 0 }; b }` gives a board again. The two rules don't meet
+everywhere: a loop over a board that must not fail, "not every cell is 0", and boards
+inside of boards are often not proved. Any question may be asked before a run is refused, so
+the cases don't have to be trusted. The rule about every item is proved.
+
 A type may also ask something of every item, as in `for (k: kids) { rose[k] }`.
 That is a relation of its own: it has one answer, the tuple, if the type has an
 answer for each item. That the tuple is what the loop gives is up to
@@ -463,9 +474,46 @@ Three things matter more than the number:
 - What works well is lists built from pairs, with types that depend on values. Loops
   over plain tuples can't be proved to keep an order: neither
   `for (x: xs; x <= k) { x }` nor `for (x: xs) { x + 1 }` is shown to give an ascending tuple.
+  That would need facts about two items at once, with an induction of their own. The same
+  programs over lists such as `sorted[low]` are proved in 2 seconds.
 - When a function is wrong or unclear, the checker takes longest, and that is when one waits.
 
-Both of the other estimates are small, and all those programs are short.
+### A second newcomer
+
+The checker was changed for the first newcomer's programs, so another agent, that also knew
+nothing of it, wrote eight others: a bank, run lengths, intervals, tic-tac-toe, change for an
+amount, a queue, types for lambda terms, and the layout of a paragraph. **At the first run 42 of
+their 59 functions were proved (71%), and 56 after repairs (95%).** The first newcomer had
+79% at the first run, so 70 to 80% is the honest expectation for programs like these.
+
+- One real mistake was found: `fill[0, (), 0, 0, 0]`, a paragraph of width 0.
+- Of 10 mistakes that they put in, 6 were shown with a call that goes wrong and 1 was not
+  proved. **3 were still proved**: the types say nothing about them. In one of those a `<decides>`
+  function always fails, which its declaration allows.
+- 725 random calls of 29 proved functions went as promised.
+
+They would use it for lists and tuples with invariants, but not for data with a few
+possible states, and not while editing, as an answer takes 1 to 37 seconds.
+
+Their complaints had a few general causes, which were removed:
+
+| Cause                                                                      | Now                                                     |
+| -------------------------------------------------------------------------- | ------------------------------------------------------- |
+| an item of a short tuple at an unknown index was any value                 | each item is looked at                                  |
+| `min(a, b): int` told a caller nothing but "an integer"                    | it runs at its call                                     |
+| a declared range wasn't covered if a parameter has alternatives            | it is, if the range is the same for all of them         |
+| a type that tests a part that it takes out was misread, and nothing proved | it is read or run as it is                              |
+| the line that was named had nothing to do with the call that was shown     | the checker is asked again, about that call alone       |
+| "outside its declared range"                                               | the step of the type that fails, and the case it was in |
+| "nothing gets smaller", at a call where something does                     | names the call that is left with the best measure       |
+| no word about a `<decides>` function that never has an answer              | "gives: no answer", or how many calls had none          |
+
+With this the queue and tic-tac-toe are proved completely but for one function,
+`game`. It ends because the board fills up, which is a count of empty cells that nobody
+guesses. The price is time: tic-tac-toe takes two to three minutes, and took seconds when
+most of it wasn't covered. As before, the first number is the estimate, not this one.
+
+All these estimates are small, and all those programs are short.
 
 The guide and the catalogue contain many functions that are wrong on purpose.
 `verify` checks something else: it doesn't ask whether a function ends, and it
@@ -494,9 +542,11 @@ Not proved, though right:
   to say more than one would like: for insertion sort, that the first item is the
   new one or the old first one,
 - a function that ends for a reason that isn't a size, a length, a
-  number or a sum of those.
+  number or a sum of those,
+- that `(x - n) * (x - n)` isn't negative, unless the order of x and n is known,
+- `swap(t: type, x: t, y: t)` on its own, as `t` may be any function,
 - functions whose cases are too many, or that take more than 3,000 questions to
-  the checker. The search is cut off. It never approves because of that.
+  the checker, or 1,000 worlds for one of them (the examples need at most 154). The search is cut off. It never approves because of that.
 
 Most small programs take a second. Programs of 30 lines with types of their own take
 3 to 30 seconds, and matrices with both sizes in their types a minute and a half.

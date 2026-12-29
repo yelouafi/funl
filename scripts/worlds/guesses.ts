@@ -86,6 +86,8 @@ export function guesses(inputs: number, needs: Conditions, result: Term): readon
     ),
     ...asItem,
     ...aboutItems(result, needs, integers),
+    // Indices that were collected are places in the tuple.
+    ...others.map((other) => each(result, atMost(length(outside(other)), place(0), false))),
   ]);
 }
 
@@ -176,7 +178,7 @@ export function possibleNeeds(
       among.flatMap((right) => (left === right ? [] : [equal(left, right), ...make(left, right)])),
     );
   return distinct([
-    ...integers.flatMap(aboutValue),
+    ...integers.flatMap((of) => [...aboutValue(of), ...ofTypes(of, types)]),
     ...pairs(integers, (left, right) => [atMost(left, right), atMost(left, right, false)]),
     ...others.flatMap((of) => integers.map((index) => atMost(length(of), index, false))),
     ...others.flatMap((of) => [

@@ -368,7 +368,7 @@ for (let at = 0; at < wanted; at++) {
     for (const problem of compared.problems.slice(0, 1)) report(`${name}: ${problem}\n${source}`);
     if (outcome.kind === "refused" && defined !== undefined && !withMisreading) {
       if (unprovedCallee(proof, proofs) !== undefined) continue;
-      if (findCall(source, defined, { code: proof.code, most: 60, steps: 1_500 }) !== null)
+      if (findCall(source, defined, { code: proof.code, most: 60, steps: 1_500 }).finding !== null)
         continue;
       unexplained++;
       count(`refused without a failing call: ${outcome.complaint.reason}`);

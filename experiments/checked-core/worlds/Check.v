@@ -415,10 +415,41 @@ Definition of_types depth (w:world) : world :=
   let about b := filter (fun f => match fst f with
     | Is _ es => forallb (fun e => deep e <=? depth) es && Bool.eqb (clear_shape w es) b | _ => false end) (rev all) in
   firstn mostUnfolded (about true ++ about false).
+(* Any item of a short tuple is one of a few. So t[j] is looked at for each j,
+   if the length of t is known and j is not. *)
+Definition which_item (w:world) (p:exp * exp) : list query :=
+  let (t,j) := p in
+  match j,known_length w t with
+  | Const _,_ | _,None => []
+  | _,Some n =>
+      if (n <=? Z.of_nat short)%Z then
+        match decide_plain w (Le (Const 0) j),decide_plain w (Le (Len t) j) with
+        | Some true,Some false => map (fun k => Eq j (Const (Z.of_nat k))) (seq 0 (Z.to_nat n))
+        | _,_ => []
+        end
+      else []
+  end.
+Fixpoint first_open (w:world) (cases:list query) : option query :=
+  match cases with
+  | [] => None
+  | q::rest => match recall w q with Some true => None | Some false => first_open w rest | None => Some q end
+  end.
+Fixpoint first_some {A B} (f:A -> option B) xs : option B :=
+  match xs with [] => None | x::rest => match f x with Some y => Some y | None => first_some f rest end end.
+Definition by_cases (w:world) why : out unit :=
+  let items := unique_parts (flat_map (fun f => query_parts (fst f)) w) in
+  let cases := filter (fun c => match c with [] => false | _ => true end) (map (which_item w) items) in
+  match cases with
+  | [] => stop why
+  | _ => match first_some (first_open w) cases with
+         | Some q => Halt (Ask q)
+         | None => if absurd (with_items items w) then Good tt else stop why
+         end
+  end.
 (* Only where a run would be refused. *)
 Definition with_types rest own cur depth (f:world -> out unit) w : out unit :=
   match f w with
-  | Halt (Refuse why) => unfold_types rest own cur w (of_types depth w) (stop why)
+  | Halt (Refuse why) => unfold_types rest own cur w (of_types depth w) (by_cases w why)
   | m => m
   end.
 

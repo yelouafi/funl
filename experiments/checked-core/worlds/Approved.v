@@ -616,10 +616,15 @@ Proof.
   replace (length rest - S (length rest - S kind)) with kind in A by lia.
   unfold fact_holds in F1. cbn [fst snd holds] in F1. change (kinds en) with accepts in F1. rewrite A in F1. congruence.
 Qed.
+Lemma by_cases_sound w why : sat en w -> by_cases w why <> Good tt.
+Proof.
+  intros S. unfold by_cases. set (items := unique_parts _). destruct (filter _ _); [discriminate|]. destruct (first_some _ _); [discriminate|].
+  destruct (absurd _) eqn:A; [|discriminate]. intros _. exact (absurd_sound en _ (with_items_sat en _ _ S) A).
+Qed.
 Lemma with_types_sound n f w : sat en w -> with_types rest (promises r) (measure p) n f w = Good tt -> f w = Good tt.
 Proof.
   intros Sw H. unfold with_types in H. destruct (f w) as [[]|[]]; auto; try discriminate. exfalso.
-  apply unfold_sound in H; [discriminate|exact Sw|]. unfold of_types. set (all := with_items _ w) in *.
+  apply unfold_sound in H; [exact (by_cases_sound _ _ Sw H)|exact Sw|]. unfold of_types. set (all := with_items _ w) in *.
   assert (Sa: sat en all) by now apply with_items_sat.
   unfold sat in *. rewrite forallb_forall in *. intros x X. apply Sa. set (l := _ ++ _) in X.
   assert (I: In x l) by (rewrite <-(firstn_skipn mostUnfolded); apply in_or_app; now left).

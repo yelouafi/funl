@@ -3,8 +3,10 @@
 import { Machine } from "../../src/index.ts";
 import type { Atom, Expression } from "../../src/index.ts";
 import { parse } from "../../src/index.ts";
+import { equal, place, same } from "./claims.ts";
 import { run } from "./core.ts";
 import type { Claim, Relation, Term, Value } from "./core.ts";
+import { alone } from "./groups.ts";
 import type { Layout } from "./groups.ts";
 import { bind, scopeOf, without } from "./meaning.ts";
 import type { Definition, Scope } from "./meaning.ts";
@@ -269,6 +271,25 @@ const samples: readonly Value[] = [
 const few: readonly Value[] = [0n, 1n, 2n, 3n];
 /** What a type accepts is known for its layout, whatever is added to it. */
 const accepted = new WeakMap<Layout, readonly Value[]>();
+/** Where the value is that a type is asked about: last, or first in one that is made. */
+const isMadeType = (name: string): boolean => name.includes("<");
+const layouts = new WeakMap<Relation, Layout>();
+/** The layout of a function that is proved to give back what it is given, as a type does. */
+function typeLayout(relation: Relation): Layout | null {
+  const { name, promises } = relation;
+  const [first] = promises;
+  if (first === undefined || /[.+]/.test(name)) return null;
+  const inputs = first.inputs.length - 1;
+  const asked = place(isMadeType(name) ? 0 : inputs - 1);
+  const givesBack = promises.some(
+    ({ count, gives }) =>
+      count === "decides" && gives.some((claim) => same(claim, equal(place(inputs), asked))),
+  );
+  if (inputs === 0 || !givesBack) return null;
+  const layout = layouts.get(relation) ?? alone({ name, inputs, body: relation.body });
+  layouts.set(relation, layout);
+  return layout;
+}
 const mostAccepted = 12;
 /** How many times a type is run to find them. */
 const mostTries = 3_000;
@@ -320,12 +341,16 @@ function acceptedBy(code: readonly Relation[], layout: Layout, isMade: boolean):
 }
 /** Small values, and some that each of the program's own types accepts. */
 export function samplesFor(code: readonly Relation[]): readonly Value[] {
-  const typed = code.flatMap(({ tests }, at) =>
-    [...(tests ?? [])]
+  const typesOf = (relation: Relation): readonly (readonly [string, Layout])[] => {
+    if (relation.tests !== undefined) return [...relation.tests];
+    const layout = typeLayout(relation);
+    return layout === null ? [] : [[relation.name, layout]];
+  };
+  const typed = code.flatMap((relation, at) =>
+    typesOf(relation)
       .filter(([name]) => !name.includes("."))
       .map(([name, layout]) => {
-        const values =
-          accepted.get(layout) ?? acceptedBy(code.slice(at), layout, name.includes("<"));
+        const values = accepted.get(layout) ?? acceptedBy(code.slice(at), layout, isMadeType(name));
         accepted.set(layout, values);
         return values;
       }),

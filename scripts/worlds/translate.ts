@@ -643,7 +643,14 @@ function acceptedBy(
   );
   const inside = new Map([...scope].filter(([name]) => !declared.includes(name)));
   const start = nothingSaid(known, typeOf, [...functions.values()]);
-  const readings = readAll(matches, inside, start);
+  const apart = readAll(matches, inside, start);
+  // A type with alternatives is taken as a whole in the declared range, so
+  // it is here too: then the one says of a value just what the other does.
+  const whole =
+    apart.length > 1 && lambda.range !== undefined
+      ? readAll(matches, inside, { ...start, single: true })
+      : apart;
+  const readings = whole.length < apart.length ? whole : apart;
   if (readings.length > 8) throw new Unsupported("this many alternatives in a parameter");
   return readings;
 }
@@ -1138,6 +1145,28 @@ function testsIn({ functions, before, special }: Context): Tests {
   }
   return tests;
 }
+/** What a declared range says, which has to be the same for each reading of the parameters. */
+function rangeFor(
+  lambda: Lambda,
+  scope: Scope,
+  readings: ReturnType<typeof acceptedBy>,
+  result: Term,
+): readonly Conditions[] {
+  const [first, ...others] = readings.map((reading) => rangeOf(lambda, scope, reading, result));
+  if (first === undefined) throw new Unsupported("a parameter that accepts nothing");
+  /** Whether all claims of one are among those of the other, in any order. */
+  const isWithin = (some: Conditions, all: Conditions): boolean =>
+    some.every((claim) => all.some((other) => same(claim, other)));
+  const isSame = (other: readonly Conditions[]): boolean =>
+    other.length === first.length &&
+    other.every((claims, at) => {
+      const known = first[at] ?? [];
+      return isWithin(claims, known) && isWithin(known, claims);
+    });
+  if (!others.every(isSame))
+    throw new Unsupported("a declared range that differs for alternatives in a parameter");
+  return first;
+}
 function one({ name, lambda }: Function, scope: Scope, context: Context): Translated {
   return attempt({ name, lambda }, context, () => {
     scopes.set(lambda, scope);
@@ -1148,16 +1177,12 @@ function one({ name, lambda }: Function, scope: Scope, context: Context): Transl
       assumed.length > 0 || name === mainName
         ? acceptedBy(lambda, scope, arity, names, typeOf)
         : askedBy({ name, lambda }, scope, arity, context);
-    const [reading] = readings;
-    if (reading === undefined) throw new Unsupported("a parameter that accepts nothing");
-    if (readings.length > 1 && lambda.range !== undefined)
-      throw new Unsupported("a declared range with alternatives in a parameter");
     // The program itself has no types to read.
     const isRead = name !== mainName;
     const accepts = readings.map(({ claims }) =>
       isRead ? context.misread(claims, arity) : claims,
     );
-    const gives = rangeOf(lambda, scope, reading, place(arity));
+    const gives = rangeFor(lambda, scope, readings, place(arity));
     // A type that is not taken apart is called, so that the call says of a
     // value just what is claimed of it.
     const asTypes = namesIn([...accepts, ...gives].flat());
@@ -1168,14 +1193,17 @@ function one({ name, lambda }: Function, scope: Scope, context: Context): Transl
     if (translator.hasFunction(arity)) throw new Unsupported(givesFunction);
     const recursive = functions.length > 1 || callsIn(body).has(name);
     const group = new Set(recursive ? functions.map((each) => each.name) : []);
+    const several = severalIn(context, assumed);
+    const lowered = lower(name, body, arity, several, testsIn(context), group, backwards);
+    const usesOthers = lowered.helpers.length > 0 || callsIn(lowered.body).size > 0;
     return {
       kind: "definition",
       name,
       lambda,
       arity,
       recursive,
-      opaque: recursive || lambda.range !== undefined,
-      ...lower(name, body, arity, severalIn(context, assumed), testsIn(context), group, backwards),
+      opaque: recursive || (lambda.range !== undefined && usesOthers),
+      ...lowered,
       accepts,
       count: countOf(lambda),
       gives,
@@ -1232,8 +1260,6 @@ function oneGiven({ name, of, given, captured }: WithFunctions, context: Context
     if (translator.hasFunction(result)) throw new Unsupported("a function as its result");
     const { names } = functionParameters(of.name, lambda, outer, context.typeOf);
     const readings = acceptedBy(lambda, outer, arity, names, context.typeOf);
-    const [reading] = readings;
-    if (reading === undefined) throw new Unsupported("a parameter that accepts nothing");
     const several = severalIn(context, []);
     // Its calls are checked one by one, so nobody asks what else its types accept.
     const { types: _, ...rest } = of;
@@ -1243,7 +1269,7 @@ function oneGiven({ name, of, given, captured }: WithFunctions, context: Context
       arity: result,
       ...lower(name, body, result, several, testsIn(context), new Set([name]), context.backwards),
       accepts: readings.map(({ claims }) => context.misread(claims, arity)),
-      gives: rangeOf(lambda, scope, reading, place(result)),
+      gives: rangeFor(lambda, scope, readings, place(result)),
       assumed: [],
       special: { kind: "given", of: of.name, captured },
     };
@@ -1273,10 +1299,6 @@ function oneMade({ name, of, closure, captured }: Made, context: Context): Trans
     ]);
     if (translator.hasFunction(result)) throw new Unsupported("a function as its result");
     const readings = acceptedBy(lambda, scope, arity, new Map(), typeOf);
-    const [reading] = readings;
-    if (reading === undefined) throw new Unsupported("a parameter that accepts nothing");
-    if (readings.length > 1 && lambda.range !== undefined)
-      throw new Unsupported("a declared range with alternatives in a parameter");
     const several = severalIn(context, []);
     return {
       kind: "definition",
@@ -1288,7 +1310,7 @@ function oneMade({ name, of, closure, captured }: Made, context: Context): Trans
       ...lower(name, body, result, several, testsIn(context), new Set([name]), backwards),
       accepts: readings.map(({ claims }) => context.misread(claims, arity)),
       count: countOf(lambda),
-      gives: rangeOf(lambda, scope, reading, place(result)),
+      gives: rangeFor(lambda, scope, readings, place(result)),
       assumed: [],
       special: { kind: "made", of, captured },
     };

@@ -3,6 +3,7 @@
 // `nat(n: int)<decides> := { n >= 0; n }` says that n is an integer and that
 // 0 is at most n. A pattern with a choice, `x := (3 | 4)`, gives several
 // readings, and accepts a value if one of them does.
+import { freeVariables } from "../../src/ast.ts";
 import type { Atom, Expression } from "../../src/index.ts";
 import type { Claim, Operator, Term } from "./core.ts";
 import { argumentNames, closureOf, parameterName, staticOf, valueOf } from "./meaning.ts";
@@ -91,7 +92,9 @@ class Later extends Unsupported {}
 function and(known: Known, ...claims: readonly Claim[]): Known {
   if (claims.some((claim) => moveClaim(claim, place) === null))
     throw new Unsupported("the value of a call, used in a type");
-  return { ...known, claims: [...known.claims, ...claims] };
+  // That a value is itself says nothing.
+  const news = claims.filter((claim) => claim.kind !== "equal" || !same(claim.left, claim.right));
+  return { ...known, claims: [...known.claims, ...news] };
 }
 const name = (known: Known, variable: string, term: Term): Known => ({
   ...known,
@@ -135,7 +138,7 @@ function readHere(expression: Expression, scope: Scope, known: Known): readonly 
     case "tuple":
       return readAll(expression.items, scope, known).map(({ values, ...rest }) => ({
         ...rest,
-        value: { kind: "tuple", items: values },
+        value: wholeOfParts(values, rest.claims) ?? { kind: "tuple", items: values },
       }));
     case "exists":
     case "sequence":
@@ -147,6 +150,9 @@ function readHere(expression: Expression, scope: Scope, known: Known): readonly 
     case "fail":
       return [];
     case "if": {
+      // A condition tests the names from outside of it, and never defines one.
+      if ([...freeVariables(expression.condition)].some((each) => isOpen(each, scope, known)))
+        throw new Later("a condition on a value that is not known yet");
       const conditions = read(expression.condition, scope, known);
       const [only] = conditions;
       if (only === undefined) return read(expression.elseBody, scope, known);
@@ -202,6 +208,22 @@ function isValue(atom: Atom, scope: Scope, known: Known): boolean {
   const meaning = scope.get(atom.name);
   return meaning !== undefined && valueOf(meaning) !== null;
 }
+/** t for `(t[0], t[1])`, if the length of t is said to be 2. */
+function wholeOfParts(items: readonly Term[], claims: Conditions): Term | null {
+  const [first] = items;
+  if (first?.kind !== "part") return null;
+  const { tuple } = first;
+  const part = (at: number): Term => ({ kind: "part", tuple, index: constant(BigInt(at)) });
+  const length: Claim = {
+    kind: "equal",
+    left: { kind: "length", of: tuple },
+    right: constant(BigInt(items.length)),
+    truth: true,
+  };
+  const isWhole =
+    items.every((item, at) => same(item, part(at))) && claims.some((claim) => same(claim, length));
+  return isWhole ? tuple : null;
+}
 /** The item of a tuple, and when there is one. */
 function itemAt(tuple: Term, index: Term, known: Known): readonly Reading[] {
   if (known.givenFunctions.some((each) => same(outsideBy(known.depth, each), tuple)))
@@ -210,10 +232,10 @@ function itemAt(tuple: Term, index: Term, known: Known): readonly Reading[] {
     const item = index.value < 0n ? undefined : tuple.items[Number(index.value)];
     return item === undefined ? [] : [{ ...known, value: item }];
   }
+  const isPlace = index.kind === "constant" && index.value >= 0n;
   const isThere = [
     integer(tuple, false),
-    integer(index),
-    atMost(constant(0n), index),
+    ...(isPlace ? [] : [integer(index), atMost(constant(0n), index)]),
     atMost({ kind: "length", of: tuple }, index, false),
   ];
   return [{ ...and(known, ...isThere), value: { kind: "part", tuple, index } }];
@@ -484,7 +506,7 @@ function accept(type: Static, argument: Atom, scope: Scope, known: Known): reado
     };
     try {
       const readings = read(lambda.body, closure.scope, inside);
-      if (given.single === true && readings.length > 1 && type.kind === "definition")
+      if (given.single === true && readings.length > 1 && type.kind !== "self")
         return [ownType(type, given)];
       return readings.map(({ claims, value: result }) => ({ ...given, claims, value: result }));
     } catch (error) {
@@ -593,8 +615,11 @@ export function returnsArgument(lambda: Lambda, which?: number | "any"): boolean
   return ends(lambda.body, new Set(isEach ? [] : [parameter]));
 }
 
+/** Whether a name is declared but nothing is known of it so far. */
+const isOpen = (variable: string, scope: Scope, { known, functions }: Known): boolean =>
+  !known.has(variable) && !functions.has(variable) && !scope.has(variable);
 function equal(left: Atom, right: Expression, scope: Scope, known: Known): readonly Reading[] {
-  if (left.kind === "variable" && !known.known.has(left.name)) {
+  if (left.kind === "variable" && isOpen(left.name, scope, known)) {
     return read(right, scope, known).map((reading) => ({
       ...name(reading, left.name, reading.value),
       value: reading.value,
@@ -602,6 +627,8 @@ function equal(left: Atom, right: Expression, scope: Scope, known: Known): reado
   }
   return read(left, scope, known).flatMap((reading) => {
     const { value } = reading;
+    if (right.kind === "variable" && isOpen(right.name, scope, reading))
+      return [{ ...name(reading, right.name, value), value }];
     if (right.kind === "tuple")
       return split(value, right.items, scope, reading).map((rest) => ({ ...rest, value }));
     return read(right, scope, reading).map((other) => ({
@@ -629,7 +656,7 @@ function split(whole: Term, items: readonly Atom[], scope: Scope, known: Known):
       (whole.kind === "tuple" ? whole.items[at] : undefined) ??
       ({ kind: "part", tuple: whole, index } as const);
     readings = readings.flatMap((reading) => {
-      if (item.kind === "variable" && !reading.known.has(item.name))
+      if (item.kind === "variable" && isOpen(item.name, scope, reading))
         return [name(reading, item.name, part)];
       return read(item, scope, reading).map((other) =>
         and(other, { kind: "equal", left: part, right: other.value, truth: true }),

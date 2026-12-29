@@ -15,6 +15,43 @@ const fold = `fold(f: type{(:int, :int) => :int}, z: int, xs: tuple, i: int)<dec
 
 /** Programs of which every function is proved. */
 const proved: Readonly<Record<string, string>> = {
+  "an item of a short tuple, whichever it is": `
+    cell(c: int)<decides> := { 0 <= c; c <= 2; c };
+    board(b: any)<decides> := exists x, y, z { b = (x, y, z); cell[x]; cell[y]; cell[z]; b };
+    at(b: board, i: int)<decides>: cell := b[i];
+    put(b: board, i: int, c: cell)<decides>: board := {
+      b[i] = 0; for (exists j, d { d = b[j] }) { if (j = i) then { c } else { d } } };
+    (at[(1, 2, 0), 1], put[(1, 2, 0), 2, 1])`,
+  "a loop over a short tuple, by what each item is known to be": `
+    cell(c: int)<decides> := { 0 <= c; c <= 2; c };
+    board(b: any)<decides> := exists x, y, z { b = (x, y, z); cell[x]; cell[y]; cell[z]; b };
+    full(b: board)<decides>: board := { for (x: b) { x > 0 }; b };
+    full[(1, 2, 1)]`,
+  "a type that names an outer value first": `
+    k := 5;
+    t(x: any)<decides> := { k = x; x };
+    f(y: t): int := if (y = 5) then { 1 } else { 0[0] };
+    u(x: any)<decides> := exists b { x = (k, b); int[b]; x };
+    g(y: u): int := if (y[0] = 5) then { y[1] } else { 0[0] };
+    f(5) + g((5, 1))`,
+  "what a function without calls gives, by its body": `
+    min(a: int, b: int): int := if (a < b) then { a } else { b };
+    above(low: int) := ((n: int)<decides> => { low < n; n });
+    f(low: int, a: above[low], b: above[low]): above[low] := min(a, b);
+    f[0, 1, 2]`,
+  "a declared range where a parameter has alternatives": `
+    mark(m: int)<decides> := { (m = 1) | (m = 2); m };
+    other(m: mark): mark := if (m = 1) then { 2 } else { 1 };
+    marks(m: mark, xs: tuple): tuple := for (x: xs) { other[m] };
+    (other[1], marks[2, (0, 0)])`,
+  "a type with a condition on a part that it takes out": `
+    list(xs: any)<decides> := if (xs = ()) then { xs } else { exists h, r { xs = (h, r); int[h]; list[r]; xs } };
+    queue(q: any)<decides> := { exists f, b { q = (f, b); list[f]; list[b];
+      if (f = ()) then { b = () } else { 0 }; q } };
+    onto(xs: list, ys: list): list := if (xs = ()) then { ys } else { onto[xs[1], (xs[0], ys)] };
+    balance(f: list, b: list): queue := if (f = ()) then { (onto[b, ()], ()) } else { (f, b) };
+    add(q: queue, x: int): queue := balance[q[0], (x, q[1])];
+    add[add[((), ()), 1], 2]`,
   "types that use an item of an argument": `
     heap(lo: int) := ((h: any)<decides> => if (h = ()) then { h } else {
       exists v, l, r { h = (v, l, r); int[v]; v >= lo; heap[v][l]; heap[v][r]; h } });
@@ -262,7 +299,7 @@ const wrong: Readonly<Record<string, readonly [string, string]>> = {
      f(s: stock, key: nat, wanted: nat)<decides>: stock := {
        (if (exists r { r = one { x: s; x[0] = key; x } }) then { r[1] } else { 0 }) >= wanted;
        for (r: s) { if (r[0] = key) then { (key, r[1] - wanted) } else { r } } }; 0`,
-    "f[((2, 1), (2, 0)), 2, 1] gets stuck",
+    "f[((1, 1), (1, 0)), 1, 1] gets stuck",
   ],
   "forgets the last month": [
     `nat(x: int)<decides> := { x >= 0; x };
@@ -400,6 +437,65 @@ describe("the proved checker", () => {
     const source = "f(t: type, x: t): any := x; f[int, 3]";
     const [f] = proveProgram(source);
     expect(f?.outcome.kind).toBe("unsupported");
+  });
+  it("says when a function that may fail never has an answer", () => {
+    const source = `f(x: int)<decides>: int := { x > x; x };
+      g(x: int)<decides>: int := { x > 0; x };
+      h(x: int, y: int)<decides>: int := { x * x * y * y < 0; x }; 0`;
+    const proofs = proveProgram(source);
+    const [f, g, h] = proofs.map((proof) => explain(source, proof, proofs));
+    expect(f).toContain("gives: no answer");
+    expect(g).not.toContain("no answer");
+    expect(h).toContain("no answer");
+  });
+  it("shows only the step, not another case, with a call that goes wrong", () => {
+    const source = `cell(c: int)<decides> := { 0 <= c; c <= 2; c };
+      board(b: any)<decides> := exists x, y { b = (x, y); cell[x]; cell[y]; b };
+      f(b: board, i: int)<decides>: cell := b[i] + 1; 0`;
+    const proofs = proveProgram(source);
+    const text = proofs.map((proof) => explain(source, proof, proofs)).join("\n");
+    expect(text).toMatch(
+      /WRONG: f\[.*\n {2}line 3: `: cell`, at `c <= 2` in line 1\n.*\nthe program/,
+    );
+  }, 60_000);
+  it("doesn't name a reason that it can't know", () => {
+    const source = `cell(c: int)<decides> := { 0 <= c; c <= 2; c };
+      row(b: any)<decides> := exists x, y { b = (x, y); cell[x]; cell[y]; b };
+      grid(g: any)<decides> := exists r, s { g = (r, s); row[r]; row[s]; g };
+      f(g: grid): row := for (r: g) { r[0] + r[1] };
+      h(a: int, b: int where exists c { if (c = b) then { 1 } else { 1 = 2 } }): int := 1; 0`;
+    const proofs = proveProgram(source);
+    const text = proofs.map((proof) => explain(source, proof, proofs)).join("\n");
+    expect(text).toMatch(
+      /WRONG: f\[.*\n.*\n {2}the checker gave up here, which may not be the reason/,
+    );
+    expect(text).toMatch(/h's conditions: not proved[^]*no call that its types accept was found/);
+  }, 60_000);
+  it("leaves out an alternative that accepts nothing", () => {
+    const source = `f(a: int, b: int where if (a = b) then { 1 = 2 } else { 1 }): int := 1; 0`;
+    const proofs = proveProgram(source);
+    const [f] = proofs.map((proof) => explain(source, proof, proofs));
+    expect(f).toContain("a is not b");
+    expect(f).not.toContain("nothing");
+  });
+  it("names the call that is left when the others get smaller", () => {
+    const source = `f(xs: tuple, i: int): int := if (x := xs[i]) then {
+        if (x = 0) then { f[xs, i + 1] } else {
+        f[xs, i] } } else { 0 }; 0`;
+    const proofs = proveProgram(source);
+    const [f] = proofs.map((proof) => explain(source, proof, proofs));
+    expect(f).toContain("line 3: `f[xs, i]`");
+  }, 60_000);
+  it("names a step that the call it shows gets to", () => {
+    const source = `up(low: int) := ((s: any)<decides> => { if (s = ()) then { s } else {
+        exists h, r { s = (h, r); int[h]; low < h; up[h][r]; s } } });
+      add(low: int, x: int, s: up[low] where low < x): up[low] :=
+        if (s = ()) then { (x, ()) } else {
+          if (x < s[0]) then { (x, s) } else {
+          (s[0], add[s[0], x, s[1]]) } }; 0`;
+    const proofs = proveProgram(source);
+    const text = proofs.map((proof) => explain(source, proof, proofs)).join("\n");
+    expect(text).toMatch(/WRONG: add\[.*\n {2}line 6: `add\[s\[0\], x, s\[1\]\]`/);
   });
   it("names the step after which there is no answer", () => {
     const source = `pop(n: int)<decides>: int := { n > 0; n - 1 };
