@@ -12,9 +12,22 @@ if (file === undefined) {
   process.exit(2);
 }
 const source = readFileSync(file === "-" ? 0 : file, "utf8");
+/** Programs that take longer than this show how far the search is. */
+const patience = 5_000;
+const started = Date.now();
+const said = {
+  proved: "a proof is found, to be approved at the end",
+  refused: "no proof is found",
+  unsupported: "not covered",
+};
+function showProgress({ name, outcome }: Proof): void {
+  const passed = Date.now() - started;
+  if (passed > patience)
+    console.error(`(${Math.round(passed / 1_000)} s) ${name}: ${said[outcome.kind]}`);
+}
 function proofsOf(program: string): readonly Proof[] {
   try {
-    return proveProgram(program);
+    return proveProgram(program, undefined, showProgress);
   } catch (error) {
     if (!(error instanceof ParseError)) throw error;
     console.error(error.message);

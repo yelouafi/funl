@@ -375,7 +375,7 @@ describe("the proved checker", () => {
     const source = "f(n: int): int := if (n = 0) then { 1 } else { n * f[n - 1] }";
     const proofs = proveProgram(source);
     expect(proofs.map((proof) => explain(source, proof, proofs))).toEqual([
-      expect.stringContaining("f[-1] has not ended after"),
+      expect.stringContaining("f[-1] is still running after"),
     ]);
   });
 
@@ -401,7 +401,7 @@ describe("the proved checker", () => {
       { n >= 0; n <= 400; if (n = 400) then { 0 } else { up[n + 1] } }; 0`;
     const proofs = proveProgram(source);
     expect(proofs.map((proof) => explain(source, proof, proofs))[0]).toContain(
-      "up[0] has not ended after",
+      "up[0] is still running after",
     );
   });
 

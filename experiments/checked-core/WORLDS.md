@@ -20,7 +20,7 @@ fact: not proved
   line 1: `fact[n - 1]`
   nothing was found that gets smaller at every recursive call
   when n is not 0 and 0 > n
-  fact[-1] has not ended after 10,000 steps, but no call that was tried goes wrong
+  fact[-1] is still running after 10,000 steps, but no call that was tried goes wrong
 ```
 
 With `nat(x: int)<decides> := { x >= 0; x }` and `fact(n: nat)` it is proved.
@@ -32,6 +32,14 @@ message can differ between machines. What is proved can't.
 well be fine. The line is the first step that the checker couldn't show to go right,
 and "when" is the case it was looking at. Both are found by trying, and only
 help the reader.
+
+**What "ends" leaves out.** The proof knows nothing of limits. The Machine gives up with an
+error where searches nest more than 200 deep, which each `f(x)` adds to. So `down(5000)` is
+proved to end, for `down(n: nat): nat := if (n = 0) then { 0 } else { down(n - 1) }`, and
+gives an error in funl. A program can also be too slow to wait for.
+
+And "proved" is only about what the types say. A function that always gives the wrong
+number is proved if its type is `int`.
 
 ## The idea
 
@@ -512,6 +520,34 @@ With this the queue and tic-tac-toe are proved completely but for one function,
 `game`. It ends because the board fills up, which is a count of empty cells that nobody
 guesses. The price is time: tic-tac-toe takes two to three minutes, and took seconds when
 most of it wasn't covered. As before, the first number is the estimate, not this one.
+
+### A third newcomer
+
+The numbers "at the end" above are for programs that the checker was changed for. To see whether that
+helps others, a third agent wrote eight more programs: fractions, a search tree, polynomials,
+queens, a robot on a grid, blackjack, digits, and an elevator. **At the first run 66 of their 88
+functions were proved (75%)**, 8 were not, 2 were not covered, and the 12 of the robot had no
+answer within 10 minutes. (All 12 are proved after 11.) At the end all 90 functions were proved,
+with at most 4 repairs for a program.
+
+So three newcomers got 79%, 71% and 75% at the first run. **The changes in between closed the gaps that
+were seen, and didn't visibly move that number**, as far as three small samples can show. What a new
+program needs is usually something new.
+
+- All 8 that weren't proved are right. Most needed a stronger type: `gcd` that says `g <= a`, or
+  `split` that says `10 * q + r = n`.
+- Of 10 mistakes that they put in, 5 were shown with a call that goes wrong, 2 were not proved, and
+  3 were still proved, as the types don't mention them. All calls shown as WRONG were wrong.
+- 2,060 random calls of 103 proved functions went as promised.
+
+They would run it after each function they write, for missing cases, ranges that are off by one, and
+endless recursion. They wouldn't take it for evidence that a result is right unless the type says it, and
+would avoid it for states of several numbers with many branches (23 seconds to 11 minutes)
+and for generic arrays such as `array(int)` of the guide, which often fail with an unclear message.
+What they missed most is the _fact_ that is missing, where the message only names the step.
+
+After that two things were changed: long runs show how far they are, and a call that takes many steps
+"is still running", as it may just be long.
 
 All these estimates are small, and all those programs are short.
 

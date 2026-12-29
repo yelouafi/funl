@@ -171,7 +171,7 @@ export function findCall(
     left -= run.steps;
     if ("stopped" in run && run.stopped === "limited") {
       endlessRuns++;
-      const what = `has not ended after ${run.steps.toLocaleString("en")} steps`;
+      const what = `is still running after ${run.steps.toLocaleString("en")} steps`;
       endless ??= { args, wrong: false, text: callText(args, what) };
       return null;
     }

@@ -819,9 +819,14 @@ const mostQuestions = 3_000;
 /**
  * Every top-level function of a program, those it uses first, then the program.
  * What is said to be proved here is approved by the check that the theorem is about.
+ * `searched` is told what the search found for each function, before that is approved.
  */
-export function proveProgram(source: string, misread?: Misread): readonly Proof[] {
-  const proofs = searchProofs(source, misread);
+export function proveProgram(
+  source: string,
+  misread?: Misread,
+  searched: (proof: Proof) => void = () => {},
+): readonly Proof[] {
+  const proofs = searchProofs(source, misread, searched);
   // The longest code has most of the others in it, so that goes first.
   const approval = new Map(
     [...proofs]
@@ -842,7 +847,11 @@ function isApproved({ name, code, definition, outcome }: Proof): boolean {
   if (said === false) throw new Error(`The proof of ${name} is not approved.`);
   return said === true;
 }
-function searchProofs(source: string, misread?: Misread): readonly Proof[] {
+function searchProofs(
+  source: string,
+  misread: Misread | undefined,
+  searched: (proof: Proof) => void,
+): readonly Proof[] {
   let library: Library = { code: [], links: new Map() };
   const known = new Map<string, Definition>();
   const earlier = new Map<string, Proof>();
@@ -856,7 +865,7 @@ function searchProofs(source: string, misread?: Misread): readonly Proof[] {
   );
   const wanted = new Set([...typesIn(all), ...tests.map(({ name }) => name)]);
   const types = new Set<string>();
-  return groups.flatMap((group): readonly Proof[] => {
+  const proofsOf = (group: (typeof groups)[number]): readonly Proof[] => {
     const definitions = group.filter(isDefinition);
     const notCovered = (each: Definition): string | null => {
       if (each.gives.length !== 1) return "a declared range with alternatives";
@@ -920,5 +929,10 @@ function searchProofs(source: string, misread?: Misread): readonly Proof[] {
       if (outcome.kind === "proved" && definition?.assumed.length === 0)
         known.set(name, definition);
     return proofs.filter(({ name }) => !rests.some((rest) => rest.name === name));
+  };
+  return groups.flatMap((group) => {
+    const proofs = proofsOf(group);
+    proofs.forEach(searched);
+    return proofs;
   });
 }
