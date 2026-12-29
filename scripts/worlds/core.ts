@@ -456,6 +456,8 @@ function ask(request: string): Tree {
   const before = known.get(request);
   if (before !== undefined) return before;
   const text = checker.answer(request);
+  // A search that goes too deep has no answer, like one that takes too long.
+  if (text === "error: stack overflow") throw new GaveUp("the checker ran out of stack");
   if (text.startsWith("error:")) throw new Error(`The checker said: ${text}`);
   const answer = parseTree(text);
   if (known.size >= mostKnown) known.clear();
@@ -531,7 +533,8 @@ export function run(
   const row = list(args.map((arg) => (arg === null ? "none" : value(arg))));
   const names = code.map(({ name }) => name);
   const goals = code.map(({ body }, at) => goalText(body, targetsAt(names, at)));
-  const said = ask(`(run ${budget} ${list(goals)} ${row})`);
+  const said = within(1, () => ask(`(run ${budget} ${list(goals)} ${row})`));
+  if (said === null) return { stopped: "TooDeep" };
   if (typeof said === "string") return { stopped: reasonOf(said) };
   return {
     rows: said.items.map((each) =>

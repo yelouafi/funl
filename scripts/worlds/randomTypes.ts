@@ -51,7 +51,7 @@ export function typedProgram(random: Random): string {
   const types = names.map((name): Type => ({
     name,
     hasLeaf: chance(0.3),
-    changes: chance(0.15) ? one(["openly", "shadowed"] as const) : "no",
+    changes: chance(0.35) ? one(["openly", "shadowed"] as const) : "no",
     usesMaker: chance(0.3),
     forms: upTo(one([2, 2, 3])).map((form) =>
       upTo(one(form === 0 ? [0, 1, 1] : [1, 2, 2])).map(() => fieldOf(name, form === 0)),
@@ -80,6 +80,9 @@ export function typedProgram(random: Random): string {
     const isLocal = types.length === 1 && chance(0.4);
     const call = (of: string, value: string): string =>
       isLocal ? `go[${value}]` : `${f}_${of}[${value}${extra ? ", n" : ""}]`;
+    // What a type gives back is used too, as it may not be what it was given.
+    const isReread = (of: string): boolean =>
+      chance(types.some(({ name, changes }) => name === of && changes !== "no") ? 0.5 : 0.1);
     const partOf = (field: Field, at: number): string => {
       const part = `a${at}`;
       switch (field.kind) {
@@ -91,8 +94,10 @@ export function typedProgram(random: Random): string {
           if (toNumber) return mistake() ? part : `(if (h := ${part}[0]) then { h } else { 0 })`;
           return mistake() ? `(${part}, 1)` : one([part, `(0, ${part})`]);
         case "type":
+          if (!toNumber && isReread(field.of)) return `${field.of}[${part}]`;
           return mistake() ? one([part, call(field.of, "x")]) : call(field.of, part);
         case "list": {
+          if (!toNumber && isReread(field.of)) return `for (k: ${part}) { ${field.of}[k] }`;
           const all = `for (k: ${part}) { ${call(field.of, mistake() ? "x" : "k")} }`;
           return toNumber ? `sum[${mistake() ? part : all}]` : all;
         }

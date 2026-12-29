@@ -108,6 +108,31 @@ What a function looks like is only a guess now. The loop is accepted if it is
 proved that the function gives back its argument. The fuzzer writes such types
 too.
 
+### What the tests can notice
+
+Many random runs without a problem say little if the tests can't notice one. So 23
+safeguards of the translation were removed, one at a time. **The random programs
+noticed none of that, and the unit tests noticed 8.** There were two blind spots in
+the comparison with the Machine:
+
+- It skipped each call that the proof says isn't accepted. If a type is read too
+  narrowly, a function is proved for fewer arguments than its types accept, and
+  that was never looked at. An earlier hole was of this kind. Now the Machine must
+  give no answer for such a call, and must not get stuck.
+- The values it tried for types such as `vec[int, n]` were no vectors, as it gave
+  the type its arguments in the wrong order.
+
+Both are fixed, and all that was proved before still agrees. Each of 15 safeguards
+now has a small program in `worlds.test.ts` that goes wrong without it. Without
+three others the checker only accepts less, and a test shows that for two. Three
+back each other up: a test notices when two of them are gone. The last two can't be
+reached, as far as a reviewer and I can see.
+
+`--tests` and `--values` are new kinds of random programs: types that are only a
+test, and types that depend on a value. They find a few of the removed safeguards
+and miss most. **So what the tests show is mainly what a person thought of.** What
+is proved in Coq doesn't depend on them, but the translation does.
+
 ## Beyond first-order functions
 
 The core has relations and nothing else. Four things turn into more of
@@ -224,9 +249,23 @@ has no answer unless the values that it computes with or compares are integers.
 On the Machine it would get stuck there, so each call has to prove that they are.
 
 The checker doesn't find facts that need an induction of their own. That is why
-`vec` says `n > 0`, though no list has a negative length. In the same way,
-`list[upto[n - 1]]` isn't known to be in `list[upto[n]]`. A function that
-returns such a list, and calls itself for it, isn't proved.
+`vec` says `n > 0`, though no list has a negative length. In the same way it
+doesn't know that a `list[upto[n]]` is a `list[upto[n + 1]]`. But a function can
+show that, as it is proved by induction itself:
+
+```text
+more(n: int, xs: list[upto[n]]): list[upto[n + 1]] :=
+  if (xs = ()) then { () } else { exists h, r { xs = (h, r); (h, more[n, r]) } };
+down(n: int)<decides>: list[upto[n]] :=
+  { n >= 0; if (n = 0) then { () } else { (n, more[n - 1, down[n - 1]]) } };
+```
+
+For a tuple no such function is needed: if every item is at most n, the checker
+sees that every item is at most n + 1, by looking at one arbitrary item.
+
+`more` gives back what it gets, so this has a price when the program runs. The
+types can also say that something is in order: a search tree with bounds,
+`bst[lo, hi]`, whose items `flat` puts into a list `up[lo, hi]` that rises.
 
 A type that needs ever more types, such as
 `bad(t)` with `bad[bad[t]]` in it, is not covered.
@@ -284,8 +323,31 @@ warning applies: one person wrote both.
 
 Local functions and types that are made came after that, with 46 more programs
 in `examples.ts`, and 29 more for types that depend on values. They were used to
-find and close gaps, so they are tests and no
-estimate.
+find and close gaps, so they are tests and no estimate.
+
+After that 12 programs with such types were written, for vectors, dictionaries,
+search trees, digits and a stack. **At the first run 11 of them were proved
+completely**, one after a name in it was changed that is a reserved word. The last
+one joins two vectors. For that the checker had to see that `vec[int, n]` is
+`vec[int, m + n]` if m is 0. Now it does. The same warning applies again.
+
+A better estimate comes from a reviewer, who didn't write the checker but had
+tried to break it for nine rounds. They wrote 10 ordinary programs in their own
+style, with loops over indices, accumulators and plain tuples, before they ran the
+checker on them. **At the first run 6 of the 10 were proved completely.** The other
+four:
+
+- Three have a real mistake, which the checker showed with a call that gets stuck
+  on the Machine: `m: tuple` allows a matrix with a number as a row, for example.
+  With small changes, in up to three places, two of them are proved.
+- The third of these is a selection sort. It ends, as removing an item makes the
+  tuple shorter, but the checker doesn't see that. **This is its own weakness.**
+- One calls a function that is declared `<decides>` but never fails for that call,
+  where an answer is promised. The Verse language refuses that as well: the effect
+  that is declared is all that a caller may know. The calculus has no declared
+  effects, and there the program just runs.
+
+Both estimates are small, and all these programs are short.
 
 The guide and the catalogue contain many functions that are wrong on purpose.
 `verify` checks something else: it doesn't ask whether a function ends, and it
@@ -330,6 +392,8 @@ node scripts/worlds-corpus.ts --all   # the guide and the catalogue
 node scripts/worlds-corpus.ts --examples   # the ordinary and the unseen programs
 node scripts/worlds-fuzz.ts 1 100     # 100 random programs from seed 1
 node scripts/worlds-fuzz.ts 1 40 --types   # 40 with random recursive types
+node scripts/worlds-fuzz.ts 1 40 --tests   # 40 with types that are only a test
+node scripts/worlds-fuzz.ts 1 40 --values  # 40 with types that depend on a value
 npx vp test run scripts               # examples and refusals
 sh experiments/checked-core/worlds/build.sh DIR   # Coq 8.18, js_of_ocaml
 ```

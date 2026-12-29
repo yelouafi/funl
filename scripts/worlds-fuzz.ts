@@ -1,16 +1,22 @@
 // Random funl programs. Whatever is proved of them has to be true on the
 // Machine: that a call ends, how many answers it has and which.
-// node scripts/worlds-fuzz.ts [seed] [programs] [--types]
+// node scripts/worlds-fuzz.ts [seed] [programs] [--types | --values | --tests]
 import { parse } from "../src/index.ts";
 import { compare } from "./worlds/compare.ts";
 import { approved, findCall, unprovedCallee } from "./worlds/explain.ts";
 import { proveProgram } from "./worlds/prove.ts";
+import { testProgram } from "./worlds/randomTests.ts";
 import { typedProgram } from "./worlds/randomTypes.ts";
+import { valueProgram } from "./worlds/randomValues.ts";
 
 const seed = Number(process.argv[2] ?? 1);
 const wanted = Number(process.argv[3] ?? 300);
 /** Only programs over recursive types of their own. */
 const withTypes = process.argv.includes("--types");
+/** Only programs over types that depend on values. */
+const withValues = process.argv.includes("--values");
+/** Only types that are tests, and functions that take them. */
+const withTests = process.argv.includes("--tests");
 
 let state = seed * 7919;
 /** Mulberry32, so that a seed names a run. */
@@ -282,7 +288,13 @@ let proving = 0;
 const began = performance.now();
 const problems: string[] = [];
 for (let at = 0; at < wanted; at++) {
-  const source = withTypes ? typedProgram({ chance, one }) : program();
+  const source = withTests
+    ? testProgram({ chance, one })
+    : withValues
+      ? valueProgram({ chance, one })
+      : withTypes
+        ? typedProgram({ chance, one })
+        : program();
   try {
     parse(source);
   } catch (error) {
@@ -298,7 +310,11 @@ for (let at = 0; at < wanted; at++) {
   if (took > slowest) slowest = took;
   if (process.env["SLOW"] !== undefined && took > Number(process.env["SLOW"]))
     console.log(`SLOW ${Math.round(took)} ms:\n${source}\n`);
-  if (!approved(proofs)) problems.push(`the parts are approved, but not the whole:\n${source}`);
+  const report = (problem: string): void => {
+    problems.push(problem);
+    if (problems.length <= 5) console.log(`PROBLEM ${problem}\n`);
+  };
+  if (!approved(proofs)) report(`the parts are approved, but not the whole:\n${source}`);
   for (const proof of proofs.filter(({ name }) => !given.includes(name))) {
     const { outcome, definition: defined, name } = proof;
     totals[outcome.kind]++;
@@ -310,8 +326,7 @@ for (let at = 0; at < wanted; at++) {
     for (const call of compared.unfinished.slice(0, 1))
       console.log(`UNFINISHED ${call}\n${source}\n`);
     unfinished += compared.unfinished.length;
-    for (const problem of compared.problems.slice(0, 1))
-      problems.push(`${name}: ${problem}\n${source}`);
+    for (const problem of compared.problems.slice(0, 1)) report(`${name}: ${problem}\n${source}`);
     if (outcome.kind === "refused" && defined !== undefined) {
       if (unprovedCallee(proof, proofs) !== undefined) continue;
       if (findCall(source, defined, { code: proof.code, most: 60, steps: 1_500 }) !== null)
@@ -323,7 +338,6 @@ for (let at = 0; at < wanted; at++) {
     }
   }
 }
-for (const problem of problems.slice(0, 5)) console.log(`PROBLEM ${problem}\n`);
 console.log(Object.fromEntries([...reasons].sort((a, b) => b[1] - a[1])));
 console.log({ seed, ...totals, unexplained, unfinished, invalid, runs, problems: problems.length });
 const seconds = (time: number) => (time / 1000).toFixed(1);

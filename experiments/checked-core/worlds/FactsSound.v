@@ -477,16 +477,53 @@ Proof.
   pose proof (at_most_val b a) as V. unfold at_most in V. destruct (combine _ _ _) as [c ts]. destruct c; try discriminate. destruct ts; [|discriminate].
   unfold poly_val in V. cbn in V. destruct (eval en a),(eval en b); try discriminate. cbn [num] in V. f_equal. lia.
 Qed.
-Lemma recall_type_sound w : sat en w -> forall among t es b, incl among w -> recall_type among w t es = Some b -> kinds en t (map (eval en) es) = b.
+Lemma equations_zero w : sat en w -> Forall (fun e => poly_val e = 0) (equations w).
 Proof.
-  intros S among; induction among as [|[q c] rest IH]; intros t es b I H; [discriminate|]. cbn [recall_type] in H.
-  assert (R: incl rest w) by (intros x X; apply I; now right). destruct q; eauto. destruct (_ && _) eqn:E; eauto. injection H as <-.
+  induction w as [|[q b] w IH]; intros S; [constructor|]. unfold sat in S. cbn [forallb] in S. apply andb_true_iff in S as [F S].
+  specialize (IH S). unfold equations in *. cbn [flat_map]. destruct q; try exact IH. destruct b; [|exact IH].
+  constructor; [|exact IH]. unfold fact_holds in F. cbn [fst snd holds] in F. apply eqb_prop,val_eqb_true in F.
+  pose proof (at_most_val b0 a) as V. unfold at_most in V. rewrite V,F. lia.
+Qed.
+Lemma vanishes_zero n eqs : Forall (fun e => poly_val e = 0) eqs -> forall d, vanishes n eqs d = true -> poly_val d = 0.
+Proof.
+  intros E. induction n as [|n IH]; intros d H; cbn [vanishes] in H; apply orb_true_iff in H as [H|H]; try discriminate.
+  1,2: unfold is_zero in H; destruct d as [c ts]; destruct c; try discriminate; destruct ts; [reflexivity|discriminate].
+  apply existsb_exists in H as (e & I & H). apply andb_true_iff in H as [_ H]. rewrite Forall_forall in E. specialize (E _ I).
+  apply orb_true_iff in H as [H|H]; apply IH in H; rewrite combine_val in H; lia.
+Qed.
+Lemma bounded_le w d : sat en w -> bounded w d = true -> 0 <= poly_val d.
+Proof.
+  intros S H. pose proof (stated_valid w S) as V. unfold valid in V. rewrite Forall_forall in V.
+  unfold bounded in H. apply existsb_exists in H as (f & F & H). apply existsb_exists in H as (p & P & H).
+  specialize (V p (proj2 (in_flat_map _ _ _) (ex_intro _ f (conj F P)))).
+  pose proof (combine_val d (-1) p) as C. destruct (combine d (-1) p) as [c ts]; destruct ts; [|discriminate].
+  apply Z.leb_le in H. change (poly_val (c,[])) with (c + 0) in C. lia.
+Qed.
+Lemma same_number_eval w a b : sat en w -> same_number w (equations w) a b = true -> eval en a = eval en b.
+Proof.
+  intros S H. unfold same_number in H. apply orb_true_iff in H as [H|H]; [now apply (same_form_eval w)|].
+  apply andb_true_iff in H as [B H]. unfold both_int in B.
+  destruct (surely_int w a) as [[]|] eqn:A1; try discriminate. destruct (surely_int w b) as [[]|] eqn:A2; try discriminate.
+  apply (surely_int_sound _ _ _ S) in A1. apply (surely_int_sound _ _ _ S) in A2.
+  pose proof (at_most_val a b) as V. pose proof (at_most_val b a) as V'. unfold at_most in V,V'.
+  assert (E: num (eval en a) = num (eval en b)).
+  { apply orb_true_iff in H as [H|H]; [apply (vanishes_zero _ _ (equations_zero _ S)) in H; lia|].
+    apply andb_true_iff in H as [H H']. apply (bounded_le _ _ S) in H,H'. lia. }
+  clear H. rename E into H.
+  destruct (eval en a),(eval en b); try discriminate. cbn [num] in H. f_equal. lia.
+Qed.
+Lemma recall_type_sound same : (forall a b, same a b = true -> eval en a = eval en b) ->
+  forall w t es b, sat en w -> recall_type same w t es = Some b -> kinds en t (map (eval en) es) = b.
+Proof.
+  intros Same w; induction w as [|[q c] rest IH]; intros t es b S H; [discriminate|]. cbn [recall_type] in H.
+  unfold sat in S. cbn [forallb] in S. apply andb_true_iff in S as [F S].
+  destruct q; eauto. destruct (_ && _) eqn:E; eauto. injection H as <-.
   apply andb_true_iff in E as [T A]. apply Nat.eqb_eq in T as ->.
   assert (M: map (eval en) es = map (eval en) es0).
-  { clear - S A. revert es0 A. induction es as [|e es IHe]; intros [|f fs] A; try discriminate; [reflexivity|]. cbn [all_same] in A.
-    apply andb_true_iff in A as [A1 A2]. cbn [map]. f_equal; [now apply (same_form_eval w)|auto]. }
-  rewrite M. unfold sat in S. rewrite forallb_forall in S. specialize (S _ (I _ (or_introl eq_refl))). unfold fact_holds in S. cbn [fst snd holds] in S.
-  now apply eqb_prop in S.
+  { clear - Same A. revert es0 A. induction es as [|e es IHe]; intros [|f fs] A; try discriminate; [reflexivity|]. cbn [all_same] in A.
+    apply andb_true_iff in A as [A1 A2]. cbn [map]. f_equal; [now apply Same|auto]. }
+  rewrite M. unfold fact_holds in F. cbn [fst snd holds] in F.
+  now apply eqb_prop in F.
 Qed.
 Lemma known_value_eval w e : sat en w -> eval en (known_value w e) = eval en e.
 Proof.
@@ -505,7 +542,9 @@ Theorem decide_plain_sound w q b : sat en w -> decide_plain w q = Some b -> hold
 Proof.
   intros S. unfold decide_plain. destruct (recall w q) eqn:R; [intros [= <-]; exact (recall_sound _ _ _ S R)|].
   destruct (by_values w q) eqn:V; [intros [= <-]; exact (by_values_sound _ _ _ S V)|]. clear V.
-  destruct q; [|destruct (contradicts w [less b0 a]) eqn:C1; [|destruct (contradicts w [at_most a b0]) eqn:C2; [|discriminate]]| |discriminate|discriminate|intros H; exact (recall_type_sound w S w _ _ _ (incl_refl w) H)].
+  destruct q; [|destruct (contradicts w [less b0 a]) eqn:C1; [|destruct (contradicts w [at_most a b0]) eqn:C2; [|discriminate]]| |discriminate|discriminate|intros H; match type of H with match ?known with _ => _ end = _ => destruct known eqn:T end;
+    [injection H as <-; exact (recall_type_sound _ (fun a b => same_form_eval w a b S) w _ _ _ S T)
+    |exact (recall_type_sound _ (fun a b => same_number_eval w a b S) w _ _ _ S H)]].
   - intros H. exact (surely_int_sound _ _ _ S H).
   - intros [= <-]. simpl. destruct (Z.leb_spec (num (eval en a)) (num (eval en b0))); auto.
     exfalso. eapply contradicts_sound; [exact S| |exact C1]. apply one_valid. rewrite less_val. lia.
@@ -599,9 +638,30 @@ Proof.
 Qed.
 Lemma informed_sat w q : sat en w -> sat en (informed w q).
 Proof. intros S. now apply with_items_sat,across_sat,across_sat. Qed.
-Theorem decide_sound w q b : sat en w -> decide w q = Some b -> holds en q = b.
+Theorem decide_here_sound w q b : sat en w -> decide_here w q = Some b -> holds en q = b.
 Proof.
-  intros S. unfold decide. destruct (decide_plain w q) eqn:D; [intros [= <-]; now apply (decide_plain_sound w)|].
+  intros S. unfold decide_here. destruct (decide_plain w q) eqn:D; [intros [= <-]; now apply (decide_plain_sound w)|].
   intros H. exact (decide_plain_sound _ _ _ (informed_sat w q S) H).
 Qed.
 End Env.
+Definition with_item en v := Env (v::inputs_of en) (answers en) (followed en) (kinds en).
+Lemma any_item_sat en w e v : sat en w -> In v (items (eval en e)) -> sat (with_item en v) (any_item w e).
+Proof.
+  intros S I. unfold sat,any_item. rewrite forallb_app. apply andb_true_iff; split.
+  - pose proof (across_sat en w S) as A. unfold sat in A. rewrite forallb_forall in *. intros f F.
+    apply in_flat_map in F as ([g b]&G&F). destruct g; try contradiction. destruct b; [|contradiction].
+    destruct (exp_eqb e e0) eqn:E; [|contradiction]. apply exp_eqb_true in E as <-. destruct F as [<-|[]].
+    specialize (A _ G). unfold fact_holds in A. cbn [fst snd holds] in A. apply eqb_prop in A.
+    rewrite forallb_forall in A. exact (A _ I).
+  - rewrite forallb_forall. intros f F. apply in_map_iff in F as (g&<-&G). unfold sat in S. rewrite forallb_forall in S.
+    specialize (S _ G). unfold fact_holds in *. cbn [fst snd]. rewrite (subst_holds _ (with_item en v) _ en); [exact S|].
+    repeat split.
+Qed.
+Theorem decide_sound en w q b : sat en w -> decide w q = Some b -> holds en q = b.
+Proof.
+  intros S. unfold decide. destruct (decide_here w q) eqn:D; [intros [= <-]; now apply (decide_here_sound en w)|].
+  destruct q as [| | |e c0 t| |]; try discriminate. destruct (decide_here (any_item w e) c0) as [c|] eqn:A; [|discriminate].
+  destruct (Bool.eqb c t) eqn:E; [|discriminate]. intros [= <-]. apply eqb_prop in E as ->.
+  cbn [holds]. apply forallb_forall. intros v I.
+  rewrite <-(decide_here_sound (with_item en v) _ _ _ (any_item_sat en w e v S I) A). apply eqb_reflx.
+Qed.

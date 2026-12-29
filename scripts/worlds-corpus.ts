@@ -5,7 +5,10 @@ import { snippets } from "../src/learn/snippets.ts";
 import { catalog } from "../src/ui/catalog.ts";
 import { compare } from "./worlds/compare.ts";
 import {
+  byReviewer,
   dependent,
+  dependentUnseen,
+  lemmas,
   madeByOthers,
   ordinary,
   typed,
@@ -26,6 +29,9 @@ const examples = [
   ...numbered("typed unseen", typedUnseen),
   ...numbered("made", madeByOthers),
   ...numbered("dependent", dependent),
+  ...numbered("dependent unseen", dependentUnseen),
+  ...numbered("lemma", lemmas),
+  ...numbered("by reviewer", byReviewer),
 ];
 const taught = [
   ...Object.entries(snippets).map(([name, { source }]) => ({ name, source })),

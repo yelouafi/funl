@@ -242,31 +242,47 @@ const samples: readonly Value[] = [
   [[], 7n],
   [1n, 2n, 3n],
   [5n, 0n, 2n],
+  // What a loop over lists goes through.
+  [[1n, []]],
+  [[1n, [2n, []]], []],
 ];
 const few: readonly Value[] = [0n, 1n, 2n, 3n];
 /** What a type accepts is known for its layout, whatever is added to it. */
 const accepted = new WeakMap<Layout, readonly Value[]>();
 const mostAccepted = 12;
+/** How many times a type is run to find them. */
+const mostTries = 3_000;
+/** Fewer in each round, so that some have others inside them. */
+const mostInRound = 5;
 /**
  * Values that a type of the program accepts. They are grown from small ones,
  * since the parts of such a value are often accepted too.
  */
-function acceptedBy(code: readonly Relation[], layout: Layout): readonly Value[] {
-  /** With any small integers before it, as in `sorted_from[low, xs]`. */
+function acceptedBy(code: readonly Relation[], layout: Layout, isMade: boolean): readonly Value[] {
+  let triesLeft = mostTries;
+  /**
+   * With any small integers before it, as in `sorted_from[low, xs]`, or after
+   * it for a type that is made, such as `vec<n, int>`.
+   */
   const isAccepted = (value: Value): boolean => {
-    return [...rowsOf(few, layout.inputs - 1)].some((row) => {
-      const result = run(100, code, rowFor(layout, [...row, value]));
-      return "rows" in result && result.rows.length > 0;
-    });
+    for (const row of rowsOf(few, layout.inputs - 1)) {
+      if (triesLeft-- <= 0) return false;
+      const args = isMade ? [value, ...row] : [...row, value];
+      const result = run(100, code, rowFor(layout, args));
+      if ("rows" in result && result.rows.length > 0) return true;
+    }
+    return false;
   };
   const found: Value[] = [];
   let parts: readonly Value[] = [0n, 1n, 2n, [], [0n, 1n], [1n, 0n]];
+  let lengths: readonly number[] = [1, 2, 3];
   const tried = new Set<string>();
   for (let round = 0; round < 3 && found.length < mostAccepted; round++) {
-    const candidates = [...parts, ...[1, 2, 3].flatMap((length) => [...rowsOf(parts, length)])];
+    triesLeft = mostTries;
+    const candidates = [...parts, ...lengths.flatMap((length) => [...rowsOf(parts, length)])];
     const next: Value[] = [];
     for (const value of candidates) {
-      if (found.length + next.length >= mostAccepted) break;
+      if (next.length >= mostInRound || found.length + next.length >= mostAccepted) break;
       const text = valueText(value);
       if (tried.has(text)) continue;
       tried.add(text);
@@ -275,7 +291,10 @@ function acceptedBy(code: readonly Relation[], layout: Layout): readonly Value[]
     found.push(...next);
     // A list of children is not accepted itself, but a node with it may be.
     const newest = next.slice(-3);
-    parts = [...parts, ...newest, newest.slice(-1), newest.slice(-2)];
+    // The next ones are likely to have the same length.
+    const seen = newest.flatMap((value) => (typeof value === "bigint" ? [] : value.length));
+    lengths = [...new Set([...seen.filter((length) => length > 0), 1, 2, 3])];
+    parts = [...newest.reverse(), newest.slice(0, 1), newest.slice(0, 2), ...parts];
   }
   return found;
 }
@@ -284,15 +303,20 @@ export function samplesFor(code: readonly Relation[]): readonly Value[] {
   const typed = code.flatMap(({ tests }, at) =>
     [...(tests ?? [])]
       .filter(([name]) => !name.includes("."))
-      .map(([, layout]) => {
-        const values = accepted.get(layout) ?? acceptedBy(code.slice(at), layout);
+      .map(([name, layout]) => {
+        const values =
+          accepted.get(layout) ?? acceptedBy(code.slice(at), layout, name.includes("<"));
         accepted.set(layout, values);
         return values;
       }),
   );
   // One of each in turn, so that no type has to wait for another.
   const mixed = Array.from({ length: mostAccepted }, (_, at) => [
-    ...typed.flatMap((values) => [...values].reverse().slice(at, at + 1)),
+    ...typed.flatMap((values) => {
+      const [value] = [...values].reverse().slice(at, at + 1);
+      // A tuple of them too, as that is what a loop goes through.
+      return value === undefined ? [] : at < 3 ? [value, [value]] : [value];
+    }),
     ...samples.slice(at, at + 1),
   ]).flat();
   const seen = new Set<string>();
@@ -322,11 +346,15 @@ export interface Comparison {
   /** Calls that the Machine did not finish, though they are proved to end. */
   readonly unfinished: readonly string[];
 }
+/** How many rows of arguments to look at for each that is wanted. */
+const rowsForEach = 20;
 /** Run a proved function on small arguments, and say what differs. */
 export function compare(source: string, proof: Proof, most = 200): Comparison {
   const problems: string[] = [];
   const unfinished: string[] = [];
   let runs = 0;
+  let outside = 0;
+  let tried = 0;
   const { outcome, name, definition } = proof;
   if (outcome.kind !== "proved" || definition === undefined) return { runs, problems, unfinished };
   // A function argument cannot be sampled as data.
@@ -335,14 +363,22 @@ export function compare(source: string, proof: Proof, most = 200): Comparison {
   const { count } = definition;
   const accepted = acceptedIn(source, definition, proof.code);
   for (const args of rowsOf(samplesFor(proof.code), definition.arity)) {
-    if (runs >= (name === mainName ? 1 : most)) break;
+    if (runs >= (name === mainName ? 1 : most) || tried++ >= most * rowsForEach) break;
     const fitting = outcome.cases.filter(({ needs }) =>
       needs.every((claim) => holds(claim, args, accepted)),
     );
     const fits = fitting.length > 0;
-    if (!fits && !outcome.rejectsOthers) continue;
-    runs++;
     const call = `${name}[${args.map(valueText).join(", ")}]`;
+    if (!fits && !outcome.rejectsOthers) {
+      // What is said to be accepted has to be all that is. The function might
+      // be proved for less than its types accept.
+      if (outside++ >= most) continue;
+      const { steps: _, ...machine } = machineRun(source, definition, args);
+      if ("stopped" in machine ? machine.stopped !== "limited" : machine.answers.length > 0)
+        problems.push(`${call}: not accepted, but the Machine gives ${JSON.stringify(machine)}`);
+      continue;
+    }
+    runs++;
     const { steps: _, ...machine } = machineRun(source, definition, args);
     if ("stopped" in machine && machine.stopped === "limited") {
       // It may just be slow, so this is not a difference yet.
@@ -351,6 +387,12 @@ export function compare(source: string, proof: Proof, most = 200): Comparison {
       continue;
     }
     const { results, ...core } = coreRun(proof, args);
+    // The core can run out of stack where the Machine doesn't.
+    if ("stopped" in core && core.stopped === "TooDeep") {
+      unfinished.push(call);
+      if (unfinished.length === 3) break;
+      continue;
+    }
     if (JSON.stringify(machine) !== JSON.stringify(core))
       problems.push(`${call}: Machine ${JSON.stringify(machine)}, core ${JSON.stringify(core)}`);
     if (!("answers" in machine)) {

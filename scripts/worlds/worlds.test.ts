@@ -117,6 +117,29 @@ const dependent: Readonly<Record<string, string>> = {
     f(n: int, x: upto[n]): int := x;
     g(n: any, x: upto[n]): upto[n] := x;
     f[3, 2] + g[2, 1]`,
+  "a vector as long as two others": `${vector}
+    join(m: int, n: int, xs: vec[int, m], ys: vec[int, n]): vec[int, m + n] :=
+      if (xs = ()) then { ys } else { exists h, r { xs = (h, r); (h, join[m - 1, n, r, ys]) } };
+    join[1, 2, (1, ()), (2, (3, ()))]`,
+  "lengths that two bounds make equal": `${vector}
+    same(m: int, n: int, xs: vec[int, m])<decides>: vec[int, n] := { m <= n; n <= m; xs };
+    same[1, 1, (5, ())]`,
+  "a larger bound for every item of a tuple": `
+    within(n: int) := ((x: any)<decides> => { tuple[x]; for (k: x) { int[k] <= n; k }; x });
+    wider(n: int, m: int, x: within[n])<decides>: within[m + 1] := { n <= m; x };
+    wider[1, 2, (0, 1)]`,
+  "the items of a search tree in order": `
+bst(lo: int, hi: int) := ((t: any)<decides> => { if (t = ()) then { t } else { exists l, v, r { t = (l, v, r); lo < int[v]; v < hi; bst[lo, v][l]; bst[v, hi][r]; t } } });
+up(lo: int, hi: int) := ((xs: any)<decides> => { if (xs = ()) then { xs } else { exists h, r { xs = (h, r); lo < int[h]; h < hi; up[h, hi][r]; xs } } });
+join(lo: int, mid: int, hi: int, xs: up[lo, mid], ys: up[mid, hi])<decides>: up[lo, hi] := { lo < mid; mid < hi; if (xs = ()) then { (mid, ys) } else { exists h, r { xs = (h, r); (h, join[h, mid, hi, r, ys]) } } };
+flat(lo: int, hi: int, t: bst[lo, hi])<decides>: up[lo, hi] := { if (t = ()) then { () } else { exists l, v, r { t = (l, v, r); join[lo, v, hi, flat[lo, v, l], flat[v, hi, r]] } } };
+flat[0, 10, (((), 3, ()), 5, ((), 7, ()))]`,
+  "a fact that another function shows": `
+list(t: any) := ((xs: any)<decides> => { if (xs = ()) then { xs } else { exists h, r { xs = (h, r); t[h]; list[t][r]; xs } } });
+upto(n: int) := ((x: int)<decides> => { 0 <= x; x <= n; x });
+more(n: int, xs: list[upto[n]]): list[upto[n + 1]] := if (xs = ()) then { () } else { exists h, r { xs = (h, r); (h, more[n, r]) } };
+down(n: int)<decides>: list[upto[n]] := { n >= 0; if (n = 0) then { () } else { (n, more[n - 1, down[n - 1]]) } };
+down[3]`,
   "a bound for the result": `upto(n: int) := ((x: int)<decides> => { 0 <= x; x <= n; x });
     half(n: int)<decides>: upto[n] :=
       { n >= 0; if (n <= 1) then { 0 } else { 1 + half[n - 2] } };
@@ -140,7 +163,35 @@ const untrue: Readonly<Record<string, string>> = {
     f(t: rose): rose :=
       { exists v, kids { t = (v, kids); (v, for (k: kids) { k[0] }) } }; 0`,
 };
+/**
+ * What is read from a type has to be all that it accepts. Each of these goes
+ * wrong if one step of that is left out, so that something is said to be
+ * rejected that the Machine accepts.
+ */
+const accepting: Readonly<Record<string, string>> = {
+  "two reasons to reject a number": `
+    not_three(x: any)<decides> := if (x = 3; x >= 0) then { fail } else { x };
+    f(x: not_three)<decides> := x; f[2]`,
+  "tuples of another length": `
+    not_empty(x: any)<decides> := if (x = ()) then { fail } else { x };
+    f(x: not_empty)<decides> := x; f[(1,)]`,
+  "either of two numbers": `
+    small(x: any)<decides> := { if ((x = 1; 0) | (x = 2; 0)) then { 0 } else { 1 = 2 }; x };
+    f(x: small)<decides> := x; f[2]`,
+  "a maker that is given a number and a function": `
+    equals(p: any) := ((x: any)<decides> => { x = p[1]; x });
+    f(a: int, x: equals[(a, 0)]): int := x; f[1, 0]`,
+  "items of two kinds": `
+    natural(x: any)<decides> := { tuple[x]; for (k: x) { if (int[k] > 0) then { k } else { k = 0; k } }; x };
+    f(x: natural)<decides> := x; f[(5, 0, 2)]`,
+};
 const untrueMade: Readonly<Record<string, string>> = {
+  "gives a value to a name outside its loop": `
+    f(xs: tuple)<decides> := { exists y { r := for (x: xs) { y = x; x }; y = 1; r } }; 0`,
+  "takes a type that depends on any value": `
+    upto(n: any) := ((x: any)<decides> => { if (x = ()) then { x } else {
+      exists h, r { x = (h, r); int[h] <= n; upto[n][r]; x } } });
+    f(n: any, x: upto[n])<decides> := x; 0`,
   "gives a vector of another length": `${vector}
     f(n: int, x: int, xs: vec[int, n]): vec[int, n] := (x, xs); 0`,
   "takes the first item of a vector that may be empty": `${vector}
@@ -282,9 +333,9 @@ describe("the proved checker", () => {
       expect(outcomeOf(source)).not.toBe("proved");
     },
   );
-  it.each(Object.entries({ ...proved, ...typed, ...made, ...dependent }))(
+  it.each(Object.entries({ ...proved, ...typed, ...made, ...dependent, ...accepting }))(
     "proves %s",
-    { timeout: 30_000 },
+    { timeout: 120_000 },
     (_, source) => {
       // Functions that give one, as `list` does, are checked where they are used.
       const proofs = proveProgram(source).filter(
@@ -315,6 +366,30 @@ describe("the proved checker", () => {
     });
     expect(approveAll([loop([])])).toBe(false);
     expect(approveAll([loop([never])])).toBe(false);
+  });
+
+  it("does not cover a search that waits for a later one", () => {
+    const source = `f(xs: tuple): tuple := all { exists t, i, j {
+      x := t[i]; y := xs[j]; t = (y, y + 1); (x, y) } }; 0`;
+    expect(outcomeOf(source)).toBe("unsupported");
+  });
+  it("compares a run that is too deep for the core", () => {
+    const source = `count(i: int)<decides>: int :=
+        { i >= 0; if (i = 0) then { 0 } else { count[i - 1] } };
+      slow(n: int) := ((x: any)<decides> => { int[x]; count[x * x * 20 + 60 + n - n]; x });
+      f(n: int, a: slow[n]): int := a + 1; 0`;
+    for (const proof of proveProgram(source))
+      expect(compare(source, proof, 10).problems).toEqual([]);
+  }, 60_000);
+  it("gives up on a function for which the search goes too deep", () => {
+    const source = `nat(x: int)<decides> := { x >= 0; x };
+      g(p0: nat, p1: tuple) := { if (p1 = ()) then { for (v3i: int; v3 := (1, 2)[v3i]; exists v4, v4t { p1 = (v4, v4t) }) { v3 } } else { (for (v7: p1) { p0 } | for (v8: (1,)) { p0 }) } };
+      h(p0: int)<iterates> := { if (v9 := int[p0]) then { (if (v11 := int[v9]) then { for (v12i: int; v12 := ()[v12i]; exists v13, v13t { (3, (), 1) = (v13, v13t) }) { 0 } } else { g[v9, (3, (), 1)] }) } else { g[(v17 := int[p0]; p0), h[p0 - 1]] } }; 0`;
+    const last = proveProgram(source).find(({ name }) => name === "h");
+    expect(last?.outcome).toEqual({
+      kind: "unsupported",
+      what: "it takes too long to find a proof",
+    });
   });
 
   it("says that it does not cover a program with references", () => {

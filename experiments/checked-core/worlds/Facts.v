@@ -392,16 +392,41 @@ Definition contradicts w extra :=
 (* Whether two expressions are equal by their form: [n + 2 - 2] is [n]. *)
 Definition same_form w a b :=
   exp_eqb a b || both_int w a b && match combine (linear a) (-1) (linear b) with (0%Z,[]) => true | _ => false end.
-Fixpoint all_same w es fs :=
+(* The same with what is known: if m is 0 then [m + n] is [n]. This is asked
+   very often, so there is no search for a contradiction: at most two known
+   equations are used, or two known bounds such as [m <= n] and [n <= m]. *)
+Definition is_zero (p:poly) := match p with (0%Z,[]) => true | _ => false end.
+Definition equations (w:world) : list poly :=
+  flat_map (fun f => match f with (Eq a b,true) => [combine (linear a) (-1) (linear b)] | _ => [] end) w.
+Definition touch (p q:poly) :=
+  existsb (fun s => existsb (fun t => mono_eqb (snd s) (snd t)) (snd q)) (snd p).
+Fixpoint vanishes n (eqs:list poly) (d:poly) : bool :=
+  is_zero d ||
+  match n with
+  | O => false
+  | S n => existsb (fun e => touch d e && (vanishes n eqs (combine d (-1) e) || vanishes n eqs (combine d 1 e))) eqs
+  end.
+(* Whether a known bound says at once that [0 <= d]. *)
+Definition bounded w (d:poly) :=
+  existsb (fun f => existsb (fun p => match combine d (-1) p with (c,[]) => (0 <=? c)%Z | _ => false end) (stated f)) w.
+Definition same_number w eqs a b :=
+  same_form w a b ||
+  both_int w a b &&
+    (vanishes 2 eqs (combine (linear a) (-1) (linear b))
+     || bounded w (combine (linear a) (-1) (linear b)) && bounded w (combine (linear b) (-1) (linear a))).
+Section Same.
+Variable same:exp -> exp -> bool.
+Fixpoint all_same es fs :=
   match es,fs with
-  | [],[] => true | e::es,f::fs => same_form w e f && all_same w es fs | _,_ => false
+  | [],[] => true | e::es,f::fs => same e f && all_same es fs | _,_ => false
   end.
-Fixpoint recall_type (among w:world) t es : option bool :=
-  match among with
+Fixpoint recall_type (w:world) t es : option bool :=
+  match w with
   | [] => None
-  | (Is u fs,b)::rest => if (t =? u) && all_same w es fs then Some b else recall_type rest w t es
-  | _::rest => recall_type rest w t es
+  | (Is u fs,b)::rest => if (t =? u) && all_same es fs then Some b else recall_type rest t es
+  | _::rest => recall_type rest t es
   end.
+End Same.
 (* An expression that is said to be a number, such as a tag or a length, is
    that number. This answers most questions without arithmetic. *)
 Fixpoint known_value (w:world) e :=
@@ -433,7 +458,10 @@ Definition decide_plain w q : option bool :=
               else if contradicts w [less a b] && contradicts w [less b a] then Some true else None
           | _,_ => recall w (Eq b a)
           end
-      | Is t es => recall_type w w t es
+      | Is t es =>
+          match recall_type (same_form w) w t es with
+          | Some b => Some b | None => recall_type (same_number w (equations w)) w t es
+          end
       | Has _ _ _ | Each _ _ _ => None
       end
   end.
@@ -486,5 +514,22 @@ Definition across w : world :=
 Definition with_items ps w : world := fold_left (fun known p => about_item known p ++ known) ps w.
 Definition informed w q : world :=
   with_items (unique_parts (flat_map (fun f => query_parts (fst f)) w ++ query_parts q)) (across (across w)).
-Definition decide w q : option bool :=
+Definition decide_here w q : option bool :=
   match decide_plain w q with Some b => Some b | None => decide_plain (informed w q) q end.
+(* To show something of every item of e, show it of one of which nothing is
+   known but what is said of all. It is Arg 0, so the others move up. *)
+Definition any_item w e : world :=
+  flat_map (fun f => match f with
+    | (Each u q t,true) => if exp_eqb e u then [(q,t)] else []
+    | _ => [] end) (across w)
+  ++ map (fun f => (subst_query (fun k => Arg (S k)) (fst f),snd f)) w.
+Definition decide w q : option bool :=
+  match decide_here w q,q with
+  | Some b,_ => Some b
+  | None,Each e c t =>
+      match decide_here (any_item w e) c with
+      | Some b => if Bool.eqb b t then Some true else None
+      | None => None
+      end
+  | None,_ => None
+  end.

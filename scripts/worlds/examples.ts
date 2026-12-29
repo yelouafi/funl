@@ -493,3 +493,131 @@ g(n: int): lst[n] := (n + 1, (n + 2, ()));
 g2(n: int): lst[n] := (n + 1, (n + 1, ()));
 0`,
 ];
+/** Written after the checker could do this, to see how much works at the first try. */
+export const dependentUnseen: readonly string[] = [
+  `vec(t: any, n: int) := ((xs: any)<decides> => { if (xs = ()) then { n = 0; xs } else { n > 0; exists h, r { xs = (h, r); t[h]; vec[t, n - 1][r]; xs } } });
+dot(n: int, xs: vec[int, n], ys: vec[int, n]): int := if (xs = ()) then { 0 } else { exists a, b, r, s { xs = (a, r); ys = (b, s); a * b + dot[n - 1, r, s] } };
+dot[3, (1, (2, (3, ()))), (4, (5, (6, ())))]`,
+  `vec(t: any, n: int) := ((xs: any)<decides> => { if (xs = ()) then { n = 0; xs } else { n > 0; exists h, r { xs = (h, r); t[h]; vec[t, n - 1][r]; xs } } });
+app(m: int, n: int, xs: vec[int, m], ys: vec[int, n]): vec[int, m + n] := if (xs = ()) then { ys } else { exists h, r { xs = (h, r); (h, app[m - 1, n, r, ys]) } };
+app[1, 2, (1, ()), (2, (3, ()))]`,
+  `list(t: any) := ((xs: any)<decides> => { if (xs = ()) then { xs } else { exists h, r { xs = (h, r); t[h]; list[t][r]; xs } } });
+entry(x: any)<decides> := { exists k, v { x = (k, v); int[k]; int[v]; x } };
+get(k: int, d: list[entry], default: int): int := if (d = ()) then { default } else { exists e, r { d = (e, r); if (e[0] = k) then { e[1] } else { get[k, r, default] } } };
+put(k: int, v: int, d: list[entry]): list[entry] := if (d = ()) then { ((k, v), ()) } else { exists e, r { d = (e, r); if (e[0] = k) then { ((k, v), r) } else { (e, put[k, v, r]) } } };
+get[2, put[2, 7, put[1, 5, ()]], 0]`,
+  `bst(lo: int, hi: int) := ((t: any)<decides> => { if (t = ()) then { t } else { exists l, v, r { t = (l, v, r); lo < int[v]; v < hi; bst[lo, v][l]; bst[v, hi][r]; t } } });
+insert(lo: int, hi: int, x: int, t: bst[lo, hi])<decides>: bst[lo, hi] := { lo < x; x < hi; if (t = ()) then { ((), x, ()) } else { exists l, v, r { t = (l, v, r); if (x < v) then { (insert[lo, v, x, l], v, r) } else { if (x > v) then { (l, v, insert[v, hi, x, r]) } else { t } } } } };
+insert[0, 10, 3, insert[0, 10, 5, ()]]`,
+  `bst(lo: int, hi: int) := ((t: any)<decides> => { if (t = ()) then { t } else { exists l, v, r { t = (l, v, r); lo < int[v]; v < hi; bst[lo, v][l]; bst[v, hi][r]; t } } });
+member(lo: int, hi: int, x: int, t: bst[lo, hi]): int := if (t = ()) then { 0 } else { exists l, v, r { t = (l, v, r); if (x = v) then { 1 } else { if (x < v) then { member[lo, v, x, l] } else { member[v, hi, x, r] } } } };
+member[0, 10, 3, (((), 3, ()), 5, ())]`,
+  `list(t: any) := ((xs: any)<decides> => { if (xs = ()) then { xs } else { exists h, r { xs = (h, r); t[h]; list[t][r]; xs } } });
+digit(x: int)<decides> := { 0 <= x; x < 10; x };
+inc(ds: list[digit]): list[digit] := if (ds = ()) then { (1, ()) } else { exists d, r { ds = (d, r); if (d = 9) then { (0, inc[r]) } else { (d + 1, r) } } };
+val(ds: list[digit]): int := if (ds = ()) then { 0 } else { exists d, r { ds = (d, r); d + 10 * val[r] } };
+val[inc[(9, (9, ()))]]`,
+  `list(t: any) := ((xs: any)<decides> => { if (xs = ()) then { xs } else { exists h, r { xs = (h, r); t[h]; list[t][r]; xs } } });
+append(xs: list[int], ys: list[int]): list[int] := if (xs = ()) then { ys } else { exists h, r { xs = (h, r); (h, append[r, ys]) } };
+flatten(xs: list[list[int]]): list[int] := if (xs = ()) then { () } else { exists h, r { xs = (h, r); append[h, flatten[r]] } };
+flatten[((1, (2, ())), ((3, ()), ()))]`,
+  `list(t: any) := ((xs: any)<decides> => { if (xs = ()) then { xs } else { exists h, r { xs = (h, r); t[h]; list[t][r]; xs } } });
+between(lo: int, hi: int) := ((x: int)<decides> => { lo <= x; x <= hi; x });
+clamp(lo: int, hi: int, x: int)<decides>: between[lo, hi] := { lo <= hi; if (x < lo) then { lo } else { if (x > hi) then { hi } else { x } } };
+every(lo: int, hi: int, xs: list[int])<decides>: list[between[lo, hi]] := { lo <= hi; if (xs = ()) then { () } else { exists h, r { xs = (h, r); (clamp[lo, hi, h], every[lo, hi, r]) } } };
+every[0, 5, (9, (3, ()))]`,
+  `vec(t: any, n: int) := ((xs: any)<decides> => { if (xs = ()) then { n = 0; xs } else { n > 0; exists h, r { xs = (h, r); t[h]; vec[t, n - 1][r]; xs } } });
+push(n: int, x: int, s: vec[int, n]): vec[int, n + 1] := (x, s);
+add(n: int, s: vec[int, n + 2])<decides>: vec[int, n + 1] := { n >= 0; exists a, b, r { s = (a, (b, r)); (a + b, r) } };
+add[0, push[1, 3, push[0, 4, ()]]][0]`,
+  `vec(t: any, n: int) := ((xs: any)<decides> => { if (xs = ()) then { n = 0; xs } else { n > 0; exists h, r { xs = (h, r); t[h]; vec[t, n - 1][r]; xs } } });
+map(n: int, f: type{(:int) => :int}, xs: vec[int, n]): vec[int, n] := if (xs = ()) then { () } else { exists h, r { xs = (h, r); (f[h], map[n - 1, f, r]) } };
+map[2, ((x: int) => x * x), (3, (4, ()))]`,
+  `list(t: any) := ((xs: any)<decides> => { if (xs = ()) then { xs } else { exists h, r { xs = (h, r); t[h]; list[t][r]; xs } } });
+pair(a: any, b: any) := ((p: any)<decides> => { exists x, y { p = (x, y); a[x]; b[y]; p } });
+unzip(xs: list[pair[int, int]]): pair[list[int], list[int]] := if (xs = ()) then { ((), ()) } else { exists h, r { xs = (h, r); u := unzip[r]; ((h[0], u[0]), (h[1], u[1])) } };
+unzip[((1, 2), ((3, 4), ()))]`,
+  `vec(t: any, n: int) := ((xs: any)<decides> => { if (xs = ()) then { n = 0; xs } else { n > 0; exists h, r { xs = (h, r); t[h]; vec[t, n - 1][r]; xs } } });
+take(k: int, n: int, xs: vec[int, n])<decides>: vec[int, k] := { 0 <= k; k <= n; if (k = 0) then { () } else { exists h, r { xs = (h, r); (h, take[k - 1, n - 1, r]) } } };
+take[2, 3, (1, (2, (3, ())))]`,
+];
+/** Functions that are there to show a fact, or use one. */
+export const lemmas: readonly string[] = [
+  `list(t: any) := ((xs: any)<decides> => { if (xs = ()) then { xs } else { exists h, r { xs = (h, r); t[h]; list[t][r]; xs } } });
+upto(n: int) := ((x: int)<decides> => { 0 <= x; x <= n; x });
+more(n: int, xs: list[upto[n]]): list[upto[n + 1]] := if (xs = ()) then { () } else { exists h, r { xs = (h, r); (h, more[n, r]) } };
+down(n: int)<decides>: list[upto[n]] := { n >= 0; if (n = 0) then { () } else { (n, more[n - 1, down[n - 1]]) } };
+down[3]`,
+  `bst(lo: int, hi: int) := ((t: any)<decides> => { if (t = ()) then { t } else { exists l, v, r { t = (l, v, r); lo < int[v]; v < hi; bst[lo, v][l]; bst[v, hi][r]; t } } });
+up(lo: int, hi: int) := ((xs: any)<decides> => { if (xs = ()) then { xs } else { exists h, r { xs = (h, r); lo < int[h]; h < hi; up[h, hi][r]; xs } } });
+join(lo: int, mid: int, hi: int, xs: up[lo, mid], ys: up[mid, hi])<decides>: up[lo, hi] := { lo < mid; mid < hi; if (xs = ()) then { (mid, ys) } else { exists h, r { xs = (h, r); (h, join[h, mid, hi, r, ys]) } } };
+flat(lo: int, hi: int, t: bst[lo, hi])<decides>: up[lo, hi] := { if (t = ()) then { () } else { exists l, v, r { t = (l, v, r); join[lo, v, hi, flat[lo, v, l], flat[v, hi, r]] } } };
+flat[0, 10, (((), 3, ()), 5, ((), 7, ()))]`,
+];
+/**
+ * Written by a reviewer, before they ran the checker on them. The programs 4, 7
+ * and 10 are wrong: they get stuck for arguments that their types accept.
+ */
+export const byReviewer: readonly string[] = [
+  `count(xs: tuple, i: int)<decides>: int := { i >= 0; if (xs[i]) then { count[xs, i + 1] } else { i } };
+total(xs: tuple, i: int, acc: int)<decides>: int := { i >= 0; if (x := xs[i]) then { total[xs, i + 1, acc + int[x]] } else { acc } };
+largest(xs: tuple, i: int, best: int)<decides>: int := { i >= 0; if (x := int[xs[i]]) then { largest[xs, i + 1, if (x > best) then { x } else { best }] } else { best } };
+occurrences(xs: tuple, v: int): int := count[all { x := xs[j: int]; x = v }, 0];
+(count[(4, 5, 6), 0], total[(4, 5, 6), 0, 0], largest[(4, 9, 6), 1, 4], occurrences[(1, 2, 1, 1), 1])`,
+  `power(base: int, n: int)<decides>: int := { n >= 0; if (n = 0) then { 1 } else { base * power[base, n - 1] } };
+gcd(a: int, b: int)<decides>: int := { a > 0; b > 0; if (a = b) then { a } else { if (a > b) then { gcd[a - b, b] } else { gcd[a, b - a] } } };
+remainder(a: int, b: int)<decides>: int := { a >= 0; b > 0; if (a < b) then { a } else { remainder[a - b, b] } };
+divides(d: int, n: int)<decides>: int := { remainder[n, d] = 0; d };
+triangle(n: int)<decides>: int := { n >= 0; if (n = 0) then { 0 } else { n + triangle[n - 1] } };
+(power[2, 10], gcd[12, 18], remainder[17, 5], triangle[4], if (divides[3, 12]) then { 1 } else { 0 })`,
+  `reverse(xs: any)<decides>: any := { go(rest: any, acc: any)<decides>: any := if (rest = ()) then { acc } else { exists h, t { rest = (h, t); go[t, (h, acc)] } }; go[xs, ()] };
+length(xs: any)<decides>: int := { go(rest: any, n: int)<decides>: int := if (rest = ()) then { n } else { exists h, t { rest = (h, t); go[t, n + 1] } }; go[xs, 0] };
+last(xs: any)<decides>: any := { exists h, t { xs = (h, t); if (t = ()) then { h } else { last[t] } } };
+palindrome(xs: any)<decides>: any := { reverse[xs] = xs; xs };
+(reverse[(1, (2, (3, ())))], length[(1, (2, ()))], last[(1, (2, (3, ())))], if (palindrome[(1, (2, (1, ())))]) then { 1 } else { 0 })`,
+  `row(m: tuple, i: int)<decides>: tuple := tuple[m[i]];
+column(m: tuple, j: int)<decides>: tuple := for (r: m) { r[j] };
+width(m: tuple)<decides>: int := { first := tuple[m[0]]; n := all { first[k: int]; k }; if (w := n[0]) then { size[n, 0] } else { 0 } };
+size(xs: tuple, i: int)<decides>: int := { i >= 0; if (xs[i]) then { size[xs, i + 1] } else { i } };
+transpose(m: tuple)<decides>: tuple := { first := tuple[m[0]]; for (j: int; first[j]) { column[m, j] } };
+diagonal(m: tuple)<decides>: tuple := for (i: int; r := m[i]) { r[i] };
+(row[((1, 2), (3, 4)), 1], column[((1, 2), (3, 4)), 0], width[((1, 2, 3), (4, 5, 6))], transpose[((1, 2, 3), (4, 5, 6))], diagonal[((1, 2), (3, 4))])`,
+  `balanced(cs: tuple, i: int, open: int)<decides>: int := { i >= 0; open >= 0; if (c := cs[i]) then { if (c = 1) then { balanced[cs, i + 1, open + 1] } else { c = 2; open > 0; balanced[cs, i + 1, open - 1] } } else { open = 0; i } };
+depth(cs: tuple, i: int, open: int, best: int)<decides>: int := { i >= 0; if (c := cs[i]) then { if (c = 1) then { depth[cs, i + 1, open + 1, if (open + 1 > best) then { open + 1 } else { best }] } else { depth[cs, i + 1, open - 1, best] } } else { best } };
+ok(cs: tuple): int := if (balanced[cs, 0, 0]) then { 1 } else { 0 };
+(ok[(1, 1, 2, 2, 1, 2)], ok[(1, 2, 2)], depth[(1, 1, 2, 2, 1, 2), 0, 0, 0])`,
+  `bit(b: any)<decides> := { int[b]; b >= 0; b <= 1; b };
+bits(xs: any)<decides> := if (xs = ()) then { xs } else { exists h, t { xs = (h, t); bit[h]; bits[t]; xs } };
+value(xs: bits): int := if (xs = ()) then { 0 } else { xs[0] + 2 * value[xs[1]] };
+increment(xs: bits): bits := if (xs = ()) then { (1, ()) } else { if (xs[0] = 0) then { (1, xs[1]) } else { (0, increment[xs[1]]) } };
+double(xs: bits): bits := (0, xs);
+ones(xs: bits): int := if (xs = ()) then { 0 } else { xs[0] + ones[xs[1]] };
+(value[increment[(1, (1, ()))]], value[double[(1, (0, (1, ())))]], ones[(1, (0, (1, ())))])`,
+  `lookup(d: tuple, key: int)<decides>: any := one { e := d[i: int]; e[0] = key; e[1] };
+has(d: tuple, key: int): int := if (lookup[d, key]) then { 1 } else { 0 };
+without(d: tuple, key: int): tuple := for (e: d; not_key[e, key]) { e };
+not_key(e: any, key: int)<decides>: any := { if (e[0] = key) then { 1 = 2 } else { 0 }; e };
+put(d: tuple, key: int, v: any): tuple := ((key, v),) + without[d, key];
+keys(d: tuple)<decides>: tuple := for (e: d) { e[0] };
+(lookup[((1, 10), (2, 20)), 2], has[((1, 10),), 3], put[((1, 10), (2, 20)), 1, 99], keys[((1, 10), (2, 20))])`,
+  `upto(n: int)<iterates>: int := { n >= 1; (upto[n - 1] | n) };
+range(n: int): tuple := all { upto[n] };
+squares(n: int): tuple := for (k := upto[n]) { k * k };
+evens(xs: tuple): tuple := for (x: xs; twice[x]) { x };
+twice(x: any)<decides>: any := { half(k: int, acc: int)<decides>: int := { k >= 0; if (k = 0) then { acc } else { k >= 2; half[k - 2, acc + 1] } }; half[int[x], 0]; x };
+pairs(n: int): tuple := all { a := upto[n]; b := upto[n]; a < b; (a, b) };
+(range[4], squares[3], evens[(1, 2, 3, 4, 6)], pairs[3])`,
+  `tree(t: any)<decides> := if (int[t]) then { t } else { exists l, r { t = (l, r); tree[l]; tree[r]; t } };
+leaves(t: tree): int := if (int[t]) then { 1 } else { leaves[t[0]] + leaves[t[1]] };
+height(t: tree): int := if (int[t]) then { 0 } else { a := height[t[0]]; b := height[t[1]]; 1 + (if (a > b) then { a } else { b }) };
+mirror(t: tree): tree := if (int[t]) then { t } else { (mirror[t[1]], mirror[t[0]]) };
+fringe(t: tree): tuple := if (int[t]) then { (t,) } else { fringe[t[0]] + fringe[t[1]] };
+sum(t: tree): int := if (int[t]) then { t } else { sum[t[0]] + sum[t[1]] };
+(leaves[((1, 2), 3)], height[((1, 2), 3)], mirror[((1, 2), 3)], fringe[((1, 2), 3)], sum[((1, 2), 3)])`,
+  `smallest(xs: tuple)<decides>: int := { first := int[xs[0]]; rest := for (i: int; x := xs[i]; i > 0) { x }; if (m := smallest[rest]) then { if (m < first) then { m } else { first } } else { first } };
+remove(xs: tuple, v: int): tuple := { hit := all { xs[i: int] = v; i }; if (at := hit[0]) then { for (i: int; x := xs[i]; skip[i, at]) { x } } else { xs } };
+skip(i: int, at: int)<decides>: int := { if (i = at) then { 1 = 2 } else { 0 }; i };
+sort(xs: tuple)<decides>: tuple := if (m := smallest[xs]) then { (m,) + sort[remove[xs, m]] } else { xs = (); () };
+sorted(xs: tuple)<decides>: tuple := { for (i: int; x := xs[i]; i > 0) { xs[i - 1] <= int[x] }; xs };
+(smallest[(3, 1, 2)], remove[(3, 1, 2, 1), 1], sort[(3, 1, 2)], if (sorted[sort[(2, 1)]]) then { 1 } else { 0 })`,
+];
