@@ -34,9 +34,17 @@ export interface Definition {
   /** Parameters that are functions, which the body calls by these promises. */
   readonly assumed: readonly Assumed[];
   /** For a function run backwards: which one, and which of its places are known. */
-  readonly backwards?: { readonly of: string; readonly known: readonly boolean[] };
+  readonly backwards?: Direction;
+  /** The relation without its comparisons, which has to end as well. */
+  readonly unguarded?: Definition;
   /** For a recursive function that is given functions: which one. */
   readonly special?: Special;
+}
+export interface Direction {
+  readonly of: string;
+  readonly known: readonly boolean[];
+  /** Whether some places are only known from equations after the call. */
+  readonly ahead: boolean;
 }
 /** A recursive function apart for the functions that one call gives to it. */
 export interface Special {

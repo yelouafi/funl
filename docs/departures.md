@@ -316,9 +316,15 @@ and have not been approved one by one:
   requirement.
 - Recursive calls are taken by promises that the checker guesses and
   then proves. Verse verifies a function by running it.
-- A call with unknown arguments, such as `(1, 2) = app[a, b]`, is proved to end
-  given the Machine's [check ahead](feature-map.md), which looks at
-  later equations before it takes a choice. Verse may run forever on it.
+- A call with unknown arguments, such as `(1, 2) = app[a, b]`, is taken to end
+  if the function ends by the shape of its tuples alone, with later equations
+  applied first. This leans on the Machine's
+  [check ahead](feature-map.md). Verse may run forever on it.
+- "Every call" means every call with integers and tuples. Verse's `any` also
+  accepts functions.
+- What the layer can't translate is reported as not covered. That includes
+  programs with a clear meaning in Verse, such as some where an index gets
+  its value after `xs[i]`.
 
 The Funl parser, verifier and runtime are unchanged.
 

@@ -1,18 +1,23 @@
-// How much of the guide and the catalogue the proved checker covers, and
+// How much of the guide, the catalogue and ordinary programs the proved checker covers, and
 // whether the functions it proves behave as promised on the Machine.
-// node scripts/worlds-corpus.ts [--all]
+// node scripts/worlds-corpus.ts [--all] [--examples]
 import { snippets } from "../src/learn/snippets.ts";
 import { catalog } from "../src/ui/catalog.ts";
 import { compare } from "./worlds/compare.ts";
+import { ordinary, unseen } from "./worlds/examples.ts";
 import { proveProgram } from "./worlds/prove.ts";
 
 const showAll = process.argv.includes("--all");
 const text = (value: unknown) =>
   JSON.stringify(value, (_, each: unknown) => (typeof each === "bigint" ? Number(each) : each));
-const sources = [
+const numbered = (name: string, programs: readonly string[]) =>
+  programs.map((source, at) => ({ name: `${name} ${at + 1}`, source }));
+const examples = [...numbered("ordinary", ordinary), ...numbered("unseen", unseen)];
+const taught = [
   ...Object.entries(snippets).map(([name, { source }]) => ({ name, source })),
   ...catalog.map(({ id, source }) => ({ name: id, source })),
 ];
+const sources = process.argv.includes("--examples") ? examples : taught;
 const seen = new Set<string>();
 const totals = { proved: 0, refused: 0, unsupported: 0 };
 let runs = 0;
@@ -30,6 +35,7 @@ for (const { name, source } of sources) {
     const compared = compare(source, proof);
     runs += compared.runs;
     problems += compared.problems.length;
+    for (const call of compared.unfinished) console.log(`UNFINISHED ${name}: ${call}`);
     for (const problem of compared.problems.slice(0, 3)) console.log(`PROBLEM ${name}: ${problem}`);
     if (outcome.kind === "unsupported")
       console.log(`${name} ${proof.name}: not covered, ${outcome.what}`);

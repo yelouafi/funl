@@ -46,15 +46,57 @@ const proved: Readonly<Record<string, string>> = {
 };
 /** Programs with a function that goes wrong, and the call that shows it. */
 const wrong: Readonly<Record<string, readonly [string, string]>> = {
-  "never ends": [
-    "fact(n: int): int := if (n = 0) then { 1 } else { n * fact[n - 1] }; fact[3]",
-    "fact[-1] does not end within the step limit",
-  ],
+  "gets stuck": ["f(x: int): int := exists y { x + y = 3; 1 }; f[1]", "f[0] gets stuck"],
   "gives two answers": ["f(x: int): int := (x | 2); f[1]", "f[0] gives 2 answers"],
   "may give no answer": ["f(x: int): int := { x > 0; x }; f[1]", "f[0] gives no answer"],
 };
 
+/** Programs that the translation once took for others: none may be proved wrongly. */
+const subtle: Readonly<Record<string, string>> = {
+  "an index bound by a later choice": `g(a: int, b: int): int :=
+      one { exists i { x := (a, b)[i]; i = (1 | 0); x } };
+    h(a: int, b: int): int := { g[a, b] = b; 7 }; 0`,
+  "a search whose index a later choice binds":
+    "f(xs: tuple): tuple := all { exists i { x := xs[i]; i = (1 | 0); x } }; 0",
+  "an index bound by a later call": `k(i: any)<iterates> := { i = (1 | 0); 5 };
+    f(xs: tuple): tuple := all { exists i { x := xs[i]; 5 = k[i]; x } }; 0`,
+  "a later number that a comparison needs": `down(k: int): int := (k <= 0; 0) | (k > 0; down[k - 1]);
+    f(n: int): int := { r := down[y]; y := n - 1; r }; 0`,
+  "a call that never makes a choice": `w(a: any)<iterates> := exists h, t { a = (h, t); (h, w[t]) };
+    f(a: any)<iterates> := exists b { a = w[b]; b }; 0`,
+  "a condition that waits for an index":
+    "f(xs: tuple): tuple := all { exists i { if (i = 0) then { 1 } else { 2 }; xs[i] } }; 0",
+  "a value that one branch gives": `f(xs: tuple, n: int): tuple :=
+      all { exists i, y { if (n = 0) then { y = 1 } else { 2 }; x := xs[i]; y = 5; (y, x) } }; 0`,
+  "a choice inside a condition before a search": `f(xs: tuple, n: int): tuple :=
+      all { exists i { y := (if (n = 0) then { (1 | 2) } else { 3 }); x := xs[i]; (y, x) } }; 0`,
+  "a choice between two searches":
+    "f(xs: tuple, ys: tuple): tuple := all { exists i, j { ys[i]; (1 | 2); xs[j]; j } }; 0",
+  "a number compared with a function": `inc(x: int): int := x + 1;
+    g(p: int): int := { p = inc; 7 };
+    h(p: int): int := if (p = int) then { 1 } else { 0 - 7 }; 0`,
+};
+
 describe("the proved checker", () => {
+  it.each(Object.entries(subtle))("agrees with the Machine on %s", (_, source) => {
+    const compared = proveProgram(source).map((proof) => compare(source, proof, 60));
+    expect(compared.flatMap(({ problems }) => problems)).toEqual([]);
+    expect(compared.flatMap(({ unfinished }) => unfinished)).toEqual([]);
+  });
+
+  it("does not call a long run wrong", () => {
+    const source = `up(n: int)<decides>: int :=
+      { n >= 0; n <= 400; if (n = 400) then { 0 } else { up[n + 1] } }; 0`;
+    const proofs = proveProgram(source);
+    expect(proofs.map((proof) => explain(source, proof, proofs))[0]).toContain(
+      "not proved: up[0] does not end within",
+    );
+  });
+
+  it("covers a definition at the end of a program", () => {
+    expect(proveProgram("f(x: int): int := x").map(({ name }) => name)).toEqual(["f"]);
+  });
+
   it.each(Object.entries(proved))("proves %s", { timeout: 30_000 }, (_, source) => {
     const proofs = proveProgram(source);
     expect(proofs.map(({ name, outcome }) => [name, outcome.kind])).toEqual(

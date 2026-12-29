@@ -8,10 +8,17 @@
 // answers, and a call that takes all of them. A helper is a relation like any
 // other, with one result, and is proved like any other.
 //
+// Whether an index is known decides what `xs[i]` means, so it is decided by
+// what is known where the Machine gets to it. `flow` below only estimates that.
+// It is never relied on: where it says that something is known, either a goal
+// asks for that (`need`) or a call has it as an input, and the proved checker
+// refuses if it isn't so. Where it cannot tell, the program is not covered.
+//
 // A call with an unknown argument runs backwards: `w = append[a, b]` with a
 // known w becomes a call of a relation that gives (a, b) for w. As the Machine
 // looks at later equations before it splits a choice, the equations after such
-// a call come first.
+// a call come first. It does not look again at comparisons that wait, so the
+// function also has to end without them (`unguarded`).
 import type { Goal } from "./core.ts";
 import { Unsupported } from "./unsupported.ts";
 
@@ -46,6 +53,14 @@ export const all = (goals: readonly Goal[]): Goal => {
   const [only] = flat;
   return flat.length === 1 && only !== undefined ? only : { kind: "and", goals: flat };
 };
+/** Refused unless the place is known here: a condition may leave nothing waiting. */
+const need = (place: number): Goal => ({
+  kind: "if",
+  own: 0,
+  condition: same(place, place),
+  thenGoal: { kind: "yes" },
+  elseGoal: { kind: "no" },
+});
 const steps = (goal: Goal): readonly Goal[] =>
   goal.kind === "and" ? goal.goals.flatMap(steps) : goal.kind === "yes" ? [] : [goal];
 const same = (left: number, right: number): Goal => ({ kind: "same", left, right });
@@ -228,11 +243,11 @@ type Plan =
   | { readonly kind: "split"; readonly at: number; readonly either: Either };
 /** Where the first search through a tuple is, or a choice that leads to one. */
 function planFor(goals: readonly Goal[], known: Known): Plan {
-  const { waiting } = flow(goals, known);
   for (const [at, goal] of goals.entries()) {
-    if (goal.kind === "item" && waiting.includes(goal)) {
+    if (goal.kind === "item") {
       const before = flow(goals.slice(0, at), known).known;
-      if (before.has(goal.tuple)) return { kind: "search", at, item: goal };
+      if (before.has(goal.tuple) && !before.has(goal.index))
+        return { kind: "search", at, item: goal };
     }
     if (goal.kind === "or") {
       const branches = [goal.left, goal.right].map((branch) =>
@@ -253,12 +268,79 @@ const isEquation = ({ kind }: Goal): boolean =>
   kind === "at most" ||
   kind === "below" ||
   kind === "number";
+/** Whether no choice is made in a goal that shows in its answers. */
+function isSingle(goal: Goal): boolean {
+  switch (goal.kind) {
+    case "or":
+      return [goal.left, goal.right].some(fails) && isSingle(goal.left) && isSingle(goal.right);
+    case "and":
+      return goal.goals.every(isSingle);
+    case "if":
+      return isSingle(goal.thenGoal) && isSingle(goal.elseGoal);
+    case "for":
+      return isSingle(goal.goal);
+    default:
+      return true;
+  }
+}
+/** Goals before a search, apart from equations that wait for what it finds. */
+function divide(before: readonly Goal[], known: Known) {
+  const { known: inside, waiting } = flow(before, known);
+  if (!waiting.every(isEquation)) throw new Unsupported("a search inside what waits for it");
+  return { inside, waiting, ready: before.filter((goal) => !waiting.includes(goal)) };
+}
+/** Refuse if `flow` cannot tell whether earlier goals gave a place a value. */
+function mustBeClear(ready: readonly Goal[], rest: readonly Goal[], inside: Known): void {
+  const later = placesIn(all(rest));
+  for (const place of placesIn(all(ready)))
+    if (later.has(place) && !inside.has(place))
+      throw new Unsupported("a search after a value that may be unknown");
+}
+
+/**
+ * What is left of a relation if all that waits for numbers never happens. If
+ * it ends, a run ends in which those comparisons come too late. Null if the
+ * rest depends on them, or if it could call itself without making a choice,
+ * which is when the Machine looks ahead.
+ */
+export function unguarded(goal: Goal, nameOf: (callee: string) => string): Goal | null {
+  let forked = false;
+  const visit = (each: Goal): Goal | null => {
+    switch (each.kind) {
+      case "yes":
+      case "no":
+      case "same":
+      case "literal":
+      case "pack":
+        return each;
+      case "number":
+      case "at most":
+      case "below":
+        return { kind: "yes" };
+      case "and": {
+        const parts = each.goals.map(visit);
+        return parts.every((part) => part !== null) ? all(parts) : null;
+      }
+      case "or": {
+        forked = true;
+        const [left, right] = [visit(each.left), visit(each.right)];
+        return left === null || right === null ? null : { kind: "or", left, right };
+      }
+      case "call":
+        return forked && each.take === undefined ? { ...each, callee: nameOf(each.callee) } : null;
+      default:
+        return null;
+    }
+  };
+  return visit(goal);
+}
 
 /**
  * The name of the relation that runs a function from the places that are
- * known, its result last, and gives the tuple of the others.
+ * known, its result last, and gives the tuple of the others. `ahead` says that
+ * some of those are known from equations after the call.
  */
-export type Backwards = (callee: string, known: readonly boolean[]) => string;
+export type Backwards = (callee: string, known: readonly boolean[], ahead: boolean) => string;
 
 /** What collects or uses the answers of a condition. */
 type Use =
@@ -272,6 +354,8 @@ interface Shared {
   /** The function, and those that are defined together with it. */
   readonly recursive: ReadonlySet<string>;
   readonly backwards: Backwards;
+  /** Whether the inputs of the relation come from equations after its call. */
+  readonly ahead: boolean;
 }
 /** Rewrites the goals of one relation. */
 class Lowering {
@@ -321,37 +405,50 @@ class Lowering {
       if (goal === undefined) return all(done);
       left = rest;
       const before = flow(done, known).known;
-      if (goal.kind === "call" && goal.args.slice(0, -1).some((place) => !before.has(place))) {
+      if (goal.kind === "call") {
         const equations = rest.slice(0, count(rest, isEquation));
-        done.push(...equations);
-        left = rest.slice(equations.length);
-        done.push(this.turned(goal, flow(done, known).known));
+        const later = flow([...done, ...equations], known).known;
+        const isBackwards = goal.args.slice(0, -1).some((place) => !before.has(place));
+        // Only equations that make more of the call known have to come first.
+        const ahead =
+          isBackwards && goal.args.some((place) => later.has(place) && !before.has(place));
+        if (ahead) {
+          done.push(...equations);
+          left = rest.slice(equations.length);
+        }
+        done.push(this.turned(goal, ahead ? later : before, ahead || this.shared.ahead));
         continue;
       }
-      // A search gives its index a value for what comes after it.
-      const { waiting } = flow([...done, ...left, goal], known);
-      done.push(this.single(goal, before, waiting.includes(goal)));
+      done.push(this.single(goal, before));
     }
   }
   /** A call from what is known now, which may include its result. */
-  private turned(goal: Extract<Goal, { readonly kind: "call" }>, known: Known): Goal {
+  private turned(
+    goal: Extract<Goal, { readonly kind: "call" }>,
+    known: Known,
+    ahead: boolean,
+  ): Goal {
     const { callee, args } = goal;
     const pattern = args.map((place) => known.has(place));
-    if (goal.take !== undefined || pattern.slice(0, -1).every((is) => is)) return goal;
+    if (goal.take !== undefined || (!ahead && pattern.slice(0, -1).every((is) => is))) return goal;
     // Without anything to start from there is nothing to get smaller.
     if (!pattern.includes(true)) return goal;
     const found = this.fresh();
     const unknown = args.filter((place) => !known.has(place));
     const given = args.filter((place) => known.has(place));
     return all([
-      { kind: "call", callee: this.shared.backwards(callee, pattern), args: [...given, found] },
+      {
+        kind: "call",
+        callee: this.shared.backwards(callee, pattern, ahead),
+        args: [...given, found],
+      },
       joined(found, unknown),
     ]);
   }
-  private single(goal: Goal, known: Known, waits: boolean): Goal {
+  private single(goal: Goal, known: Known): Goal {
     switch (goal.kind) {
       case "item": {
-        if (!waits || !known.has(goal.tuple)) return goal;
+        if (known.has(goal.index) || !known.has(goal.tuple)) return all([need(goal.index), goal]);
         const [from, found] = [this.fresh(), this.fresh()];
         const [index, item] = [this.fresh(), this.fresh()];
         return all([
@@ -423,7 +520,12 @@ class Lowering {
         ]);
       }
       case "search": {
-        if (!known.has(plan.item.tuple))
+        const before = goals.slice(0, plan.at);
+        // A search in a loop on its index would try the choices before it in
+        // another order.
+        if (!before.every(isSingle)) return this.collectAnswers(goals, use, whole, own, known);
+        // What is no equation runs once, and before the index is known.
+        if (!before.every(isEquation) || !known.has(plan.item.tuple))
           return this.hoist(goals, plan.at, own, known, (rest, inside, bound, rename) => ({
             thenGoal: this.collect(rest, renameUse(use, rename), whole, bound, inside),
             elseGoal: { kind: "pack", place: whole, items: [] },
@@ -515,13 +617,12 @@ class Lowering {
         return { kind: "or", left: branch(plan.either.left), right: branch(plan.either.right) };
       }
       case "search": {
-        if (!known.has(plan.item.tuple)) {
-          const { known: inside, waiting } = flow(goals.slice(0, plan.at), known);
-          const before = goals.slice(0, plan.at).filter((goal) => !waiting.includes(goal));
-          return all([
-            this.sequence(before, known),
-            this.condition([...waiting, ...goals.slice(plan.at)], inside, own, reader),
-          ]);
+        const before = goals.slice(0, plan.at);
+        if (!before.every(isEquation) || !known.has(plan.item.tuple)) {
+          const { inside, waiting, ready } = divide(before, known);
+          const rest = [...waiting, ...goals.slice(plan.at)];
+          mustBeClear(ready, rest, inside);
+          return all([this.sequence(ready, known), this.condition(rest, inside, own, reader)]);
         }
         const outputs = outputsOf(goals);
         const { index } = plan.item;
@@ -557,9 +658,9 @@ class Lowering {
 
   /** Run what a search needs first. It has at most one answer. */
   private hoist(
-    goals: readonly Goal[],
+    shared: readonly Goal[],
     at: number,
-    own: number,
+    first: number,
     known: Known,
     then: (
       rest: readonly Goal[],
@@ -568,16 +669,23 @@ class Lowering {
       rename: (place: number) => number,
     ) => { thenGoal: Goal; elseGoal: Goal },
   ): Goal {
-    const { known: inside, waiting } = flow(goals.slice(0, at), known);
-    const before = goals.slice(0, at).filter((goal) => !waiting.includes(goal));
+    // The places from `first` on are local, but keep their values after an `if`,
+    // and the same goals may run again beside it. So these get places of their own.
+    const own = this.next;
+    const apart = (place: number) =>
+      place < first || known.has(place) ? place : place - first + own;
+    this.next = own + (own - first);
+    const goals = shared.map((goal) => move(goal, apart));
+    const { inside, waiting, ready } = divide(goals.slice(0, at), known);
+    mustBeClear(ready, [...waiting, ...goals.slice(at)], inside);
     // What is left has its own places after those that are now settled.
     const bound = this.next;
     const rename = (place: number) =>
       place < own || inside.has(place) ? place : place - own + bound;
     this.next = bound + (bound - own);
     const rest = [...waiting, ...goals.slice(at)].map((goal) => move(goal, rename));
-    const branches = then(rest, inside, bound, rename);
-    return { kind: "if", own, condition: this.sequence(before, known), ...branches };
+    const branches = then(rest, inside, bound, (place) => rename(apart(place)));
+    return { kind: "if", own, condition: this.sequence(ready, known), ...branches };
   }
 
   /** What a helper needs from here, and how places here are numbered there. */
@@ -746,6 +854,7 @@ export function lower(
   several: ReadonlySet<string>,
   recursive: ReadonlySet<string>,
   backwards: Backwards,
+  ahead = false,
 ): { readonly body: Goal; readonly helpers: readonly Helper[] } {
   const helpers: Helper[] = [];
   const next = Math.max(inputs, ...placesIn(body)) + 1;
@@ -755,6 +864,7 @@ export function lower(
     several,
     recursive,
     backwards,
+    ahead,
   });
   return { body: lowering.sequence(steps(body), known), helpers };
 }

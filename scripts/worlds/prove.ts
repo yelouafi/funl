@@ -18,7 +18,7 @@ import {
   textOf,
   upTo,
 } from "./claims.ts";
-import { complaint, plausible } from "./core.ts";
+import { complaint, plausible, within } from "./core.ts";
 import type { Claim, Complaint, CorePromise, Count, Relation, Term } from "./core.ts";
 import {
   alone,
@@ -587,6 +587,8 @@ function proveWith(definitions: readonly Definition[], before: Library, split: S
   }
 }
 
+/** The largest program that was proved so far asked about 600. */
+const mostQuestions = 3_000;
 /** Every top-level function of a program, those it uses first, then the program. */
 export function proveProgram(source: string): readonly Proof[] {
   let library: Library = { code: [], links: new Map() };
@@ -602,7 +604,7 @@ export function proveProgram(source: string): readonly Proof[] {
         : each.unsupported;
       return what === null ? [] : [{ name, code: [], outcome: { kind: "unsupported", what } }];
     });
-    if (unable.length > 0) {
+    const giveUp = (): void => {
       // Whatever calls these is refused, as they have no promise.
       const blank = definitions.map(({ name }): Relation => ({
         name,
@@ -610,14 +612,30 @@ export function proveProgram(source: string): readonly Proof[] {
         body: { kind: "no" },
       }));
       library = { ...library, code: [...blank, ...library.code] };
+    };
+    if (unable.length > 0) {
+      giveUp();
       return unable;
     }
-    const proved = proveAny(definitions, library, known);
+    // What has to end without its comparisons goes first: if it is refused,
+    // so is everything that is proved together with it.
+    const rests = definitions.flatMap(({ unguarded }) => unguarded ?? []);
+    const proved = within(mostQuestions, () =>
+      proveAny([...rests, ...definitions], library, known),
+    );
+    if (proved === null) {
+      giveUp();
+      return definitions.map(({ name }) => ({
+        name,
+        code: [],
+        outcome: { kind: "unsupported", what: "it takes too long to find a proof" },
+      }));
+    }
     // One that takes functions is never called as a relation.
     if (definitions.every(({ assumed }) => assumed.length === 0)) ({ library } = proved);
     for (const { name, definition, outcome } of proved.proofs)
       if (outcome.kind === "proved" && definition?.assumed.length === 0)
         known.set(name, definition);
-    return proved.proofs;
+    return proved.proofs.filter(({ name }) => !rests.some((rest) => rest.name === name));
   });
 }

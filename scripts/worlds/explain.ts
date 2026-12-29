@@ -7,7 +7,7 @@ import { integer, moveClaim, place, same } from "./claims.ts";
 import { argumentsOf, holds, machineRun, valueText } from "./compare.ts";
 import type { Run } from "./compare.ts";
 import { approveAll } from "./core.ts";
-import type { Claim, Count, Reason, Term } from "./core.ts";
+import type { Claim, Count, Reason, Term, Value } from "./core.ts";
 import { fromLayout } from "./groups.ts";
 import { callsIn } from "./loops.ts";
 import type { Definition } from "./meaning.ts";
@@ -100,36 +100,57 @@ const reasons: Readonly<Record<Reason, string>> = {
 
 /** What goes wrong in a run, or null. */
 function wrongIn(run: Run, count: Count): string | null {
-  if ("stopped" in run)
-    return run.stopped === "limited" ? "does not end within the step limit" : "gets stuck";
+  if ("stopped" in run) return "gets stuck";
   const found = run.answers.length;
   if (count === "iterates" || (count === "decides" && found <= 1)) return null;
   if (count === "succeeds" && found === 1) return null;
   return found === 0 ? "gives no answer" : `gives ${found} answers`;
 }
-/** A call that goes wrong although its arguments are accepted. */
-export function failingCall(
+/** How a call of a function that is not proved comes out. */
+export interface Finding {
+  /** Whether it is wrong. Otherwise it did not end in the steps it was given. */
+  readonly wrong: boolean;
+  readonly text: string;
+}
+/**
+ * Look for a call that goes wrong although its arguments are accepted. If
+ * there is none, one that does not end may be the reason. `steps` is for each
+ * call, and `total` for all of them.
+ */
+export function findCall(
   source: string,
   definition: Definition,
-  most = 200,
-  steps = 10_000,
-): string | null {
+  { most = 200, steps = 10_000, total = 200_000 } = {},
+): Finding | null {
   const { name, count, accepts, arity, assumed, backwards, special } = definition;
   if (assumed.length > 0 || special !== undefined) return null;
-  let runs = 0;
-  for (const args of argumentsOf(name === mainName ? 0 : arity)) {
-    if (runs >= most) return null;
-    if (!accepts.some((needs) => needs.every((claim) => holds(claim, args)))) continue;
-    runs++;
-    const wrong = wrongIn(machineRun(source, definition, args, steps), count);
-    if (wrong === null) continue;
-    if (name === mainName) return wrong;
+  const callText = (args: readonly Value[], what: string): string => {
+    if (name === mainName) return what;
     const given = args.map(valueText).join(", ");
     return backwards === undefined
-      ? `${name}[${given}] ${wrong}`
-      : `${backwards.of}, run backwards from ${given}, ${wrong}`;
+      ? `${name}[${given}] ${what}`
+      : `${backwards.of}, run backwards from ${given}, ${what}`;
+  };
+  let endless: Finding | null = null;
+  let endlessRuns = 0;
+  let runs = 0;
+  let left = total;
+  for (const args of argumentsOf(name === mainName ? 0 : arity)) {
+    if (runs >= most || left <= 0 || endlessRuns >= 3) break;
+    if (!accepts.some((needs) => needs.every((claim) => holds(claim, args)))) continue;
+    runs++;
+    const run = machineRun(source, definition, args, steps);
+    left -= run.steps;
+    if ("stopped" in run && run.stopped === "limited") {
+      endlessRuns++;
+      const what = `does not end within ${steps.toLocaleString("en")} steps`;
+      endless ??= { wrong: false, text: callText(args, what) };
+      continue;
+    }
+    const what = wrongIn(run, count);
+    if (what !== null) return { wrong: true, text: callText(args, what) };
   }
-  return null;
+  return endless;
 }
 
 /** The case that the checker could not deal with, in the function's names. */
@@ -154,12 +175,26 @@ const isTrivial = (claim: Claim): boolean =>
   claim.kind === "equal" && same(claim.left, claim.right);
 const isAboutSize = (claim: Claim): boolean =>
   claim.kind === "at most" && [claim.left, claim.right].some(({ kind }) => kind === "size");
-/** A tuple counts as 0 in a comparison, so comparing one says nothing. */
-const comparesTuple = (claim: Claim, among: readonly Claim[]): boolean =>
-  claim.kind === "at most" &&
-  [claim.left, claim.right].some((term) =>
-    among.some((known) => same(known, integer(term, false))),
+/**
+ * A tuple counts as 0 in a comparison, and a number has length 0, so a claim
+ * about those says nothing.
+ */
+function isEmpty(claim: Claim, among: readonly Claim[]): boolean {
+  const known = (term: Term, truth: boolean) =>
+    among.some((each) => same(each, integer(term, truth)));
+  if (claim.kind === "each") {
+    const about = among.flatMap((each) =>
+      each.kind === "each" && same(each.of, claim.of) ? [each.item] : [],
+    );
+    return isEmpty(claim.item, about);
+  }
+  if (claim.kind !== "at most" && claim.kind !== "equal") return false;
+  return [claim.left, claim.right].some(
+    (term) =>
+      (term.kind === "length" && known(term.of, true)) ||
+      (claim.kind === "at most" && known(term, false)),
   );
+}
 function provedText(
   cases: readonly Case[],
   names: Names,
@@ -171,7 +206,9 @@ function provedText(
     // The size of an integer is 1, which is no news.
     const isInteger = all.some((claim) => same(claim, integer(place(arity))));
     const about = sentence(
-      all.filter((claim) => !(isInteger && isAboutSize(claim)) && !comparesTuple(claim, all)),
+      all.filter(
+        (claim) => !(isInteger && isAboutSize(claim)) && !isEmpty(claim, [...needs, ...all]),
+      ),
       names,
     );
     const asked = [
@@ -179,7 +216,7 @@ function provedText(
       ...needs.filter((claim) => !isTrivial(claim)).map((claim) => claimText(claim, names)),
     ];
     return [
-      `  accepts: ${asked.length === 0 ? "anything" : [...new Set(asked)].join("; ")}`,
+      `  accepts: ${asked.length === 0 ? "any integers and tuples" : [...new Set(asked)].join("; ")}`,
       `  gives: ${counts[count]}${about === "" ? "" : `; ${about}`}`,
     ];
   });
@@ -231,10 +268,9 @@ export function explain(source: string, proof: Proof, proofs: readonly Proof[]):
     callee === undefined
       ? `${reasons[complaint.reason]}${where}${caseText(outcome, definition)}`
       : `it calls ${titleOf(callee)}, which is not proved`;
-  const failing = failingCall(source, definition);
-  return failing === null
-    ? `${title}: not proved, and no small call goes wrong\n  ${why}`
-    : `${title}: WRONG: ${failing}\n  ${why}`;
+  const finding = findCall(source, definition);
+  if (finding === null) return `${title}: not proved, and no small call goes wrong\n  ${why}`;
+  return `${title}: ${finding.wrong ? "WRONG" : "not proved"}: ${finding.text}\n  ${why}`;
 }
 
 /** Whether the proved checker approves the code of everything that was proved. */

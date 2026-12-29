@@ -172,19 +172,23 @@ export const splits = ({ captured, tuple }: Helper, needs: Conditions): readonly
       ];
 
 /**
- * What is accepted, apart for empty and other tuples: the rest of a tuple is
- * shorter than it, but only if there was an item.
+ * What is accepted, apart for empty and other tuples, and for numbers above
+ * 0 and others: half of a number is smaller than it, but only above 0, and the
+ * rest of a tuple is shorter than it only if there was an item.
  */
 export const byEmptiness = (arity: number, accepts: Conditions): readonly Conditions[] =>
   upTo(arity)
     .map(place)
-    .filter((of) => accepts.some((claim) => same(claim, integer(of, false))))
+    .flatMap((of): readonly Term[] => {
+      const isKnown = (truth: boolean) => accepts.some((claim) => same(claim, integer(of, truth)));
+      return isKnown(true) ? [of] : isKnown(false) ? [length(of)] : [];
+    })
     .slice(0, 2)
     .reduce<readonly Conditions[]>(
-      (cases, of) =>
+      (cases, amount) =>
         cases.flatMap((claims) => [
-          [...claims, atMost(length(of), zero, false)],
-          [...claims, atMost(length(of), zero)],
+          [...claims, atMost(amount, zero, false)],
+          [...claims, atMost(amount, zero)],
         ]),
       [accepts],
     );

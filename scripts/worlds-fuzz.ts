@@ -3,7 +3,7 @@
 // node scripts/worlds-fuzz.ts [seed] [programs]
 import { parse } from "../src/index.ts";
 import { compare } from "./worlds/compare.ts";
-import { approved, failingCall, unprovedCallee } from "./worlds/explain.ts";
+import { approved, findCall, unprovedCallee } from "./worlds/explain.ts";
 import { proveProgram } from "./worlds/prove.ts";
 
 const seed = Number(process.argv[2] ?? 1);
@@ -80,6 +80,32 @@ function call(kind: Kind, scope: Scope, depth: number): string | null {
   );
   return `${name}[${args.join(", ")}]`;
 }
+/**
+ * Statements in any order about an index that is unknown at first. What an
+ * item means depends on where the index gets its value.
+ */
+function searching(kind: Kind, scope: Scope): string {
+  const [index, item] = [fresh(), fresh()];
+  const number = () => simple("int", scope);
+  const others: readonly (() => string)[] = [
+    () => `${index} = (${number()} | ${number()})`,
+    () => `${index} = ${number()}`,
+    () => `${index} >= ${number()}`,
+    () => `(1 | 2)`,
+    () => `if (${index} = ${number()}) then { 1 } else { 2 }`,
+    () => `if (${number()} = ${number()}) then { ${index} = 0 } else { 1 }`,
+    () => `if (${number()} = ${number()}) then { (1 | 2) } else { 1 }`,
+    () => `${number()} = ${simple("tuple", scope)}[${index}]`,
+  ];
+  const before = chance(0.6) ? [one(others)()] : [];
+  const after = chance(0.6) ? [one(others)()] : [];
+  const search = `${item} := ${simple("tuple", scope)}[${index}]`;
+  const result = one([index, item, `(${index}, ${item})`]);
+  const body = `exists ${index} { ${[...before, search, ...after, result].join("; ")} }`;
+  const count = `all { ${body} }`;
+  if (kind === "int") return `(if (${body}) then { 1 } else { 0 })`;
+  return kind === "any" ? one([count, `one { ${body} }`]) : count;
+}
 /** A call with an unknown argument and a known result. */
 function backwards(scope: Scope, item: string): readonly string[] {
   if (chance(0.4)) {
@@ -118,6 +144,7 @@ function value(kind: Kind, scope: Scope, depth: number): string {
         ? `int[iter[${lambda}, ${inner("any")}, ${simple("int", scope)}]]`
         : `mapFrom[${lambda}, ${simple("tuple", scope)}, 0]`;
     },
+    () => searching(kind, scope),
     () => {
       const [found] = backwards(scope, item);
       return found ?? simple(kind, scope);
@@ -223,6 +250,7 @@ const reasons = new Map<string, number>();
 let invalid = 0;
 let runs = 0;
 let unexplained = 0;
+let unfinished = 0;
 let slowest = 0;
 let proving = 0;
 const began = performance.now();
@@ -252,11 +280,15 @@ for (let at = 0; at < wanted; at++) {
     if (outcome.kind === "unsupported") count(outcome.what);
     const compared = compare(source, proof, 30);
     runs += compared.runs;
+    // A call that is proved to end may just be slow, so these are for a reader.
+    for (const call of compared.unfinished.slice(0, 1))
+      console.log(`UNFINISHED ${call}\n${source}\n`);
+    unfinished += compared.unfinished.length;
     for (const problem of compared.problems.slice(0, 1))
       problems.push(`${name}: ${problem}\n${source}`);
     if (outcome.kind === "refused" && defined !== undefined) {
       if (unprovedCallee(proof, proofs) !== undefined) continue;
-      if (failingCall(source, defined, 60, 1_500) !== null) continue;
+      if (findCall(source, defined, { most: 60, steps: 1_500 }) !== null) continue;
       unexplained++;
       count(`refused without a failing call: ${outcome.complaint.reason}`);
       if (process.env["REFUSED"] === outcome.complaint.reason)
@@ -266,7 +298,7 @@ for (let at = 0; at < wanted; at++) {
 }
 for (const problem of problems.slice(0, 5)) console.log(`PROBLEM ${problem}\n`);
 console.log(Object.fromEntries([...reasons].sort((a, b) => b[1] - a[1])));
-console.log({ seed, ...totals, unexplained, invalid, runs, problems: problems.length });
+console.log({ seed, ...totals, unexplained, unfinished, invalid, runs, problems: problems.length });
 const seconds = (time: number) => (time / 1000).toFixed(1);
 console.log(
   `proving ${seconds(proving)} s of ${seconds(performance.now() - began)} s, slowest ${seconds(slowest)} s`,

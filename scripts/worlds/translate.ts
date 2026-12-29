@@ -8,10 +8,19 @@ import { bodySpine, contractCall, freeVariables } from "../../src/ast.ts";
 import { parse } from "../../src/index.ts";
 import type { Atom, Expression } from "../../src/index.ts";
 import type { Count, Goal, Term } from "./core.ts";
-import { all, callsIn, joined, lower, move } from "./loops.ts";
+import { all, callsIn, joined, lower, move, placesIn, unguarded } from "./loops.ts";
 import type { Backwards } from "./loops.ts";
 import { bind, closureOf, parameterName, scopeOf, scopes, staticOf } from "./meaning.ts";
-import type { Assumed, Definition, Lambda, Meaning, Scope, Static, Translated } from "./meaning.ts";
+import type {
+  Assumed,
+  Definition,
+  Direction,
+  Lambda,
+  Meaning,
+  Scope,
+  Static,
+  Translated,
+} from "./meaning.ts";
 import { rangeOf, read, readMatches } from "./types.ts";
 import { Unsupported } from "./unsupported.ts";
 
@@ -69,8 +78,11 @@ class Translator {
   private fresh(): number {
     return this.next++;
   }
+  /** Every place that was a function, or had one in it, at some time. */
+  private readonly functions = new Set<number>();
   private fix(place: number, value: Fixed): Goal {
     this.fixed = new Map(this.fixed).set(place, value);
+    if (this.hasFunction(place)) this.functions.add(place);
     return yes;
   }
   /** Whether the place holds a function, or a tuple with one inside. */
@@ -277,7 +289,14 @@ class Translator {
     const argument = args.length === 1 && only !== undefined ? only : this.fresh();
     const pack = args.length === 1 ? yes : this.pack(argument, args);
     const inside = bind(scope, parameterName(lambda), argument);
-    return all([pack, this.define(lambda.body, result, inside)]);
+    const goal = all([pack, this.define(lambda.body, result, inside)]);
+    // No goal is about a function. A place in one that was also taken for a
+    // function may hold data, and then those two have to be compared.
+    const given = this.parameters.map(({ parameter }) => parameter);
+    const data = [...placesIn(goal), ...args.filter((at) => !given.includes(at)), ...this.captured];
+    if (data.some((at) => this.functions.has(at)))
+      throw new Unsupported("a function compared with data");
+    return goal;
   }
   private function(target: number, known: Static): Goal {
     const before = this.fixed.get(target);
@@ -624,6 +643,14 @@ export function translate(source: string): readonly (readonly Translated[])[] {
     statements.push(rest.first);
     rest = rest.second;
   }
+  // A program may end with a definition, whose value is the function.
+  const last = rest;
+  const endsWithDefinition =
+    last.kind === "equal" && last.left.kind === "variable" && last.right.kind === "lambda";
+  if (last.kind === "equal" && endsWithDefinition) {
+    statements.push(last);
+    rest = last.left;
+  }
   // A second match of a name is a test, not a definition.
   const definers = new Map<string, Definer>();
   for (const [at, statement] of statements.entries())
@@ -658,6 +685,7 @@ export function translate(source: string): readonly (readonly Translated[])[] {
   }
 
   const others = statements.filter((_, at) => !defined.has(at));
+  if (endsWithDefinition && others.length === 0) return groups;
   const sequence = others.reduceRight<Expression>(
     (second, first) => ({ kind: "sequence", first, second }),
     rest,
@@ -770,13 +798,13 @@ function together(
       special.push(wanted);
       return name;
     },
-    backwards: (of, known) => {
-      const name = `${of}<-${known.map((is) => (is ? "+" : "-")).join("")}`;
+    backwards: (of, known, ahead) => {
+      const name = `${of}${ahead ? "<=" : "<-"}${known.map((is) => (is ? "+" : "-")).join("")}`;
       if (directions.has(name)) return name;
       const source = [...functions, ...before].find((each) => each.name === of);
       if (source === undefined || special.some((each) => each.name === of))
         throw new Unsupported("a function with functions as arguments run backwards");
-      need(() => oneBackwards(name, source.lambda, { of, known }, context));
+      need(() => oneBackwards(name, source.lambda, { of, known, ahead }, context));
       directions.add(name);
       return name;
     },
@@ -787,11 +815,9 @@ function together(
   const group = [...turned, ...translated];
   const refused = group.find((each) => each.kind === "refused");
   if (refused === undefined) return group;
-  // The reason belongs to the function that wants to run another backwards.
+  // The reason belongs to the function that needs another in this way.
   return translated.map((each) =>
-    each.kind === "refused"
-      ? each
-      : { ...each, kind: "refused", unsupported: `${refused.name}, which it calls` },
+    each.kind === "refused" ? each : { ...each, kind: "refused", unsupported: refused.unsupported },
   );
 }
 /** Functions that have a relation: where one takes functions, none has. */
@@ -915,6 +941,7 @@ function oneSpecial({ name, of, given, captured }: Wanted, context: Context): Tr
     return refusal(error, name, lambda);
   }
 }
+const withoutGuards = (name: string): string => `${name}~`;
 /**
  * A function from other places than its arguments. Its places are the known
  * ones, then the tuple of the others. It takes anything, and may have any
@@ -923,7 +950,7 @@ function oneSpecial({ name, of, given, captured }: Wanted, context: Context): Tr
 function oneBackwards(
   name: string,
   lambda: Lambda,
-  direction: NonNullable<Definition["backwards"]>,
+  direction: Direction,
   context: Context,
 ): Translated {
   try {
@@ -942,19 +969,29 @@ function oneBackwards(
     const unknown = places.filter((at) => !known[at]).map(to);
     const body = all([move(forwards, to), joined(given.length, unknown)]);
     const several = severalIn(context, []);
-    return {
+    const { ahead } = direction;
+    const group = new Set([name]);
+    const relation: Definition = {
       kind: "definition",
       name,
       lambda,
       arity: given.length,
       recursive: true,
       opaque: true,
-      ...lower(name, body, given.length, several, new Set([name]), context.backwards),
+      ...lower(name, body, given.length, several, group, context.backwards, ahead),
       accepts: [[]],
       count: "iterates",
       gives: [[]],
       assumed: [],
       backwards: direction,
+    };
+    if (!ahead) return relation;
+    const rest = unguarded(relation.body, withoutGuards);
+    if (rest === null || relation.helpers.length > 0)
+      throw new Unsupported("a call that later equations have to stop by more than their shape");
+    return {
+      ...relation,
+      unguarded: { ...relation, name: withoutGuards(name), body: rest },
     };
   } catch (error) {
     return refusal(error, name, lambda);

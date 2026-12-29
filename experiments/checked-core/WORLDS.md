@@ -4,7 +4,10 @@ This layer checks ordinary funl programs, with no directions, measures
 or facts written by the author. For each function it shows that every
 call its parameters accept **ends**, **never gets stuck** and **has as
 many answers as the function declares**. If it can't, it runs the function on
-small arguments and shows a call that goes wrong, if it finds one.
+small arguments and shows a call that goes wrong, if it finds one. "Every
+call" means every call with integers and tuples of them. A caller in the same
+program that passes a function to an `any` parameter is checked for that
+function.
 
 ```sh
 npm run prove -- program.verse   # or - for standard input
@@ -13,13 +16,15 @@ npm run prove -- program.verse   # or - for standard input
 ```text
 fact(n: int): int := if (n = 0) then { 1 } else { n * fact[n - 1] }
 
-fact: WRONG: fact[-1] does not end within the step limit
+fact: not proved: fact[-1] does not end within 10,000 steps
   nothing was found that gets smaller at every recursive call, …
 ```
 
 With `nat(x: int)<decides> := { x >= 0; x }` and `fact(n: nat)` it is proved.
-"WRONG" is what a run on the Machine did. "Not proved, and no small call
-goes wrong" means just that: the function may well be fine.
+"WRONG" is reserved for what a finished run on the Machine did: it got stuck
+or gave another number of answers. A run that doesn't end may just be long.
+"Not proved, and no small call goes wrong" means just that: the function may
+well be fine.
 
 ## The idea
 
@@ -32,9 +37,10 @@ known. It doesn't know what a value is:
   "is `n` equal to 0?", and explores both answers when what it knows doesn't
   settle them. Each combination of answers is a **world**.
 
-A call isn't entered. It is taken by its **promise**: what it needs, how many
-answers it gives, what is true of them, and what gets smaller. So
-recursion ends the exploration instead of making it infinite. To check
+A call of a recursive function, or of one with a declared range, isn't
+entered. It is taken by its **promise**: what it needs, how many
+answers it gives, what is true of them, and what gets smaller. Other
+functions run at their calls. So recursion ends the exploration instead of making it infinite. To check
 `fact`:
 
 | World   | What happens                        | To show                      |
@@ -51,20 +57,38 @@ is extracted from that same Coq code.
 
 ## Who has to be right
 
-| Part                           | Trusted | If it is wrong                            |
-| ------------------------------ | ------- | ----------------------------------------- |
-| Coq, extraction, js_of_ocaml   | yes     | anything                                  |
-| Translation from funl          | **yes** | something is proved about another program |
-| Guesses of facts and measures  | no      | a function isn't proved                   |
-| Search for useful consequences | no      | a function isn't proved                   |
+| Part                                                                              | Trusted | If it is wrong                            |
+| --------------------------------------------------------------------------------- | ------- | ----------------------------------------- |
+| Coq, extraction, js_of_ocaml                                                      | yes     | anything                                  |
+| Translation from funl                                                             | **yes** | something is proved about another program |
+| Joining relations that call each other (`groups.ts`), and printing (`explain.ts`) | yes     | the sentence says more than was proved    |
+| Guesses of facts and measures                                                     | no      | a function isn't proved                   |
+| Search for useful consequences                                                    | no      | a function isn't proved                   |
 
-The translation (`translate.ts`, `loops.ts`, `types.ts`) is the weak link. It
-is tested, not proved: the proved functions run on both the Machine and
-the Coq evaluator, and the answers and their order have to agree with each other and
-with the promise. `scripts/worlds-corpus.ts` does this for the guide
-and the catalogue, `scripts/worlds-fuzz.ts` for random programs. The fuzzer
-did find a translation mistake: what the condition of an `if` had
-fixed was still used in its `else`.
+The translation (`translate.ts`, `meaning.ts`, `loops.ts`, `types.ts`) is the
+weak link. It is tested, not proved: the proved functions run on both the
+Machine and the Coq evaluator, and the answers and their order have to agree
+with each other and with the promise. `scripts/worlds-corpus.ts` does this for the
+guide and the catalogue, `scripts/worlds-fuzz.ts` for random programs. These
+runs don't cover everything. A few small arguments are tried, a call that
+the Machine doesn't finish is listed instead of compared, and functions with function
+parameters are compared through their callers only.
+
+The first version of this layer passed 33,000 such comparisons, and was still
+wrong. A review by hand then found four kinds of programs that were "proved"
+and went wrong on the Machine. Three had one cause: the translation estimated what
+is known at each point, and relied on it.
+
+```text
+all { exists i { x := xs[i]; i = (1 | 0); x } }     # (3, 4) for xs = (3, 4)
+```
+
+The Machine doesn't know `i` when it gets to `xs[i]`, so it tries every item in
+order. The translation saw that `i` gets a value later and gave `(4, 3)`. Now an
+estimate is never relied on. Where the translation takes something as known,
+it adds a goal that asks for it, and the proved checker refuses if it isn't so.
+Where it can't tell, the program isn't covered. The fuzzer now writes such
+programs too.
 
 ## Beyond first-order functions
 
@@ -80,11 +104,21 @@ them, when a call needs them:
   promise, `app` from its result.
 
 The last one leans on a departure that funl had already. In Verse,
-`exists a, b { … = app[a, b] }` may search forever, since a choice is taken before later
-equations are looked at. The Machine tries what comes later first
-([Fork order](../../docs/feature-map.md)), and the translation moves those equations
-in the same way. **So for these calls the proof says that funl's Machine
-ends, not that Verse does.**
+`exists a, b { … = app[a, b] }` may search forever, since a choice is taken
+before later equations are looked at. The Machine tries later equations
+[before it takes a choice](../../docs/feature-map.md), but it doesn't go back to
+comparisons that are already waiting:
+
+```text
+down(k: int): int := (k <= 0; 0) | (k > 0; down[k - 1])
+f(n: int): int := { r := down[y]; y := n - 1; r }     # runs forever
+```
+
+So a call may use what later equations say only if the function also ends with
+its comparisons left out, by the shape of tuples alone, and if it can't call
+itself without making a choice. The first is proved. **That this is enough for
+the Machine to end is an argument about the Machine, not a theorem**, and
+it says nothing about Verse.
 
 ## Departures
 
@@ -92,32 +126,45 @@ ends, not that Verse does.**
   only that `inc(x)` is an integer. Here `inc(x) > x` is known as well, so
   `f(x: int)<succeeds> := inc(x) > x` is accepted and Verse rejects it.
 - Ending is part of what is checked. Verse, and funl's `verify`, accept
-  `fact(n: int)`.
+  `fact(n: int)`. A generator that never ends on purpose, such as `from` in the
+  language guide, is not proved.
+- An index that gets its value after `xs[i]` makes a program "not covered" in
+  some cases where Verse has a meaning for it.
 - Functions that call each other or themselves are proved from their
   promises. Verse verifies a function by running it.
 
 ## What it covers
-
-<!-- measured on the commit that adds this file -->
 
 | Programs                    | Functions | Proved here | Proved by `verify` |
 | --------------------------- | --------- | ----------- | ------------------ |
 | 31 ordinary programs        | 54        | 54          | 13                 |
 | The guide and the catalogue | 124       | 94          | 83                 |
 
-The ordinary programs include quicksort, merge, gcd, Ackermann,
-permutations, primes, trees, digits and folds. They were written to try
-the checker, and gaps they showed were closed, so 54 of 54 is not an
-estimate for programs it hasn't seen. The guide and the catalogue contain many
-functions that are wrong on purpose. `verify` checks something else: it
-doesn't ask whether a function ends, and it keeps ranges opaque.
+The [ordinary programs](../../scripts/worlds/examples.ts) include quicksort,
+merge, gcd, Ackermann, permutations, primes, trees, digits and folds. They
+were used to develop the checker, and gaps they showed were closed, so 54 of 54 is
+no estimate for other programs. For that, 25 more were written and run once:
+**32 of their 35 functions were proved at the first try**. One of the others was wrong (`transpose`
+fails on `(1,)`), and two were right: `log`, which is proved now, and `bubble`.
+The same person wrote the programs and the checker, so this is still a kind estimate.
+
+The guide and the catalogue contain many functions that are wrong on purpose.
+`verify` checks something else: it doesn't ask whether a function ends, and it
+keeps ranges opaque. `worlds-corpus.ts` counts more functions than this table, as
+it includes the program itself and each version of a function.
 
 Not covered, and reported as such:
 
 - references, characters and strings,
 - functions as results, or inside a tuple that is passed on,
 - a function picked while the program runs,
-- types that are computed, and the `check` forms other than the usual ones,
+- types that are computed, tuple types such as `(int, int)`, a `where` that
+  mentions an earlier parameter, and `check<fails>`,
+- recursive functions that are defined inside another, and names that are used
+  before their definition at the top level,
+- a loop that gives an outer name its value, and a search after something that may or
+  may not be known,
+- a function compared with a value that is only known when the program runs,
 - functions with function parameters run backwards.
 
 Not proved, though right:
@@ -127,16 +174,18 @@ Not proved, though right:
   and a few products,
 - a function that ends for a reason that isn't a size, a length, a
   number or a sum of those.
-- functions whose cases are too many. The search is cut off, it never
-  approves because of that.
+- functions whose cases are too many, or that take more than 3,000 questions to
+  the checker. The search is cut off. It never approves because of that.
 
-Most functions take well under a second. Merge takes about 5.
+Most programs take well under a second. Merge takes about 5, and one random
+program with large conditions took 73.
 
 ## Run it
 
 ```sh
 npm run prove -- FILE                 # a program
 node scripts/worlds-corpus.ts --all   # the guide and the catalogue
+node scripts/worlds-corpus.ts --examples   # the ordinary and the unseen programs
 node scripts/worlds-fuzz.ts 1 100     # 100 random programs from seed 1
 npx vp test run scripts               # examples and refusals
 sh experiments/checked-core/worlds/build.sh DIR   # Coq 8.18, js_of_ocaml

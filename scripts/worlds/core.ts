@@ -364,7 +364,26 @@ function reasonOf(text: string): Reason {
 /** Answers so far. A search asks the same thing again with other guesses. */
 const known = new Map<string, Tree>();
 const mostKnown = 5_000;
+class GaveUp extends Error {}
+let questionsLeft = Infinity;
+/**
+ * Stop a search after so many questions, and give null. Questions are counted
+ * rather than time, so that every machine gives up at the same point.
+ */
+export function within<Result>(questions: number, search: () => Result): Result | null {
+  const before = questionsLeft;
+  questionsLeft = questions;
+  try {
+    return search();
+  } catch (error) {
+    if (error instanceof GaveUp) return null;
+    throw error;
+  } finally {
+    questionsLeft = before;
+  }
+}
 function ask(request: string): Tree {
+  if (questionsLeft-- <= 0) throw new GaveUp();
   const before = known.get(request);
   if (before !== undefined) return before;
   const text = checker.answer(request);

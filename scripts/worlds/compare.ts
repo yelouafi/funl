@@ -32,6 +32,7 @@ function withMain(program: Expression, main: Expression, defined: Scope): Expres
   // Only the first match of a name defines it.
   return { ...program, second: withMain(second, main, without(defined, first.left.name)) };
 }
+type Counted = { readonly steps: number };
 export type Run = { readonly answers: readonly string[] } | { readonly stopped: string };
 /** `name[args]`, or for a function run backwards `exists a { r = name[a]; a }`. */
 function callOf({ name, backwards }: Called, args: readonly Value[]): Expression {
@@ -75,16 +76,17 @@ export function machineRun(
   definition: Called,
   args: readonly Value[],
   steps = 10_000,
-): Run {
+): Run & Counted {
   const program = parse(source);
   const main =
     definition.name === mainName
       ? program
       : withMain(program, callOf(definition, args), scopeWith(definition));
   const result = new Machine(main).run(steps);
+  const counted = { steps: result.events.length };
   return result.status === "complete"
-    ? { answers: result.answers.map((answer) => answer.text) }
-    : { stopped: result.status };
+    ? { answers: result.answers.map((answer) => answer.text), ...counted }
+    : { stopped: result.status, ...counted };
 }
 /** The definitions that a call needs: the function's own, and itself. */
 const scopeWith = ({ lambda, backwards }: Called): Scope => {
@@ -186,23 +188,39 @@ export const samples: readonly Value[] = [
   [3n, 4n],
   [[], 7n],
   [1n, 2n, 3n],
+  [5n, 0n, 2n],
 ];
+/** Every row of samples, those made of early samples first. */
 export function* argumentsOf(count: number): Generator<readonly Value[]> {
-  if (count === 0) {
-    yield [];
-    return;
+  /** Rows of samples whose positions add up to `total`. */
+  function* rows(length: number, total: number): Generator<readonly Value[]> {
+    if (length === 0) {
+      if (total === 0) yield [];
+      return;
+    }
+    for (const [at, first] of samples.entries())
+      if (at <= total) for (const rest of rows(length - 1, total - at)) yield [first, ...rest];
   }
-  for (const first of samples) for (const rest of argumentsOf(count - 1)) yield [first, ...rest];
+  for (let total = 0; total <= count * (samples.length - 1); total++) yield* rows(count, total);
 }
 
+/** What came out of running a proved function. */
+export interface Comparison {
+  readonly runs: number;
+  readonly problems: readonly string[];
+  /** Calls that the Machine did not finish, though they are proved to end. */
+  readonly unfinished: readonly string[];
+}
 /** Run a proved function on small arguments, and say what differs. */
-export function compare(source: string, proof: Proof, most = 200) {
+export function compare(source: string, proof: Proof, most = 200): Comparison {
   const problems: string[] = [];
+  const unfinished: string[] = [];
   let runs = 0;
   const { outcome, name, definition } = proof;
-  if (outcome.kind !== "proved" || definition === undefined) return { runs, problems };
+  if (outcome.kind !== "proved" || definition === undefined) return { runs, problems, unfinished };
   // A function argument cannot be sampled as data.
-  if (definition.assumed.length > 0 || definition.special !== undefined) return { runs, problems };
+  if (definition.assumed.length > 0 || definition.special !== undefined)
+    return { runs, problems, unfinished };
   const { count } = definition;
   for (const args of argumentsOf(definition.arity)) {
     if (runs >= (name === mainName ? 1 : most)) break;
@@ -211,9 +229,13 @@ export function compare(source: string, proof: Proof, most = 200) {
     if (!fits && !outcome.rejectsOthers) continue;
     runs++;
     const call = `${name}[${args.map(valueText).join(", ")}]`;
-    const machine = machineRun(source, definition, args);
-    // The Machine did not get to the end. The core has no such small limit.
-    if ("stopped" in machine && machine.stopped === "limited") continue;
+    const { steps: _, ...machine } = machineRun(source, definition, args);
+    if ("stopped" in machine && machine.stopped === "limited") {
+      // It may just be slow, so this is not a difference yet.
+      unfinished.push(call);
+      if (unfinished.length === 3) break;
+      continue;
+    }
     const { results, ...core } = coreRun(proof, args);
     if (JSON.stringify(machine) !== JSON.stringify(core))
       problems.push(`${call}: Machine ${JSON.stringify(machine)}, core ${JSON.stringify(core)}`);
@@ -239,5 +261,5 @@ export function compare(source: string, proof: Proof, most = 200) {
         problems.push(`${call}: a promised fact fails for ${valueText(each)}`);
     }
   }
-  return { runs, problems };
+  return { runs, problems, unfinished };
 }
