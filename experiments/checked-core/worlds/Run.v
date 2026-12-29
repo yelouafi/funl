@@ -68,10 +68,22 @@ Definition last_value (r:row val) := match last r None with Some v => v | None =
 Definition listed (f:proc) : proc := fun xs =>
   let* rows := f xs in Good [removelast xs ++ [Some (Tup (map last_value rows))]].
 Definition headed (f:proc) : proc := fun xs => let* rows := f xs in Good (firstn 1 rows).
+Definition put {X} n (v:X) (xs:list (option X)) := firstn n xs ++ Some v::skipn (S n) xs.
+Fixpoint all_answer (f:proc) n vs xs : out bool :=
+  match vs with
+  | [] => Good true
+  | v::vs => let* rows := f (put n v xs) in match rows with [] => Good false | _ => all_answer f n vs xs end
+  end.
+Definition everywhere n (f:proc) : proc := fun xs =>
+  match nth n xs None with
+  | Some (Tup vs) => let* ok := all_answer f n vs xs in Good (if ok then [removelast xs ++ [Some (Tup vs)]] else [])
+  | _ => stop NotATuple
+  end.
 Fixpoint reach (self:proc) (earlier:nat -> proc) who : proc :=
   match who with
   | Self => self | Earlier i => earlier i
   | Listed f => listed (reach self earlier f) | Headed f => headed (reach self earlier f)
+  | Everywhere n f => everywhere n (reach self earlier f)
   end.
 Definition exact (calls:target -> proc) (d:bool) (t:nat) who := calls who.
 Definition solve calls := interp enact_val (exact calls) Tup set_val.

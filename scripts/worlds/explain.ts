@@ -10,9 +10,10 @@ import { approveAll } from "./core.ts";
 import type { Claim, Count, Reason, Relation, Term, Value } from "./core.ts";
 import { fromLayout } from "./groups.ts";
 import { callsIn } from "./loops.ts";
+import { argumentNames } from "./meaning.ts";
 import type { Definition } from "./meaning.ts";
 import type { Case, Proof, Refusal } from "./prove.ts";
-import { argumentNames, mainName } from "./translate.ts";
+import { mainName } from "./translate.ts";
 
 type Names = readonly string[];
 /** The source name of each argument, then the result. */

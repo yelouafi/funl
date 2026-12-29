@@ -4,13 +4,22 @@
 // if, for, all, count checks and calls. A function is not a value there: each
 // one has to be known while translating, and runs at its calls or becomes a
 // relation. References, characters and strings are refused.
-import { bodySpine, contractCall, freeVariables } from "../../src/ast.ts";
+import { contractCall, freeVariables } from "../../src/ast.ts";
 import { parse } from "../../src/index.ts";
 import type { Atom, Expression } from "../../src/index.ts";
 import type { Count, Goal, Term } from "./core.ts";
 import { all, callsIn, joined, lower, move, placesIn, unguarded } from "./loops.ts";
-import type { Backwards } from "./loops.ts";
-import { bind, closureOf, parameterName, scopeOf, scopes, staticOf } from "./meaning.ts";
+import type { Backwards, Tests } from "./loops.ts";
+import {
+  argumentNames,
+  bind,
+  closureOf,
+  matchesOf,
+  parameterName,
+  scopeOf,
+  scopes,
+  staticOf,
+} from "./meaning.ts";
 import type {
   Assumed,
   Definition,
@@ -21,7 +30,7 @@ import type {
   Static,
   Translated,
 } from "./meaning.ts";
-import { rangeOf, read, readMatches } from "./types.ts";
+import { rangeOf, read, readMatches, returnsArgument } from "./types.ts";
 import { Unsupported } from "./unsupported.ts";
 
 export type { Definition, Translated } from "./meaning.ts";
@@ -520,19 +529,6 @@ function comparison(operator: "<" | "<=" | ">" | ">=", left: number, right: numb
   }
 }
 
-const matchesOf = (lambda: Lambda): readonly Expression[] =>
-  bodySpine(lambda.body, lambda.declared?.domain ?? 0).matches;
-/** The names of the arguments, from the tuple that the parameter equals. */
-export function argumentNames(lambda: Lambda): readonly (string | null)[] {
-  const parameter = parameterName(lambda);
-  for (const match of matchesOf(lambda)) {
-    if (match.kind !== "equal" || match.left.kind !== "variable") continue;
-    if (match.left.name !== parameter) continue;
-    if (match.right.kind !== "tuple" || match.right.items.length === 1) break;
-    return match.right.items.map((item) => (item.kind === "variable" ? item.name : null));
-  }
-  return [parameter];
-}
 const countOf = ({ declared }: Lambda): Count => {
   const effect = declared?.effect ?? "succeeds";
   return effect === "fails" ? "never" : effect;
@@ -869,6 +865,16 @@ function severalIn(
     ].map((each) => each.name),
   );
 }
+/** Functions that give back one of their arguments, and which. */
+function testsIn({ functions, before }: Context): Tests {
+  const tests = new Map<string, number>();
+  for (const { name, lambda } of [...before, ...functions]) {
+    if (countOf(lambda) === "iterates") continue;
+    for (const at of argumentNames(lambda).keys())
+      if (returnsArgument(lambda, at)) tests.set(name, at);
+  }
+  return tests;
+}
 function one({ name, lambda }: Function, scope: Scope, context: Context): Translated {
   try {
     scopes.set(lambda, scope);
@@ -894,7 +900,7 @@ function one({ name, lambda }: Function, scope: Scope, context: Context): Transl
       arity,
       recursive,
       opaque: recursive || lambda.range !== undefined,
-      ...lower(name, body, arity, severalIn(context, assumed), group, backwards),
+      ...lower(name, body, arity, severalIn(context, assumed), testsIn(context), group, backwards),
       accepts: readings.map(({ claims }) => claims),
       count: countOf(lambda),
       gives: rangeOf(lambda, scope, reading.known, place(arity)),
@@ -939,7 +945,7 @@ function oneSpecial({ name, of, given, captured }: Wanted, context: Context): Tr
       ...of,
       name,
       arity: result,
-      ...lower(name, body, result, several, new Set([name]), context.backwards),
+      ...lower(name, body, result, several, testsIn(context), new Set([name]), context.backwards),
       accepts: readings.map(({ claims }) => claims),
       gives: rangeOf(lambda, scope, reading.known, place(result)),
       assumed: [],
@@ -988,7 +994,16 @@ function oneBackwards(
       arity: given.length,
       recursive: true,
       opaque: true,
-      ...lower(name, body, given.length, several, group, context.backwards, ahead),
+      ...lower(
+        name,
+        body,
+        given.length,
+        several,
+        testsIn(context),
+        group,
+        context.backwards,
+        ahead,
+      ),
       accepts: [[]],
       count: "iterates",
       gives: [[]],

@@ -5,7 +5,7 @@
 // readings, and accepts a value if one of them does.
 import type { Atom, Expression } from "../../src/index.ts";
 import type { Claim, Term } from "./core.ts";
-import { closureOf, parameterName, staticOf } from "./meaning.ts";
+import { argumentNames, closureOf, parameterName, staticOf } from "./meaning.ts";
 import type { Conditions, Lambda, Scope, Static } from "./meaning.ts";
 import { constant, each, integer, moveClaim, outside, place } from "./claims.ts";
 import { Unsupported } from "./unsupported.ts";
@@ -229,11 +229,13 @@ function ownType(type: Static, given: Reading): Reading {
   };
 }
 /**
- * Whether every way through a function ends with its argument or, if any will
- * do, with one of its arguments.
+ * Whether every way through a function ends with all that it is given or, if
+ * `which` says so, with the argument at that place or with any argument.
  */
-export function returnsArgument(lambda: Lambda, anyOne = false): boolean {
+export function returnsArgument(lambda: Lambda, which?: number | "any"): boolean {
   const parameter = parameterName(lambda);
+  // Only of several arguments the parameter is a tuple with a name for each.
+  const isEach = which !== undefined && argumentNames(lambda).length > 1;
   const ends = (body: Expression, names: ReadonlySet<string>): boolean => {
     switch (body.kind) {
       case "variable":
@@ -247,14 +249,18 @@ export function returnsArgument(lambda: Lambda, anyOne = false): boolean {
         const known = [...names];
         if (ends(right, names)) known.push(left.name);
         // `(a, b)` as the pattern of the parameter names each argument.
-        if (anyOne && left.name === parameter && right.kind === "tuple")
-          known.push(...right.items.flatMap((item) => (item.kind === "variable" ? item.name : [])));
+        if (isEach && left.name === parameter && right.kind === "tuple")
+          known.push(
+            ...right.items.flatMap((item, at) =>
+              item.kind === "variable" && (which === "any" || which === at) ? item.name : [],
+            ),
+          );
         return ends(second, new Set(known));
       }
       case "apply":
         return (
           body.callee.kind === "builtin" &&
-          body.callee.name !== "type" &&
+          ["int", "char", "string", "tuple", "any"].includes(body.callee.name) &&
           ends(body.argument, names)
         );
       case "if":
@@ -267,7 +273,7 @@ export function returnsArgument(lambda: Lambda, anyOne = false): boolean {
         return false;
     }
   };
-  return ends(lambda.body, new Set([parameter]));
+  return ends(lambda.body, new Set(isEach ? [] : [parameter]));
 }
 
 function equal(left: Atom, right: Expression, scope: Scope, known: Known): readonly Reading[] {

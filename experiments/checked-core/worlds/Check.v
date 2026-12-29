@@ -27,6 +27,15 @@ Fixpoint over_places (ok:nat -> bool) e : bool :=
   | Len a | Size a => over_places ok a
   | Res _ _ _ _ => false
   end.
+Fixpoint query_over ok q : bool :=
+  match q with
+  | IsInt a => over_places ok a
+  | Le a b | Eq a b => over_places ok a && over_places ok b
+  | Each e q _ => over_places ok e && query_over (fun k => match k with 0 => true | S k => ok k end) q
+  | Has _ _ _ => false
+  | Is _ es => forallb (over_places ok) es
+  end.
+Definition fact_over ok (f:claim) := query_over ok (fst f).
 (* A result that a promise says how to build from the inputs. *)
 Definition says_what (ins:list bool) k (f:claim) :=
   match f with (Eq (Arg i) e,true) => (i =? k) && over_places (fun i => nth i ins false) e | _ => false end.
@@ -166,11 +175,30 @@ Definition listed_promise p :=
   Promise (inputs p) (needs p) Succeeds
     ((IsInt (Arg n),false)::map (fun f => (Each (Arg n) (subst_query (as_item n) (fst f)) (snd f),true)) (gives p))
     (measure p).
+(* What holds for the item at place n of each call, in terms of the tuple. *)
+Definition for_items n (f:claim) : claim := (Each (Arg n) (subst_query (as_item n) (fst f)) (snd f),true).
+Definition without n (f:claim) := query_over (fun k => negb (k =? n)) (fst f).
+Definition for_all n f := if without n f then f else for_items n f.
+(* An upper bound, as an item is smaller than its tuple. *)
+Definition of_item n e : option exp :=
+  if exp_eqb e (Size (Arg n)) then Some (Op Sub (Size (Arg n)) (Const 1))
+  else if over_places (fun k => negb (k =? n)) e then Some e else None.
+Definition everywhere_promise n p : list promise :=
+  let last := pred (length (inputs p)) in
+  match present (map (of_item n) (measure p)),eff p with
+  | Some smaller,(Succeeds | Decides) =>
+      if result_only (inputs p) && (n <? last) then
+        [Promise (inputs p) ((IsInt (Arg n),false)::map (for_all n) (needs p)) (eff p)
+           ((Eq (Arg last) (Arg n),true)::map (for_items n) (filter (without last) (gives p))) smaller]
+      else []
+  | _,_ => []
+  end.
 Fixpoint offers who :=
   match who with
   | Self => own | Earlier i => nth i library []
   | Listed f => map listed_promise (filter (fun p => result_only (inputs p)) (offers f))
   | Headed f => map headed_promise (offers f)
+  | Everywhere n f => flat_map (everywhere_promise n) (offers f)
   end.
 Definition pattern_eqb (xs:row exp) (p:promise) :=
   if list_eq_dec Bool.bool_dec (map (fun x => match x with Some _ => true | None => false end) xs) (inputs p)
@@ -195,7 +223,7 @@ Fixpoint descends (old new:list exp) : out unit :=
 Fixpoint smaller who args p : out unit :=
   match who with
   | Earlier _ => Good tt
-  | Listed f | Headed f => smaller f args p
+  | Listed f | Headed f | Everywhere _ f => smaller f args p
   | Self => if length current =? length (measure p)
             then descends current (map (subst (at_places (filled args))) (measure p)) else stop NotSmaller
   end.
@@ -259,6 +287,9 @@ Definition judge library own (g:goal) p w : out unit :=
 Definition absurd (w:world) :=
   existsb (fun f => match f with
     | (IsInt e,b) => match surely_int w e with Some c => negb (Bool.eqb b c) | None => false end
+    (* Nothing else sees that these two disagree with other facts. *)
+    | (Each _ _ _,false) => existsb (fun g => query_eqb (fst f) (fst g) && snd g) w
+    | (Is _ _,false) => existsb (fun g => query_eqb (fst f) (fst g) && snd g) (with_items (unique_parts (query_parts (fst f))) w)
     | _ => false end) w || contradicts w [].
 (* The first world in which the run goes wrong, if there is one. [learnt] are
    the answers that follow from the facts w: they are kept apart, because more
@@ -289,15 +320,6 @@ Definition first_bad library own cur f w :=
   if absurd w then None else explore library own cur f 1000 mostSplits [] w.
 
 (* Needs and the measure mention inputs only, and no answers of calls. *)
-Fixpoint query_over ok q : bool :=
-  match q with
-  | IsInt a => over_places ok a
-  | Le a b | Eq a b => over_places ok a && over_places ok b
-  | Each e q _ => over_places ok e && query_over (fun k => match k with 0 => true | S k => ok k end) q
-  | Has _ _ _ => false
-  | Is _ es => forallb (over_places ok) es
-  end.
-Definition fact_over ok (f:claim) := query_over ok (fst f).
 Definition well_formed p :=
   let input k := nth k (inputs p) false in
   forallb (fact_over input) (needs p) && forallb (over_places input) (measure p) &&
@@ -323,7 +345,11 @@ Definition surely_takes w r (es:list exp) :=
   is_type r && existsb (fun p => is_test p && (length (inputs p) =? S (length es)) &&
     forallb (fun f => match decide_plain w (subst_query (at_places (es ++ [Const 0])) (fst f)) with
       | Some b => Bool.eqb b (snd f) | None => false end) (needs p)) (promises r).
-Definition offered t r := (if is_type r then flat_map (type_promises t) (promises r) else []) ++ promises r.
+(* If a test has an answer then the type accepts these arguments. *)
+Definition says_accepted t p :=
+  if is_test p then Promise (inputs p) (needs p) (eff p) (gives p ++ [(Is t (map Arg (seq 0 (pred (length (inputs p))))),true)]) (measure p) else p.
+Definition offered t r :=
+  if is_type r then flat_map (type_promises t) (promises r) ++ map (says_accepted t) (promises r) else promises r.
 Fixpoint library_of code :=
   match code with [] => [] | r::rest => offered (length rest) r::library_of rest end.
 
@@ -332,6 +358,7 @@ Fixpoint seen_from i who :=
   match who with
   | Self => Earlier i | Earlier j => Earlier (S i + j)
   | Listed f => Listed (seen_from i f) | Headed f => Headed (seen_from i f)
+  | Everywhere n f => Everywhere n (seen_from i f)
   end.
 (* Unfolding: run a type on arguments that it is said to accept, or not to.
    A world in which the run ends otherwise is not possible. The run may ask

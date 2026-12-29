@@ -1,5 +1,6 @@
 // What names stand for while a program is translated. Functions are not
 // values of the core language, so each has to be known at this point.
+import { bodySpine } from "../../src/ast.ts";
 import type { BuiltinName } from "../../src/ast.ts";
 import type { Atom, Expression } from "../../src/index.ts";
 import type { Claim, Count, Goal } from "./core.ts";
@@ -102,6 +103,20 @@ export function scopeOf(lambda: Lambda): Scope {
 export function parameterName({ parameter }: Lambda): string {
   if (parameter.kind !== "name") throw new Unsupported("a pattern as parameter");
   return parameter.name;
+}
+
+export const matchesOf = (lambda: Lambda): readonly Expression[] =>
+  bodySpine(lambda.body, lambda.declared?.domain ?? 0).matches;
+/** The names of the arguments, from the tuple that the parameter equals. */
+export function argumentNames(lambda: Lambda): readonly (string | null)[] {
+  const parameter = parameterName(lambda);
+  for (const match of matchesOf(lambda)) {
+    if (match.kind !== "equal" || match.left.kind !== "variable") continue;
+    if (match.left.name !== parameter) continue;
+    if (match.right.kind !== "tuple" || match.right.items.length === 1) break;
+    return match.right.items.map((item) => (item.kind === "variable" ? item.name : null));
+  }
+  return [parameter];
 }
 
 /**

@@ -42,7 +42,6 @@ import {
   remaining,
   shapeOf,
   splits,
-  typeNeeds,
 } from "./guesses.ts";
 import type { Helper } from "./loops.ts";
 import { callsIn } from "./loops.ts";
@@ -241,6 +240,13 @@ function rejections(accepts: readonly Conditions[]): readonly Conditions[] {
 }
 const mostRejections = 32;
 
+/** The functions of one argument that claims can use as types. */
+const typesOf = (code: readonly Relation[]): readonly string[] =>
+  code.flatMap(({ tests }) =>
+    [...(tests ?? [])].flatMap(([name, { inputs }]) =>
+      inputs === 1 && !name.includes(".") ? [name] : [],
+    ),
+  );
 type Needs = ReadonlyMap<string, Conditions>;
 /** What was proved of helpers in an earlier round. */
 type Earlier = ReadonlyMap<string, Case>;
@@ -274,7 +280,6 @@ function helperNeeds(
       body: { kind: "yes" },
     },
   ]);
-  const tests = new Map(code.flatMap((relation) => [...(relation.tests ?? [])]));
   for (const { arity, accepts, body, helpers } of definitions)
     // A helper comes after those inside it, so its own needs are found first.
     for (const helper of [...helpers].reverse()) {
@@ -304,23 +309,9 @@ function helperNeeds(
       const always = indexNeeds(helper);
       const candidates = distinct([
         ...inherited,
-        ...possibleNeeds(helper, known, holding),
-        ...typeNeeds(helper, tests),
+        ...possibleNeeds(helper, known, typesOf(code), holding),
       ]).filter((claim) => !always.some((other) => same(claim, other)));
-      const { name, body: loop } = helper;
-      const again: Relation = { name: `${name}?`, promises: [], body: link(loop, links) };
-      /** What still holds in the next round, if all of it holds in this one. */
-      const staying = (claims: readonly Claim[]): readonly Claim[] => {
-        const asked = {
-          ...anything(helper.inputs, "iterates", []),
-          needs: [...always, ...claims],
-        };
-        const left = plausible([...assumed, ...code], again, asked, claims, name);
-        return left.length === claims.length ? claims : staying(left);
-      };
-      const held = holding(candidates);
-      const isOfType = held.some(({ kind }) => kind === "accepted");
-      needs.set(name, [...always, ...(isOfType && callsIn(loop).has(name) ? staying(held) : held)]);
+      needs.set(helper.name, [...always, ...holding(candidates)]);
     }
   return needs;
 }
@@ -395,6 +386,7 @@ function proveGroup(
   needs: Needs,
   split: Split,
 ): Checked {
+  const types = typesOf(library.code);
   // A goal with one answer at most does not need a helper for its answers.
   const counts = new Map(
     members.map(({ name, helper }) => [name, helper?.result === "answers" ? 2 : 0]),
@@ -425,7 +417,7 @@ function proveGroup(
               .slice(0, split.loops + 1)
               .at(-1);
       const count = helperCounts[counts.get(name) ?? 0] ?? "iterates";
-      const found = withGuesses ? helperGuesses(helper, relied) : [];
+      const found = withGuesses ? helperGuesses(helper, relied, types) : [];
       const sides =
         apart === undefined
           ? [relied]
@@ -682,7 +674,7 @@ export function proveProgram(source: string): readonly Proof[] {
   // is kept too: `even[n]` in a body.
   const tests = all.filter(
     ({ recursive, count, lambda }) =>
-      recursive && count === "decides" && returnsArgument(lambda, true),
+      recursive && count === "decides" && returnsArgument(lambda, "any"),
   );
   const wanted = new Set([...typesIn(all), ...tests.map(({ name }) => name)]);
   const types = new Set<string>();

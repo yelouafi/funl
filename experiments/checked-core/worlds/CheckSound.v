@@ -233,7 +233,7 @@ Variable own : list promise.
 Variable current : list exp.
 Variable real : target -> proc.
 Fixpoint allowed who p xs := match who with
-  | Earlier _ => True | Listed f | Headed f => allowed f p xs
+  | Earlier _ => True | Listed f | Headed f | Everywhere _ f => allowed f p xs
   | Self => less_than (measured en p xs) (map (fun e => num (eval en e)) current) = true end.
 Lemma descends_sound old : forall new, descends w old new = Good tt ->
   below (map (fun e => num (eval en e)) new) (map (fun e => num (eval en e)) old) = true.

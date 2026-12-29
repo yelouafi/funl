@@ -55,7 +55,7 @@ Definition true_after (claims:world) : list bool :=
     | Ended learnt w rows => forallb (fun args => follows learnt w args f) rows
     | Called _ _ _ _ => true end) found) claims.
 
-Fixpoint base who := match who with Listed f | Headed f => base f | _ => who end.
+Fixpoint base who := match who with Listed f | Headed f | Everywhere _ f => base f | _ => who end.
 (* Which claims are true at every call of a relation, if there is one. *)
 Definition true_at who (claims:world) : list bool :=
   let calls := flat_map (fun e => match e with

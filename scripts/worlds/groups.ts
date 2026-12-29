@@ -79,7 +79,9 @@ export function link(goal: Goal, links: Links): Goal {
           ...Array.from({ length: width - inputs }, () => literal(0)),
           ...inner.args.slice(inputs),
         ];
-        return all([...literals, { ...inner, callee, args }]);
+        const { take } = inner;
+        const moved = typeof take === "object" ? { take: { each: take.each + 1 } } : {};
+        return all([...literals, { ...inner, ...moved, callee, args }]);
       }
       case "and":
         return all(inner.goals.map(visit));

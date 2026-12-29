@@ -11,9 +11,11 @@ Inductive val := Int (z:Z) | Tup (vs:list val).
 
 Inductive operator := Add | Sub | Mul.
 (* A relation that a goal can use: the one that is running, an earlier one,
-   and two that every relation brings along. [Listed f] has one answer, the
-   tuple of all results of f. [Headed f] has only the first answer of f. *)
-Inductive target := Self | Earlier (i:nat) | Listed (who:target) | Headed (who:target).
+   and some that every relation brings along. [Listed f] has one answer, the
+   tuple of all results of f. [Headed f] has only the first answer of f.
+   [Everywhere n f] takes a tuple as argument n, and has one answer, that
+   tuple, if f has an answer for each item of it in that place. *)
+Inductive target := Self | Earlier (i:nat) | Listed (who:target) | Headed (who:target) | Everywhere (n:nat) (who:target).
 (* Which answer of a call: the first one, or any of them. *)
 Inductive index := First | Any (d:nat).
 (* A symbolic value. [Res] is a place of an answer of a call. *)

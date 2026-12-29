@@ -86,7 +86,8 @@ Definition op_eqb a b := match a,b with Add,Add | Sub,Sub | Mul,Mul => true | _,
 Fixpoint target_eqb a b :=
   match a,b with
   | Self,Self => true | Earlier i,Earlier j => i =? j
-  | Listed f,Listed g | Headed f,Headed g => target_eqb f g | _,_ => false
+  | Listed f,Listed g | Headed f,Headed g => target_eqb f g
+  | Everywhere n f,Everywhere m g => (n =? m) && target_eqb f g | _,_ => false
   end.
 Definition index_eqb a b := match a,b with First,First => true | Any i,Any j => i =? j | _,_ => false end.
 Fixpoint exp_eqb (a b:exp) : bool :=
@@ -444,8 +445,8 @@ Definition across w : world :=
   flat_map (fun f => match f with
     | (Eq a b,true) => copies w a b ++ copies w b a
     | _ => [] end) w ++ w.
+Definition with_items ps w : world := fold_left (fun known p => about_item known p ++ known) ps w.
 Definition informed w q : world :=
-  fold_left (fun known p => about_item known p ++ known)
-    (unique_parts (flat_map (fun f => query_parts (fst f)) w ++ query_parts q)) (across (across w)).
+  with_items (unique_parts (flat_map (fun f => query_parts (fst f)) w ++ query_parts q)) (across (across w)).
 Definition decide w q : option bool :=
   match decide_plain w q with Some b => Some b | None => decide_plain (informed w q) q end.

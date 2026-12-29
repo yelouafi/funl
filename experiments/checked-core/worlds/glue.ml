@@ -58,11 +58,13 @@ let rec target = function
   | Word "self" -> Self
   | Node [Word "listed"; who] -> Listed (target who)
   | Node [Word "headed"; who] -> Headed (target who)
+  | Node [Word "everywhere"; n; who] -> Everywhere (nat n, target who)
   | x -> Earlier (nat x)
 let rec show_target = function
   | Self -> "self" | Earlier i -> show_nat i
   | Listed who -> "(listed " ^ show_target who ^ ")"
   | Headed who -> "(headed " ^ show_target who ^ ")"
+  | Everywhere (n, who) -> "(everywhere " ^ show_nat n ^ " " ^ show_target who ^ ")"
 let rec exp = function
   | Node [Word "arg"; k] -> Arg (nat k)
   | Node [Word "const"; n] -> Const (z n)

@@ -55,7 +55,7 @@ Proof.
 Qed.
 Lemma op_eqb_true a b : op_eqb a b = true -> a = b. Proof. destruct a,b; simpl; congruence. Qed.
 Lemma target_eqb_true a : forall b, target_eqb a b = true -> a = b.
-Proof. induction a; intros []; simpl; try congruence; [rewrite Nat.eqb_eq; congruence| |]; intros H; f_equal; auto. Qed.
+Proof. induction a; intros []; simpl; try congruence; [rewrite Nat.eqb_eq; congruence| | |]; intros H; try (apply andb_true_iff in H as [N H]; apply Nat.eqb_eq in N); f_equal; auto. Qed.
 Lemma index_eqb_true a b : index_eqb a b = true -> a = b.
 Proof. destruct a,b; simpl; try congruence. rewrite Nat.eqb_eq; congruence. Qed.
 Lemma exp_eqb_true a : forall b, exp_eqb a b = true -> a = b.
@@ -557,13 +557,13 @@ Proof.
   assert (C: sat en (copies w a b ++ copies w b a)) by (apply sat_app; now apply copies_sat).
   unfold sat in C. rewrite forallb_forall in C. exact (C _ F).
 Qed.
-Lemma informed_sat w q : sat en w -> sat en (informed w q).
+Lemma with_items_sat ps : forall w, sat en w -> sat en (with_items ps w).
 Proof.
-  intros S. unfold informed. generalize (unique_parts (flat_map (fun f => query_parts (fst f)) w ++ query_parts q)).
-  intros ps. apply across_sat,across_sat in S. revert S. generalize (across (across w)). clear w. intros w S.
-  revert w S. induction ps as [|p ps IH]; intros w S; [exact S|]. cbn [fold_left]. apply IH.
+  unfold with_items. induction ps as [|p ps IH]; intros w S; [exact S|]. cbn [fold_left]. apply IH.
   unfold sat. rewrite forallb_app. apply andb_true_iff; split; [now apply about_item_sat|exact S].
 Qed.
+Lemma informed_sat w q : sat en w -> sat en (informed w q).
+Proof. intros S. now apply with_items_sat,across_sat,across_sat. Qed.
 Theorem decide_sound w q b : sat en w -> decide w q = Some b -> holds en q = b.
 Proof.
   intros S. unfold decide. destruct (decide_plain w q) eqn:D; [intros [= <-]; now apply (decide_plain_sound w)|].

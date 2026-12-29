@@ -53,12 +53,18 @@ Proof.
   destruct (invoke _ _ _ _ g d xs) as [a|h]; simpl in *; [|exact R].
   destruct R as (b&->&R). exists b; split; auto. now apply pointwise_rows.
 Qed.
+Lemma all_answer_more f g n vs : forall xs, (forall ys, outs QD eq (f ys) (g ys)) -> outs QD eq (all_answer f n vs xs) (all_answer g n vs xs).
+Proof.
+  induction vs as [|v vs IH]; intros xs H; cbn [all_answer]; [apply outs_good; reflexivity|]. eapply outs_bind; [apply H|].
+  intros rows rows' <-. destruct rows; [apply outs_good; reflexivity|now apply IH].
+Qed.
 Lemma reach_more s1 s2 e1 e2 who : (forall ys, outs QD eq (s1 ys) (s2 ys)) -> (forall i ys, outs QD eq (e1 i ys) (e2 i ys)) ->
   forall ys, outs QD eq (reach s1 e1 who ys) (reach s2 e2 who ys).
 Proof.
-  intros S E; induction who; intros ys; cbn [reach]; auto; unfold listed,headed; specialize (IHwho ys);
-    (destruct (reach s1 e1 who ys) as [rs|h]; simpl in *;
-      [destruct IHwho as (b&->&<-); eexists; split; reflexivity|destruct IHwho as [->| ->]; [left|right]; reflexivity]).
+  intros S E; induction who; intros ys; cbn [reach]; auto; unfold listed,headed,everywhere.
+  1,2: eapply outs_bind; [apply IHwho|]; intros rows rows' <-; apply outs_good; reflexivity.
+  destruct (nth n ys None) as [[z|vs]|]; try (apply outs_stop). eapply outs_bind; [now apply all_answer_more|].
+  intros b b' <-. apply outs_good. reflexivity.
 Qed.
 Lemma run_more n : forall m code xs, n <= m -> outs QD eq (run n code xs) (run m code xs).
 Proof.

@@ -348,6 +348,7 @@ export function unguarded(goal: Goal, nameOf: (callee: string) => string | null)
  */
 export type Backwards = (callee: string, known: readonly boolean[], ahead: boolean) => string;
 
+export type Tests = ReadonlyMap<string, number>;
 /** What collects or uses the answers of a condition. */
 type Use =
   | { readonly kind: "all"; readonly item: number }
@@ -357,6 +358,8 @@ interface Shared {
   readonly helpers: Helper[];
   /** Relations that may give several answers. */
   readonly several: ReadonlySet<string>;
+  /** Functions that return the argument at a place, if they have an answer. */
+  readonly tests: Tests;
   /** The function, and those that are defined together with it. */
   readonly recursive: ReadonlySet<string>;
   readonly backwards: Backwards;
@@ -523,6 +526,8 @@ class Lowering {
     own: number,
     known: Known,
   ): Goal {
+    const every = this.everyItem(goals, use, whole, known);
+    if (every !== null) return every;
     const plan = planFor(goals, known);
     if (this.givesSeveral(goals)) return this.collectAnswers(goals, use, whole, own, known);
     switch (plan.kind) {
@@ -576,6 +581,50 @@ class Lowering {
         });
       }
     }
+  }
+
+  /**
+   * `for (x: xs) { test[x] }` needs no helper: each item has to pass, and as
+   * the test returns its argument, the loop returns xs.
+   */
+  private everyItem(goals: readonly Goal[], use: Use, whole: number, known: Known): Goal | null {
+    if (use.kind !== "for") return null;
+    const body = steps(use.body);
+    const others = [...goals, ...body].filter(({ kind }) => kind !== "same" && kind !== "called");
+    const [search, call, ...more] = others;
+    if (search?.kind !== "item" || call?.kind !== "call" || more.length > 0) return null;
+    const at = this.shared.tests.get(call.callee);
+    if (at === undefined || call.take !== undefined || !goals.includes(search)) return null;
+    // Places that are the same as the item, and as the result of the test.
+    const equalTo = (place: number): ReadonlySet<number> => {
+      const found = new Set([place]);
+      for (let size = 0; size < found.size;) {
+        size = found.size;
+        for (const each of [...goals, ...body])
+          if (each.kind === "same" && (found.has(each.left) || found.has(each.right)))
+            found.add(each.left).add(each.right);
+      }
+      return found;
+    };
+    const { args, callee } = call;
+    const [result = whole] = args.slice(-1);
+    const item = equalTo(search.result);
+    const isOther = (place: number) => known.has(place) && !item.has(place);
+    const isEach =
+      known.has(search.tuple) &&
+      !equalTo(search.index).has(search.result) &&
+      equalTo(search.index).size === 1 &&
+      !known.has(search.index) &&
+      [...item, ...equalTo(result)].every((place) => !known.has(place)) &&
+      equalTo(result).has(use.item) &&
+      args.slice(0, -1).every((place, index) => (index === at ? item.has(place) : isOther(place)));
+    if (!isEach) return null;
+    const found = this.fresh();
+    const given = args.slice(0, -1).map((place, index) => (index === at ? search.tuple : place));
+    return all([
+      { kind: "call", callee, args: [...given, found], take: { each: at } },
+      same(whole, found),
+    ]);
   }
 
   /**
@@ -876,6 +925,7 @@ export function lower(
   body: Goal,
   inputs: number,
   several: ReadonlySet<string>,
+  tests: Tests,
   recursive: ReadonlySet<string>,
   backwards: Backwards,
   ahead = false,
@@ -886,6 +936,7 @@ export function lower(
   const lowering = new Lowering(name, next, [...known], {
     helpers,
     several,
+    tests,
     recursive,
     backwards,
     ahead,

@@ -7,9 +7,10 @@ import checker from "./worlds.cjs";
 export type Operator = "+" | "-" | "*";
 /**
  * What a call takes of the callee's answers, when not each of them in turn:
- * the tuple of all results, or the first answer.
+ * the tuple of all results, or the first answer. With `each`, that argument is
+ * a tuple, and the call has one answer if the callee has one for every item.
  */
-export type Take = "all" | "first";
+export type Take = "all" | "first" | { readonly each: number };
 export type Goal =
   | { readonly kind: "yes" | "no" }
   /** Does nothing. What follows came from a function that is called here. */
@@ -148,8 +149,11 @@ function integerText(value: bigint): string {
   if (value === 0n) return "0";
   return value > 0n ? `+${value.toString(2)}` : `-${(-value).toString(2)}`;
 }
-const takenText = (target: string, take: Take | undefined): string =>
-  take === undefined ? target : `(${take === "all" ? "listed" : "headed"} ${target})`;
+function takenText(target: string, take: Take | undefined): string {
+  if (take === undefined) return target;
+  if (typeof take === "object") return `(everywhere ${take.each} ${target})`;
+  return `(${take === "all" ? "listed" : "headed"} ${target})`;
+}
 /** The target that a relation's calls to a name have. */
 type Targets = (callee: string) => string;
 function goalText(goal: Goal, targets: Targets): string {
@@ -326,15 +330,21 @@ class Answers {
   }
   private callOf(parts: readonly Tree[]): Call {
     const [first] = parts;
-    // (listed f) or (headed f); the translation never nests them.
-    const [form, inside] = typeof first === "object" ? first.items : [undefined, first];
-    const target = word(inside);
+    // (listed f), (headed f) or (everywhere n f); the translation never nests them.
+    const [form, ...rest] = typeof first === "object" ? first.items : [];
+    const target = word(typeof first === "object" ? rest.at(-1) : first);
+    const takes = new Map<Tree | undefined, Take>([
+      ["listed", "all"],
+      ["headed", "first"],
+      ["everywhere", { each: Number(rest[0]) }],
+    ]);
+    const take = takes.get(form);
     const callee = this.code[target === "self" ? 0 : Number(target) + 1]?.name;
     if (callee === undefined) throw unexpected(target);
     const [, args, which] = parts;
     return {
       callee,
-      ...(form === undefined ? {} : { take: form === "listed" ? "all" : "first" }),
+      ...(take === undefined ? {} : { take }),
       args: items(args).map((arg) => (arg === "none" ? null : this.termOf(arg))),
       answer: which === "first" ? "first" : Number(word(which)),
     };

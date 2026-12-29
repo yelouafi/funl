@@ -19,7 +19,6 @@ import {
   upTo,
 } from "./claims.ts";
 import type { Claim, Term } from "./core.ts";
-import type { Layout } from "./groups.ts";
 import type { Helper } from "./loops.ts";
 import type { Conditions } from "./meaning.ts";
 
@@ -102,7 +101,11 @@ export function shapeOf({ parts, inputs, result }: Helper): Conditions {
 /** How far the index of a loop is from the end. */
 export const remaining = ({ tuple }: Helper): Term =>
   tuple === null ? zero : minus(length(place(tuple)), place(0));
-export function helperGuesses(helper: Helper, needs: Conditions): readonly Claim[] {
+export function helperGuesses(
+  helper: Helper,
+  needs: Conditions,
+  types: readonly string[],
+): readonly Claim[] {
   const { inputs, result, tuple } = helper;
   const whole = place(inputs);
   const left = remaining(helper);
@@ -116,6 +119,7 @@ export function helperGuesses(helper: Helper, needs: Conditions): readonly Claim
       : []),
     ...partsOf(helper).flatMap((value) => [
       ...guesses(inputs, needs, value),
+      ...ofTypes(value, types),
       ...(tuple === null ? [] : [atMost(size(place(tuple)), size(value), false)]),
     ]),
   ]).filter((claim) => !shapeOf(helper).some((other) => same(claim, other)));
@@ -135,6 +139,7 @@ export const indexNeeds = ({ tuple }: Helper): Conditions =>
 export function possibleNeeds(
   { captured, tuple }: Helper,
   known: Conditions,
+  types: readonly string[],
   holding: (claims: readonly Claim[]) => readonly Claim[],
 ): readonly Claim[] {
   const before = tuple === null ? 0 : 1;
@@ -150,7 +155,11 @@ export function possibleNeeds(
     ...integers.flatMap(aboutValue),
     ...pairs(integers, (left, right) => [atMost(left, right), atMost(left, right, false)]),
     ...others.flatMap((of) => integers.map((index) => atMost(length(of), index, false))),
-    ...others.flatMap((of) => [integer(of, false), ...aboutItems(of, known, integers)]),
+    ...others.flatMap((of) => [
+      integer(of, false),
+      ...aboutItems(of, known, integers),
+      ...ofTypes(of, types),
+    ]),
     ...pairs(others, (left, right) => [
       atMost(size(left), size(right)),
       atMost(size(right), size(left), false),
@@ -159,32 +168,12 @@ export function possibleNeeds(
     ]),
   ]);
 }
-/**
- * That the program's types accept what a loop is given. A loop may go through
- * a tuple that a type went through: then what is left for one is left for the
- * other, so the loop of the type accepts the same index and tuple.
- */
-export function typeNeeds(
-  { captured, tuple }: Helper,
-  tests: ReadonlyMap<string, Layout>,
-): readonly Claim[] {
-  const before = tuple === null ? 0 : 1;
-  const places = captured.map((_, at) => place(at + before));
-  return [...tests].flatMap(([by, { inputs }]) => {
-    const isLoop = by.includes(".");
-    if (isLoop && tuple === null) return [];
-    let rows: readonly (readonly Term[])[] = isLoop ? [[place(0)]] : [[]];
-    while (rows.length <= mostRows && (rows[0]?.length ?? inputs) < inputs)
-      rows = rows.flatMap((row) =>
-        places.filter((of) => !row.includes(of)).map((of) => [...row, of]),
-      );
-    return rows
-      .slice(0, mostRows)
-      .filter((args) => args.length === inputs)
-      .map((args): Claim => ({ kind: "accepted", by, args, truth: true }));
-  });
-}
-const mostRows = 24;
+/** That the program's own types accept a value, or each item of it. */
+export const ofTypes = (value: Term, types: readonly string[]): readonly Claim[] =>
+  types.flatMap((by): readonly Claim[] => [
+    { kind: "accepted", by, args: [value], truth: true },
+    each(value, { kind: "accepted", by, args: [place(0)], truth: true }),
+  ]);
 /**
  * Values that divide a loop in two: rounds up to there, and those after.
  * `for (x = xs[i]; i > 0) { x }` is shorter than xs because of round 0.

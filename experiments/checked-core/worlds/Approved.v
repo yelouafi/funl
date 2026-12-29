@@ -28,10 +28,11 @@ Definition keeps_promise p (xs:row val) (rows:list (row val)) :=
   Forall (fun r => length r = length xs /\ Forall (fun x => known (fun _:nat => x) 0 = true) r /\
                    (forall i v, nth i xs None = Some v -> nth i r None = Some v) /\ true_of r (gives p) = true) rows.
 
-Lemma places_eval ok e : over_places ok e = true -> forall a b, inputs_of a = inputs_of b -> eval a e = eval b e.
+(* Only the places that are mentioned matter. *)
+Definition alike ok a b := forall k, ok k = true -> nth k (inputs_of a) nowhere = nth k (inputs_of b) nowhere.
+Lemma places_agree ok e : over_places ok e = true -> forall a b, alike ok a b -> eval a e = eval b e.
 Proof.
   induction e using exp_all; simpl; intros O a b E; try discriminate; auto.
-  - now rewrite E.
   - f_equal. induction H; simpl in *; auto. apply andb_true_iff in O as [O1 O2]. f_equal; auto.
   - apply andb_true_iff in O as [O1 O2]. now rewrite (IHe1 O1 a b E),(IHe2 O2 a b E).
   - now rewrite (IHe O a b E).
@@ -39,14 +40,22 @@ Proof.
   - apply andb_true_iff in O as [O1 O2]. now rewrite (IHe1 O1 a b E),(IHe2 O2 a b E).
   - apply andb_true_iff in O as [O1 O2]. now rewrite (IHe1 O1 a b E),(IHe2 O2 a b E).
 Qed.
-Lemma query_eval q : forall ok, query_over ok q = true -> forall a b, inputs_of a = inputs_of b ->
+Lemma query_agree q : forall ok, query_over ok q = true -> forall a b, alike ok a b ->
   (says_type q = true -> kinds a = kinds b) -> holds a q = holds b q.
 Proof.
   induction q; intros ok O a' b' E Ek; cbn [query_over holds says_type] in *; try discriminate; try (apply andb_true_iff in O as [P Q]);
-    repeat match goal with H: over_places _ ?e = true |- _ => rewrite (places_eval _ _ H a' b' E); clear H end; try reflexivity.
-  2:{ rewrite (Ek eq_refl). f_equal. apply map_ext_in. intros e I. rewrite forallb_forall in O. exact (places_eval _ _ (O _ I) a' b' E). }
-  induction (items (eval b' e)) as [|v vs IH]; auto. cbn [forallb]. rewrite IH. f_equal. f_equal. apply (IHq _ Q); cbn; [now rewrite E|assumption].
+    repeat match goal with H: over_places _ ?e = true |- _ => rewrite (places_agree _ _ H a' b' E); clear H end; try reflexivity.
+  2:{ rewrite (Ek eq_refl). f_equal. apply map_ext_in. intros e I. rewrite forallb_forall in O. exact (places_agree _ _ (O _ I) a' b' E). }
+  induction (items (eval b' e)) as [|v vs IH]; auto. cbn [forallb]. rewrite IH. f_equal. f_equal. apply (IHq _ Q); [|exact Ek].
+  intros [|k] K; [reflexivity|]. exact (E k K).
 Qed.
+Lemma alike_same ok a b : inputs_of a = inputs_of b -> alike ok a b.
+Proof. intros E k _. now rewrite E. Qed.
+Lemma places_eval ok e : over_places ok e = true -> forall a b, inputs_of a = inputs_of b -> eval a e = eval b e.
+Proof. intros O a b E. apply (places_agree _ _ O). now apply alike_same. Qed.
+Lemma query_eval q : forall ok, query_over ok q = true -> forall a b, inputs_of a = inputs_of b ->
+  (says_type q = true -> kinds a = kinds b) -> holds a q = holds b q.
+Proof. intros ok O a b E. apply (query_agree _ _ O). now apply alike_same. Qed.
 (* Facts that say nothing of types do not depend on what these accept. *)
 Lemma plain_eval ok fs : forallb (fact_over ok) fs = true -> existsb (fun f => says_type (fst f)) fs = false ->
   forall a b, inputs_of a = inputs_of b -> forallb (fact_holds a) fs = forallb (fact_holds b) fs.
@@ -168,10 +177,171 @@ Qed.
 Lemma headed_formed p : well_formed p = true -> well_formed (headed_promise p) = true.
 Proof. exact (fun H => H). Qed.
 
+(* [Everywhere n f]: one call of f for each item of argument n. *)
+Lemma put_nth {X} n (v:X) xs k : n < length xs -> nth k (put n v xs) None = if k =? n then Some v else nth k xs None.
+Proof.
+  unfold put. revert n k; induction xs as [|x xs IH]; intros [|n] [|k] L; simpl in *; try lia; auto. apply IH. lia.
+Qed.
+Lemma put_length {X} n (v:X) xs : n < length xs -> length (put n v xs) = length xs.
+Proof. intros L. unfold put. rewrite app_length. cbn [length]. rewrite firstn_length,skipn_length. lia. Qed.
+Lemma given_put n v w xs : nth n xs None = Some w -> given (put n v xs) = given xs.
+Proof.
+  unfold put,given. revert n; induction xs as [|x xs IH]; intros [|n] N; simpl in *; try discriminate; [now subst|]. f_equal. now apply IH.
+Qed.
+Lemma as_item_holds n v (rs is:row val) q ok : query_over ok q = true ->
+  (forall k, ok k = true -> nth k (fill is) nowhere = if k =? n then v else nth k (fill rs) nowhere) ->
+  holds (Env (v::fill rs) (fun _ _ => []) (fun _ => 0) accepts) (subst_query (as_item n) q) = holds (reading is) q.
+Proof.
+  intros O H. set (at_ k := if k =? n then v else nth k (fill rs) nowhere).
+  set (big := Env (map at_ (seq 0 (S n + length (fill rs)))) (fun _ _ => []) (fun _ => 0) accepts).
+  assert (N: forall k, nth k (inputs_of big) nowhere = at_ k).
+  { intros k. cbn [big inputs_of]. destruct (Nat.lt_ge_cases k (S n + length (fill rs))) as [L|L].
+    - rewrite (nth_indep _ nowhere (at_ 0)) by (now rewrite map_length,seq_length). now rewrite map_nth,seq_nth.
+    - rewrite nth_overflow by (now rewrite map_length,seq_length). unfold at_. destruct (Nat.eqb_spec k n); [lia|]. now rewrite nth_overflow by lia. }
+  rewrite (subst_holds _ _ _ big).
+  - apply (query_agree _ _ O); [|reflexivity]. intros k K. rewrite N. symmetry. exact (H k K).
+  - split; [reflexivity|]. split; [now split|]. intros k. rewrite N. unfold at_,as_item. now destruct (k =? n).
+Qed.
+Definition lowers a b := (a = b \/ 0 <= a <= b)%Z.
+Lemma less_than_lower c a b : Forall2 lowers c a -> less_than a b = true -> less_than c b = true.
+Proof.
+  unfold less_than. intros H. rewrite (Forall2_length H). rewrite !andb_true_iff. intros [L B]; split; [exact L|]. clear L.
+  revert b B; induction H as [|c a cs as_ C H IH]; intros [|b bs] B; try discriminate; auto. cbn [below] in *.
+  assert (P: (0 <= b /\ c < b)%Z \/ (c = b /\ below cs bs = true)).
+  { apply orb_true_iff in B as [B|B]; apply andb_true_iff in B as [B1 B2].
+    - apply Z.leb_le in B1. apply Z.ltb_lt in B2. left. unfold lowers in C. destruct C as [->|C]; split; lia.
+    - apply Z.eqb_eq in B1. unfold lowers in C. destruct (Z.eq_dec c b) as [E|E]; [right; auto|left]. destruct C as [C|C]; [congruence|]. subst b. split; lia. }
+  apply orb_true_iff. destruct P as [[P1 P2]|[-> P2]].
+  - left. apply andb_true_iff. split; [now apply Z.leb_le|now apply Z.ltb_lt].
+  - right. now rewrite Z.eqb_refl,P2.
+Qed.
+Lemma item_lighter v vs : In v vs -> (0 <= weight v <= weight (Tup vs) - 1)%Z.
+Proof. intros I. pose proof (item_weight v vs I). pose proof (weight_pos v). change (weight (Tup vs)) with (1 + items_weight vs)%Z. lia. Qed.
+Lemma fill_put n v xs k : n < length xs -> nth k (fill (put n v xs)) nowhere = if k =? n then v else nth k (fill xs) nowhere.
+Proof. intros L. rewrite !fill_nth,put_nth by exact L. now destruct (k =? n). Qed.
+Lemma of_item_lower n v vs xs e e' : nth n xs None = Some (Tup vs) -> In v vs -> of_item n e = Some e' ->
+  lowers (num (eval (reading (put n v xs)) e)) (num (eval (reading xs) e')).
+Proof.
+  intros N I. assert (L: n < length xs) by (apply nth_error_Some; intros E; now rewrite (nth_error_nth' _ None) in N || (apply nth_error_None in E; rewrite nth_overflow in N)).
+  unfold of_item. destruct (exp_eqb e _) eqn:E.
+  - apply exp_eqb_true in E as ->. intros [= <-]. right. cbn [eval inputs_of reading num compute]. rewrite fill_put,Nat.eqb_refl,fill_nth,N by exact L.
+    pose proof (item_lighter v vs I). cbn [num]. lia.
+  - destruct (over_places _ e) eqn:O; [|discriminate]. intros [= <-]. left. f_equal. apply (places_agree _ _ O).
+    intros k K. cbn [reading inputs_of]. rewrite fill_put by exact L. now destruct (k =? n).
+Qed.
+Lemma present_map {A B} (f:A -> option B) xs ys : present (map f xs) = Some ys -> Forall2 (fun x y => f x = Some y) xs ys.
+Proof.
+  revert ys; induction xs as [|x xs IH]; intros ys H; simpl in H; [injection H as <-; constructor|].
+  destruct (f x) eqn:F; [|discriminate]. destruct (present (map f xs)) eqn:P; [|discriminate]. injection H as <-. constructor; auto.
+Qed.
+Lemma everywhere_parts n p q : In q (everywhere_promise n p) -> let last := pred (length (inputs p)) in
+  exists smaller, Forall2 (fun e e' => of_item n e = Some e') (measure p) smaller /\ (eff p = Succeeds \/ eff p = Decides) /\
+    result_only (inputs p) = true /\ n < last /\
+    q = Promise (inputs p) ((IsInt (Arg n),false)::map (for_all n) (needs p)) (eff p)
+           ((Eq (Arg last) (Arg n),true)::map (for_items n) (filter (without last) (gives p))) smaller.
+Proof.
+  unfold everywhere_promise. destruct (present _) as [smaller|] eqn:P; [|intros []]. apply present_map in P. intros Q.
+  assert (E: eff p = Succeeds \/ eff p = Decides) by (destruct (eff p); auto; destruct Q).
+  exists smaller. destruct (eff p) eqn:Ef; try (destruct E; discriminate); destruct (_ && _) eqn:R in Q; try destruct Q as [<-|[]];
+    try destruct Q; apply andb_true_iff in R as [R L]; apply Nat.ltb_lt in L; auto.
+Qed.
+Lemma for_items_formed n len f : n < len -> fact_over (fun k => k <? len) f = true -> fact_over (fun k => k <? len) (for_items n f) = true.
+Proof.
+  intros L F. unfold fact_over,for_items in *. cbn [fst query_over over_places]. apply andb_true_iff; split; [now apply Nat.ltb_lt|].
+  eapply query_over_subst; [|exact F]. intros k K. unfold as_item. destruct (k =? n); [reflexivity|exact K].
+Qed.
+Lemma everywhere_formed n p q : well_formed p = true -> In q (everywhere_promise n p) -> well_formed q = true.
+Proof.
+  intros W Q. apply everywhere_parts in Q as (smaller&M&_&R&L&->). unfold well_formed in *. cbn [inputs needs measure gives].
+  apply andb_true_iff in W as [W G]. apply andb_true_iff in W as [Ne Me]. rewrite forallb_forall in Ne,Me,G.
+  assert (In_: nth n (inputs p) false = true).
+  { unfold result_only in R. apply andb_true_iff in R as [_ R]. rewrite forallb_forall in R.
+    assert (Z: inputs p <> []) by (intros E; rewrite E in L; simpl in L; lia). rewrite (last_split _ false Z),app_nth1 by (rewrite removelast_length; exact L).
+    apply R,nth_In. rewrite removelast_length. exact L. }
+  apply andb_true_iff; split; [apply andb_true_iff; split|]; cbn [forallb].
+  - apply andb_true_iff; split; [exact In_|]. apply forallb_forall. intros f F. apply in_map_iff in F as (g&<-&F). specialize (Ne _ F).
+    unfold for_all. destruct (without n g); [exact Ne|]. unfold fact_over,for_items in *. cbn [fst query_over over_places]. rewrite In_. cbn [andb].
+    eapply query_over_subst; [|exact Ne]. intros k K. unfold as_item. destruct (k =? n); [reflexivity|exact K].
+  - apply forallb_forall. intros e' E. induction M as [|e e2 es es' O M IH]; [destruct E|]. destruct E as [<-|E].
+    + specialize (Me e (or_introl eq_refl)). unfold of_item in O. destruct (exp_eqb _ _); [injection O as <-; cbn [over_places]; now rewrite In_|].
+      destruct (over_places (fun k => negb (k =? n)) e); [|discriminate]. injection O as <-. exact Me.
+    + apply IH; auto. intros x X. apply Me. now right.
+  - apply andb_true_iff; split.
+    + unfold fact_over. cbn [fst query_over over_places]. apply andb_true_iff; split; apply Nat.ltb_lt; lia.
+    + apply forallb_forall. intros f F. apply in_map_iff in F as (g&<-&F). apply filter_In in F as [F _]. apply for_items_formed; [lia|]. exact (G _ F).
+Qed.
+(* What each call for an item needs, and what follows if all have answers. *)
+Lemma everywhere_fits n p q xs : well_formed p = true -> In q (everywhere_promise n p) -> fits_promise q xs ->
+  exists vs, nth n xs None = Some (Tup vs) /\ forall v, In v vs -> fits_promise p (put n v xs) /\
+    Forall2 lowers (measured (reading (put n v xs)) p (put n v xs)) (measured (reading xs) q xs).
+Proof.
+  intros W Q [G F]. apply everywhere_parts in Q as (smaller&M&_&R&L&->). cbn [inputs needs measure] in *.
+  unfold true_of in F. cbn [forallb] in F. apply andb_true_iff in F as [F1 F]. rewrite forallb_forall in F.
+  assert (Lx: length xs = length (inputs p)) by (rewrite <-G; unfold given; now rewrite map_length).
+  unfold fact_holds,reading in F1. cbn [fst snd holds eval inputs_of] in F1. rewrite fill_nth in F1.
+  destruct (nth n xs None) as [[z|vs]|] eqn:N; try discriminate. exists vs. split; [reflexivity|]. intros v V. split; [split|].
+  - rewrite (given_put _ _ _ _ N). exact G.
+  - unfold true_of. apply forallb_forall. intros f If. specialize (F _ (in_map _ _ _ If)). unfold for_all in F.
+    unfold well_formed in W. apply andb_true_iff in W as [W _]. apply andb_true_iff in W as [W _]. rewrite forallb_forall in W. specialize (W _ If).
+    destruct (without n f) eqn:O.
+    + rewrite <-F. unfold fact_holds. f_equal. apply (query_agree _ _ O); [|reflexivity]. intros k K. cbn [reading inputs_of].
+      rewrite fill_put by lia. now destruct (k =? n).
+    + unfold for_items,fact_holds,reading in F. cbn [fst snd holds eval inputs_of answers followed kinds] in F. rewrite fill_nth,N in F. cbn [items] in F.
+      apply eqb_prop in F. rewrite forallb_forall in F. specialize (F _ V). unfold fact_holds. rewrite <-F. f_equal. symmetry.
+      eapply as_item_holds; [exact W|]. intros k _. apply fill_put. lia.
+  - unfold measured. cbn [measure]. clear - M N V. induction M as [|e e' es es' O M IH]; cbn [map]; constructor; auto.
+    pose proof (of_item_lower n v vs xs e e' N V O) as X. exact X.
+Qed.
+Lemma everywhere_keeps n p q xs vs (b:bool) : well_formed p = true -> In q (everywhere_promise n p) -> given xs = inputs q -> nth n xs None = Some (Tup vs) ->
+  (if b then forall v, In v vs -> exists r rows, keeps_promise p (put n v xs) (r::rows) else exists v, In v vs /\ keeps_promise p (put n v xs) []) ->
+  keeps_promise q xs (if b then [removelast xs ++ [Some (Tup vs)]] else []).
+Proof.
+  intros W Q G N H. apply everywhere_parts in Q as (smaller&_&E&R&L&->). cbn [inputs] in G. set (lst := pred (length (inputs p))) in *.
+  destruct b.
+  2:{ destruct H as (v&_&C&_). split; [exact C|constructor]. }
+  split; [destruct E as [E|E]; cbn [eff]; rewrite E; reflexivity|]. constructor; [|constructor].
+  rewrite <-G in R. destruct (result_only_split _ R) as (ys&->). rewrite removelast_last.
+  assert (Ly: length (inputs p) = S (length ys)) by (rewrite <-G; unfold given; rewrite map_length,app_length,map_length; simpl; lia).
+  assert (El: lst = length ys) by (unfold lst; rewrite Ly; reflexivity).
+  assert (Fl: fill (map Some ys ++ [Some (Tup vs)]) = ys ++ [Tup vs]) by (unfold fill; rewrite map_app; f_equal; apply fill_some).
+  assert (Ny: nth n ys nowhere = Tup vs).
+  { rewrite app_nth1 in N by (rewrite map_length; lia). rewrite (nth_indep _ None (Some nowhere)) in N by (rewrite map_length; lia).
+    rewrite (map_nth Some) in N. congruence. }
+  repeat split.
+  - rewrite !app_length. reflexivity.
+  - apply Forall_app; split; [|repeat constructor]. clear. induction ys; constructor; auto.
+  - intros i v I. destruct (Nat.lt_ge_cases i (length (map Some ys))) as [X|X].
+    + rewrite app_nth1 in * by exact X. exact I.
+    + rewrite app_nth2 in I by exact X. destruct (i - _) as [|[|?]]; discriminate.
+  - unfold true_of. cbn [gives forallb]. apply andb_true_iff; split.
+    { unfold fact_holds,reading. cbn [fst snd holds eval inputs_of]. rewrite Fl,El,(app_nth2 ys _ nowhere (le_n _)),Nat.sub_diag,app_nth1,Ny by lia.
+      cbn [nth]. replace (val_eqb _ _) with true; [reflexivity|]. symmetry. now apply val_eqb_true. }
+    apply forallb_forall. intros f If. apply in_map_iff in If as (g&<-&If). apply filter_In in If as [If O].
+    unfold fact_holds,for_items,reading. cbn [fst snd holds eval inputs_of answers followed kinds]. rewrite Fl,app_nth1,Ny by lia. cbn [items].
+    rewrite eqb_true_iff. apply forallb_forall. intros v V. destruct (H v V) as (r&rows&_&K). apply Forall_inv in K as (Lr&Kr&Er&T).
+    unfold true_of in T. rewrite forallb_forall in T. specialize (T _ If). unfold fact_holds in T. rewrite <-T. f_equal. rewrite <-Fl.
+    apply (as_item_holds n v _ r _ _ O). intros k Kk. rewrite negb_true_iff in Kk. apply Nat.eqb_neq in Kk. rewrite El in Kk.
+    assert (Ln: n < length (map Some ys ++ [None])) by (rewrite app_length,map_length; simpl; lia). rewrite put_length in Lr by exact Ln.
+    rewrite Fl. destruct (Nat.lt_ge_cases k (length ys)) as [Y|Y].
+    2:{ assert (n <> k) by lia. rewrite (proj2 (Nat.eqb_neq k n)) by lia. rewrite !nth_overflow; auto.
+        - rewrite app_length. simpl. lia.
+        - unfold fill. rewrite map_length,Lr,app_length,map_length. simpl. lia. }
+    rewrite fill_nth. erewrite (Er k (if k =? n then v else nth k ys nowhere)).
+    + destruct (k =? n); [reflexivity|]. now rewrite app_nth1.
+    + rewrite put_nth by exact Ln. destruct (k =? n); [reflexivity|]. rewrite app_nth1 by (rewrite map_length; lia).
+      rewrite (nth_indep _ None (Some nowhere)) by (rewrite map_length; lia). now rewrite (map_nth Some).
+Qed.
+
 Lemma absurd_sound en w : sat en w -> absurd w = true -> False.
 Proof.
   intros S. unfold absurd. rewrite orb_true_iff. intros [A|A]; [|eapply contradicts_sound; [exact S| |exact A]; constructor].
-  apply existsb_exists in A as ([q b]&F&A). destruct q; try discriminate. destruct (surely_int w e) as [c|] eqn:C; [|discriminate].
+  apply existsb_exists in A as ([q b]&F&A).
+  assert (Two: forall u, sat en u -> b = false -> existsb (fun g => query_eqb q (fst g) && snd g) u = true -> False).
+  { intros u Su -> X. apply existsb_exists in X as ([q' b']&F'&X). apply andb_true_iff in X as [X Y]. cbn [fst snd] in *. apply query_eqb_true in X as <-. subst b'.
+    unfold sat in S,Su. rewrite forallb_forall in S,Su. pose proof (S _ F) as S1. pose proof (Su _ F') as S2. unfold fact_holds in S1,S2. cbn [fst snd] in S1,S2.
+    destruct (holds en q); discriminate. }
+  destruct q; try discriminate; try (destruct b; [discriminate|]; exact (Two _ S eq_refl A));
+    try (destruct b; [discriminate|]; exact (Two _ (with_items_sat en _ _ S) eq_refl A)). destruct (surely_int w e) as [c|] eqn:C; [|discriminate].
   apply (surely_int_sound _ _ _ _ S) in C. unfold sat in S. rewrite forallb_forall in S. specialize (S _ F). unfold fact_holds in S.
   cbn [fst snd holds] in S. rewrite C in S. destruct b,c; discriminate.
 Qed.
@@ -268,27 +438,51 @@ Definition level q ys := measured (reading ys) q ys.
 Hypothesis smaller_ends : forall q ys, In q (promises r) -> fits_promise q ys -> less_than (level q ys) (level p xs) = true ->
   exists rows, ends (map body (r::rest)) ys rows /\ keeps_promise q ys rows.
 Fixpoint open_b who q ys := match who with Earlier _ => true
-  | Listed f | Headed f => open_b f q ys | Self => less_than (level q ys) (level p xs) end.
+  | Listed f | Headed f | Everywhere _ f => open_b f q ys | Self => less_than (level q ys) (level p xs) end.
 Lemma open_same who q q' ys : measure q = measure q' -> open_b who q ys = open_b who q' ys.
 Proof. intros E. induction who; cbn [open_b]; auto. unfold level, measured. now rewrite E. Qed.
+Lemma open_lower who q q' ys ys' : Forall2 lowers (level q' ys') (level q ys) -> open_b who q ys = true -> open_b who q' ys' = true.
+Proof. intros H. induction who; cbn [open_b]; auto. now apply less_than_lower. Qed.
 Definition proper who ys := existsb (fun q => fits_b q ys && open_b who q ys) (offers library (promises r) who).
 
+(* All calls for the items end, so some budget is enough for all of them. *)
+Lemma all_answer_ends who n q ys : (forall v vs, In v vs -> fits_promise q (put n v ys) -> open_b who q (put n v ys) = true ->
+    exists rows, (exists k, forall m, k <= m -> bounded m who (put n v ys) = Good rows) /\ keeps_promise q (put n v ys) rows) ->
+  forall vs, (forall v, In v vs -> fits_promise q (put n v ys) /\ open_b who q (put n v ys) = true) ->
+  exists b, (exists k, forall m, k <= m -> all_answer (bounded m who) n vs ys = Good b) /\
+    if b then forall v, In v vs -> exists r0 rows, keeps_promise q (put n v ys) (r0::rows) else exists v, In v vs /\ keeps_promise q (put n v ys) [].
+Proof.
+  intros H vs; induction vs as [|v vs IH]; intros A.
+  - exists true. split; [exists 0; reflexivity|]. intros v [].
+  - destruct (A v (or_introl eq_refl)) as [F O]. destruct (H v [v] (or_introl eq_refl) F O) as (rows&(k&K)&P).
+    destruct rows as [|r0 rows].
+    + exists false. split; [|exists v; split; [now left|exact P]]. exists k. intros m M. cbn [all_answer]. now rewrite K.
+    + destruct IH as (b&(k'&K')&B); [intros u U; apply A; now right|]. exists b. split.
+      * exists (Nat.max k k'). intros m M. cbn [all_answer]. rewrite K by lia. cbn [bind]. apply K'. lia.
+      * destruct b; [intros u [<-|U]; eauto|]. destruct B as (u&U&B). exists u. split; [now right|exact B].
+Qed.
 Lemma proper_ends who ys : proper who ys = true -> exists rows,
   (exists n, forall m, n <= m -> bounded m who ys = Good rows) /\
   forall q, In q (offers library (promises r) who) -> fits_promise q ys -> open_b who q ys = true -> keeps_promise q ys rows.
 Proof.
   assert (one: forall q, In q (offers library (promises r) who) -> fits_promise q ys -> open_b who q ys = true ->
      exists rows, (exists n, forall m, n <= m -> bounded m who ys = Good rows) /\ keeps_promise q ys rows).
-  { induction who as [|i|f IH|f IH]; intros q Q F O; cbn [offers open_b reach] in *.
+  { pose proof formed as Fo. specialize (Fo who). revert ys Fo. induction who as [|i|f IH|f IH|n f IH]; intros ys Fo q Q F O; cbn [offers open_b reach] in *.
     - now apply smaller_ends.
     - now apply earlier.
     - apply in_map_iff in Q as (q'&<-&Q). apply filter_In in Q as [Q R].
-      rewrite (open_same f _ q') in O by reflexivity. destruct (IH q' Q F O) as (rows&(n&N)&K). eexists. split.
+      rewrite (open_same f _ q') in O by reflexivity. destruct (IH ys (formed f) q' Q F O) as (rows&(n&N)&K). eexists. split.
       + exists n. intros m M. unfold listed. rewrite N by exact M. reflexivity.
       + apply listed_keeps; auto. apply (proj1 F).
-    - apply in_map_iff in Q as (q'&<-&Q). rewrite (open_same f _ q') in O by reflexivity. destruct (IH q' Q F O) as (rows&(n&N)&K). eexists. split.
+    - apply in_map_iff in Q as (q'&<-&Q). rewrite (open_same f _ q') in O by reflexivity. destruct (IH ys (formed f) q' Q F O) as (rows&(n&N)&K). eexists. split.
       + exists n. intros m M. unfold headed. rewrite N by exact M. reflexivity.
-      + now apply headed_keeps. }
+      + now apply headed_keeps.
+    - apply in_flat_map in Q as (q'&Q&E). pose proof (formed f _ Q) as W. destruct (everywhere_fits n q' q ys W E F) as (vs&N&A).
+      destruct (all_answer_ends f n q' ys (fun v _ _ => IH (put n v ys) (formed f) q' Q) vs) as (b&(k&K)&B).
+      { intros v V. destruct (A v V) as [A1 A2]. split; [exact A1|]. eapply open_lower; [exact A2|exact O]. }
+      eexists. split.
+      + exists k. intros m M. unfold everywhere. rewrite N,K by exact M. reflexivity.
+      + apply (everywhere_keeps n q' q ys vs b W E (proj1 F) N B). }
   unfold proper. intros H. apply existsb_exists in H as (q&Q&H). apply andb_true_iff in H as [F O]. apply fits_b_true in F.
   destruct (one q Q F O) as (rows&(n&N)&_). exists rows. split; [eauto|]. intros q' Q' F' O'.
   destruct (one q' Q' F' O') as (rows'&(k&K)&P). replace rows with rows'; auto.
@@ -308,8 +502,9 @@ Definition reply who ys : list (row val) :=
 Definition by_promise who ys : out (list (row val)) := if proper who ys then Good (reply who ys) else stop NoDirection.
 Lemma bounded_stable who ys n m rows : n <= m -> bounded n who ys = Good rows -> bounded m who ys = Good rows.
 Proof.
-  revert rows; induction who; intros rows L; cbn [reach]; try (now apply run_stable); unfold listed,headed;
-    destruct (reach _ _ who ys) as [rs|] eqn:E in |- * at 1; try discriminate; rewrite (IHwho _ L E); auto.
+  intros L H. pose proof (reach_more (run n (map body (r::rest))) (run m (map body (r::rest))) (fun i => run n (skipn i (map body rest))) (fun i => run m (skipn i (map body rest)))
+    who (fun ys => run_more _ _ _ _ L) (fun i ys => run_more _ _ _ _ L) ys) as X.
+  cbv beta in *. rewrite H in X. destruct X as (b&X&<-). exact X.
 Qed.
 Lemma reply_good who ys : proper who ys = true ->
   (exists n, forall m, n <= m -> bounded m who ys = Good (reply who ys)) /\
@@ -345,11 +540,17 @@ Hypothesis P : forall who ys q, In q (offers library (promises r) who) -> matche
 Lemma seen_reach m i r' code : skipn i (map body rest) = body r'::code -> code = skipn (S i) (map body rest) -> forall who ys,
   bounded m (seen_from i who) ys = reach (run m (body r'::code)) (fun j => run m (skipn j code)) who ys.
 Proof.
-  intros E -> who. induction who as [|j|f IH|f IH]; intros ys; cbn [seen_from reach].
+  intros E -> who. induction who as [|j|f IH|f IH|n f IH]; intros ys; cbn [seen_from reach].
   - now rewrite E.
   - f_equal. rewrite skipn_skipn. f_equal. lia.
   - unfold listed. now rewrite IH.
   - unfold headed. now rewrite IH.
+  - unfold everywhere. destruct (nth n ys None) as [[z|vs]|]; auto. f_equal. induction vs as [|v vs IHv]; [reflexivity|]. cbn [all_answer].
+    rewrite IH. destruct (reach _ _ f _) as [[|]|]; auto.
+Qed.
+Lemma accepted_formed t q : well_formed (says_accepted t q) = true -> well_formed q = true.
+Proof.
+  unfold says_accepted. destruct (is_test q); auto. unfold well_formed. cbn [inputs needs measure gives]. rewrite forallb_app,!andb_true_iff. tauto.
 Qed.
 Lemma try_type_sound w i r' es srows : sat en w -> nth_error rest i = Some r' -> takes r' (map (eval en) es) = true ->
   try_type rest (promises r) (measure p) w i r' es = Good srows ->
@@ -407,7 +608,8 @@ Proof.
   specialize (IH F). cbn [unfold_types] in U. destruct q; auto. destruct (nth_error rest _) as [r'|] eqn:N; auto.
   destruct ((_ <? _) && _) eqn:G; auto. apply andb_true_iff in G as [L G]. apply Nat.ltb_lt in L.
   apply (surely_takes_sound _ _ _ Sw) in G.
-  2:{ intros q Q. apply (formed (Earlier (length rest - S kind))). cbn [offers]. rewrite nth_library,N. unfold offered. apply in_or_app; now right. }
+  2:{ intros q Q. apply (accepted_formed (length rest - S (length rest - S kind))). apply (formed (Earlier (length rest - S kind))). cbn [offers]. rewrite nth_library,N.
+      unfold offered. destruct (is_type r') eqn:Ty; [|unfold surely_takes in G; now rewrite Ty in G]. apply in_or_app; right. now apply in_map. }
   destruct (try_type _ _ _ _ _ _ _) as [rows|[]] eqn:E; auto; try discriminate.
   destruct (Bool.eqb _ b) eqn:B; auto. exfalso. pose proof (try_type_sound _ _ _ _ _ Sw N G E) as A.
   replace (length rest - S (length rest - S kind)) with kind in A by lia.
@@ -464,24 +666,33 @@ End Step.
 
 Lemma approve_skip i code : approve_all code = true -> approve_all (skipn i code) = true.
 Proof. revert i; induction code as [|r code IH]; intros [|i] H; auto. simpl in H. apply andb_true_iff in H as [H _]. now apply IH. Qed.
-Lemma type_formed t p : well_formed p = true -> forall q, In q (type_promises t p) -> well_formed q = true.
+Lemma is_formed t p b : is_test p = true -> fact_over (fun k => nth k (inputs p) false) (Is t (map Arg (seq 0 (pred (length (inputs p))))),b) = true.
 Proof.
-  unfold type_promises. intros W q Q. destruct (is_test p) eqn:T; [|destruct Q]. unfold is_test in T.
-  apply andb_true_iff in T as [T _]. apply andb_true_iff in T as [R _].
-  unfold well_formed in W. apply andb_true_iff in W as [W G]. apply andb_true_iff in W as [K0 M].
-  assert (N: forall b, fact_over (fun k => nth k (inputs p) false) (Is t (map Arg (seq 0 (pred (length (inputs p))))),b) = true).
-  { intros b. unfold fact_over. cbn [fst query_over]. apply forallb_forall. intros x X. apply in_map_iff in X as (k&<-&K). apply in_seq in K. cbn [over_places].
+  intros T. unfold is_test in T. apply andb_true_iff in T as [T _]. apply andb_true_iff in T as [R _].
+  unfold fact_over. cbn [fst query_over]. apply forallb_forall. intros x X. apply in_map_iff in X as (k&<-&K). apply in_seq in K. cbn [over_places].
     unfold result_only in R. apply andb_true_iff in R as [_ R]. rewrite forallb_forall in R.
     assert (Ne: inputs p <> []) by (intros E; rewrite E in K; simpl in K; lia).
     assert (N: nth k (inputs p) false = nth k (removelast (inputs p)) false).
     { rewrite (last_split _ false Ne) at 1. apply app_nth1. rewrite removelast_length. lia. }
-    rewrite N. apply R,nth_In. rewrite removelast_length. lia. }
+    rewrite N. apply R,nth_In. rewrite removelast_length. lia.
+Qed.
+Lemma type_formed t p : well_formed p = true -> forall q, In q (type_promises t p) -> well_formed q = true.
+Proof.
+  unfold type_promises. intros W q Q. destruct (is_test p) eqn:T; [|destruct Q]. pose proof (fun b => is_formed t p b T) as N.
+  unfold well_formed in W. apply andb_true_iff in W as [W G]. apply andb_true_iff in W as [K0 M].
   destruct Q as [<-|[<-|[]]]; unfold well_formed; cbn [inputs needs gives measure]; rewrite forallb_app; cbn [forallb]; rewrite N,K0,M; [exact G|reflexivity].
+Qed.
+Lemma says_accepted_formed t p : well_formed p = true -> well_formed (says_accepted t p) = true.
+Proof.
+  intros W. unfold says_accepted. destruct (is_test p) eqn:T; [|exact W]. unfold well_formed in *. cbn [inputs needs measure gives].
+  apply andb_true_iff in W as [-> G]. rewrite forallb_app,G. cbn [forallb andb]. rewrite andb_true_r. unfold fact_over. cbn [fst query_over].
+  apply forallb_forall. intros e E. apply in_map_iff in E as (k&<-&K). apply in_seq in K. cbn [over_places]. apply Nat.ltb_lt. lia.
 Qed.
 Lemma offered_formed t r : (forall q, In q (promises r) -> well_formed q = true) -> forall q, In q (offered t r) -> well_formed q = true.
 Proof.
-  intros H q Q. unfold offered in Q. apply in_app_or in Q as [Q|Q]; [|auto]. destruct (is_type r); [|destruct Q].
-  apply in_flat_map in Q as (p&P&Q). eapply type_formed; eauto.
+  intros H q Q. unfold offered in Q. destruct (is_type r); [|auto]. apply in_app_or in Q as [Q|Q].
+  - apply in_flat_map in Q as (p&P&Q). eapply type_formed; eauto.
+  - apply in_map_iff in Q as (p&<-&P). apply says_accepted_formed. auto.
 Qed.
 Lemma approve_own r code : approve_all (r::code) = true -> forall q, In q (promises r) -> well_formed q = true.
 Proof.
@@ -492,9 +703,10 @@ Lemma skipn_nth {A} (l:list A) i x : nth_error l i = Some x -> skipn i l = x::sk
 Proof. revert i; induction l as [|y l IH]; intros [|i] E; try discriminate; [now injection E as ->|exact (IH i E)]. Qed.
 Lemma approve_formed code who r : approve_all (r::code) = true -> forall q, In q (offers (library_of code) (promises r) who) -> well_formed q = true.
 Proof.
-  intros H. induction who as [|i|f IH|f IH]; intros q Q; cbn [offers] in Q; [eapply approve_own; eauto| | |].
+  intros H. induction who as [|i|f IH|f IH|n f IH]; intros q Q; cbn [offers] in Q; [eapply approve_own; eauto| | | |].
   2:{ apply in_map_iff in Q as (q'&<-&Q). apply filter_In in Q as [Q R]. apply listed_formed; auto. }
   2:{ apply in_map_iff in Q as (q'&<-&Q). apply headed_formed; auto. }
+  2:{ apply in_flat_map in Q as (q'&Q&E). eapply everywhere_formed; [|exact E]. auto. }
   rewrite nth_library in Q. destruct (nth_error code i) as [r'|] eqn:N; [|destruct Q].
   apply (approve_skip (S i)) in H. cbn [skipn] in H. rewrite (skipn_nth _ _ _ N) in H.
   eapply offered_formed; [|exact Q]. exact (approve_own _ _ H).
@@ -516,33 +728,60 @@ Proof.
   unfold true_of. apply (plain_eval _ _ W T). cbn [reading alone inputs_of]. apply fill_args.
 Qed.
 (* What a type promises follows from what its relation promises. *)
+Lemma accepted_what_runs r rest p ys rows : agrees (r::rest) accepts -> is_type r = true -> In p (promises r) -> well_formed p = true ->
+  is_test p = true -> given (map Some ys ++ [None]) = inputs p -> true_of (map Some ys ++ [None]) (needs p) = true ->
+  ends (map body (r::rest)) (map Some ys ++ [None]) rows ->
+  forall inp b, firstn (length ys) inp = ys -> holds (Env inp (fun _ _ => []) (fun _ => 0) accepts) (Is (length rest) (map Arg (seq 0 (pred (length (inputs p)))))) = b ->
+  b = (0 <? length rows).
+Proof.
+  intros A Ty P W T G Np E inp b Fi <-.
+  assert (L: length (inputs p) = S (length ys)) by (rewrite <-G; unfold given; rewrite map_length,app_length,map_length; simpl; lia).
+  cbn [holds kinds]. rewrite L. cbn [pred].
+  replace (map _ _) with ys.
+  - replace (length rest) with (length (r::rest) - S 0) by (simpl; lia). apply (A 0 r); [reflexivity| |exact E].
+    unfold takes. rewrite Ty. cbn [andb]. apply existsb_exists. exists p. split; [exact P|]. unfold fits_test.
+    rewrite T,L,Nat.eqb_refl. cbn [andb]. now rewrite <-(test_needs _ _ W T).
+  - rewrite map_map. cbn [eval inputs_of]. apply (nth_ext _ _ nowhere nowhere); [now rewrite map_length,seq_length|]. intros k K.
+    rewrite (nth_indep (map _ _) nowhere (nth 0 inp nowhere)) by (now rewrite map_length,seq_length).
+    rewrite (map_nth (fun k => nth k inp nowhere)),seq_nth by exact K. cbn [plus]. rewrite <-Fi at 1. rewrite <-(firstn_skipn (length ys) inp) at 2.
+    rewrite app_nth1; [reflexivity|]. rewrite Fi. exact K.
+Qed.
 Lemma offered_kept r rest : agrees (r::rest) accepts -> (forall p, In p (promises r) -> well_formed p = true) ->
   (forall p xs, In p (promises r) -> fits_promise p xs -> exists rows, ends (map body (r::rest)) xs rows /\ keeps_promise p xs rows) ->
   forall q xs, In q (offered (length rest) r) -> fits_promise q xs -> exists rows, ends (map body (r::rest)) xs rows /\ keeps_promise q xs rows.
 Proof.
-  intros A W H q xs Q F. unfold offered in Q. apply in_app_or in Q as [Q|Q]; [|auto]. destruct (is_type r) eqn:Ty; [|destruct Q].
-  apply in_flat_map in Q as (p&P&Q). unfold type_promises in Q. destruct (is_test p) eqn:T; [|destruct Q].
-  pose proof T as T'. unfold is_test in T'. apply andb_true_iff in T' as [T' Ef]. apply andb_true_iff in T' as [R _].
-  assert (G: given xs = inputs p) by (destruct F as [F _]; destruct Q as [<-|[<-|[]]]; exact F).
-  rewrite <-G in R. destruct (result_only_split _ R) as (ys&->).
-  assert (Np: true_of (map Some ys ++ [None]) (needs p) = true).
-  { destruct F as [_ F]. unfold true_of in *. destruct Q as [<-|[<-|[]]]; cbn [needs] in F; rewrite forallb_app in F; now apply andb_true_iff in F as [F _]. }
-  assert (Fp: fits_promise p (map Some ys ++ [None])) by (split; [exact G|exact Np]).
-  destruct (H p _ P Fp) as (rows&E&C&K). exists rows. split; [exact E|].
-  assert (L: length (inputs p) = S (length ys)) by (rewrite <-G; unfold given; rewrite map_length,app_length,map_length; simpl; lia).
-  assert (V: accepts (length rest) ys = (0 <? length rows)).
-  { replace (length rest) with (length (r::rest) - S 0) by (simpl; lia). apply (A 0 r); [reflexivity| |exact E].
-    unfold takes. rewrite Ty. cbn [andb]. apply existsb_exists. exists p. split; [exact P|]. unfold fits_test.
-    rewrite T,L,Nat.eqb_refl. cbn [andb]. rewrite <-(test_needs _ _ (W _ P) T). exact Np. }
-  assert (B: forall b, true_of (map Some ys ++ [None]) (needs p ++ [(Is (length rest) (map Arg (seq 0 (pred (length (inputs p))))),b)]) = Bool.eqb (0 <? length rows) b).
-  { intros b. unfold true_of in *. rewrite forallb_app,Np. cbn [forallb andb]. rewrite andb_true_r. unfold fact_holds,reading. cbn [fst snd holds kinds]. rewrite <-V. do 2 f_equal.
-    rewrite L. cbn [pred]. rewrite map_map. cbn [eval inputs_of]. rewrite fill_args.
-    apply (nth_ext _ _ nowhere nowhere); [now rewrite map_length,seq_length|]. intros k K'. rewrite map_length,seq_length in K'.
-    rewrite (nth_indep _ nowhere (nth 0 (ys ++ [nowhere]) nowhere)) by (now rewrite map_length,seq_length).
-    rewrite (map_nth (fun k => nth k (ys ++ _) nowhere)),seq_nth by exact K'. now rewrite app_nth1. }
-  destruct F as [_ F]. destruct Q as [<-|[<-|[]]]; cbn [needs] in F; rewrite B in F; unfold keeps_promise; cbn [eff gives].
-  - split; [|exact K]. destruct (eff p); try discriminate; destruct rows as [|? [|? ?]]; simpl in *; auto; discriminate.
-  - destruct rows; [split; [reflexivity|constructor]|discriminate].
+  intros A W H q xs Q F. unfold offered in Q. destruct (is_type r) eqn:Ty; [|auto]. apply in_app_or in Q as [Q|Q].
+  - apply in_flat_map in Q as (p&P&Q). unfold type_promises in Q. destruct (is_test p) eqn:T; [|destruct Q].
+    pose proof T as T'. unfold is_test in T'. apply andb_true_iff in T' as [T' Ef]. apply andb_true_iff in T' as [R _].
+    assert (G: given xs = inputs p) by (destruct F as [F _]; destruct Q as [<-|[<-|[]]]; exact F).
+    rewrite <-G in R. destruct (result_only_split _ R) as (ys&->).
+    assert (Np: true_of (map Some ys ++ [None]) (needs p) = true).
+    { destruct F as [_ F]. unfold true_of in *. destruct Q as [<-|[<-|[]]]; cbn [needs] in F; rewrite forallb_app in F; now apply andb_true_iff in F as [F _]. }
+    destruct (H p _ P (conj G Np)) as (rows&E&C&K). exists rows. split; [exact E|].
+    assert (B: forall b, true_of (map Some ys ++ [None]) (needs p ++ [(Is (length rest) (map Arg (seq 0 (pred (length (inputs p))))),b)]) = true -> (0 <? length rows) = b).
+    { intros b B. unfold true_of in B. rewrite forallb_app in B. apply andb_true_iff in B as [_ B]. cbn [forallb] in B. rewrite andb_true_r in B.
+      unfold fact_holds in B. cbn [fst snd] in B. apply eqb_prop in B. symmetry. unfold reading in B.
+      eapply (accepted_what_runs r rest p ys rows A Ty P (W _ P) T G Np E); [|exact B]. rewrite fill_args,firstn_app,Nat.sub_diag,firstn_all. apply app_nil_r. }
+    destruct F as [_ F]. destruct Q as [<-|[<-|[]]]; cbn [needs] in F; apply B in F; unfold keeps_promise; cbn [eff gives].
+    + split; [|exact K]. destruct (eff p); try discriminate; destruct rows as [|? [|? ?]]; simpl in *; auto; discriminate.
+    + destruct rows; [split; [reflexivity|constructor]|discriminate].
+  - apply in_map_iff in Q as (p&<-&P). unfold says_accepted in *. destruct (is_test p) eqn:T; [|auto]. destruct F as [G Np]. cbn [inputs needs] in G,Np.
+    destruct (H p _ P (conj G Np)) as (rows&E&C&K). exists rows. split; [exact E|]. split; [exact C|]. cbn [gives].
+    pose proof T as T'. unfold is_test in T'. apply andb_true_iff in T' as [T' _]. apply andb_true_iff in T' as [R _].
+    rewrite <-G in R. destruct (result_only_split _ R) as (ys&->).
+    apply Forall_forall. intros x X. rewrite Forall_forall in K. destruct (K _ X) as (Lx&Kx&Ex&Tx). repeat split; auto.
+    unfold true_of in *. rewrite forallb_app,Tx. cbn [forallb andb]. rewrite andb_true_r. unfold fact_holds. cbn [fst snd].
+    apply eqb_true_iff. rewrite (accepted_what_runs r rest p ys rows A Ty P (W _ P) T G Np E (fill x) _); [| |reflexivity].
+    + destruct rows; [destruct X|reflexivity].
+    + apply (nth_ext _ _ nowhere nowhere).
+      * rewrite firstn_length. unfold fill. rewrite map_length,Lx,app_length,map_length. simpl. lia.
+      * intros k K'. rewrite firstn_length in K'.
+        assert (Kl: k < length ys) by lia. assert (Fx: length (firstn (length ys) (fill x)) = length ys).
+        { rewrite firstn_length. unfold fill. rewrite map_length,Lx,app_length,map_length. simpl. lia. }
+        transitivity (nth k (fill x) nowhere).
+        { pose proof (app_nth1 (firstn (length ys) (fill x)) (skipn (length ys) (fill x)) nowhere) as Y. rewrite <-Y,firstn_skipn by lia. reflexivity. }
+        rewrite fill_nth. erewrite (Ex k (nth k ys nowhere)); [reflexivity|]. rewrite app_nth1 by (rewrite map_length; exact Kl).
+        rewrite (nth_indep _ None (Some nowhere)) by (rewrite map_length; exact Kl). now rewrite (map_nth Some).
 Qed.
 (* Measures of one length cannot go down forever. *)
 Lemma less_than_ends : well_founded (fun a b => less_than a b = true).
