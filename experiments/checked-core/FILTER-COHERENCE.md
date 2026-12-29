@@ -20,10 +20,10 @@ whole search gives 1, 2, 1, 2.
 Take `c` to be `FilterNum`. It keeps numbers and fails normally on tuples.
 Write `[]` for an empty tuple, which is one answer when used as a literal.
 
-| Search | Old summary | Filter after choice | Filter each alternative | Actual numeric answers |
-| --- | --- | --- | --- | --- |
-| `1 \| 2 \| []` | Any, exactly 3 | [0,3] | [2,2] | 1, 2 |
-| `1 \| [] \| []` | Any, exactly 3 | [0,3] | [1,1] | 1 |
+| Search          | Old summary    | Filter after choice | Filter each alternative | Actual numeric answers |
+| --------------- | -------------- | ------------------- | ----------------------- | ---------------------- |
+| `1 \| 2 \| []`  | Any, exactly 3 | [0,3]               | [2,2]                   | 1, 2                   |
+| `1 \| [] \| []` | Any, exactly 3 | [0,3]               | [1,1]                   | 1                      |
 
 [`previous_bounds`](FilterChecks.v) proves the four `countAt` results for
 every rank under a loose numeric contract. With a declaration of exactly
@@ -100,13 +100,13 @@ Eval compute in verdict Any (Number, single) [] (One nnt).        (* None *)
 
 ## What is proved
 
-| Claim | Coq result |
-| --- | --- |
-| The static counts agree with the actual completed search. Faults give no successful count. | [`profile_exact`](ShapeCounts.v) |
-| On the supported fragment the verdict is positive exactly when every input in the domain completes and meets the contract at positive depth. At depth zero the evaluator returns `Cut` and safety still holds. | [`verdict_exact`, `verdict_sound`](ShapeCounts.v) |
-| Sequencing distributes over producer choice for every continuation. It preserves the verdict under every declaration, including rejections. | [`apply_add`](ShapeCounts.v), [`profile_distributes`, `verdict_distributes`](FilterCoherence.v) |
-| The two filtering requirements that failed together at the old interface now hold together. | [`restored`, `filter_projection`](FilterCoherence.v) |
-| For supported expressions, equality of runs at depth one in every environment and on every input implies equality of profiles. Depth one suffices because the fragment has no recursive calls. | [`semantic_coherence`](FilterCoherence.v) |
+| Claim                                                                                                                                                                                                          | Coq result                                                                                      |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| The static counts agree with the actual completed search. Faults give no successful count.                                                                                                                     | [`profile_exact`](ShapeCounts.v)                                                                |
+| On the supported fragment the verdict is positive exactly when every input in the domain completes and meets the contract at positive depth. At depth zero the evaluator returns `Cut` and safety still holds. | [`verdict_exact`, `verdict_sound`](ShapeCounts.v)                                               |
+| Sequencing distributes over producer choice for every continuation. It preserves the verdict under every declaration, including rejections.                                                                    | [`apply_add`](ShapeCounts.v), [`profile_distributes`, `verdict_distributes`](FilterCoherence.v) |
+| The two filtering requirements that failed together at the old interface now hold together.                                                                                                                    | [`restored`, `filter_projection`](FilterCoherence.v)                                            |
+| For supported expressions, equality of runs at depth one in every environment and on every input implies equality of profiles. Depth one suffices because the fragment has no recursive calls.                 | [`semantic_coherence`](FilterCoherence.v)                                                       |
 
 The proofs also cover both identity laws for sequencing and choice,
 associativity of each, and returning a local immediately after binding it.

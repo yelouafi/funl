@@ -21,11 +21,11 @@ Assume one function implements `Self` and meets `q` on every numeric
 input. Does the body meet `q` on every numeric input, for **every** such
 function? This is [the open obligation](Safety.v).
 
-| Verdict | Guarantee |
-| --- | --- |
-| `Some true` | Every demanded operation avoids `Wrong`. Each answer has the promised shape. Every prefix respects the maximum. Exhausted searches also meet the minimum. This holds for the recursive definition at every unfolding depth. |
-| `Some false` | `explainContract q e` gives an input and a legal implementation of `Self` that violate the obligation. The actual recursive definition might behave differently. |
-| `None` | The input sweep and stream proof were inconclusive, at least one symbolic path failed or lacked information, and every concrete trial passed. |
+| Verdict      | Guarantee                                                                                                                                                                                                                   |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Some true`  | Every demanded operation avoids `Wrong`. Each answer has the promised shape. Every prefix respects the maximum. Exhausted searches also meet the minimum. This holds for the recursive definition at every unfolding depth. |
+| `Some false` | `explainContract q e` gives an input and a legal implementation of `Self` that violate the obligation. The actual recursive definition might behave differently.                                                            |
+| `None`       | The input sweep and stream proof were inconclusive, at least one symbolic path failed or lacked information, and every concrete trial passed.                                                                               |
 
 Ordinary failure ends a search with zero answers. It satisfies an optional
 contract. A demanded type error is `Wrong` and violates even `(Any, many)`.
@@ -175,13 +175,13 @@ that still require the symbolic plan can remain expensive.
 [The regression proofs](Review12Checks.v) preserve the review's original
 examples and test the new entry point alongside them.
 
-| Body under the optional contract | `decideOpen` | `checkContract` |
-| --- | --- | --- |
-| Unreachable error at `2x = 3`, at `3x = 4`, or after learning `x = 1` and testing `2x = 2` | Unknown | Proved |
-| `firstElement` and `unpack []` | Unknown | Proved |
-| `hidden` and `unpack [1;2]` | Unknown | Refuted |
-| On `x = 1`, use `f(1)` after checking `f(x)` | Unknown | Unknown |
-| On `x = y = 1`, use `f(y)` after checking `f(x)` | Unknown | Unknown |
+| Body under the optional contract                                                           | `decideOpen` | `checkContract` |
+| ------------------------------------------------------------------------------------------ | ------------ | --------------- |
+| Unreachable error at `2x = 3`, at `3x = 4`, or after learning `x = 1` and testing `2x = 2` | Unknown      | Proved          |
+| `firstElement` and `unpack []`                                                             | Unknown      | Proved          |
+| `hidden` and `unpack [1;2]`                                                                | Unknown      | Refuted         |
+| On `x = 1`, use `f(1)` after checking `f(x)`                                               | Unknown      | Unknown         |
+| On `x = y = 1`, use `f(y)` after checking `f(x)`                                           | Unknown      | Unknown         |
 
 In the last two rows rebuilding the call with the original variable
 still works. The plan does not substitute every learned equation into

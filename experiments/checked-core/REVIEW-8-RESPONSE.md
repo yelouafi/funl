@@ -36,11 +36,11 @@ For the open body, replace the calls by any one function on numbers
 returning at most one answer of either kind. A search may reach its
 depth limit, including after producing an answer.
 
-| Input | Every legal implementation of the calls | Actual recursive definition |
-| --- | --- | --- |
-| 0 | Safe | Returns 0 |
-| 1 | Safe because both calls use 0 | Returns 1 |
-| 2 or greater | A legal implementation can cause a fault | Returns 1 |
+| Input        | Every legal implementation of the calls  | Actual recursive definition |
+| ------------ | ---------------------------------------- | --------------------------- |
+| 0            | Safe                                     | Returns 0                   |
+| 1            | Safe because both calls use 0            | Returns 1                   |
+| 2 or greater | A legal implementation can cause a fault | Returns 1                   |
 
 A function returning a tuple at zero and a number elsewhere witnesses
 the entire last row's open failure. The definition itself fixes the zero

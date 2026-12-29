@@ -60,14 +60,14 @@ at least one. Taking a predecessor in the positive branch reduces the
 constant by one. Rebuilding the successor restores it. Equal normal
 forms share call questions and the identity of a returned number.
 
-| Example | Earlier symbolic checker | Now |
-| --- | --- | --- |
-| Add 1, then take a predecessor | Unknown | Proved |
-| Test `x + x` in the zero arm for `x` | Unknown | Proved |
-| Call at two increments and at `x + 2` | Unknown | Proved |
-| Rebuild a positive input inside a sum | Unknown | Proved |
-| Use equivalent arithmetic on a returned number | Unknown | Proved |
-| Swap the summands in `sumGuard` | Unknown | Proved |
+| Example                                        | Earlier symbolic checker | Now    |
+| ---------------------------------------------- | ------------------------ | ------ |
+| Add 1, then take a predecessor                 | Unknown                  | Proved |
+| Test `x + x` in the zero arm for `x`           | Unknown                  | Proved |
+| Call at two increments and at `x + 2`          | Unknown                  | Proved |
+| Rebuild a positive input inside a sum          | Unknown                  | Proved |
+| Use equivalent arithmetic on a returned number | Unknown                  | Proved |
+| Swap the summands in `sumGuard`                | Unknown                  | Proved |
 
 The preservation argument matters more than the table. `view_refine`
 interprets the transformation as a single change of world. The existing
@@ -97,10 +97,10 @@ with normalization. The parity example brings it back.
 Take `parityCross`, which uses a guarded call at zero and the doubling
 test on the predecessor otherwise. Both rows are covered.
 
-| Body | `decideOpen` | `verify` at key 0 | Fallback |
-| --- | --- | --- | --- |
-| `parityCross` | Unknown | Proved | Proved |
-| `Then parityCross Input` | Unknown | Unknown | Unknown |
+| Body                     | `decideOpen` | `verify` at key 0 | Fallback |
+| ------------------------ | ------------ | ----------------- | -------- |
+| `parityCross`            | Unknown      | Proved            | Proved   |
+| `Then parityCross Input` | Unknown      | Unknown           | Unknown  |
 
 `no_fallback` rules out any selector that keeps every approval from
 `verify` at key 0 and every joint unknown on covered bodies while

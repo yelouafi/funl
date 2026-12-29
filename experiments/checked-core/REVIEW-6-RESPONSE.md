@@ -68,12 +68,12 @@ produced a value. It always takes the zero arm and fails normally.
 The checker loses the literal's rank, allows one success from `never`
 and doubles the upper bound at each step.
 
-| Input rank | Answers on exhaustion | Reported upper bound |
-| ---: | ---: | ---: |
-| 10 | 1 | 1,024 |
-| 20 | 1 | 1,048,576 |
-| 30 | 1 | 1,073,741,824 |
-| 50 | 1 | 1,125,899,906,842,624 |
+| Input rank | Answers on exhaustion |  Reported upper bound |
+| ---------: | --------------------: | --------------------: |
+|         10 |                     1 |                 1,024 |
+|         20 |                     1 |             1,048,576 |
+|         30 |                     1 |         1,073,741,824 |
+|         50 |                     1 | 1,125,899,906,842,624 |
 
 These are consequences of `once_run` and `once_report`. I did not
 materialize the rank-50 unary numeral. The proof gives [1, 2^r] for

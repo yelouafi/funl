@@ -28,11 +28,11 @@ definition gives one answer at input 2.
 For every matching input and fixed environment, assume the calls meet
 the declaration. Does the body meet it too?
 
-| Result | Meaning |
-| --- | --- |
-| `Some true` | Yes. Every demanded operation is safe, every answer has the promised shape, and the upper count holds. The lower count holds on exhaustion. |
-| `Some false` | A legal implementation of the calls and an input violate that contract. |
-| `None` | The available proofs leave the question open. |
+| Result       | Meaning                                                                                                                                     |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Some true`  | Yes. Every demanded operation is safe, every answer has the promised shape, and the upper count holds. The lower count holds on exhaustion. |
+| `Some false` | A legal implementation of the calls and an input violate that contract.                                                                     |
+| `None`       | The available proofs leave the question open.                                                                                               |
 
 An ordinary failed search produces no answers. It can meet an optional
 contract. A demanded type error produces `Wrong` and violates even that

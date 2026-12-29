@@ -32,11 +32,11 @@ Now append a third step that returns its input unchanged. Here `Then`
 feeds each answer into the next step. Only the parentheses differ
 between the last two rows.
 
-| Expression | Safety verdict |
-| --- | --- |
-| `first → second` | Proved |
-| `(first → second) → identity` | Unknown |
-| `first → (second → identity)` | Proved |
+| Expression                    | Safety verdict |
+| ----------------------------- | -------------- |
+| `first → second`              | Proved         |
+| `(first → second) → identity` | Unknown        |
+| `first → (second → identity)` | Proved         |
 
 The middle row asks the composition rule to establish that the whole
 left side produces exactly one number without needing a call. That was
@@ -86,11 +86,11 @@ bindings and tuple operations preserve the comparison proved in
 running one representative per class with calls cut off. The bound
 comes from the expression, so this covers arbitrarily large inputs.
 
-| Review example | What the new checks establish |
-| --- | --- |
-| `constCases` | Either branch returns one number. |
-| `incDec` | The predecessor exists and returns the original number. |
-| `eachDead` | Traversing the empty tuple adds no answers. The count is one. |
+| Review example | What the new checks establish                                 |
+| -------------- | ------------------------------------------------------------- |
+| `constCases`   | Either branch returns one number.                             |
+| `incDec`       | The predecessor exists and returns the original number.       |
+| `eachDead`     | Traversing the empty tuple adds no answers. The count is one. |
 
 For numeric inputs and no fixed arguments, `uncertainty` in
 [Safety.v](Safety.v) gives a representative whose search ends in

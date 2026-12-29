@@ -101,10 +101,10 @@ I incorporated your equal-run proofs, the positive unification examples
 and the original verdicts in [Review12Checks.v](Review12Checks.v).
 `scope_limits` records the results of the new checker alongside them.
 
-| Body | New verdict | Equal-run spelling |
-| --- | --- | --- |
-| `A` uses `f(1)` after checking `f(x)` where `x = 1` | Unknown | `A'` uses `f(x)` and is proved |
-| `E` uses `f(y)` after learning `x = y = 1` | Unknown | `E'` uses `f(x)` and is proved |
+| Body                                                | New verdict | Equal-run spelling             |
+| --------------------------------------------------- | ----------- | ------------------------------ |
+| `A` uses `f(1)` after checking `f(x)` where `x = 1` | Unknown     | `A'` uses `f(x)` and is proved |
+| `E` uses `f(y)` after learning `x = y = 1`          | Unknown     | `E'` uses `f(x)` and is proved |
 
 Here the stopped execution reaches a call. The plan can still assign
 different replies to arguments that are equal only because of earlier

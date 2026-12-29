@@ -56,22 +56,22 @@ the replaced expression several times. Equal final verdicts alone would
 be too weak. A number and a tuple both meet the optional contract, but
 `Inc` distinguishes them.
 
-| Review example | Result with `decideOpen` | Checked by |
-| --- | --- | --- |
-| `W` and all the wrappers in `spine_only` | All proved | `spine` |
-| Both associations and both sides of distribution | All proved | `regrouping` |
-| `mixedProof` with and without the final identity | Both proved | `regrouping` |
-| `chain` and the call on a returned number | Both proved | `shared_numbers` |
-| `twice3` and `guardedUse (atLiteral 3)` | Proved and refuted respectively | `literal_sharing` |
+| Review example                                   | Result with `decideOpen`        | Checked by        |
+| ------------------------------------------------ | ------------------------------- | ----------------- |
+| `W` and all the wrappers in `spine_only`         | All proved                      | `spine`           |
+| Both associations and both sides of distribution | All proved                      | `regrouping`      |
+| `mixedProof` with and without the final identity | Both proved                     | `regrouping`      |
+| `chain` and the call on a returned number        | Both proved                     | `shared_numbers`  |
+| `twice3` and `guardedUse (atLiteral 3)`          | Proved and refuted respectively | `literal_sharing` |
 
 ## Where the guarantee stops
 
 Here is the next pair I would ask you to attack. Both programs first
 filter the result of `f((x + 1) + x)` for a number.
 
-| The next step | Verdict |
-| --- | --- |
-| Increment `f((x + 1) + x)` | Proved |
+| The next step              | Verdict |
+| -------------------------- | ------- |
+| Increment `f((x + 1) + x)` | Proved  |
 | Increment `f(x + (x + 1))` | Unknown |
 
 `arithmetic_boundary` proves equal evaluator runs for **every** call,

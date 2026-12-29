@@ -33,11 +33,11 @@ Definition guardedUse e := LetIn (Then Self FilterNum) (Then e Inc).
 Definition atZero := Then (Lit (Num 0)) Self.
 ```
 
-| Body | `openCheck 0` | Reason |
-| --- | --- | --- |
-| `guardedUse Self` | `Some true` | Both calls use the entry value. |
-| `guardedUse (LetIn Input (Then (Var 0) Self))` | `Some true` | A local binding preserves that identity. |
-| `guardedUse atZero` | `Some false` | The function above witnesses a violation. |
+| Body                                           | `openCheck 0` | Reason                                    |
+| ---------------------------------------------- | ------------- | ----------------------------------------- |
+| `guardedUse Self`                              | `Some true`   | Both calls use the entry value.           |
+| `guardedUse (LetIn Input (Then (Var 0) Self))` | `Some true`   | A local binding preserves that identity.  |
+| `guardedUse atZero`                            | `Some false`  | The function above witnesses a violation. |
 
 There is a precise obstruction here. At **each** numeric input the set of
 possible searches from `Self` across all legal functions equals the set

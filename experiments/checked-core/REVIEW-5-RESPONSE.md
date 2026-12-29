@@ -80,13 +80,13 @@ unknown length.
 
 The [regression proofs](BranchChecks.v) put these distinctions to work.
 
-| Probe | Result |
-| --- | --- |
-| `tight`, `inside` | Exactly one answer at every length, with the exact case annotation or the assertion inside the empty arm. |
-| `fixed_inside` | The same assertion verifies for every fixed tuple, independently of the numeric input. |
-| `base0` | Exactly one answer at every rank under the optional declaration. At zero the recursive arm contributes no obligation. |
-| `loopAboveZero`, `typeFault` | Rank zero succeeds. Rank one rejects the non-decreasing call or type error once its arm becomes reachable. |
-| `badBase` | The faulty base still blocks a query at rank one. A single local row cannot certify a recursive definition. |
+| Probe                        | Result                                                                                                                |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `tight`, `inside`            | Exactly one answer at every length, with the exact case annotation or the assertion inside the empty arm.             |
+| `fixed_inside`               | The same assertion verifies for every fixed tuple, independently of the numeric input.                                |
+| `base0`                      | Exactly one answer at every rank under the optional declaration. At zero the recursive arm contributes no obligation. |
+| `loopAboveZero`, `typeFault` | Rank zero succeeds. Rank one rejects the non-decreasing call or type error once its arm becomes reachable.            |
+| `badBase`                    | The faulty base still blocks a query at rank one. A single local row cannot certify a recursive definition.           |
 
 One small correction to finding 4. The old [1,0] passes the comparison
 against [1,1], but fails against [2,2]. The appendix checks both.

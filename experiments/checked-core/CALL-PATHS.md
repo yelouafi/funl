@@ -34,11 +34,11 @@ an optional answer of either kind. It assumes one arbitrary legal function
 for `Self` throughout a body evaluation. A new unfolding can use a different
 function. Local variables retain their ordinary lexical scope.
 
-| Result | What the proof says |
-| --- | --- |
-| `Some true` | Every legal function and every numeric input give at most one answer and no demanded fault. Closing recursion preserves safety at every depth. |
-| `Some false` | A particular legal function and input violate the open contract. The actual recursive definition may still be safe. |
-| `None` | The universal proof failed and the witness search found no verified counterexample. |
+| Result       | What the proof says                                                                                                                            |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Some true`  | Every legal function and every numeric input give at most one answer and no demanded fault. Closing recursion preserves safety at every depth. |
+| `Some false` | A particular legal function and input violate the open contract. The actual recursive definition may still be safe.                            |
+| `None`       | The universal proof failed and the witness search found no verified counterexample.                                                            |
 
 Ordinary failure is legal. A type error on a demanded path is a fault.
 A cutoff leaves progress open. Neither termination nor productivity follows
@@ -87,7 +87,7 @@ each carrying its own proof that the supplied function is legal.
 **What remains for a solver?** `covered e` checks whether every path gives
 a definite contract observation. When it holds, `encoding_exact` proves
 that the open contract is equivalent to the absence of a violating trial
-among *all* legal functions and inputs. This quantification is unbounded.
+among _all_ legal functions and inputs. This quantification is unbounded.
 The executable searches approximate it from opposite sides. No external
 solver or solver correctness assumption is used.
 
@@ -118,11 +118,11 @@ that a surrounding operation might demand.
 [Review10Checks.v](Review10Checks.v) tests the examples above, the review's
 wrappers, regroupings and distribution, and the effect of arithmetic normalization.
 
-| Example | Observation |
-| --- | --- |
+| Example                                                                                | Observation                                                                                                                                               |
+| -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `sumGuard` checks a call at `(x+1)+x` and increments the result of a call at `x+(x+1)` | Coq proves universal safety separately. The original plan gave unknown. The normalized questions give the same call address and the checker now approves. |
-| `wrongAfterTwo` faults starting at input 2 | Trials through 1 give unknown. Through 2 they find the fault. |
-| `eachDead` visits an empty tuple | The new analysis treats tuple contents as opaque. The earlier `verify` proves this program safe. |
+| `wrongAfterTwo` faults starting at input 2                                             | Trials through 1 give unknown. Through 2 they find the fault.                                                                                             |
+| `eachDead` visits an empty tuple                                                       | The new analysis treats tuple contents as opaque. The earlier `verify` proves this program safe.                                                          |
 
 A tuple used as a call argument also yields a hole because the contract
 constrains calls on numbers only. The new entry point stays separate from

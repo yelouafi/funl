@@ -51,10 +51,10 @@ returns unknown, and a supplied trial refutes it.
 Let `firstElement` pack the input into a singleton tuple and take its
 first element. Under `(Number, optional)` the results are as follows.
 
-| Body | `accepts` | `prefixContract` | `checkContract` |
-| --- | --- | --- | --- |
-| `e = Then firstElement Self` | Yes | Unknown | Proved |
-| `Or e (Fail Tuple)` | No | Unknown | Proved |
+| Body                         | `accepts` | `prefixContract` | `checkContract` |
+| ---------------------------- | --------- | ---------------- | --------------- |
+| `e = Then firstElement Self` | Yes       | Unknown          | Proved          |
+| `Or e (Fail Tuple)`          | No        | Unknown          | Proved          |
 
 This settles the capped question. It also makes the risk of trying
 `accepts` first concrete. Any selector that keeps all its approvals and

@@ -21,10 +21,10 @@ Take a search that returns the number 1 and the empty tuple. Filtering
 for numbers returns exactly 1, whether the filter runs before or after
 the alternatives are combined.
 
-| Spelling | Old `countAt` with a loose contract | Old exact-one verdict | New exact-one verdict |
-| --- | --- | --- | --- |
-| Filter the combined search | [0,2] | Reject | Accept |
-| Filter each arm separately | [1,1] | Accept | Accept |
+| Spelling                   | Old `countAt` with a loose contract | Old exact-one verdict | New exact-one verdict |
+| -------------------------- | ----------------------------------- | --------------------- | --------------------- |
+| Filter the combined search | [0,2]                               | Reject                | Accept                |
+| Filter each arm separately | [1,1]                               | Accept                | Accept                |
 
 `same_filter` proves the runs equal at every depth. `different_counts`
 proves the discrepancy at every rank. `mixed_verdict` checks the two
@@ -33,10 +33,10 @@ new verdicts.
 To see why a better rule for filtering `Any` cannot fix this alone,
 compare two producers.
 
-| Producer | One shape and exact total | Answers after filtering |
-| --- | --- | --- |
-| `1 \| 2 \| []` | Any, 3 | 1, 2 |
-| `1 \| [] \| []` | Any, 3 | 1 |
+| Producer        | One shape and exact total | Answers after filtering |
+| --------------- | ------------------------- | ----------------------- |
+| `1 \| 2 \| []`  | Any, 3                    | 1, 2                    |
+| `1 \| [] \| []` | Any, 3                    | 1                       |
 
 A filter that sees only that summary has to give both searches the same
 report. Filtering literals exactly and adding across alternatives forces
@@ -71,13 +71,13 @@ environments imply equal profiles. Depth one suffices in this fragment
 because it has no recursive calls. Equal profiles give equal verdicts
 and can replace one another under the supported operators.
 
-| Review law | Result |
-| --- | --- |
-| Left and right identities for `Then` and `Or` | `then_left_unit`, `then_right_unit`, `or_left_unit`, `or_right_unit` |
-| Associativity of `Then` and `Or` | `then_group`, `or_group` |
-| Distribution over the producer | `profile_distributes`, `verdict_distributes` |
-| Returning a binding immediately | `let_return` |
-| Idempotence of `One` and the binding law involving `Self` | Outside the fragment |
+| Review law                                                | Result                                                               |
+| --------------------------------------------------------- | -------------------------------------------------------------------- |
+| Left and right identities for `Then` and `Or`             | `then_left_unit`, `then_right_unit`, `or_left_unit`, `or_right_unit` |
+| Associativity of `Then` and `Or`                          | `then_group`, `or_group`                                             |
+| Distribution over the producer                            | `profile_distributes`, `verdict_distributes`                         |
+| Returning a binding immediately                           | `let_return`                                                         |
+| Idempotence of `One` and the binding law involving `Self` | Outside the fragment                                                 |
 
 The fragment also excludes `Each` and both case forms. `None` from
 `verdict` identifies unsupported syntax. Two unsupported results do not

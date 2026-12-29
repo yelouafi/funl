@@ -17,11 +17,11 @@ If the filter passed, the addition is safe. At input 2, the first call
 asks for `f(1)`. Learning its result tells us nothing about `f(0)`
 **from the call contract alone**.
 
-| Input | Assuming only a numeric argument and zero or one answer of either kind | Using the definition above |
-| --- | --- | --- |
-| 0 | Safe | Returns 0 |
-| 1 | Safe, both calls agree | Returns 1 |
-| 2 and above | A legal function can break the addition | Returns 1 |
+| Input       | Assuming only a numeric argument and zero or one answer of either kind | Using the definition above |
+| ----------- | ---------------------------------------------------------------------- | -------------------------- |
+| 0           | Safe                                                                   | Returns 0                  |
+| 1           | Safe, both calls agree                                                 | Returns 1                  |
+| 2 and above | A legal function can break the addition                                | Returns 1                  |
 
 Both columns are proved for all inputs. For the middle column, a
 function returning a tuple at zero and a number everywhere else witnesses
@@ -101,10 +101,10 @@ This includes nested cases, locals, assertions, collection and choice.
 For output shape `Any` the consequences are exact (`countRow_exact`,
 `unknown_iff_cut`).
 
-| Where the reference search ends | Count result |
-| --- | --- |
-| Exhaustion after m answers | `Batch m` |
-| A demanded fault | `NoBatch` |
+| Where the reference search ends              | Count result   |
+| -------------------------------------------- | -------------- |
+| Exhaustion after m answers                   | `Batch m`      |
+| A demanded fault                             | `NoBatch`      |
 | A demanded call outside the decreasing order | `Undetermined` |
 
 A narrower output shape can already be disproved by an answer before
