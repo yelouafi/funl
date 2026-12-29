@@ -80,6 +80,19 @@ function call(kind: Kind, scope: Scope, depth: number): string | null {
   );
   return `${name}[${args.join(", ")}]`;
 }
+/** A call with an unknown argument and a known result. */
+function backwards(scope: Scope, item: string): readonly string[] {
+  if (chance(0.4)) {
+    const known = simple("tuple", scope);
+    return [`(exists ${item}, ${item}b { ${known} = app[${item}, ${item}b]; ${item} })`];
+  }
+  const fitting = scope.functions.filter(({ own }) => !own);
+  if (fitting.length === 0) return [];
+  const { name, parameters, result } = one(fitting);
+  const which = Math.floor(random() * parameters.length);
+  const args = parameters.map((kind, at) => (at === which ? item : simple(kind, scope)));
+  return [`(exists ${item} { ${simple(result, scope)} = ${name}[${args.join(", ")}]; ${item} })`];
+}
 /** An expression that should have a value of this kind. */
 function value(kind: Kind, scope: Scope, depth: number): string {
   if (depth <= 0) return simple(kind, scope);
@@ -97,6 +110,18 @@ function value(kind: Kind, scope: Scope, depth: number): string {
     () => `(${item} := ${inner(kind)}; ${inner(kind, withName(scope, item, kind))})`,
     () => `(${condition(scope, depth - 1)[0]}; ${inner(kind)})`,
     () => `one { ${inner(kind)} }`,
+    // A lambda that may mention names here, for a recursive function.
+    () => {
+      const body = inner("any", withName(scope, item, "any"));
+      const lambda = `((${item}: any)<decides> => { ${body} })`;
+      return kind === "int"
+        ? `int[iter[${lambda}, ${inner("any")}, ${simple("int", scope)}]]`
+        : `mapFrom[${lambda}, ${simple("tuple", scope)}, 0]`;
+    },
+    () => {
+      const [found] = backwards(scope, item);
+      return found ?? simple(kind, scope);
+    },
   ];
   if (kind === "int")
     return one([
@@ -173,7 +198,11 @@ function definition(name: string, functions: readonly Callable[]): [string, Call
 }
 const prelude = `nat(x: int)<decides> := { x >= 0; x };
 ints(xs: tuple)<decides> := for (x: xs) { int[x] };
-map(f: type{(:any)<decides> => :any}, xs: tuple)<decides> := for (x: xs) { f[x] };`;
+map(f: type{(:any)<decides> => :any}, xs: tuple)<decides> := for (x: xs) { f[x] };
+iter(f: type{(:any)<decides> => :any}, x: any, n: int)<decides> := { n >= 0; if (n = 0) then { x } else { iter[f, f[x], n - 1] } };
+mapFrom(f: type{(:any)<decides> => :any}, xs: tuple, i: int)<decides>: tuple := if (x := xs[i]) then { (f[x],) + mapFrom[f, xs, i + 1] } else { () };
+app(xs: any, ys: any)<iterates> := ((xs = (); ys) | (exists h, t { xs = (h, t); (h, app[t, ys]) }));`;
+const given = ["nat", "ints", "map", "iter", "mapFrom", "app"];
 function program(): string {
   made = 0;
   let functions: readonly Callable[] = [];
@@ -216,7 +245,7 @@ for (let at = 0; at < wanted; at++) {
   if (process.env["SLOW"] !== undefined && took > Number(process.env["SLOW"]))
     console.log(`SLOW ${Math.round(took)} ms:\n${source}\n`);
   if (!approved(proofs)) problems.push(`the parts are approved, but not the whole:\n${source}`);
-  for (const proof of proofs.filter(({ name }) => !["nat", "ints", "map"].includes(name))) {
+  for (const proof of proofs.filter(({ name }) => !given.includes(name))) {
     const { outcome, definition: defined, name } = proof;
     totals[outcome.kind]++;
     const count = (reason: string) => reasons.set(reason, (reasons.get(reason) ?? 0) + 1);

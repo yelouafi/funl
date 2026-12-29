@@ -642,7 +642,7 @@ export function translate(source: string): readonly (readonly Translated[])[] {
     const [first] = group;
     if (first === undefined) continue;
     if (lambdas.length === group.length) {
-      const before = groups.flat().filter(isDefinition);
+      const before = callable(groups);
       const functions = together(lambdas, scope, before);
       groups.push(functions);
       for (const each of functions) scope = bind(scope, each.name, each);
@@ -680,7 +680,7 @@ export function translate(source: string): readonly (readonly Translated[])[] {
           const unsupported = `the use of ${name} before its definition`;
           return [...groups, [{ kind: "refused", name: mainName, lambda: main, unsupported }]];
         }
-  const before = groups.flat().filter(isDefinition);
+  const before = callable(groups);
   return [...groups, together([{ name: mainName, lambda: main }], scope, before)];
 }
 
@@ -745,9 +745,18 @@ function together(
   let scope = outer;
   for (const { name, lambda } of functions)
     scope = bind(scope, name, { kind: "self", name, lambda });
-  const wanted = new Map<string, NonNullable<Definition["backwards"]>>();
+  // More relations that these functions turn out to need. Each of those may
+  // need others, so the list grows while it is worked through.
+  const needed: (() => Translated)[] = [];
+  const need = (make: () => Translated): void => {
+    if (needed.length >= mostNeeded) throw new Unsupported("this many versions of a function");
+    needed.push(make);
+  };
   const special: Wanted[] = [];
+  const directions = new Set(before.map(({ name }) => name));
   const context: Context = {
+    functions,
+    before,
     special,
     specialise: (of, given, captured) => {
       const known = special.find(
@@ -756,27 +765,25 @@ function together(
       );
       if (known !== undefined) return known.name;
       const name = `${of.name}<${before.length + special.length + 1}>`;
-      special.push({ name, of, given, captured });
+      const wanted: Wanted = { name, of, given, captured };
+      need(() => oneSpecial(wanted, context));
+      special.push(wanted);
       return name;
     },
-    functions,
-    before,
     backwards: (of, known) => {
       const name = `${of}<-${known.map((is) => (is ? "+" : "-")).join("")}`;
-      if (!before.some((each) => each.name === name)) wanted.set(name, { of, known });
+      if (directions.has(name)) return name;
+      const source = [...functions, ...before].find((each) => each.name === of);
+      if (source === undefined || special.some((each) => each.name === of))
+        throw new Unsupported("a function with functions as arguments run backwards");
+      need(() => oneBackwards(name, source.lambda, { of, known }, context));
+      directions.add(name);
       return name;
     },
   };
   const translated = functions.map((each) => one(each, scope, context));
   const turned: Translated[] = [];
-  // One of these may need others, so both lists grow meanwhile.
-  for (const each of special) turned.push(oneSpecial(each, context));
-  for (const [name, { of, known }] of wanted) {
-    const lambda =
-      functions.find((each) => each.name === of)?.lambda ??
-      before.find((each) => each.name === of)?.lambda;
-    if (lambda !== undefined) turned.push(oneBackwards(name, lambda, { of, known }, context));
-  }
+  for (const make of needed) turned.push(make());
   const group = [...turned, ...translated];
   const refused = group.find((each) => each.kind === "refused");
   if (refused === undefined) return group;
@@ -787,6 +794,14 @@ function together(
       : { ...each, kind: "refused", unsupported: `${refused.name}, which it calls` },
   );
 }
+/** Functions that have a relation: where one takes functions, none has. */
+const callable = (groups: readonly (readonly Translated[])[]): readonly Definition[] =>
+  groups
+    .map((group) => group.filter(isDefinition))
+    .filter((group) => group.every(({ assumed }) => assumed.length === 0))
+    .flat();
+/** Specialising may go on forever, when each version needs another. */
+const mostNeeded = 20;
 interface Context {
   readonly functions: readonly Function[];
   readonly before: readonly Definition[];

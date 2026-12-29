@@ -602,11 +602,19 @@ export function proveProgram(source: string): readonly Proof[] {
         : each.unsupported;
       return what === null ? [] : [{ name, code: [], outcome: { kind: "unsupported", what } }];
     });
-    if (unable.length > 0) return unable;
+    if (unable.length > 0) {
+      // Whatever calls these is refused, as they have no promise.
+      const blank = definitions.map(({ name }): Relation => ({
+        name,
+        promises: [],
+        body: { kind: "no" },
+      }));
+      library = { ...library, code: [...blank, ...library.code] };
+      return unable;
+    }
     const proved = proveAny(definitions, library, known);
     // One that takes functions is never called as a relation.
-    if (definitions.every(({ opaque, assumed }) => opaque && assumed.length === 0))
-      library = proved.library;
+    if (definitions.every(({ assumed }) => assumed.length === 0)) ({ library } = proved);
     for (const { name, definition, outcome } of proved.proofs)
       if (outcome.kind === "proved" && definition?.assumed.length === 0)
         known.set(name, definition);
