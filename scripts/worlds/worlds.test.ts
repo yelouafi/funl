@@ -98,6 +98,30 @@ const made: Readonly<Record<string, string>> = {
       go[b] } };
     f[(3, 2)]`,
 };
+const vector = `vec(t: any, n: int) := ((xs: any)<decides> =>
+    { if (xs = ()) then { n = 0; xs } else { n > 0; exists h, r { xs = (h, r); t[h]; vec[t, n - 1][r]; xs } } });`;
+/** Programs with types that depend on values. */
+const dependent: Readonly<Record<string, string>> = {
+  "vectors of the same length": `${vector}
+    zip(n: int, xs: vec[int, n], ys: vec[int, n]): vec[int, n] := if (xs = ()) then { () } else {
+      exists a, b, r, s { xs = (a, r); ys = (b, s); (a + b, zip[n - 1, r, s]) } };
+    zip[2, (1, (2, ())), (3, (4, ()))]`,
+  "a matrix": `${vector}
+    sum(n: int, xs: vec[int, n]): int :=
+      if (xs = ()) then { 0 } else { exists h, r { xs = (h, r); h + sum[n - 1, r] } };
+    total(m: int, n: int, xs: vec[vec[int, n], m]): int :=
+      if (xs = ()) then { 0 } else { exists h, r { xs = (h, r); sum[n, h] + total[m - 1, n, r] } };
+    total[2, 2, ((1, (2, ())), ((3, (4, ())), ()))]`,
+  "a bound that has a type of its own": `nat(n: int)<decides> := { n >= 0; n };
+    upto(n: nat) := ((x: any)<decides> => { int[x]; x <= n; x });
+    f(n: int, x: upto[n]): int := x;
+    g(n: any, x: upto[n]): upto[n] := x;
+    f[3, 2] + g[2, 1]`,
+  "a bound for the result": `upto(n: int) := ((x: int)<decides> => { 0 <= x; x <= n; x });
+    half(n: int)<decides>: upto[n] :=
+      { n >= 0; if (n <= 1) then { 0 } else { 1 + half[n - 2] } };
+    half[7]`,
+};
 /** Functions named f that a type does not make right. */
 const untrue: Readonly<Record<string, string>> = {
   "builds what the type does not accept": `list(xs: any)<decides> :=
@@ -117,6 +141,25 @@ const untrue: Readonly<Record<string, string>> = {
       { exists v, kids { t = (v, kids); (v, for (k: kids) { k[0] }) } }; 0`,
 };
 const untrueMade: Readonly<Record<string, string>> = {
+  "gives a vector of another length": `${vector}
+    f(n: int, x: int, xs: vec[int, n]): vec[int, n] := (x, xs); 0`,
+  "takes the first item of a vector that may be empty": `${vector}
+    f(n: int, xs: vec[int, n]): int := xs[0]; 0`,
+  "forgets that a type is no type for some values": `
+    nat(n: int)<decides> := { n >= 0; n };
+    le(n: nat) := ((x: any)<decides> => { x <= n; x });
+    gt(n: int) := ((x: int)<decides> => if (le[n][x]) then { fail } else { x });
+    f(n: int, x: gt[n]): int := if (x > n) then { 1 } else { 0[0] }; 0`,
+  "forgets that a type is no type for some functions": `
+    first(t: any)<decides> := { t[0]; t };
+    both(t: first) := ((x: any)<decides> => { t[x]; x });
+    pos(x: int)<decides> := { x > 0; x };
+    neg(x: int)<decides> := if (both[pos][x]) then { fail } else { x };
+    f(x: neg): int := if (x <= 0) then { 1 } else { 0[0] }; 0`,
+  "compares with a bound that may be a tuple": `
+    upto(n: any) := ((x: any)<decides> => { if (x = ()) then { x } else {
+      exists h, r { x = (h, r); int[h] <= n; upto[n][r]; x } } });
+    f(n: any, x: any)<decides> := upto[n][x]; 0`,
   "breaks a type that another function makes": `${list}
     f(xs: list[nat]): list[nat] :=
       if (xs = ()) then { xs } else { exists h, r { xs = (h, r); (h - 1, f[r]) } }; 0`,
@@ -239,13 +282,14 @@ describe("the proved checker", () => {
       expect(outcomeOf(source)).not.toBe("proved");
     },
   );
-  it.each(Object.entries({ ...proved, ...typed, ...made }))(
+  it.each(Object.entries({ ...proved, ...typed, ...made, ...dependent }))(
     "proves %s",
     { timeout: 30_000 },
     (_, source) => {
-      // `list` gives a function, which is checked where it is used.
+      // Functions that give one, as `list` does, are checked where they are used.
       const proofs = proveProgram(source).filter(
-        ({ name }) => name !== "list" || !source.startsWith("list(t: any)"),
+        ({ outcome }) =>
+          outcome.kind !== "unsupported" || !outcome.what.startsWith("it gives a function"),
       );
       expect(proofs.map(({ name, outcome }) => [name, outcome.kind])).toEqual(
         proofs.map(({ name }) => [name, "proved"]),

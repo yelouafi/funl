@@ -8,6 +8,7 @@ import { bodySpine, contractCall, freeVariables } from "../../src/ast.ts";
 import { parse } from "../../src/index.ts";
 import type { Atom, Expression } from "../../src/index.ts";
 import type { Count, Goal, Term } from "./core.ts";
+import { outsideBy, same } from "./claims.ts";
 import { connected } from "./groups.ts";
 import { all, callsIn, joined, lower, move, placesIn, unguarded } from "./loops.ts";
 import type { Backwards, Tests } from "./loops.ts";
@@ -18,11 +19,14 @@ import {
   closureOf,
   matchesOf,
   moveScope,
+  nameIn,
+  numbersOf,
   parameterName,
   scopeOf,
   scopes,
   staticOf,
   typesIn,
+  valueOf,
 } from "./meaning.ts";
 import type {
   Assumed,
@@ -30,14 +34,14 @@ import type {
   Definition,
   Direction,
   Lambda,
-  Meaning,
   Outside,
   Places,
   Scope,
   Static,
   Translated,
+  Value,
 } from "./meaning.ts";
-import { nameFunctions, rangeOf, read, readMatches, returnsArgument } from "./types.ts";
+import { nothingSaid, rangeOf, read, readMatches, returnsArgument } from "./types.ts";
 import type { TypeOf } from "./types.ts";
 import { Unsupported } from "./unsupported.ts";
 
@@ -219,6 +223,7 @@ class Translator {
         if (typeof meaning === "number") return this.same(target, meaning);
         if (meaning.kind === "constant") return this.define(meaning.value, target, meaning.scope);
         if (meaning.kind === "outside") return this.outside(meaning, target);
+        if (meaning.kind === "value") throw new Error("A value that is only in claims.");
         return this.function(target, meaning);
       }
       case "lambda":
@@ -478,7 +483,14 @@ class Translator {
     const { lambda } = closure;
     const moved = { lambda, scope: moveScope(closure, places) };
     const name = this.context.made(moved, captured.length);
-    return this.call(name, arity, [], argument, target, captured);
+    // Where the relation has no answer for a tuple, the function gets stuck.
+    // So say here that these are integers: that then has to be proved.
+    const numbers = numbersOf(moved).flatMap((at) => captured[at - arity] ?? []);
+    return all([
+      // Only integers can be compared: `n + n` would let a tuple through.
+      ...numbers.map((place): Goal => ({ kind: "at most", left: place, right: place })),
+      this.call(name, arity, [], argument, target, captured),
+    ]);
   }
   /** Collects the places that a function uses, which come after its arguments. */
   private capturing(arity: number): { captured: readonly number[]; places: Places } {
@@ -491,7 +503,10 @@ class Translator {
       const known = this.fixed.get(place);
       return known?.kind === "tuple" ? known.places : (known ?? null);
     };
-    return { captured, places: { at, to } };
+    const value = (): never => {
+      throw new Error("A value that is only in claims.");
+    };
+    return { captured, places: { at, to, value } };
   }
 
   /**
@@ -576,13 +591,6 @@ const wholeOf = (arity: number): Term => {
   return arity === 1 && only !== undefined ? only : { kind: "tuple", items };
 };
 
-/** What a name from outside a function stands for, unless it has a function in it. */
-function termOf(meaning: Meaning): Term | null {
-  if (typeof meaning === "number") return place(meaning);
-  if (meaning.kind !== "outside") return null;
-  const items = meaning.items.flatMap((item) => termOf(item) ?? []);
-  return items.length === meaning.items.length ? { kind: "tuple", items } : null;
-}
 /** What the matches of a parameter accept, and what they name. */
 function acceptedBy(
   lambda: Lambda,
@@ -593,8 +601,8 @@ function acceptedBy(
 ) {
   // Values from outside the function are places in its scope.
   const outer = [...scope].flatMap(([name, meaning]) => {
-    const term = termOf(meaning);
-    return term === null ? [] : [[name, term] as const];
+    const value = valueOf(meaning);
+    return value === null ? [] : [[name, value.term] as const];
   });
   const { names: declared } = bodySpine(lambda.body, lambda.declared?.domain ?? 0);
   if (outer.some(([name]) => declared.includes(name)))
@@ -604,8 +612,8 @@ function acceptedBy(
     (match) =>
       match.kind !== "equal" || match.left.kind !== "variable" || !functions.has(match.left.name),
   );
-  const { others, inside } = nameFunctions(matches, new Set(declared), scope);
-  const readings = readMatches(others, inside, { claims: [], known, typeOf });
+  const inside = new Map([...scope].filter(([name]) => !declared.includes(name)));
+  const readings = readMatches(matches, inside, nothingSaid(known, typeOf));
   if (readings.length > 8) throw new Unsupported("this many alternatives in a parameter");
   return readings;
 }
@@ -672,7 +680,7 @@ function fromContract(
   let gives: Assumed["gives"] = [[]];
   if (range !== null && only !== undefined) {
     const known = new Map(only.known).set(range.input, place(arity));
-    gives = read(range.check, scope, { claims: [], known, typeOf }).map(({ claims }) => claims);
+    gives = read(range.check, scope, nothingSaid(known, typeOf)).map(({ claims }) => claims);
   }
   const accepts = readings.map(({ claims }) => claims);
   return { ...plain, arity, accepts, count: countOf(wrapper), gives, wrapper };
@@ -915,14 +923,23 @@ function together(
       return add({ kind: "given", name, of, given, captured });
     },
     made,
-    typeOf: (closure) => {
+    typeOf: (closure, depth) => {
       const { lambda } = closure;
       if (countOf(lambda) === "iterates") return null;
-      const fail = (): never => {
-        throw new Unsupported("a type that depends on an outer value");
+      const arity = argumentNames(lambda).length;
+      const captured: Term[] = [];
+      // The same as `capturing`, for terms.
+      const value = ({ term, depth: before }: Value): number => {
+        const here = outsideBy(depth - before, term);
+        const known = captured.findIndex((other) => same(other, here));
+        if (known < 0) captured.push(here);
+        return arity + (known < 0 ? captured.length - 1 : known);
       };
-      const moved = { lambda, scope: moveScope(closure, { at: fail, to: fail }) };
-      return { by: made(moved, 0), arity: argumentNames(lambda).length, lambda };
+      const to = (at: number): number => value({ kind: "value", term: place(at), depth: 0 });
+      const moved = { lambda, scope: moveScope(closure, { at: () => null, to, value }) };
+      const by = made(moved, captured.length);
+      const numbers = numbersOf(moved).flatMap((at) => captured[at - arity] ?? []);
+      return { by, arity, lambda, captured, numbers };
     },
     backwards: (of, known, ahead) => {
       const name = `${of}${ahead ? aheadMark : "<-"}${known.map((is) => (is ? "+" : "-")).join("")}`;
@@ -1012,23 +1029,14 @@ function titleOf(
   const outer = scopeOf(maker.lambda);
   const names = [...scope]
     .filter(([name, meaning]) => outer.get(name) !== meaning)
-    .map(([, meaning]) => {
-      if (typeof meaning === "number") return null;
+    .map(([name, meaning]) => {
+      if (typeof meaning === "number" || valueOf(meaning) !== null) return name;
       if (meaning.kind === "closure") return titleOf(meaning, written, [...inside, closure]).title;
       return "name" in meaning ? meaning.name : null;
     });
   const isNamed = names.length > 0 && !names.includes(null);
   return { of, title: isNamed ? `${of}<${names.join(", ")}>` : null };
 }
-const nameIn = (value: unknown): string | null =>
-  typeof value === "object" &&
-  value !== null &&
-  "kind" in value &&
-  value.kind === "variable" &&
-  "name" in value &&
-  typeof value.name === "string"
-    ? value.name
-    : null;
 function severalIn(
   { functions, before, special }: Context,
   assumed: readonly Assumed[],
@@ -1157,7 +1165,12 @@ function oneMade({ name, of, closure, captured }: Made, context: Context): Trans
     const args = Array.from({ length: arity }, (_, at) => at);
     const extra = Array.from({ length: captured }, (_, at) => arity + at);
     const translator = new Translator(name, result + 1, [], extra, context);
-    const body = translator.whole(lambda, args, result, scope);
+    const numbers = numbersOf(closure).filter((at) => at >= arity);
+    // As a type it has to end for any value. See `callMade` for the calls.
+    const body = all([
+      ...numbers.map((at): Goal => ({ kind: "number", place: at })),
+      translator.whole(lambda, args, result, scope),
+    ]);
     if (translator.hasFunction(result)) throw new Unsupported("a function as its result");
     const readings = acceptedBy(lambda, scope, arity, new Map(), typeOf);
     const [reading] = readings;

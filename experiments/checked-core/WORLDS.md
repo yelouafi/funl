@@ -199,7 +199,36 @@ append: proved to end without getting stuck
 
 `list[list[int]]` and `pair[int, tuple]` work in the same way. Inside the body,
 `list[t]` is recognised as the type that is being checked, since it is the same
-text about the same functions. A type that needs ever more types, such as
+text about the same functions.
+
+The argument may also be a value. Then it is one more input of the relation:
+
+```text
+vec(t: any, n: int) := ((xs: any)<decides> => { if (xs = ()) then { n = 0; xs } else {
+  n > 0; exists h, r { xs = (h, r); t[h]; vec[t, n - 1][r]; xs } } });
+zip(n: int, xs: vec[int, n], ys: vec[int, n]): vec[int, n] := …
+total(m: int, n: int, xs: vec[vec[int, n], m]): int := …     # an m by n matrix
+
+vec<n, int>: proved to end without getting stuck
+  gives: at most one answer; the result = xs; …
+```
+
+For a type such as `vec[int, n]` the claim also says what `vec` asks of n itself,
+here that it is an integer. A first version left that out, as the function's body
+checks it anyway. That was wrong: in `if (upto[n][x]) then { fail } else { x }`
+the claim is negated, and x is also accepted if `upto[n]` is no type at all. A
+review found a function that was "proved" and gets stuck for such an x.
+
+As a type `vec<n, int>` has to end for any n, also for a tuple. So the relation
+has no answer unless the values that it computes with or compares are integers.
+On the Machine it would get stuck there, so each call has to prove that they are.
+
+The checker doesn't find facts that need an induction of their own. That is why
+`vec` says `n > 0`, though no list has a negative length. In the same way,
+`list[upto[n - 1]]` isn't known to be in `list[upto[n]]`. A function that
+returns such a list, and calls itself for it, isn't proved.
+
+A type that needs ever more types, such as
 `bad(t)` with `bad[bad[t]]` in it, is not covered.
 
 Limits:
@@ -207,11 +236,12 @@ Limits:
 - A function can be such a type if it has at most one answer and ends for every
   value. Verse doesn't ask for the second, but a type that doesn't end says
   nothing that could be checked.
+- A type may get stuck on a value instead of failing: `pos(x: any)<decides> := x > 0`
+  does for a tuple. As on the Machine, that counts against `f(x: pos)` too.
 - If a type changes its argument, as `next(x: int) := x + 1` does, then
   `f(x: next)` gets the changed value, as in Verse.
-- A result type that depends on the arguments has to be written as a function,
-  `((r: any)<decides> => { sorted_from[low, r]; r })`. A made type may depend on
-  functions only: `upto[3]` and `upto[n]` are not covered.
+- A result type that depends on the arguments has to be a function of the result
+  only: `upto[n]`, or `((r: any)<decides> => { sorted_from[low, r]; r })`.
 - What is proved is what the type says. That `sort` gives back the same numbers
   is not in `sorted`, and is not proved.
 
@@ -253,7 +283,8 @@ if both sides are nullable, though it is declared to give one at most. The same
 warning applies: one person wrote both.
 
 Local functions and types that are made came after that, with 46 more programs
-in `examples.ts`. They were used to find and close gaps, so they are tests and no
+in `examples.ts`, and 29 more for types that depend on values. They were used to
+find and close gaps, so they are tests and no
 estimate.
 
 The guide and the catalogue contain many functions that are wrong on purpose.

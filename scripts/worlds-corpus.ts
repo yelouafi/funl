@@ -4,7 +4,14 @@
 import { snippets } from "../src/learn/snippets.ts";
 import { catalog } from "../src/ui/catalog.ts";
 import { compare } from "./worlds/compare.ts";
-import { madeByOthers, ordinary, typed, typedUnseen, unseen } from "./worlds/examples.ts";
+import {
+  dependent,
+  madeByOthers,
+  ordinary,
+  typed,
+  typedUnseen,
+  unseen,
+} from "./worlds/examples.ts";
 import { proveProgram } from "./worlds/prove.ts";
 
 const showAll = process.argv.includes("--all");
@@ -18,6 +25,7 @@ const examples = [
   ...numbered("typed", typed),
   ...numbered("typed unseen", typedUnseen),
   ...numbered("made", madeByOthers),
+  ...numbered("dependent", dependent),
 ];
 const taught = [
   ...Object.entries(snippets).map(([name, { source }]) => ({ name, source })),

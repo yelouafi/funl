@@ -3,7 +3,8 @@
 import { bodySpine, freeVariables } from "../../src/ast.ts";
 import type { BuiltinName } from "../../src/ast.ts";
 import type { Atom, Expression } from "../../src/index.ts";
-import type { Claim, Count, Goal } from "./core.ts";
+import { outsideBy, place as placeTerm } from "./claims.ts";
+import type { Claim, Count, Goal, Term } from "./core.ts";
 import type { Helper } from "./loops.ts";
 import { Unsupported } from "./unsupported.ts";
 
@@ -93,11 +94,21 @@ export interface Outside {
   readonly kind: "outside";
   readonly items: readonly (number | Static | Outside)[];
 }
+/**
+ * What a name stands for in a claim, as n in the type `upto[n]`. It is written
+ * for a claim that is inside `depth` others about the items of tuples.
+ */
+export interface Value {
+  readonly kind: "value";
+  readonly term: Term;
+  readonly depth: number;
+}
 /** A name is a place, a function, or a constant that is computed at each use. */
 export type Meaning =
   | number
   | Static
   | Outside
+  | Value
   | { readonly kind: "constant"; readonly value: Expression; readonly scope: Scope };
 export type Scope = ReadonlyMap<string, Meaning>;
 export const bind = (scope: Scope, name: string, meaning: Meaning): Scope =>
@@ -144,17 +155,32 @@ export function argumentNames(lambda: Lambda): readonly (string | null)[] {
 }
 
 /** What is known of a tuple before the program runs: the functions in it. */
-interface Items {
+export interface Items {
   readonly kind: "items";
-  readonly items: readonly (Static | Items | null)[];
+  readonly items: readonly (Static | Items | Value | null)[];
 }
 /**
  * The function that an expression is, if that is clear without running it:
- * a lambda, a name, or a call like `array[nat]` that returns a function.
+ * a lambda, a name, or a call like `array[nat]` that returns a function. Null
+ * if something might fail on the way, as nothing here would say so.
  */
 export function staticOf(expression: Expression, scope: Scope): Static | null {
   const found = staticIn(expression, scope, new Map());
   return found?.kind === "items" ? null : found;
+}
+/** What a value of a scope is called in claims, if no function is in it. */
+export function valueOf(meaning: Meaning): Value | null {
+  if (typeof meaning === "number") return { kind: "value", term: placeTerm(meaning), depth: 0 };
+  if (meaning.kind === "value") return meaning;
+  if (meaning.kind !== "outside") return null;
+  return tupleOf(meaning.items.map(valueOf));
+}
+function tupleOf(items: readonly (Static | Items | Value | null)[]): Value | null {
+  const values = items.flatMap((item) => (item?.kind === "value" ? [item] : []));
+  if (values.length !== items.length) return null;
+  const depth = Math.max(0, ...values.map((value) => value.depth));
+  const terms = values.map((value) => outsideBy(depth - value.depth, value.term));
+  return { kind: "value", term: { kind: "tuple", items: terms }, depth };
 }
 function staticIn(
   expression: Expression,
@@ -168,9 +194,8 @@ function staticIn(
       return { kind: "builtin", name: expression.name };
     case "variable": {
       const meaning = scope.get(expression.name);
-      if (meaning === undefined || typeof meaning === "number")
-        return tuples.get(expression.name) ?? null;
-      return meaning.kind === "constant" || meaning.kind === "outside" ? null : meaning;
+      if (meaning === undefined) return tuples.get(expression.name) ?? null;
+      return isFunction(meaning) ? meaning : null;
     }
     case "tuple":
       return {
@@ -181,10 +206,14 @@ function staticIn(
       const others = new Map([...tuples].filter(([name]) => name !== expression.name));
       return staticIn(expression.body, without(scope, expression.name), others);
     }
-    case "equal":
-      return staticIn(expression.right, scope, tuples);
+    case "equal": {
+      const { left, right } = expression;
+      const isNew = left.kind === "variable" && !scope.has(left.name) && !tuples.has(left.name);
+      return isNew ? staticIn(right, scope, tuples) : null;
+    }
     case "sequence": {
       const found = named(expression.first, scope, tuples);
+      if (found === null) return null;
       let inside = scope;
       const inner = new Map(tuples);
       for (const [name, value] of found)
@@ -195,9 +224,10 @@ function staticIn(
     case "apply": {
       const callee = staticIn(expression.callee, scope, tuples);
       const argument = staticIn(expression.argument, scope, tuples);
-      if (callee === null || callee.kind === "items" || argument === null) return null;
+      if (callee === null || argument === null || callee.kind === "items") return null;
       if (callee.kind === "builtin")
         return callee.name === "type" || callee.name === "any" ? argument : null;
+      if (argument.kind === "items" && !isWhole(argument)) return null;
       const known = closureOf(callee);
       if (known === null) return null;
       const parameter = parameterName(known.lambda);
@@ -213,12 +243,23 @@ function staticIn(
       return null;
   }
 }
-/** The names that a statement gives to functions: `f = g`, or `p = (f, g)`. */
+/** Whether every item is known to be a function. */
+const isWhole = ({ items }: Items): boolean =>
+  items.every((item) => item !== null && (item.kind !== "items" || isWhole(item)));
+export const isFunction = (meaning: Meaning): meaning is Static =>
+  typeof meaning === "object" &&
+  meaning.kind !== "value" &&
+  meaning.kind !== "outside" &&
+  meaning.kind !== "constant";
+/**
+ * The names that a statement gives to functions: `f = g`, or `p = (f, g)`.
+ * Null if it does anything that may fail.
+ */
 function named(
   statement: Expression,
   scope: Scope,
   tuples: ReadonlyMap<string, Items>,
-): readonly (readonly [string, Static | Items])[] {
+): readonly (readonly [string, Static | Items])[] | null {
   // `a = b = value` names the value twice.
   const names: string[] = [];
   let value = statement;
@@ -226,16 +267,23 @@ function named(
     names.push(value.left.name);
     value = value.right;
   }
+  if (names.length === 0 || names.some((name) => scope.has(name))) return null;
   const whole = names.flatMap((name) => tuples.get(name) ?? [])[0];
-  if (value.kind === "tuple" && whole?.items.length === value.items.length)
-    return value.items.flatMap((item, at) => {
-      const known = whole.items[at];
-      return item.kind === "variable" && known !== undefined && known !== null
-        ? [[item.name, known] as const]
-        : [];
-    });
+  if (whole !== undefined) {
+    if (value.kind !== "tuple" || whole.items.length !== value.items.length) return null;
+    const found: (readonly [string, Static | Items])[] = [];
+    for (const [at, item] of value.items.entries()) {
+      const known = whole.items[at] ?? null;
+      if (item.kind !== "variable" || scope.has(item.name) || tuples.has(item.name)) return null;
+      if (known === null || known.kind === "value") return null;
+      found.push([item.name, known]);
+    }
+    return found;
+  }
   const known = staticIn(value, scope, tuples);
-  return known === null ? [] : names.map((name) => [name, known] as const);
+  if (known !== null) return names.map((name) => [name, known] as const);
+  // A name for a value: that can't fail, and says nothing of functions.
+  return value.kind === "variable" || value.kind === "integer" ? [] : null;
 }
 export const without = (scope: Scope, name: string): Scope => {
   const rest = new Map(scope);
@@ -267,6 +315,8 @@ export interface Places {
   /** The function at a place, or the places of its items, or null. */
   readonly at: (place: number) => Static | readonly number[] | null;
   readonly to: (place: number) => number;
+  /** The place of what a claim calls by this term. */
+  readonly value: (value: Value) => number;
 }
 /**
  * The part of a scope that a function uses, for another relation, where places
@@ -295,8 +345,18 @@ export function moveScope({ lambda, scope }: Closure, places: Places): Scope {
     // Each item goes along by itself, so what is known of it is not lost.
     return isItems(known) ? { kind: "outside", items: known.map(movePlace) } : moveStatic(known);
   };
-  const moveMeaning = (meaning: number | Static | Outside): number | Static | Outside => {
+  const moveMeaning = (meaning: number | Static | Outside | Value): number | Static | Outside => {
     if (typeof meaning === "number") return movePlace(meaning);
+    if (meaning.kind === "value") {
+      const { term, depth } = meaning;
+      // The items of a tuple go along one by one here too.
+      return term.kind === "tuple"
+        ? {
+            kind: "outside",
+            items: term.items.map((item) => moveMeaning({ kind: "value", term: item, depth })),
+          }
+        : places.value(meaning);
+    }
     return meaning.kind === "outside"
       ? { ...meaning, items: meaning.items.map(moveMeaning) }
       : moveStatic(meaning);
@@ -314,6 +374,44 @@ export function moveScope({ lambda, scope }: Closure, places: Places): Scope {
   return result;
 }
 
+/**
+ * The places from outside that a function computes with or compares by name.
+ * If they are no integers it may get stuck. Others may be missing here: that
+ * only makes it harder to prove that the function ends for every value.
+ */
+export function numbersOf(closure: Closure): readonly number[] {
+  const found = new Set<number>();
+  const seen = new Set<Scope>();
+  const visit = (term: unknown, scope: Scope): void => {
+    if (typeof term !== "object" || term === null) return;
+    if ("kind" in term && (term.kind === "arithmetic" || term.kind === "compare"))
+      for (const side of ["left" in term && term.left, "right" in term && term.right]) {
+        const name = nameIn(side);
+        const meaning = name === null ? undefined : scope.get(name);
+        if (typeof meaning === "number") found.add(meaning);
+      }
+    for (const part of Object.values(term)) visit(part, scope);
+  };
+  const visitFunction = ({ lambda, scope }: Closure): void => {
+    if (seen.has(scope)) return;
+    seen.add(scope);
+    visit(lambda.body, scope);
+    for (const meaning of scope.values())
+      if (typeof meaning === "object" && meaning.kind === "closure") visitFunction(meaning);
+  };
+  visitFunction(closure);
+  return [...found];
+}
+export const nameIn = (value: unknown): string | null =>
+  typeof value === "object" &&
+  value !== null &&
+  "kind" in value &&
+  value.kind === "variable" &&
+  "name" in value &&
+  typeof value.name === "string"
+    ? value.name
+    : null;
+
 /** Whether two functions are the same text about the same things. */
 export function alike(left: Static | undefined, right: Static): boolean {
   /** Pairs that are being compared: a function may be in its own scope. */
@@ -330,6 +428,7 @@ export function alike(left: Static | undefined, right: Static): boolean {
     if (one === other) return true;
     if (typeof one === "number" || typeof other !== "object") return false;
     if (one.kind === "constant" || other.kind === "constant") return false;
+    if (one.kind === "value" || other.kind === "value") return false;
     if (one.kind === "outside" || other.kind === "outside")
       return (
         one.kind === "outside" &&

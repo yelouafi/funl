@@ -369,3 +369,127 @@ nat(x: any)<decides> := { 0 <= int[x]; x };
 f(xs: list[nat]): int := { nat(x: any)<decides> := { x < 0; x }; g(ys: list[nat]): int := if (ys = ()) then { 0 } else { 1 }; 5 };
 f[(1, ())]`,
 ];
+/** Types that depend on values, such as `vec[n]`. */
+export const dependent: readonly string[] = [
+  `upto(n: int) := ((x: int)<decides> => { 0 <= x; x <= n; x });
+f(n: int, x: upto[n]): int := n - x;
+f[4, 1]`,
+  `upto(n: int) := ((x: int)<decides> => { 0 <= x; x <= n; x });
+g(n: int)<decides>: upto[n] := { n > 0; n - 1 };
+g[4]`,
+  `upto(n: int) := ((x: int)<decides> => { 0 <= x; x <= n; x });
+f(x: upto[3]): upto[4] := x + 1;
+f[2]`,
+  `vec(n: int) := ((xs: any)<decides> => { if (xs = ()) then { n = 0; xs } else { n > 0; exists h, r { xs = (h, r); int[h]; vec[n - 1][r]; xs } } });
+zip(n: int, xs: vec[n], ys: vec[n]): vec[n] := if (xs = ()) then { () } else { exists a, b, r, s { xs = (a, r); ys = (b, s); (a + b, zip[n - 1, r, s]) } };
+zip[2, (1, (2, ())), (3, (4, ()))]`,
+  `from(low: int) := ((xs: any)<decides> => { if (xs = ()) then { xs } else { exists h, r { xs = (h, r); low <= int[h]; from[h][r]; xs } } });
+insert(low: int, x: int, xs: from[low])<decides>: from[low] := { low <= x; if (xs = ()) then { (x, ()) } else { exists h, r { xs = (h, r); if (x <= h) then { (x, xs) } else { (h, insert[h, x, r]) } } } };
+insert[0, 2, (1, (3, ()))]`,
+  `list(t: any) := ((xs: any)<decides> => { if (xs = ()) then { xs } else { exists h, r { xs = (h, r); t[h]; list[t][r]; xs } } });
+upto(n: int) := ((x: int)<decides> => { 0 <= x; x <= n; x });
+down(n: int)<decides>: list[upto[n]] := { n >= 0; if (n = 0) then { () } else { (n, down[n - 1]) } };
+down[3]`,
+  `vec(n: int) := ((xs: any)<decides> => { if (xs = ()) then { n = 0; xs } else { exists h, r { xs = (h, r); int[h]; vec[n - 1][r]; xs } } });
+push(n: int, x: int, xs: vec[n]): vec[n] := (x, xs);
+push[1, 5, (2, ())]`,
+  `vec(n: int) := ((xs: any)<decides> => { if (xs = ()) then { n = 0; xs } else { n > 0; exists h, r { xs = (h, r); int[h]; vec[n - 1][r]; xs } } });
+head(n: int, xs: vec[n + 1]): int := xs[0];
+head[1, (5, (6, ()))]`,
+  `vec(n: int) := ((xs: any)<decides> => { if (xs = ()) then { n = 0; xs } else { n > 0; exists h, r { xs = (h, r); int[h]; vec[n - 1][r]; xs } } });
+head(n: int, xs: vec[n]): int := xs[0];
+head[2, (5, (6, ()))]`,
+  `vec(n: int) := ((xs: any)<decides> => { if (xs = ()) then { n = 0; xs } else { n > 0; exists h, r { xs = (h, r); int[h]; vec[n - 1][r]; xs } } });
+rep(n: int, x: int)<decides>: vec[n] := { n >= 0; if (n = 0) then { () } else { (x, rep[n - 1, x]) } };
+rep[3, 7]`,
+  `vec(t: any, n: int) := ((xs: any)<decides> => { if (xs = ()) then { n = 0; xs } else { n > 0; exists h, r { xs = (h, r); t[h]; vec[t, n - 1][r]; xs } } });
+sum(n: int, xs: vec[int, n]): int := if (xs = ()) then { 0 } else { exists h, r { xs = (h, r); h + sum[n - 1, r] } };
+total(m: int, n: int, xs: vec[vec[int, n], m]): int := if (xs = ()) then { 0 } else { exists h, r { xs = (h, r); sum[n, h] + total[m - 1, n, r] } };
+total[2, 2, ((1, (2, ())), ((3, (4, ())), ()))]`,
+  `list(t: any) := ((xs: any)<decides> => { if (xs = ()) then { xs } else { exists h, r { xs = (h, r); t[h]; list[t][r]; xs } } });
+upto(n: int) := ((x: int)<decides> => { 0 <= x; x <= n; x });
+clamp(n: int, xs: list[int])<decides>: list[upto[n]] := { n >= 0; if (xs = ()) then { () } else { exists h, r { xs = (h, r); (if (h < 0) then { 0 } else { if (h > n) then { n } else { h } }, clamp[n, r]) } } };
+clamp[3, (5, (0 - 1, (2, ())))]`,
+  `list(t: any) := ((xs: any)<decides> => { if (xs = ()) then { xs } else { exists h, r { xs = (h, r); t[h]; list[t][r]; xs } } });
+upto(n: int) := ((x: int)<decides> => { 0 <= x; x <= n; x });
+f(n: any, x: upto[n]): any := x;
+f[3, 2]`,
+  `upto(n: int) := ((x: int)<decides> => { 0 <= x; x <= n; x });
+all_upto(n: int, xs: any)<decides> := { tuple[xs]; for (x: xs) { upto[n][x] }; xs };
+rose(n: int) := ((x: any)<decides> => { exists v, ks { x = (v, ks); int[v]; v <= n; tuple[ks]; for (k: ks) { rose[n][k] }; x } });
+top(n: int, x: rose[n]): int := n - x[0];
+g(n: int, xs: tuple)<decides>: tuple := { all_upto[n, xs]; for (x: xs) { n - x } };
+(top[4, (3, ((1, ()), (2, ())))], g[3, (1, 2)])`,
+  `upto(n: int) := ((x: int)<decides> => { 0 <= x; x <= n; x });
+half(n: int)<decides>: upto[n] := { n >= 0; if (n <= 1) then { 0 } else { 1 + half[n - 2] } };
+half[7]`,
+  `list(t: any) := ((xs: any)<decides> => { if (xs = ()) then { xs } else { exists h, r { xs = (h, r); t[h]; list[t][r]; xs } } });
+upto(n: int) := ((x: int)<decides> => { 0 <= x; x <= n; x });
+f(n: any)<decides> := { list[upto[n]][()]; n };
+f[()]`,
+  `up(n: any) := ((x: any)<decides> => { if (x = ()) then { x } else { exists h, r { x = (h, r); int[h] <= n[0]; up[n][r]; x } } });
+f(n: any, x: any)<decides> := up[n][x];
+f[(3,), (1, ())]`,
+  `up(n: any) := ((x: any)<decides> => { if (x = ()) then { x } else { exists h, r { x = (h, r); int[h] < n + 0; up[n][r]; x } } });
+f(n: int, x: up[n]): int := if (x = ()) then { 0 } else { n - x[0] };
+f[3, (1, ())]`,
+  `up(n: any) := ((x: any)<decides> => { if (x = ()) then { x } else { exists h, r { x = (h, r); int[h] < n; up[n + 1][r]; x } } });
+g(n: any, x: any)<decides> := { if (up[n][x]) then { x } else { n } };
+g[(1, 2), ()]`,
+  `up(n: any) := ((x: any)<decides> => { if (x = ()) then { x } else { exists h, r { x = (h, r); int[h] < n; up[n][r]; x } } });
+f(x: any)<decides> := { n := if (x = ()) then { () } else { 3 }; up[n][x] };
+f[()]`,
+  `up(n: any) := ((x: any)<decides> => { if (x = ()) then { x } else { exists h, r { x = (h, r); int[h] < n; up[n][r]; x } } });
+f(n: any, x: up[n])<decides> := x;
+f[(), ()]`,
+  `nat(n: int)<decides> := { n >= 0; n };
+le(n: nat) := ((x: any)<decides> => { x <= n; x });
+gt(n: int) := ((x: int)<decides> => if (le[n][x]) then { fail } else { x });
+g(n: int, x: gt[n]): int := if (x > n) then { 1 } else { 0[0] };
+0`,
+  `upto(n: int) := ((x: any)<decides> => { int[x]; x <= n; x });
+f2(n: any, x: upto[n]): int := x;
+g2(n: any, x: int)<decides>: upto[n] := x;
+0`,
+  `nat(n: int)<decides> := { n >= 0; n };
+upto(n: nat) := ((x: any)<decides> => { int[x]; x <= n; x });
+f(n: int, x: upto[n]): int := x;
+g(n: int, x: int)<decides>: upto[n] := { x <= n; x };
+h(n: int): int := if (upto[n][n]) then { 1 } else { 1 = 2; 0 };
+next(n: int) := n + 1;
+upn(n: next) := ((x: any)<decides> => { int[x]; x <= n; x });
+k(n: int, x: upn[n])<decides>: int := { x > n; x };
+k2(n: int): upn[n] := n + 1;
+k3(n: int, x: upn[n]): int := if (x <= n) then { 1 } else { 1 = 2; 0 };
+0`,
+  `chk(t: any)<decides> := { t[0]; t };
+mk(t: chk) := ((x: any)<decides> => { t[x]; x });
+pos(x: int)<decides> := { x > 0; x };
+not_pos(x: int)<decides> := if (mk[pos][x]) then { fail } else { x };
+f(x: not_pos): int := if (x <= 0) then { 1 } else { 0[0] };
+f[5]`,
+  `vec(t: any, n: int) := ((xs: any)<decides> => { if (xs = ()) then { n = 0; xs } else { n > 0; exists h, r { xs = (h, r); t[h]; vec[t, n - 1][r]; xs } } });
+no(n: any) := ((xs: any)<decides> => if (vec[int, n][xs]) then { fail } else { xs });
+f(n: any, xs: no[n]): int := if (n = ()) then { 0[0] } else { 1 };
+f[(), ()]`,
+  `two(n: int)<iterates> := (n | n + 1);
+up(n: int) := ((x: int)<decides> => { x <= n; x });
+f(n: int, x: up[n], y: up[x]): int := if (y <= n) then { 1 } else { 0[0] };
+f[3, 2, 1]`,
+  `nat(n: int)<decides> := { n >= 0; n };
+lst(n: nat) := ((xs: any)<decides> => { if (xs = ()) then { xs } else { exists h, r { xs = (h, r); lst[n - 1][r]; xs } } });
+f(n: int, xs: lst[n]): int := 1;
+g(n: int, xs: any): int := if (lst[n][xs]) then { 1 } else { 0 };
+len(n: int, xs: lst[n]): int := if (xs = ()) then { 0 } else { 1 + len[n - 1, xs[1]] };
+short(n: int, xs: lst[n]): int := if (xs = (:any, (:any, :any))) then { if (n >= 1) then { 1 } else { 1 = 2; 0 } } else { 2 };
+k(n: int, xs: any)<decides>: lst[n] := { n >= 0; xs = (:any, ()); xs };
+k2(n: int, xs: any)<decides>: lst[n] := { xs = (:any, ()); xs };
+0`,
+  `next(n: int) := n + 1;
+lst(n: next) := ((xs: any)<decides> => { if (xs = ()) then { n; xs } else { exists h, r { xs = (h, r); h = n; lst[n][r]; xs } } });
+f(n: int, xs: lst[n])<decides>: int := if (xs[0] = n + 1) then { 1 } else { 1 = 2; 0 };
+f2(n: int, xs: lst[n])<decides>: int := if (xs[1][0] = n + 1) then { 1 = 2; 0 } else { 1 };
+g(n: int): lst[n] := (n + 1, (n + 2, ()));
+g2(n: int): lst[n] := (n + 1, (n + 1, ()));
+0`,
+];

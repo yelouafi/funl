@@ -14,7 +14,8 @@ type Field =
   | { readonly kind: "natural" }
   | { readonly kind: "type"; readonly of: string }
   | { readonly kind: "list"; readonly of: string }
-  | { readonly kind: "chain" };
+  /** Nested pairs of integers, in order if the type depends on the one before. */
+  | { readonly kind: "chain"; readonly by: "chain[int]" | "rise[0]" };
 interface Type {
   readonly name: string;
   /** Whether a bare integer is a value too. */
@@ -29,7 +30,8 @@ interface Type {
 const helpers = `ints(xs: tuple)<decides> := for (x: xs) { int[x] };
 sum(xs: ints): int := if (x := xs[0]) then { rest := for (i: int; y := xs[i]; i > 0) { y }; x + sum[rest] } else { 0 };
 all_of(p: any) := ((xs: any)<decides> => { tuple[xs]; for (k: xs) { p[k] }; xs });
-chain(p: any) := ((xs: any)<decides> => { if (xs = ()) then { xs } else { exists h, r { xs = (h, r); p[h]; chain[p][r]; xs } } });`;
+chain(p: any) := ((xs: any)<decides> => { if (xs = ()) then { xs } else { exists h, r { xs = (h, r); p[h]; chain[p][r]; xs } } });
+rise(low: int) := ((xs: any)<decides> => { if (xs = ()) then { xs } else { exists h, r { xs = (h, r); low <= int[h]; rise[h][r]; xs } } });`;
 const upTo = (count: number): readonly number[] => Array.from({ length: count }, (_, at) => at);
 
 export function typedProgram(random: Random): string {
@@ -37,7 +39,12 @@ export function typedProgram(random: Random): string {
   const names = chance(0.4) ? ["t", "u"] : ["t"];
   const fieldOf = (name: string, isFirst: boolean): Field => {
     if (isFirst || chance(0.3))
-      return { kind: one(["int", "int", "int", "natural", "chain"] as const) };
+      return one<Field>([
+        { kind: "int" },
+        { kind: "int" },
+        { kind: "natural" },
+        { kind: "chain", by: one(["chain[int]", "rise[0]"]) },
+      ]);
     const of = chance(0.7) ? name : one(names);
     return chance(0.25) ? { kind: "list", of } : { kind: "type", of };
   };
@@ -82,7 +89,7 @@ export function typedProgram(random: Random): string {
           return mistake() ? `${part} - 1` : one([part, `${part} + 1`]);
         case "chain":
           if (toNumber) return mistake() ? part : `(if (h := ${part}[0]) then { h } else { 0 })`;
-          return mistake() ? `(${part}, 1)` : one([part, `(1, ${part})`]);
+          return mistake() ? `(${part}, 1)` : one([part, `(0, ${part})`]);
         case "type":
           return mistake() ? one([part, call(field.of, "x")]) : call(field.of, part);
         case "list": {
@@ -110,7 +117,8 @@ export function typedProgram(random: Random): string {
     const form = depth <= 0 ? 0 : one([...type.forms.keys()]);
     const fields = (type.forms[form] ?? []).map((field) => {
       if (field.kind === "int" || field.kind === "natural") return one(["0", "1", "2"]);
-      if (field.kind === "chain") return one(["()", "(1, ())", "(2, (0, ()))"]);
+      if (field.kind === "chain")
+        return one(["()", "(1, ())", field.by === "rise[0]" ? "(0, (2, ()))" : "(2, (0, ()))"]);
       if (field.kind === "type") return valueOf(field.of, depth - 1);
       const items = upTo(one([0, 1, 2])).map(() => valueOf(field.of, depth - 1));
       return `(${items.join(", ")}${items.length === 1 ? "," : ""})`;
@@ -145,7 +153,7 @@ function typeText(type: Type): string {
   const test = (field: Field, at: number): string => {
     if (field.kind === "int") return `int[a${at}]; `;
     if (field.kind === "natural") return `0 <= int[a${at}]; `;
-    if (field.kind === "chain") return `chain[int][a${at}]; `;
+    if (field.kind === "chain") return `${field.by}[a${at}]; `;
     if (field.kind === "type") return `${field.of}[a${at}]; `;
     if (usesMaker) return `all_of[${field.of}][a${at}]; `;
     return `tuple[a${at}]; for (k: a${at}) { ${field.of}[k] }; `;

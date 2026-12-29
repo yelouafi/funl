@@ -120,6 +120,9 @@ export const outside = (term: Term): Term => {
   if (moved === null) throw new Error("A promise cannot speak of a call.");
   return moved;
 };
+/** A term as it is written `depth` items further in. */
+export const outsideBy = (depth: number, term: Term): Term =>
+  depth <= 0 ? term : outsideBy(depth - 1, outside(term));
 /** Move claims that have to be about places that are not lost. */
 export const moveAll = (claims: readonly Claim[], to: Move): readonly Claim[] =>
   claims.map((claim) => {

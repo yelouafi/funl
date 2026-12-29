@@ -631,9 +631,9 @@ function proveTypes(
   for (const { definition, outcome } of proofs) {
     if (outcome.kind !== "proved" || definition === undefined) return null;
     if (definition.takesAnything !== true) continue;
-    const { arity, lambda } = definition;
+    const { arity, lambda, special } = definition;
     if (
-      arity === 1 &&
+      arity - (special?.captured ?? 0) === 1 &&
       returnsArgument(lambda) &&
       !proofs.some((proof) => proof.definition === definition && givesBack(proof, 0))
     )
