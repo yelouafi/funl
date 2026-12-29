@@ -23,6 +23,8 @@ fact: not proved: fact[-1] does not end within 10,000 steps
 With `nat(x: int)<decides> := { x >= 0; x }` and `fact(n: nat)` it is proved.
 "WRONG" is reserved for what a finished run on the Machine did: it got stuck
 or gave another number of answers. A run that doesn't end may just be long.
+Runs stop after 10,000 steps or two seconds, so the number of steps in that
+message can differ between machines. What is proved can't.
 "Not proved, and no small call goes wrong" means just that: the function may
 well be fine.
 
