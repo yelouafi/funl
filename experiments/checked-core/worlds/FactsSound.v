@@ -405,10 +405,35 @@ Proof.
     unfold sat in S. rewrite forallb_forall in S. specialize (S _ Hq). unfold fact_holds in S. cbn [fst snd holds] in S.
     apply eqb_prop in S. rewrite forallb_forall in S. specialize (S _ I). unfold fact_holds. cbn [fst snd]. rewrite subst_holds. exact S.
 Qed.
+Lemma sat_app w u : sat en w -> sat en u -> sat en (w ++ u).
+Proof. unfold sat. rewrite forallb_app. intros -> ->. reflexivity. Qed.
+Lemma copies_sat w a b : sat en w -> eval en a = eval en b -> sat en (copies w a b).
+Proof.
+  intros S E. unfold copies. apply sat_app.
+  - destruct (surely_int w a) eqn:I; [|reflexivity]. apply (surely_int_sound _ _ _ S) in I.
+    unfold sat. cbn [forallb]. unfold fact_holds. cbn [fst snd holds]. rewrite <- E,I. now destruct b0.
+  - apply forallb_forall. intros f [<-|F].
+    + unfold fact_holds. cbn [fst snd holds eval num]. rewrite E,Z.leb_refl. reflexivity.
+    + apply in_flat_map in F as ([q t]&Hq&F). destruct q; try destruct F. destruct t; try destruct F.
+      destruct (exp_eqb a e) eqn:A; [|destruct F]. destruct F as [<-|[]]. apply exp_eqb_true in A as <-.
+      unfold sat in S. rewrite forallb_forall in S. specialize (S _ Hq). unfold fact_holds in *.
+      cbn [fst snd holds] in *. rewrite <- E. exact S.
+Qed.
+Lemma across_sat w : sat en w -> sat en (across w).
+Proof.
+  intros S. unfold across. apply sat_app; [|exact S]. apply forallb_forall. intros f F.
+  apply in_flat_map in F as ([q t]&Hq&F). destruct q; try destruct F. destruct t; try destruct F.
+  assert (E: eval en a = eval en b).
+  { unfold sat in S. rewrite forallb_forall in S. specialize (S _ Hq). unfold fact_holds in S.
+    cbn [fst snd holds] in S. apply eqb_prop in S. now apply val_eqb_true. }
+  assert (C: sat en (copies w a b ++ copies w b a)) by (apply sat_app; now apply copies_sat).
+  unfold sat in C. rewrite forallb_forall in C. exact (C _ F).
+Qed.
 Lemma informed_sat w q : sat en w -> sat en (informed w q).
 Proof.
   intros S. unfold informed. generalize (unique_parts (flat_map (fun f => query_parts (fst f)) w ++ query_parts q)).
-  intros ps. revert w S. induction ps as [|p ps IH]; intros w S; [exact S|]. cbn [fold_left]. apply IH.
+  intros ps. apply across_sat,across_sat in S. revert S. generalize (across (across w)). clear w. intros w S.
+  revert w S. induction ps as [|p ps IH]; intros w S; [exact S|]. cbn [fold_left]. apply IH.
   unfold sat. rewrite forallb_app. apply andb_true_iff; split; [now apply about_item_sat|exact S].
 Qed.
 Theorem decide_sound w q b : sat en w -> decide w q = Some b -> holds en q = b.

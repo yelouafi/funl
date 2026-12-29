@@ -23,7 +23,7 @@ for (const { name, source } of sources) {
     const key =
       definition === undefined
         ? `${source} ${proof.name}`
-        : text([definition.body, definition.needs, definition.count, definition.gives]);
+        : text([definition.body, definition.accepts, definition.count, definition.gives]);
     if (seen.has(key)) continue;
     seen.add(key);
     totals[outcome.kind]++;

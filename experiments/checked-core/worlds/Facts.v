@@ -310,8 +310,19 @@ Definition about_item w (p:exp * exp) : world :=
         | _ => [] end) w
   | _,_ => []
   end.
+(* What is known of one side of an equation holds for the other. *)
+Definition copies w a b : world :=
+  match surely_int w a with Some t => [(IsInt b,t)] | None => [] end ++
+  (Le (Len a) (Len b),true) ::
+  flat_map (fun f => match f with
+    | (Each u q t,true) => if exp_eqb a u then [(Each b q t,true)] else []
+    | _ => [] end) w.
+Definition across w : world :=
+  flat_map (fun f => match f with
+    | (Eq a b,true) => copies w a b ++ copies w b a
+    | _ => [] end) w ++ w.
 Definition informed w q : world :=
   fold_left (fun known p => about_item known p ++ known)
-    (unique_parts (flat_map (fun f => query_parts (fst f)) w ++ query_parts q)) w.
+    (unique_parts (flat_map (fun f => query_parts (fst f)) w ++ query_parts q)) (across (across w)).
 Definition decide w q : option bool :=
   match decide_plain w q with Some b => Some b | None => decide_plain (informed w q) q end.

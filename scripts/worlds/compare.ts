@@ -5,6 +5,9 @@ import type { Atom, Expression } from "../../src/index.ts";
 import { parse } from "../../src/index.ts";
 import { run } from "./core.ts";
 import type { Claim, Relation, Term, Value } from "./core.ts";
+import { scopeOf, without } from "./meaning.ts";
+import type { Lambda, Scope } from "./meaning.ts";
+import { mainName } from "./translate.ts";
 import type { Proof } from "./prove.ts";
 
 const atom = (value: Value): Atom =>
@@ -19,26 +22,32 @@ export const valueText = (value: Value): string => {
     : `(${value.map(valueText).join(", ")})`;
 };
 
-/** Only the program's functions, with another main expression after them. */
-function withMain(program: Expression, main: Expression): Expression {
-  if (program.kind === "exists") return { ...program, body: withMain(program.body, main) };
+/** Only the program's definitions, with another main expression after them. */
+function withMain(program: Expression, main: Expression, defined: Scope): Expression {
+  if (program.kind === "exists") return { ...program, body: withMain(program.body, main, defined) };
   if (program.kind !== "sequence") return main;
-  const { first } = program;
-  const second = withMain(program.second, main);
-  return first.kind === "equal" && first.right.kind === "lambda" ? { ...program, second } : second;
+  const { first, second } = program;
+  if (first.kind !== "equal" || first.left.kind !== "variable" || !defined.has(first.left.name))
+    return withMain(second, main, defined);
+  // Only the first match of a name defines it.
+  return { ...program, second: withMain(second, main, without(defined, first.left.name)) };
 }
 export type Run = { readonly answers: readonly string[] } | { readonly stopped: string };
 /** What the Machine gives for `name[args]`. */
 export function machineRun(
   source: string,
-  name: string,
+  { name, lambda }: { readonly name: string; readonly lambda: Lambda },
   args: readonly Value[],
   steps = 100_000,
 ): Run {
   const [only] = args;
   const argument = atom(args.length === 1 && only !== undefined ? only : args);
   const callee: Atom = { kind: "variable", name };
-  const main = withMain(parse(source), { kind: "apply", callee, argument });
+  const program = parse(source);
+  const main =
+    name === mainName
+      ? program
+      : withMain(program, { kind: "apply", callee, argument }, scopeOf(lambda));
   const result = new Machine(main).run(steps);
   return result.status === "complete"
     ? { answers: result.answers.map((answer) => answer.text) }
@@ -149,14 +158,19 @@ export function compare(source: string, proof: Proof, most = 200) {
   let runs = 0;
   const { outcome, name, definition } = proof;
   if (outcome.kind !== "proved" || definition === undefined) return { runs, problems };
-  const { needs, count, gives } = outcome.promise;
+  // A function argument cannot be sampled as data.
+  if (definition.assumed.length > 0) return { runs, problems };
+  const { count } = definition;
   for (const args of choices(definition.arity)) {
-    if (runs >= most) break;
-    const fits = needs.every((claim) => holds(claim, args));
+    if (runs >= (name === mainName ? 1 : most)) break;
+    const fitting = outcome.promises.filter(({ needs }) =>
+      needs.every((claim) => holds(claim, args)),
+    );
+    const fits = fitting.length > 0;
     if (!fits && !outcome.rejectsOthers) continue;
     runs++;
     const call = `${name}[${args.map(valueText).join(", ")}]`;
-    const machine = machineRun(source, name, args);
+    const machine = machineRun(source, definition, args);
     const core = coreRun(code, args);
     if (JSON.stringify(machine) !== JSON.stringify(core))
       problems.push(`${call}: Machine ${JSON.stringify(machine)}, core ${JSON.stringify(core)}`);
@@ -179,7 +193,7 @@ export function compare(source: string, proof: Proof, most = 200) {
     if ("rows" in rows)
       for (const row of rows.rows) {
         const places = row.map((value) => value ?? 0n);
-        if (fits && !gives.every((claim) => holds(claim, places)))
+        if (!fitting.every(({ gives }) => gives.every((claim) => holds(claim, places))))
           problems.push(`${call}: a promised fact fails for ${places.map(valueText).join(", ")}`);
       }
   }

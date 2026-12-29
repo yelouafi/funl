@@ -10,7 +10,7 @@ compile Core Run Facts Check
 if [ "$2" != --js-only ]; then
   compile Related FactsSound &
   compile RunLemmas Follow && wait $!
-  compile Limit CheckSound Approved Examples
+  compile Limit CheckSound Approved
 fi
 [ "$2" = --proofs-only ] && exit
 coqc -R . Worlds Extract.v

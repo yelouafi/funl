@@ -1,62 +1,63 @@
 // Translate funl functions into the core language of experiments/checked-core/worlds.
 //
-// The subset: integers, tuples, equations, arithmetic, comparisons, choice,
-// if, for, all, one, count checks, calls and tuple indexing. Function values,
-// references, characters and strings are refused with an explanation.
-import type { Atom, Expression } from "../../src/index.ts";
+// The core has integers, tuples, equations, arithmetic, comparisons, choice,
+// if, for, all, count checks and calls. A function is not a value there: each
+// one has to be known while translating, and runs at its calls or becomes a
+// relation. References, characters and strings are refused.
+import { bodySpine, contractCall, freeVariables } from "../../src/ast.ts";
 import { parse } from "../../src/index.ts";
-import { bodySpine } from "../../src/ast.ts";
-import type { Claim, Count, Goal, Term } from "./core.ts";
+import type { Atom, Expression } from "../../src/index.ts";
+import type { Count, Goal, Term } from "./core.ts";
 import { all, lower } from "./loops.ts";
-import type { Helper } from "./loops.ts";
+import { bind, closureOf, parameterName, scopes, staticOf } from "./meaning.ts";
+import type { Assumed, Definition, Lambda, Scope, Static, Translated } from "./meaning.ts";
+import { rangeOf, read, readMatches } from "./types.ts";
 import { Unsupported } from "./unsupported.ts";
 
-export type Lambda = Extract<Atom, { readonly kind: "lambda" }>;
+export type { Definition, Translated } from "./meaning.ts";
+export const isDefinition = (each: Translated): each is Definition => each.kind === "definition";
 
-export interface Definition {
-  readonly name: string;
-  readonly lambda: Lambda;
-  /** Parameters; the place after them is the result. */
-  readonly arity: number;
-  readonly recursive: boolean;
-  /**
-   * Taken by its promises where it is called. As in Verse, that is a function
-   * with a declared range; one that calls itself has to be too. The body of
-   * any other function is run at the call.
-   */
-  readonly opaque: boolean;
-  readonly body: Goal;
-  /** The loops of the body, each after those it calls. */
-  readonly helpers: readonly Helper[];
-  /** What the parameters' types accept. */
-  readonly needs: readonly Claim[];
-  readonly count: Count;
-  /** What the declared range says of the result. */
-  readonly gives: readonly Claim[];
-}
-export interface Refused {
-  readonly name: string;
-  readonly unsupported: string;
-}
-export type Translated = Definition | Refused;
-export const isDefinition = (each: Translated): each is Definition => "body" in each;
+/** What is known of a place before the program runs. */
+type Fixed = Static | { readonly kind: "tuple"; readonly places: readonly number[] };
 
-/** What a name in scope stands for: a place, or a definition. */
-type Meaning = number | Translated;
-type Scope = ReadonlyMap<string, Meaning>;
-const bind = (scope: Scope, name: string, meaning: Meaning): Scope =>
-  new Map(scope).set(name, meaning);
+const yes: Goal = { kind: "yes" };
+const no: Goal = { kind: "no" };
+
 class Translator {
   private next: number;
-  /** The function being translated, for its calls to itself. */
-  private readonly self: { readonly name: string; readonly arity: number };
-  constructor(self: { readonly name: string; readonly arity: number }, firstFree: number) {
-    this.self = self;
+  private fixed: ReadonlyMap<number, Fixed> = new Map();
+  /** Functions whose bodies are being run at a call, to stop a cycle. */
+  private running: readonly Lambda[] = [];
+  /** The function's own parameters that are functions. */
+  private readonly parameters: readonly Assumed[];
+  constructor(firstFree: number, parameters: readonly Assumed[]) {
     this.next = firstFree;
+    this.parameters = parameters;
+    for (const each of parameters) this.fix(each.parameter, each);
   }
 
   private fresh(): number {
     return this.next++;
+  }
+  private fix(place: number, value: Fixed): Goal {
+    this.fixed = new Map(this.fixed).set(place, value);
+    return yes;
+  }
+  /** Whether the place holds a function, or a tuple with one inside. */
+  hasFunction(place: number): boolean {
+    const known = this.fixed.get(place);
+    if (known === undefined) return false;
+    return known.kind !== "tuple" || known.places.some((item) => this.hasFunction(item));
+  }
+  /** Translate a part that may not run, or may run more than once. */
+  private aside<Result>(part: () => Result): Result {
+    const { fixed: before, next } = this;
+    const result = part();
+    for (const [place, value] of this.fixed)
+      if (place < next && before.get(place) !== value && this.hasFunction(place))
+        throw new Unsupported("a function chosen while the program runs");
+    this.fixed = before;
+    return result;
   }
 
   /** The place of an atom's value, and the goals that compute it. */
@@ -64,7 +65,6 @@ class Translator {
     if (atom.kind === "variable") {
       const meaning = scope.get(atom.name);
       if (typeof meaning === "number") return [meaning, []];
-      throw new Unsupported(`the function ${atom.name} as a value`);
     }
     const place = this.fresh();
     return [place, [this.define(atom, place, scope)]];
@@ -73,25 +73,75 @@ class Translator {
     const found = atoms.map((atom) => this.place(atom, scope));
     return [found.map(([place]) => place), found.flatMap(([, goals]) => goals)];
   }
-  /** Names that a condition declares first are in scope in what follows it. */
+  /** Two operands, which have to be data. */
+  private operands(
+    { left, right }: { readonly left: Atom; readonly right: Atom },
+    scope: Scope,
+  ): { left: number; right: number; goals: readonly Goal[] } {
+    const [first, before] = this.place(left, scope);
+    const [second, after] = this.place(right, scope);
+    if (this.hasFunction(first) || this.hasFunction(second))
+      throw new Unsupported("an operator on a function");
+    return { left: first, right: second, goals: [...before, ...after] };
+  }
+  /** Names that a condition declares are in scope in what follows it. */
   private condition(condition: Expression, scope: Scope): [Goal, Scope] {
     if (condition.kind === "exists")
       return this.condition(condition.body, bind(scope, condition.name, this.fresh()));
+    if (condition.kind === "sequence") {
+      const first = this.define(condition.first, this.fresh(), scope);
+      const [second, inside] = this.condition(condition.second, scope);
+      return [all([first, second]), inside];
+    }
     return [this.define(condition, this.fresh(), scope), scope];
+  }
+
+  private same(left: number, right: number): Goal {
+    if (left === right) return yes;
+    const [first, second] = [this.fixed.get(left), this.fixed.get(right)];
+    // Tuples whose items are known apart are compared item by item, so that an
+    // unknown item on either side gets its value: (a, 2) = (1, b).
+    if (first?.kind === "tuple" && second?.kind === "tuple") return this.pack(left, second.places);
+    if (!this.hasFunction(left) && !this.hasFunction(right)) {
+      if (first === undefined && second !== undefined) this.fix(left, second);
+      return { kind: "same", left, right };
+    }
+    if (first === undefined && second !== undefined) return this.fix(left, second);
+    if (second === undefined && first !== undefined) return this.fix(right, first);
+    if (first?.kind === "tuple") return this.pack(right, first.places);
+    if (first === second) return yes;
+    throw new Unsupported("a comparison of functions");
+  }
+  private pack(place: number, items: readonly number[]): Goal {
+    const known = this.fixed.get(place);
+    if (known === undefined) {
+      this.fix(place, { kind: "tuple", places: items });
+      return this.hasFunction(place) ? yes : { kind: "pack", place, items };
+    }
+    if (known.kind !== "tuple" || known.places.length !== items.length) return no;
+    return all(known.places.map((item, at) => this.same(items[at] ?? item, item)));
   }
 
   /** The goal that makes `target` the value of the expression. */
   define(expression: Expression, target: number, scope: Scope): Goal {
     switch (expression.kind) {
       case "variable": {
-        const [place] = this.place(expression, scope);
-        return { kind: "same", left: target, right: place };
+        const meaning = scope.get(expression.name);
+        if (meaning === undefined) throw new Unsupported(`the name ${expression.name}`);
+        if (typeof meaning === "number") return this.same(target, meaning);
+        if (meaning.kind === "constant") return this.define(meaning.value, target, meaning.scope);
+        return this.function(target, meaning);
       }
+      case "lambda":
+        return this.function(target, { kind: "closure", lambda: expression, scope });
+      case "builtin":
+        return this.function(target, { kind: "builtin", name: expression.name });
       case "integer":
+        if (this.hasFunction(target)) return no;
         return { kind: "literal", place: target, value: expression.value };
       case "tuple": {
         const [items, goals] = this.places(expression.items, scope);
-        return all([...goals, { kind: "pack", place: target, items }]);
+        return all([...goals, this.pack(target, items)]);
       }
       case "exists":
         return this.define(expression.body, target, bind(scope, expression.name, this.fresh()));
@@ -102,78 +152,76 @@ class Translator {
         ]);
       case "equal": {
         const [left, goals] = this.place(expression.left, scope);
-        return all([
-          ...goals,
-          this.define(expression.right, left, scope),
-          { kind: "same", left: target, right: left },
-        ]);
+        const right = this.define(expression.right, left, scope);
+        return all([...goals, right, this.same(target, left)]);
       }
       case "choice":
         return {
           kind: "or",
-          left: this.define(expression.left, target, scope),
-          right: this.define(expression.right, target, scope),
+          left: this.aside(() => this.define(expression.left, target, scope)),
+          right: this.aside(() => this.define(expression.right, target, scope)),
         };
       case "fail":
-        return { kind: "no" };
+        return no;
       case "arithmetic": {
-        const [[left = 0, right = 0], goals] = this.places(
-          [expression.left, expression.right],
-          scope,
-        );
+        const { left, right, goals } = this.operands(expression, scope);
         const { operator } = expression;
         return all([...goals, { kind: "arithmetic", operator, left, right, result: target }]);
       }
       case "compare": {
-        const [[left = 0, right = 0], goals] = this.places(
-          [expression.left, expression.right],
-          scope,
-        );
+        const { left, right, goals } = this.operands(expression, scope);
         return all([
           ...goals,
           comparison(expression.operator, left, right),
-          { kind: "same", left: target, right: left },
+          this.same(target, left),
         ]);
       }
       case "if": {
         const own = this.next;
-        const [condition, inside] = this.condition(expression.condition, scope);
-        const thenGoal = this.define(expression.thenBody, target, inside);
-        const elseGoal = this.define(expression.elseBody, target, scope);
-        return { kind: "if", own, condition, thenGoal, elseGoal };
+        return this.aside(() => {
+          const [condition, inside] = this.condition(expression.condition, scope);
+          const thenGoal = this.aside(() => this.define(expression.thenBody, target, inside));
+          const elseGoal = this.aside(() => this.define(expression.elseBody, target, scope));
+          return { kind: "if", own, condition, thenGoal, elseGoal };
+        });
       }
-      case "check":
+      case "check": {
         if (expression.effect !== "succeeds" && expression.effect !== "decides")
           throw new Unsupported(`check<${expression.effect}>`);
-        return this.once(expression.effect === "decides", expression.body, target, scope);
+        // The count of a call to a known function is checked by running it.
+        const own = this.fresh();
+        const goal = this.define(expression.body, own, scope);
+        const mayFail = expression.effect === "decides";
+        return all([{ kind: "once", mayFail, own, goal }, this.same(target, own)]);
+      }
       case "one": {
         const own = this.fresh();
         const condition = this.define(expression.body, own, scope);
-        const thenGoal: Goal = { kind: "same", left: target, right: own };
-        return { kind: "if", own, condition, thenGoal, elseGoal: { kind: "no" } };
+        return { kind: "if", own, condition, thenGoal: this.same(target, own), elseGoal: no };
       }
       case "all": {
         const own = this.fresh();
-        const goal = this.define(expression.body, own, scope);
+        const goal = this.aside(() =>
+          this.collected(own, this.define(expression.body, own, scope)),
+        );
         return { kind: "all", own, goal, item: own, whole: target };
       }
       case "for": {
         const own = this.next;
         const { input } = expression;
-        const [condition, inside] = this.condition(expression.condition, scope);
-        const item = this.fresh();
-        if (input === undefined) {
-          const goal = this.define(expression.body, item, inside);
-          return { kind: "for", own, condition, goal, item, whole: target };
-        }
-        // Matched against a value: each round gives one item of it.
-        const goal = this.define(expression.body, this.fresh(), bind(inside, input.item, item));
-        const [whole, goals] = this.place(input.argument, scope);
-        return all([
-          ...goals,
-          { kind: "for", own, condition, goal, item, whole },
-          { kind: "same", left: target, right: whole },
-        ]);
+        const [whole, goals] =
+          input === undefined ? [target, []] : this.place(input.argument, scope);
+        const loop = this.aside((): Goal => {
+          const [condition, inside] = this.condition(expression.condition, scope);
+          const item = this.fresh();
+          // Matched against a value, each round gives one item of it.
+          const goal =
+            input === undefined
+              ? this.define(expression.body, item, inside)
+              : this.define(expression.body, this.fresh(), bind(inside, input.item, item));
+          return { kind: "for", own, condition, goal: this.collected(item, goal), item, whole };
+        });
+        return input === undefined ? loop : all([...goals, loop, this.same(target, whole)]);
       }
       case "ascription":
         // A run computes the value and checks it; both are in the body.
@@ -182,10 +230,6 @@ class Translator {
         return this.apply(expression.type, expression.value, target, scope);
       case "apply":
         return this.apply(expression.callee, expression.argument, target, scope);
-      case "lambda":
-        throw new Unsupported("a function value");
-      case "builtin":
-        throw new Unsupported(`${expression.name} as a value`);
       case "char":
         throw new Unsupported("characters");
       case "current":
@@ -194,120 +238,143 @@ class Translator {
         throw new Unsupported("references");
     }
   }
-
-  /** A check on the number of answers binds nothing outside it. */
-  private once(mayFail: boolean, body: Expression, target: number, scope: Scope): Goal {
-    const own = this.fresh();
-    const goal = this.define(body, own, scope);
-    return all([
-      { kind: "once", mayFail, own, goal },
-      { kind: "same", left: target, right: own },
-    ]);
+  /** The body of the function being translated, on its own places. */
+  whole(lambda: Lambda, args: readonly number[], result: number, scope: Scope): Goal {
+    const [only] = args;
+    const argument = args.length === 1 && only !== undefined ? only : this.fresh();
+    const pack = args.length === 1 ? yes : this.pack(argument, args);
+    const inside = bind(scope, parameterName(lambda), argument);
+    return all([pack, this.define(lambda.body, result, inside)]);
+  }
+  private function(target: number, known: Static): Goal {
+    const before = this.fixed.get(target);
+    if (before === undefined) return this.fix(target, known);
+    if (before === known) return yes;
+    throw new Unsupported("a comparison of functions");
+  }
+  private collected(item: number, goal: Goal): Goal {
+    if (this.hasFunction(item)) throw new Unsupported("a tuple of functions from a loop");
+    return goal;
   }
 
   private apply(callee: Atom, argument: Atom, target: number, scope: Scope): Goal {
-    if (callee.kind === "builtin") {
-      const [place, goals] = this.place(argument, scope);
-      const same: Goal = { kind: "same", left: target, right: place };
-      const number: Goal = { kind: "number", place };
-      switch (callee.name) {
-        case "any":
-          return all([...goals, same]);
-        case "int":
-          return all([...goals, number, same]);
-        case "tuple": {
-          const no: Goal = { kind: "no" };
-          const yes: Goal = { kind: "yes" };
-          const own = this.next;
-          return all([
-            ...goals,
-            { kind: "if", own, condition: number, thenGoal: no, elseGoal: yes },
-            same,
-          ]);
-        }
-        default:
-          throw new Unsupported(`the built-in ${callee.name}`);
+    const [called, before] = this.place(callee, scope);
+    const [given, after] = this.place(argument, scope);
+    const goals = [...before, ...after];
+    const known = this.fixed.get(called);
+    if (known === undefined || known.kind === "tuple")
+      return all([...goals, this.item(called, argument, given, target)]);
+    if (known.kind === "builtin") return all([...goals, this.builtin(known.name, given, target)]);
+    if (known.kind === "assumed") {
+      const { name, arity } = known;
+      return all([...goals, this.call(name, arity, [], given, target)]);
+    }
+    if (known.kind === "self")
+      return all([...goals, this.call(known.name, known.arity, this.parameters, given, target)]);
+    if (known.kind === "definition" && known.opaque && known.assumed.length === 0)
+      return all([...goals, this.call(known.name, known.arity, [], given, target)]);
+    const closure = closureOf(known);
+    if (closure === null) throw new Unsupported("a function passed to a recursive function");
+    return all([...goals, this.runBody(closure.lambda, closure.scope, given, target)]);
+  }
+
+  /** Run a function's body here, on a place that holds its argument. */
+  private runBody(lambda: Lambda, scope: Scope, argument: number, target: number): Goal {
+    if (this.running.includes(lambda)) throw new Unsupported("recursion without a promise");
+    const before = this.running;
+    this.running = [...before, lambda];
+    const value = this.fresh();
+    const goal = this.define(lambda.body, value, bind(scope, parameterName(lambda), argument));
+    this.running = before;
+    return all([goal, this.same(target, value)]);
+  }
+
+  private item(tuple: number, argument: Atom, index: number, target: number): Goal {
+    if (!this.hasFunction(tuple)) return { kind: "item", tuple, index, result: target };
+    const known = this.fixed.get(tuple);
+    if (known?.kind !== "tuple" || argument.kind !== "integer")
+      throw new Unsupported("a search through functions");
+    const found = known.places[Number(argument.value)];
+    return found === undefined ? no : this.same(target, found);
+  }
+
+  private builtin(name: string, place: number, target: number): Goal {
+    const known = this.fixed.get(place);
+    const isFunction = known !== undefined && known.kind !== "tuple";
+    const number: Goal = { kind: "number", place };
+    switch (name) {
+      case "any":
+        return this.same(target, place);
+      case "int":
+        return this.hasFunction(place) ? no : all([number, this.same(target, place)]);
+      case "tuple": {
+        if (isFunction) return no;
+        const same = this.same(target, place);
+        if (known !== undefined) return same;
+        const own = this.next;
+        return all([{ kind: "if", own, condition: number, thenGoal: no, elseGoal: yes }, same]);
+      }
+      case "type":
+        // Only a function is a type, and not one that iterates.
+        return isFunction && !iterates(known) ? this.same(target, place) : no;
+      default:
+        throw new Unsupported(`the built-in ${name}`);
+    }
+  }
+
+  /** Call a relation. `functions` are the parameters that it has already. */
+  private call(
+    callee: string,
+    arity: number,
+    functions: readonly Assumed[],
+    argument: number,
+    target: number,
+  ): Goal {
+    const goals: Goal[] = [];
+    let args: readonly number[] = [argument];
+    if (arity !== 1) {
+      const known = this.fixed.get(argument);
+      if (known?.kind === "tuple") {
+        if (known.places.length !== arity) return no;
+        args = known.places;
+      } else {
+        args = Array.from({ length: arity }, () => this.fresh());
+        goals.push({ kind: "pack", place: argument, items: args });
       }
     }
-    if (callee.kind !== "variable") {
-      const [[tuple = 0, index = 0], goals] = this.places([callee, argument], scope);
-      return all([...goals, { kind: "item", tuple, index, result: target }]);
-    }
-    const meaning = scope.get(callee.name);
-    if (meaning === undefined) throw new Unsupported(`the name ${callee.name}`);
-    if (typeof meaning === "number") {
-      const [index, goals] = this.place(argument, scope);
-      return all([...goals, { kind: "item", tuple: meaning, index, result: target }]);
-    }
-    if (!isDefinition(meaning)) {
-      if (meaning.name !== this.self.name || meaning.unsupported !== "")
-        throw new Unsupported(`${meaning.name}, which uses ${meaning.unsupported}`);
-      return this.call(this.self.name, this.self.arity, argument, target, scope);
-    }
-    if (meaning.opaque) {
-      return this.call(meaning.name, meaning.arity, argument, target, scope);
-    }
-    const [args, goals] = this.arguments(meaning.arity, argument, scope);
-    const offset = this.next;
-    const { goal, places } = this.copy(meaning, args, target, offset);
-    this.next = places;
-    return all([...goals, goal]);
-  }
-
-  private call(callee: string, arity: number, argument: Atom, target: number, scope: Scope): Goal {
-    const [args, goals] = this.arguments(arity, argument, scope);
+    args = args.map((place, at) => {
+      if (!this.hasFunction(place)) return place;
+      // The function goes along unchanged, so any value can stand for it.
+      const own = functions.find(({ parameter }) => parameter === at);
+      if (own === undefined || !this.stillThe(own, place))
+        throw new Unsupported("a function passed to a recursive function");
+      const stand = this.fresh();
+      goals.push({ kind: "literal", place: stand, value: 0n });
+      return stand;
+    });
     // As the Machine does, compare a known result after the call.
     const result = this.fresh();
-    return all([
-      ...goals,
-      { kind: "call", callee, args: [...args, result] },
-      { kind: "same", left: target, right: result },
-    ]);
+    goals.push({ kind: "call", callee, args: [...args, result] });
+    return all([...goals, this.same(target, result)]);
   }
-  private arguments(
-    arity: number,
-    argument: Atom,
-    scope: Scope,
-  ): [readonly number[], readonly Goal[]] {
-    if (arity !== 1 && argument.kind === "tuple" && argument.items.length === arity)
-      return this.places(argument.items, scope);
-    const [place, goals] = this.place(argument, scope);
-    if (arity === 1) return [[place], goals];
-    const items = Array.from({ length: arity }, () => this.fresh());
-    return [items, [...goals, { kind: "pack", place, items }]];
-  }
-
-  /** The body of a definition, on these places and with its own locals. */
-  private copy(
-    { lambda, arity, name }: Definition,
-    args: readonly number[],
-    target: number,
-    firstFree: number,
-  ): { goal: Goal; places: number } {
-    const scope = scopes.get(lambda);
-    if (scope === undefined) throw new Error(`No scope for ${name}`);
-    const inner = new Translator({ name, arity }, firstFree);
-    const value = inner.fresh();
-    const goal = inner.body(lambda, args, value, scope);
-    return {
-      goal: all([goal, { kind: "same", left: target, right: value }]),
-      places: inner.next,
-    };
-  }
-
-  body(lambda: Lambda, args: readonly number[], result: number, scope: Scope): Goal {
-    if (lambda.parameter.kind !== "name") throw new Unsupported("a pattern as parameter");
-    const parameter = lambda.parameter.name;
-    const [only] = args;
-    if (args.length === 1 && only !== undefined)
-      return this.define(lambda.body, result, bind(scope, parameter, only));
-    const whole = this.fresh();
-    const goal = this.define(lambda.body, result, bind(scope, parameter, whole));
-    return all([{ kind: "pack", place: whole, items: args }, goal]);
+  /** Whether a place holds the parameter, as given or as its type wraps it. */
+  private stillThe(parameter: Assumed, place: number): boolean {
+    const known = this.fixed.get(place);
+    if (known === parameter) return true;
+    return known?.kind === "closure" && known.lambda === parameter.wrapper;
   }
 }
-/** The scope each function is defined in, for running its body at a call. */
-const scopes = new WeakMap<Lambda, Scope>();
+
+function iterates(known: Static): boolean {
+  switch (known.kind) {
+    case "closure":
+    case "definition":
+    case "refused":
+      return known.lambda.declared?.effect === "iterates";
+    default:
+      return false;
+  }
+}
 
 function comparison(operator: "<" | "<=" | ">" | ">=", left: number, right: number): Goal {
   switch (operator) {
@@ -322,187 +389,191 @@ function comparison(operator: "<" | "<=" | ">" | ">=", left: number, right: numb
   }
 }
 
-/** How many arguments a function takes, from the tuple its parameter equals. */
-function arityOf(lambda: Lambda): number {
-  if (lambda.parameter.kind !== "name") throw new Unsupported("a pattern as parameter");
-  const { name } = lambda.parameter;
-  const { matches } = bodySpine(lambda.body, lambda.declared?.domain ?? 0);
-  for (const match of matches)
-    if (match.kind === "equal" && match.left.kind === "variable" && match.left.name === name)
-      return match.right.kind === "tuple" && match.right.items.length !== 1
-        ? match.right.items.length
-        : 1;
-  return 1;
+const matchesOf = (lambda: Lambda): readonly Expression[] =>
+  bodySpine(lambda.body, lambda.declared?.domain ?? 0).matches;
+/** The names of the arguments, from the tuple that the parameter equals. */
+function argumentNames(lambda: Lambda): readonly (string | null)[] {
+  const parameter = parameterName(lambda);
+  for (const match of matchesOf(lambda)) {
+    if (match.kind !== "equal" || match.left.kind !== "variable") continue;
+    if (match.left.name !== parameter) continue;
+    if (match.right.kind !== "tuple" || match.right.items.length === 1) break;
+    return match.right.items.map((item) => (item.kind === "variable" ? item.name : null));
+  }
+  return [parameter];
 }
-
-/**
- * Read a type, or the matches of a parameter, as claims about a value. This
- * covers conjunctions: `nat(n: int)<decides> := { n >= 0; n }` says that n is
- * an integer and that 0 is at most n.
- */
-class Reader {
-  readonly claims: Claim[] = [];
-  private readonly known = new Map<string, Term>();
-  private readonly scope: Scope;
-  constructor(scope: Scope, known: ReadonlyMap<string, Term> = new Map()) {
-    this.scope = scope;
-    for (const [name, term] of known) this.known.set(name, term);
-  }
-  get names(): ReadonlyMap<string, Term> {
-    return this.known;
-  }
-  value(expression: Expression): Term {
-    switch (expression.kind) {
-      case "variable": {
-        const term = this.known.get(expression.name);
-        if (term === undefined) throw new Unsupported("this type");
-        return term;
-      }
-      case "integer":
-        return { kind: "constant", value: expression.value };
-      case "tuple":
-        return { kind: "tuple", items: expression.items.map((item) => this.value(item)) };
-      case "exists":
-        this.known.delete(expression.name);
-        return this.value(expression.body);
-      case "sequence":
-        this.value(expression.first);
-        return this.value(expression.second);
-      case "equal":
-        return this.equal(expression.left, expression.right);
-      case "arithmetic": {
-        const { operator } = expression;
-        const [left, right] = [this.value(expression.left), this.value(expression.right)];
-        return { kind: "arithmetic", operator, left, right };
-      }
-      case "compare": {
-        const [left, right] = [this.value(expression.left), this.value(expression.right)];
-        this.claims.push(compared(expression.operator, left, right));
-        return left;
-      }
-      case "ascription":
-      case "check":
-        return this.value(expression.body);
-      case "apply": {
-        const { callee } = expression;
-        const of = this.value(expression.argument);
-        if (callee.kind === "builtin") {
-          if (callee.name === "int") this.claims.push({ kind: "integer", of, truth: true });
-          else if (callee.name === "tuple") this.claims.push({ kind: "integer", of, truth: false });
-          else if (callee.name !== "any") throw new Unsupported(`the type ${callee.name}`);
-          return of;
-        }
-        const type = callee.kind === "variable" ? this.scope.get(callee.name) : undefined;
-        if (this.known.has(callee.kind === "variable" ? callee.name : "") || type === undefined)
-          throw new Unsupported("a type that is computed");
-        if (typeof type === "number" || !isDefinition(type) || type.recursive)
-          throw new Unsupported("this type");
-        const { lambda } = type;
-        const inside = scopes.get(lambda);
-        if (inside === undefined || lambda.parameter.kind !== "name")
-          throw new Unsupported("this type");
-        const reader = new Reader(inside, new Map([[lambda.parameter.name, of]]));
-        const result = reader.value(lambda.body);
-        this.claims.push(...reader.claims);
-        return result;
-      }
-      default:
-        throw new Unsupported("this type");
-    }
-  }
-  private equal(left: Atom, right: Expression): Term {
-    if (left.kind === "variable" && !this.known.has(left.name)) {
-      const value = this.value(right);
-      this.known.set(left.name, value);
-      return value;
-    }
-    const known = this.value(left);
-    if (right.kind === "tuple") return this.split(known, right.items);
-    const value = this.value(right);
-    this.claims.push({ kind: "equal", left: known, right: value, truth: true });
-    return known;
-  }
-  private split(known: Term, items: readonly Atom[]): Term {
-    if (known.kind !== "tuple") {
-      const length: Term = { kind: "constant", value: BigInt(items.length) };
-      this.claims.push(
-        { kind: "integer", of: known, truth: false },
-        { kind: "equal", left: { kind: "length", of: known }, right: length, truth: true },
-      );
-    } else if (known.items.length !== items.length) throw new Unsupported("this parameter");
-    items.forEach((item, at) => {
-      const part: Term | undefined =
-        known.kind === "tuple"
-          ? known.items[at]
-          : { kind: "part", tuple: known, index: { kind: "constant", value: BigInt(at) } };
-      if (part === undefined) return;
-      if (item.kind === "variable" && !this.known.has(item.name)) this.known.set(item.name, part);
-      else {
-        const right = this.value(item);
-        this.claims.push({ kind: "equal", left: part, right, truth: true });
-      }
-    });
-    return known;
-  }
-}
-function compared(operator: "<" | "<=" | ">" | ">=", left: Term, right: Term): Claim {
-  switch (operator) {
-    case "<":
-      return { kind: "at most", left: right, right: left, truth: false };
-    case "<=":
-      return { kind: "at most", left, right, truth: true };
-    case ">":
-      return { kind: "at most", left, right, truth: false };
-    case ">=":
-      return { kind: "at most", left: right, right: left, truth: true };
-  }
-}
-
-function countOf(lambda: Lambda): Count {
-  const effect = lambda.declared?.effect ?? "succeeds";
+const countOf = ({ declared }: Lambda): Count => {
+  const effect = declared?.effect ?? "succeeds";
   return effect === "fails" ? "never" : effect;
+};
+const place = (at: number): Term => ({ kind: "place", place: at });
+const wholeOf = (arity: number): Term => {
+  const items = Array.from({ length: arity }, (_, at) => place(at));
+  const [only] = items;
+  return arity === 1 && only !== undefined ? only : { kind: "tuple", items };
+};
+
+/** What the matches of a parameter accept, and what they name. */
+function acceptedBy(
+  lambda: Lambda,
+  scope: Scope,
+  arity: number,
+  functions: ReadonlyMap<string, Term>,
+) {
+  const known = new Map([...functions, [parameterName(lambda), wholeOf(arity)]]);
+  const matches = matchesOf(lambda).filter(
+    (match) =>
+      match.kind !== "equal" || match.left.kind !== "variable" || !functions.has(match.left.name),
+  );
+  const readings = readMatches(matches, scope, { claims: [], known });
+  if (readings.length > 8) throw new Unsupported("this many alternatives in a parameter");
+  return readings;
+}
+
+/** The parameters that are functions, by the type they are matched with. */
+function functionParameters(
+  name: string,
+  lambda: Lambda,
+  scope: Scope,
+): { assumed: readonly Assumed[]; names: ReadonlyMap<string, Term> } {
+  const assumed: Assumed[] = [];
+  const names = new Map<string, Term>();
+  argumentNames(lambda).forEach((argument, parameter) => {
+    if (argument === null) return;
+    for (const match of matchesOf(lambda)) {
+      if (match.kind !== "equal" || match.left.kind !== "variable") continue;
+      const { right } = match;
+      if (wrappedBy(right) !== argument) continue;
+      const own = `${name}.${match.left.name}`;
+      const plain: Assumed = {
+        kind: "assumed",
+        name: own,
+        parameter,
+        arity: 1,
+        accepts: [[]],
+        count: "decides",
+        gives: [[]],
+      };
+      const type = right.kind === "apply" ? staticOf(right.callee, scope) : null;
+      const found = staticOf(right, bind(scope, argument, plain));
+      if (type?.kind === "builtin" && type.name === "type") assumed.push(plain);
+      else if (found?.kind === "closure" && found.lambda.declared?.contract === true)
+        assumed.push(fromContract(plain, found.lambda, found.scope));
+      else continue;
+      names.set(argument, place(parameter)).set(match.left.name, place(parameter));
+      return;
+    }
+  });
+  return { assumed, names };
+}
+/** The argument that a match wraps: `t[f]`, or `(x: int) => f[x]`. */
+function wrappedBy(match: Expression): string | null {
+  if (match.kind === "apply" && match.argument.kind === "variable") return match.argument.name;
+  const wrapped = match.kind === "lambda" ? contractCall(match)?.wrapped : undefined;
+  return wrapped?.kind === "variable" ? wrapped.name : null;
+}
+/** What `type{(:int) => :int}` says of a function. */
+function fromContract(plain: Assumed, wrapper: Lambda, scope: Scope): Assumed {
+  const arity = argumentNames(wrapper).length;
+  const readings = acceptedBy(wrapper, scope, arity, new Map());
+  const range = contractCall(wrapper);
+  const [only] = readings;
+  let gives: Assumed["gives"] = [[]];
+  if (range !== null && only !== undefined) {
+    const known = new Map(only.known).set(range.input, place(arity));
+    gives = read(range.check, scope, { claims: [], known }).map(({ claims }) => claims);
+  }
+  const accepts = readings.map(({ claims }) => claims);
+  return { ...plain, arity, accepts, count: countOf(wrapper), gives, wrapper };
 }
 
 /** Whether a goal calls the function itself. */
 function callsItself(goal: Goal, name: string): boolean {
+  const inside = (each: Goal) => callsItself(each, name);
   switch (goal.kind) {
     case "call":
       return goal.callee === name;
     case "or":
-      return callsItself(goal.left, name) || callsItself(goal.right, name);
+      return inside(goal.left) || inside(goal.right);
     case "and":
-      return goal.goals.some((each) => callsItself(each, name));
+      return goal.goals.some(inside);
     case "if":
-      return [goal.condition, goal.thenGoal, goal.elseGoal].some((each) => callsItself(each, name));
+      return [goal.condition, goal.thenGoal, goal.elseGoal].some(inside);
     case "once":
     case "all":
-      return callsItself(goal.goal, name);
+      return inside(goal.goal);
     case "for":
-      return callsItself(goal.condition, name) || callsItself(goal.goal, name);
+      return inside(goal.condition) || inside(goal.goal);
     default:
       return false;
   }
 }
 
-/** The top-level functions of a program, oldest first. */
+/** The name of what a program does after its definitions. */
+export const mainName = "(program)";
+/**
+ * The top-level functions of a program, oldest first, and then the program
+ * itself, as a function that ignores its argument.
+ */
 export function translate(source: string): readonly Translated[] {
   const translated: Translated[] = [];
   let scope: Scope = new Map();
+  const names: string[] = [];
+  const statements: Expression[] = [];
+  /** A definition after a statement that uses it; that statement waits for it. */
+  let late: string | undefined;
   let rest: Expression = parse(source);
   for (;;) {
-    if (rest.kind === "exists") rest = rest.body;
+    while (rest.kind === "exists") {
+      names.push(rest.name);
+      rest = rest.body;
+    }
     if (rest.kind !== "sequence") break;
     const { first, second }: { first: Expression; second: Expression } = rest;
     rest = second;
-    if (first.kind !== "equal" || first.left.kind !== "variable") continue;
-    if (first.right.kind !== "lambda") continue;
+    // A second match of a name is a test, not a definition.
+    if (first.kind !== "equal" || first.left.kind !== "variable" || scope.has(first.left.name)) {
+      statements.push(first);
+      continue;
+    }
     const { name } = first.left;
-    const each = one(name, first.right, scope, translated.filter(isDefinition));
-    translated.push(each);
-    scope = bind(scope, name, each);
+    if (statements.some((statement) => freeVariables(statement).has(name))) late ??= name;
+    if (first.right.kind === "lambda") {
+      const each = one(name, first.right, scope, translated.filter(isDefinition));
+      translated.push(each);
+      scope = bind(scope, name, each);
+      continue;
+    }
+    const known = staticOf(first.right, scope);
+    if (known !== null) scope = bind(scope, name, known);
+    else if (isLiteral(first.right, scope))
+      scope = bind(scope, name, { kind: "constant", value: first.right, scope });
+    else statements.push(first);
   }
-  return translated;
+  const sequence = statements.reduceRight<Expression>(
+    (second, first) => ({ kind: "sequence", first, second }),
+    rest,
+  );
+  const body = names
+    .filter((name) => !scope.has(name))
+    .reduceRight<Expression>((inner, name) => ({ kind: "exists", name, body: inner }), sequence);
+  const main: Lambda = {
+    kind: "lambda",
+    parameter: { kind: "name", name: "'program" },
+    body,
+    declared: { effect: "iterates", domain: 0 },
+  };
+  if (late !== undefined) {
+    const unsupported = `the use of ${late} before its definition`;
+    return [...translated, { kind: "refused", name: mainName, lambda: main, unsupported }];
+  }
+  return [...translated, one(mainName, main, scope, translated.filter(isDefinition))];
 }
+/** Whether it is made of integers and names that are known already. */
+const isLiteral = (expression: Expression, scope: Scope): boolean =>
+  expression.kind === "integer" ||
+  (expression.kind === "variable" && scope.has(expression.name)) ||
+  (expression.kind === "tuple" && expression.items.every((item) => isLiteral(item, scope)));
 
 function one(
   name: string,
@@ -511,46 +582,40 @@ function one(
   before: readonly Definition[],
 ): Translated {
   try {
-    const arity = arityOf(lambda);
-    const itself: Refused = { name, unsupported: "" };
-    const scope = bind(outer, name, itself);
+    const arity = argumentNames(lambda).length;
+    const scope = bind(outer, name, { kind: "self", name, arity });
     scopes.set(lambda, scope);
-    const args = Array.from({ length: arity }, (_, place) => place);
-    const translator = new Translator({ name, arity }, arity + 1);
-    const body = translator.body(lambda, args, arity, scope);
+    const { assumed, names } = functionParameters(name, lambda, scope);
+    const args = Array.from({ length: arity }, (_, at) => at);
+    const translator = new Translator(arity + 1, assumed);
+    const body = translator.whole(lambda, args, arity, scope);
+    if (translator.hasFunction(arity)) throw new Unsupported("a function as its result");
     const recursive = callsItself(body, name);
-    const several = before.filter(({ count }) => count === "iterates").map((each) => each.name);
 
-    if (lambda.parameter.kind !== "name") throw new Unsupported("a pattern as parameter");
-    const places = args.map((place): Term => ({ kind: "place", place }));
-    const [only] = places;
-    const whole: Term = arity === 1 && only !== undefined ? only : { kind: "tuple", items: places };
-    const reader = new Reader(scope, new Map([[lambda.parameter.name, whole]]));
-    const { matches } = bodySpine(lambda.body, lambda.declared?.domain ?? 0);
-    for (const match of matches) reader.value(match);
-    const needs = [...reader.claims];
-    let gives: readonly Claim[] = [];
-    if (lambda.range !== undefined) {
-      const known = new Map(reader.names);
-      known.set(lambda.range.input, { kind: "place", place: arity });
-      const range = new Reader(scope, known);
-      range.value(lambda.range.check);
-      gives = range.claims;
-    }
-    const opaque = recursive || lambda.range !== undefined;
+    const readings = acceptedBy(lambda, scope, arity, names);
+    const [reading] = readings;
+    if (reading === undefined) throw new Unsupported("a parameter that accepts nothing");
+    if (readings.length > 1 && lambda.range !== undefined)
+      throw new Unsupported("a declared range with alternatives in a parameter");
+    const several = [...before, ...assumed]
+      .filter(({ count }) => count === "iterates")
+      .map((each) => each.name);
     return {
+      kind: "definition",
       name,
       lambda,
       arity,
       recursive,
-      opaque,
+      opaque: recursive || lambda.range !== undefined,
       ...lower(name, body, arity, new Set(several)),
-      needs,
+      accepts: readings.map(({ claims }) => claims),
       count: countOf(lambda),
-      gives,
+      gives: rangeOf(lambda, scope, reading.known, place(arity)),
+      assumed,
     };
   } catch (error) {
-    if (error instanceof Unsupported) return { name, unsupported: error.message };
+    if (error instanceof Unsupported)
+      return { kind: "refused", name, lambda, unsupported: error.message };
     throw error;
   }
 }

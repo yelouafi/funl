@@ -9,6 +9,8 @@ import type { Claim, Complaint, CorePromise, Count, Relation, Term } from "./cor
 import type { Helper } from "./loops.ts";
 import { isDefinition, translate } from "./translate.ts";
 import type { Definition } from "./translate.ts";
+import type { Assumed, Conditions } from "./meaning.ts";
+import { failures } from "./types.ts";
 
 export type Outcome =
   | { readonly kind: "unsupported"; readonly what: string }
@@ -21,9 +23,10 @@ export type Outcome =
     }
   | {
       readonly kind: "proved";
-      readonly promise: CorePromise;
-      /** The part of `promise.gives` that nobody declared. */
-      readonly found: readonly Claim[];
+      /** One for each way to accept the arguments. */
+      readonly promises: readonly CorePromise[];
+      /** What each of them gives that nobody declared. */
+      readonly found: readonly (readonly Claim[])[];
       /** Whether a call with other arguments is proved to give no answer. */
       readonly rejectsOthers: boolean;
     };
@@ -130,8 +133,15 @@ function aboutItems(of: Term, known: readonly Claim[]): readonly Claim[] {
   return items.filter((claim, at) => items.findIndex((other) => same(claim, other)) === at);
 }
 
+/** Claims that every alternative makes. */
+const common = (accepts: readonly Conditions[]): Conditions =>
+  (accepts[0] ?? []).filter((claim) =>
+    accepts.every((claims) => claims.some((other) => same(claim, other))),
+  );
+
 /** Something that gets smaller at each call to itself. Simple ones first. */
-function measures({ arity, needs, recursive }: Definition): readonly Term[] {
+function measures({ arity, accepts, recursive }: Definition): readonly Term[] {
+  const needs = common(accepts);
   if (!recursive) return [constant(0n)];
   const integers = upTo(arity)
     .filter((at) => isInteger(needs, at))
@@ -178,56 +188,87 @@ function guesses(inputs: number, needs: readonly Claim[], result: Term): readonl
 
 interface Checked {
   readonly relation: Relation;
-  readonly promise: CorePromise;
-  readonly found: readonly Claim[];
-  readonly problem: Complaint | null;
+  readonly promises: readonly CorePromise[];
+  readonly found: readonly (readonly Claim[])[];
+  readonly problem: { readonly complaint: Complaint; readonly promise: CorePromise } | null;
   readonly rejectsOthers: boolean;
 }
+/** A promise as declared, and facts that nobody declared. */
+interface Proposal {
+  readonly declared: CorePromise;
+  readonly guessed: readonly Claim[];
+}
+const withFacts = ({ declared, guessed }: Proposal): CorePromise => ({
+  ...declared,
+  gives: [...declared.gives, ...guessed],
+});
 /**
- * Check a promise with as many of the guesses as hold. Assume every guess,
+ * Check promises with as many of the guesses as hold. Assume every guess,
  * drop those that then fail, and repeat until the rest support each other:
  * induction, with the hypothesis found by trying.
  */
 function strengthen(
   library: readonly Relation[],
   { name, body }: Pick<Relation, "name" | "body">,
-  declared: CorePromise,
-  guessed: readonly Claim[],
+  proposed: readonly Proposal[],
   others: readonly CorePromise[],
 ): Checked {
   const attempt = (promise: CorePromise, promises: readonly CorePromise[]) =>
     complaint(library, { name, promises, body }, promise);
-  const { gives } = declared;
-  let found = guessed.filter((guess) => !gives.some((claim) => same(claim, guess)));
+  let proposals = proposed.map(({ declared, guessed }) => ({
+    declared,
+    guessed: guessed.filter((guess) => !declared.gives.some((claim) => same(claim, guess))),
+  }));
   for (;;) {
-    const strongest: CorePromise = { ...declared, gives: [...gives, ...found] };
-    const kept = found.filter(
-      (guess) => attempt({ ...declared, gives: [guess] }, [strongest, ...others]) === null,
+    const assumed = [...proposals.map(withFacts), ...others];
+    const kept = proposals.map(({ declared, guessed }) => ({
+      declared,
+      guessed: guessed.filter(
+        (guess) => attempt({ ...declared, gives: [guess] }, assumed) === null,
+      ),
+    }));
+    const stable = kept.every(
+      ({ guessed }, at) => guessed.length === proposals[at]?.guessed.length,
     );
-    if (kept.length === found.length) break;
-    found = kept;
+    proposals = kept;
+    if (stable) break;
   }
-  const promise: CorePromise = { ...declared, gives: [...gives, ...found] };
-  const rejecting = others.filter((other) => attempt(other, [promise, other]) === null);
-  const promises = [promise, ...rejecting];
+  const main = proposals.map(withFacts);
+  // Rejections may rest on each other, so drop until they all hold together.
+  let rejecting = others;
+  for (;;) {
+    const kept = rejecting.filter((other) => attempt(other, [...main, ...rejecting]) === null);
+    if (kept.length === rejecting.length) break;
+    rejecting = kept;
+  }
+  const promises = [...main, ...rejecting];
+  let problem: Checked["problem"] = null;
+  for (const promise of main) {
+    const found = attempt(promise, promises);
+    if (found !== null) {
+      problem = { complaint: found, promise };
+      break;
+    }
+  }
   return {
     relation: { name, promises, body },
-    promise,
-    found,
-    problem: attempt(promise, promises),
+    promises: main,
+    found: proposals.map(({ guessed }) => guessed),
+    problem,
     rejectsOthers: rejecting.length === others.length,
   };
 }
 
-/** What is refused if an argument is outside its type: one claim at a time. */
-function rejections(promise: CorePromise): readonly CorePromise[] {
-  return promise.needs.map((claim, at) => ({
-    ...promise,
-    needs: [...promise.needs.slice(0, at), { ...claim, truth: !claim.truth }],
-    count: "never",
-    gives: [],
-  }));
+/** Every way that arguments can be outside each of the alternatives. */
+function rejections(promises: readonly CorePromise[]): readonly CorePromise[] {
+  const [first] = promises;
+  if (first === undefined) return [];
+  let ways: readonly Conditions[] = [[]];
+  for (const { needs } of promises)
+    ways = ways.flatMap((way) => failures(needs).map((failure) => [...way, ...failure]));
+  return ways.map((needs) => ({ ...first, needs, count: "never", gives: [] }));
 }
+const atMostWays = 32;
 
 const inputsOf = (inputs: number, outputs: number): readonly boolean[] =>
   upTo(inputs + outputs).map((at) => at < inputs);
@@ -247,25 +288,35 @@ const indexNeeds = ({ tuple }: Helper): readonly Claim[] => [
 function loopNeeds(
   definition: Definition,
   library: readonly Relation[],
+  proved: ReadonlyMap<string, Relation>,
 ): ReadonlyMap<string, readonly Claim[]> {
   const { name, arity, body, helpers } = definition;
-  const needs = new Map<string, readonly Claim[]>([[name, definition.needs]]);
+  const { accepts } = definition;
+  const needs = new Map<string, readonly Claim[]>([[name, common(accepts)]]);
   // Until it is proved, a relation may give any answers.
-  const anything = (inputs: number, outputs: number, gives: readonly Claim[]): CorePromise => ({
+  const anything = (
+    inputs: number,
+    outputs: number,
+    gives: readonly Claim[],
+    count: Count = "iterates",
+  ): CorePromise => ({
     inputs: inputsOf(inputs, outputs),
     needs: [],
-    count: "iterates",
+    count,
     gives,
     measure: constant(0n),
   });
   const assumed = helpers.map((helper): Relation => {
-    const gives = helper.result === "tuple" ? [integer(place(helper.inputs), false)] : [];
-    const promises = [anything(helper.inputs, helper.outputs, gives)];
+    const known = proved.get(helper.name)?.promises[0];
+    const gives =
+      known?.gives ?? (helper.result === "tuple" ? [integer(place(helper.inputs), false)] : []);
+    const count = known?.count ?? (helper.result === "items" ? "iterates" : "decides");
+    const promises = [anything(helper.inputs, helper.outputs, gives, count)];
     return { name: helper.name, promises, body: { kind: "yes" } };
   });
   const itself: Relation = {
     name,
-    promises: [anything(arity, 1, definition.gives)],
+    promises: [anything(arity, 1, onlyOne(definition.gives), definition.count)],
     body: { kind: "yes" },
   };
   // A loop comes after those inside it, so its own needs are found first.
@@ -290,8 +341,12 @@ function loopNeeds(
       const called = [itself, ...assumed].map((relation) =>
         relation.name === helper.name ? { ...relation, promises: [promise] } : relation,
       );
-      const asked = { ...anything(inputs, outputs, []), needs: known };
-      return complaint([...called, ...library], caller, asked)?.reason !== "NoDirection";
+      // It has to hold in every alternative of the function.
+      const cases = helper.caller === name ? accepts : [known];
+      return cases.every((conditions) => {
+        const asked = { ...anything(inputs, outputs, []), needs: conditions };
+        return complaint([...called, ...library], caller, asked)?.reason !== "NoDirection";
+      });
     };
     const places = helper.captured.map((_, at) => place(at + 1));
     const inherited = known.flatMap((claim) => {
@@ -312,7 +367,10 @@ function loopNeeds(
         claims.findIndex((other) => same(claim, other)) === at &&
         !indexNeeds(helper).some((other) => same(claim, other)),
     );
-    needs.set(helper.name, [...indexNeeds(helper), ...candidates.filter(holdsThere)]);
+    // If the call is not reached, everything would seem to hold there.
+    const reached = !holdsThere(integer(constant(0n), false));
+    const relied = reached ? candidates.filter(holdsThere) : [];
+    needs.set(helper.name, [...indexNeeds(helper), ...relied]);
   }
   return needs;
 }
@@ -337,51 +395,101 @@ function proveLoop(helper: Helper, needs: readonly Claim[], library: readonly Re
       measure: left,
     };
     // Find out if the count can hold before looking for facts.
-    const problem = strengthen(library, { name, body }, declared, [], []).problem;
-    if (problem !== null && problem.reason === "BrokenEffect") continue;
-    last = strengthen(library, { name, body }, declared, guessed, []);
+    const { problem } = strengthen(library, { name, body }, [{ declared, guessed: [] }], []);
+    if (problem?.complaint.reason === "BrokenEffect") continue;
+    last = strengthen(library, { name, body }, [{ declared, guessed }], []);
     if (last.problem === null) return last;
   }
   if (last === undefined) throw new Error("No count was tried.");
   return last;
 }
 
+/** A function parameter, as a relation that is known by its type alone. */
+function assumedRelation({ name, arity, accepts, count, gives }: Assumed): Relation {
+  const promises = accepts.map((needs): CorePromise => ({
+    inputs: inputsOf(arity, 1),
+    needs,
+    count,
+    gives: onlyOne(gives),
+    measure: constant(0n),
+  }));
+  return { name, promises, body: { kind: "no" } };
+}
+/** Alternatives cannot be said in a promise, so they say nothing. */
+const onlyOne = (gives: readonly Conditions[]): Conditions => {
+  const [only] = gives;
+  return gives.length === 1 && only !== undefined ? only : [];
+};
+
+/**
+ * What one loop finds can be what the next relies on, so go round until no
+ * loop learns anything new.
+ */
+function proveLoops(
+  definition: Definition,
+  before: readonly Relation[],
+): { library: readonly Relation[]; problem: Checked["problem"] } {
+  let proved: ReadonlyMap<string, Relation> = new Map();
+  let last: string | undefined;
+  for (;;) {
+    const needs = loopNeeds(definition, before, proved);
+    const now = text([...needs]);
+    let library = before;
+    let problem: Checked["problem"] = null;
+    const found = new Map<string, Relation>();
+    for (const helper of definition.helpers) {
+      const loop = proveLoop(helper, needs.get(helper.name) ?? [], library);
+      if (loop.problem === null) found.set(helper.name, loop.relation);
+      else problem ??= loop.problem;
+      library = [loop.relation, ...library];
+    }
+    if (problem === null || now === last) return { library, problem };
+    last = now;
+    proved = found;
+  }
+}
+
 function prove(
   definition: Definition,
   before: readonly Relation[],
 ): { outcome: Outcome; code: readonly Relation[] } {
-  const { name, arity, needs, count, gives, body, helpers } = definition;
-  let library = before;
-  const relyOn = helpers.length === 0 ? null : loopNeeds(definition, before);
-  for (const helper of helpers) {
-    const loop = proveLoop(helper, relyOn?.get(helper.name) ?? [], library);
-    if (loop.problem !== null) {
-      const { problem, promise } = loop;
-      return {
-        outcome: { kind: "refused", complaint: problem, promise, loop: true },
-        code: [{ name, promises: [], body }, loop.relation, ...library],
-      };
-    }
-    library = [loop.relation, ...library];
+  const { name, arity, accepts, count, body, assumed } = definition;
+  let library: readonly Relation[] = [...assumed.map(assumedRelation), ...before];
+  const unproved = { name, promises: [], body };
+  if (definition.gives.length !== 1) {
+    const what = "a declared range with alternatives";
+    return { outcome: { kind: "unsupported", what }, code: [unproved, ...library] };
   }
+  const gives = onlyOne(definition.gives);
+  const loops = proveLoops(definition, library);
+  library = loops.library;
+  if (loops.problem !== null)
+    return {
+      outcome: { kind: "refused", ...loops.problem, loop: true },
+      code: [unproved, ...library],
+    };
   const inputs = inputsOf(arity, 1);
-  const guessed = guesses(arity, needs, place(arity));
   let refused: Outcome | undefined;
   for (const measure of measures(definition)) {
-    const declared: CorePromise = { inputs, needs, count, gives, measure };
-    const others = rejections(declared);
-    const checked = strengthen(library, { name, body }, declared, guessed, others);
-    const { problem, promise, found, rejectsOthers } = checked;
+    const proposals = accepts.map((needs) => ({
+      declared: { inputs, needs, count, gives, measure },
+      guessed: guesses(arity, needs, place(arity)),
+    }));
+    const ways = rejections(proposals.map(({ declared }) => declared));
+    const others = ways.length > atMostWays ? [] : ways;
+    const checked = strengthen(library, { name, body }, proposals, others);
+    const { problem, promises, found } = checked;
     if (problem === null) {
-      const outcome: Outcome = { kind: "proved", promise, found, rejectsOthers };
+      const rejectsOthers = checked.rejectsOthers && others.length === ways.length;
+      const outcome: Outcome = { kind: "proved", promises, found, rejectsOthers };
       return { outcome, code: [checked.relation, ...library] };
     }
     // Among failures, a measure that works says more than one that does not.
     const smaller = refused?.kind !== "refused" || refused.complaint.reason === "NotSmaller";
-    if (smaller) refused = { kind: "refused", complaint: problem, promise, loop: false };
+    if (smaller) refused = { kind: "refused", ...problem, loop: false };
   }
   if (refused === undefined) throw new Error("No measure was tried.");
-  return { outcome: refused, code: [{ name, promises: [], body }, ...library] };
+  return { outcome: refused, code: [unproved, ...library] };
 }
 
 /** Every top-level function of a program, oldest first. */
@@ -393,8 +501,8 @@ export function proveProgram(source: string): readonly Proof[] {
       return { name, code: [], outcome: { kind: "unsupported", what: definition.unsupported } };
     const { outcome, code } = prove(definition, library);
     // A refused function stays with no promise, so nothing that calls it is
-    // proved.
-    if (definition.opaque) library = code;
+    // proved. One that takes functions is never called as a relation.
+    if (definition.opaque && definition.assumed.length === 0) library = code;
     return { name, definition, code, outcome };
   });
 }

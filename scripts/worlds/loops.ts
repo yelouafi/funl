@@ -282,11 +282,12 @@ class Lowering {
     switch (goal.kind) {
       case "item": {
         if (!waits || !known.has(goal.tuple)) return goal;
-        const from = this.fresh();
-        const args = [from, goal.tuple, goal.index, goal.result];
+        const [from, index, item] = [this.fresh(), this.fresh(), this.fresh()];
         return all([
           { kind: "literal", place: from, value: 0n },
-          { kind: "call", callee: this.items(), args },
+          { kind: "call", callee: this.items(), args: [from, goal.tuple, index, item] },
+          same(goal.index, index),
+          same(goal.result, item),
         ]);
       }
       case "or":
