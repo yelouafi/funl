@@ -1,6 +1,7 @@
 // The language of experiments/checked-core/worlds, and calls to its proved
 // checker and evaluator. A program there is a list of relations over
 // numbered places: the arguments, then the result, then local variables.
+import type { Layout } from "./groups.ts";
 import checker from "./worlds.cjs";
 
 export type Operator = "+" | "-" | "*";
@@ -118,8 +119,8 @@ export interface Relation {
   readonly name: string;
   readonly promises: readonly CorePromise[];
   readonly body: Goal;
-  /** Whether claims may speak of what it accepts. It has to take anything. */
-  readonly isType?: boolean;
+  /** The functions and loops in it, if claims may speak of what they accept. */
+  readonly tests?: ReadonlyMap<string, Layout>;
   /** How deep inside a value claims about types are looked into. */
   readonly depth?: number;
 }
@@ -217,9 +218,18 @@ function termText(term: Term): string {
       throw new Error("A promise cannot speak of a call.");
   }
 }
-/** The number that the core gives to a function used as a type. */
-type TypeNumber = (name: string) => number;
-function queryText(claim: Claim, numberOf: TypeNumber): string {
+/** Finds the relation of a function that is used as a type, by its number. */
+type Types = (name: string) => { readonly number: number; readonly layout: Layout };
+/** A function in a relation with a tag is meant by that tag. */
+function acceptedText(by: string, args: readonly Term[], types: Types): string {
+  const { number, layout } = types(by);
+  const { tag, inputs, width } = layout;
+  const integer = (value: number): Term => ({ kind: "constant", value: BigInt(value) });
+  const unused = Array.from({ length: width - inputs }, () => integer(0));
+  const all = tag === null ? args : [integer(tag), ...args, ...unused];
+  return `(is ${number} ${list(all.map(termText))})`;
+}
+function queryText(claim: Claim, types: Types): string {
   switch (claim.kind) {
     case "integer":
       return `(int ${termText(claim.of)})`;
@@ -228,18 +238,18 @@ function queryText(claim: Claim, numberOf: TypeNumber): string {
     case "equal":
       return `(eq ${termText(claim.left)} ${termText(claim.right)})`;
     case "each":
-      return `(each ${termText(claim.of)} ${queryText(claim.item, numberOf)} ${claim.item.truth})`;
+      return `(each ${termText(claim.of)} ${queryText(claim.item, types)} ${claim.item.truth})`;
     case "accepted":
-      return `(is ${numberOf(claim.by)} ${list(claim.args.map(termText))})`;
+      return acceptedText(claim.by, claim.args, types);
     case "answers":
       throw new Error("A promise cannot speak of a call.");
   }
 }
-const claimText = (claim: Claim, numberOf: TypeNumber): string =>
-  `(${queryText(claim, numberOf)} ${claim.truth})`;
-function promiseText(promise: CorePromise, numberOf: TypeNumber): string {
+const claimText = (claim: Claim, types: Types): string =>
+  `(${queryText(claim, types)} ${claim.truth})`;
+function promiseText(promise: CorePromise, types: Types): string {
   const { inputs, needs, count, gives, measure } = promise;
-  const claims = (all: readonly Claim[]) => list(all.map((claim) => claimText(claim, numberOf)));
+  const claims = (all: readonly Claim[]) => list(all.map((claim) => claimText(claim, types)));
   return `(${list(inputs.map(String))} ${claims(needs)} ${count} ${claims(gives)} ${list(measure.map(termText))})`;
 }
 /** The names that the relation at `index` can call, as the core's targets. */
@@ -251,25 +261,28 @@ function targetsAt(names: readonly string[], index: number): Targets {
   };
 }
 /** Types are numbered from the oldest relation, so later ones change nothing. */
-const numbersIn =
-  (code: readonly Relation[]): TypeNumber =>
+const typesIn =
+  (code: readonly Relation[]): Types =>
   (name) => {
-    const at = code.map((each) => each.isType === true && each.name === name).lastIndexOf(true);
-    if (at < 0) throw new Error(`${name} is not proved to be a type.`);
-    return code.length - 1 - at;
+    for (const [at, { tests }] of code.entries()) {
+      const layout = tests?.get(name);
+      if (layout !== undefined) return { number: code.length - 1 - at, layout };
+    }
+    throw new Error(`${name} is not proved to be a type.`);
   };
 /** The relation at `index`. Only the first one and types are looked into. */
 function relationText(code: readonly Relation[], index: number, whole = false): string {
   const relation = code[index];
   if (relation === undefined) throw new Error("No such relation.");
-  const { promises, body, isType = false, depth = 1 } = relation;
-  const numberOf = numbersIn(code);
+  const { promises, body, tests, depth = 1 } = relation;
+  const types = typesIn(code);
+  const isType = tests !== undefined;
   const targets = targetsAt(
     code.map(({ name }) => name),
     index,
   );
   const goal = whole || isType || index === 0 ? goalText(body, targets) : "no";
-  const texts = list(promises.map((promise) => promiseText(promise, numberOf)));
+  const texts = list(promises.map((promise) => promiseText(promise, types)));
   return `(${texts} ${goal} ${isType} ${depth})`;
 }
 
@@ -307,16 +320,16 @@ function valueOf(tree: Tree): Value {
 }
 /** Reads what the checker says of the first of these relations. */
 class Answers {
-  private readonly names: readonly string[];
-  constructor(names: readonly string[]) {
-    this.names = names;
+  private readonly code: readonly Relation[];
+  constructor(code: readonly Relation[]) {
+    this.code = code;
   }
   private callOf(parts: readonly Tree[]): Call {
     const [first] = parts;
     // (listed f) or (headed f); the translation never nests them.
     const [form, inside] = typeof first === "object" ? first.items : [undefined, first];
     const target = word(inside);
-    const callee = this.names[target === "self" ? 0 : Number(target) + 1];
+    const callee = this.code[target === "self" ? 0 : Number(target) + 1]?.name;
     if (callee === undefined) throw unexpected(target);
     const [, args, which] = parts;
     return {
@@ -387,9 +400,14 @@ class Answers {
       case "has":
         return { kind: "answers", call: this.callOf(rest), truth };
       case "is": {
-        const by = this.names[this.names.length - 1 - Number(word(rest[0]))];
-        if (by === undefined) throw unexpected(query ?? "nothing");
-        return { kind: "accepted", by, args: items(rest[1]).map((arg) => this.termOf(arg)), truth };
+        const relation = this.code[this.code.length - 1 - Number(word(rest[0]))];
+        if (relation === undefined) throw unexpected(query ?? "nothing");
+        const args = items(rest[1]).map((arg) => this.termOf(arg));
+        const [tag] = args;
+        for (const [by, layout] of relation.tests ?? [])
+          if (tag?.kind === "constant" && tag.value === BigInt(layout.tag ?? -1))
+            return { kind: "accepted", by, args: args.slice(1, layout.inputs + 1), truth };
+        return { kind: "accepted", by: relation.name, args, truth };
       }
       default:
         throw unexpected(query ?? "nothing");
@@ -455,10 +473,10 @@ export function complaint(
   promise: CorePromise,
 ): Complaint | null {
   const code = [relation, ...library];
-  const said = ask(`(check ${questionText(code)} ${promiseText(promise, numbersIn(code))})`);
+  const said = ask(`(check ${questionText(code)} ${promiseText(promise, typesIn(code))})`);
   if (said === "ok") return null;
   const [reason, world] = items(said);
-  const answers = new Answers(code.map(({ name }) => name));
+  const answers = new Answers(code);
   return {
     reason: reasonOf(word(reason)),
     world: items(world).map((claim) => answers.claimOf(claim)),
@@ -476,9 +494,9 @@ export function plausible(
   callee?: string,
 ): readonly Claim[] {
   const code = [relation, ...library];
-  const numberOf = numbersIn(code);
-  const asked = `${questionText(code)} ${promiseText(promise, numberOf)}`;
-  const texts = list(claims.map((claim) => claimText(claim, numberOf)));
+  const types = typesIn(code);
+  const asked = `${questionText(code)} ${promiseText(promise, types)}`;
+  const texts = list(claims.map((claim) => claimText(claim, types)));
   const names = code.map(({ name }) => name);
   const said =
     callee === undefined

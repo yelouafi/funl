@@ -5,6 +5,7 @@ import type { Atom, Expression } from "../../src/index.ts";
 import { parse } from "../../src/index.ts";
 import { run } from "./core.ts";
 import type { Claim, Relation, Term, Value } from "./core.ts";
+import type { Layout } from "./groups.ts";
 import { bind, scopeOf, without } from "./meaning.ts";
 import type { Definition, Scope } from "./meaning.ts";
 import { mainName } from "./translate.ts";
@@ -226,25 +227,20 @@ const samples: readonly Value[] = [
   [5n, 0n, 2n],
 ];
 const few: readonly Value[] = [0n, 1n, 2n, 3n];
-/** What a type accepts is known for its relation, whatever is added to it. */
-const accepted = new WeakMap<Relation, readonly Value[]>();
+/** What a type accepts is known for its layout, whatever is added to it. */
+const accepted = new WeakMap<Layout, readonly Value[]>();
 const mostAccepted = 12;
 /**
  * Values that a type of the program accepts. They are grown from small ones,
  * since the parts of such a value are often accepted too.
  */
-function acceptedBy(code: readonly Relation[]): readonly Value[] {
-  const [type] = code;
-  const promise = type?.promises[0];
-  if (type === undefined || promise === undefined) return [];
-  const before = accepted.get(type);
-  if (before !== undefined) return before;
-  const arity = promise.inputs.length - 1;
+function acceptedBy(code: readonly Relation[], { tag, inputs, width }: Layout): readonly Value[] {
   /** With any small integers before it, as in `sorted_from[low, xs]`. */
   const isAccepted = (value: Value): boolean => {
-    const others = [...rowsOf(few, arity - 1)];
-    return others.some((row) => {
-      const result = run(100, code, [...row, value, null]);
+    const unused = Array.from({ length: width - inputs }, () => 0n);
+    return [...rowsOf(few, inputs - 1)].some((row) => {
+      const args = tag === null ? [...row, value] : [BigInt(tag), ...row, value, ...unused];
+      const result = run(100, code, [...args, null]);
       return "rows" in result && result.rows.length > 0;
     });
   };
@@ -259,18 +255,23 @@ function acceptedBy(code: readonly Relation[]): readonly Value[] {
       const text = valueText(value);
       if (tried.has(text)) continue;
       tried.add(text);
-      if (arity <= 3 && isAccepted(value)) next.push(value);
+      if (inputs <= 3 && isAccepted(value)) next.push(value);
     }
     found.push(...next);
     parts = [...parts, ...next.slice(-4)];
   }
-  accepted.set(type, found);
   return found;
 }
 /** Small values, and some that each of the program's own types accepts. */
 export function samplesFor(code: readonly Relation[]): readonly Value[] {
-  const typed = code.flatMap((relation, at) =>
-    relation.isType === true ? [acceptedBy(code.slice(at))] : [],
+  const typed = code.flatMap(({ tests }, at) =>
+    [...(tests ?? [])]
+      .filter(([name]) => !name.includes("."))
+      .map(([, layout]) => {
+        const values = accepted.get(layout) ?? acceptedBy(code.slice(at), layout);
+        accepted.set(layout, values);
+        return values;
+      }),
   );
   // One of each in turn, so that no type has to wait for another.
   const mixed = Array.from({ length: mostAccepted }, (_, at) => [

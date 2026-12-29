@@ -19,6 +19,7 @@ import {
   upTo,
 } from "./claims.ts";
 import type { Claim, Term } from "./core.ts";
+import type { Layout } from "./groups.ts";
 import type { Helper } from "./loops.ts";
 import type { Conditions } from "./meaning.ts";
 
@@ -28,14 +29,7 @@ const isInteger = (claims: Conditions, at: number): boolean =>
 /** The inputs that are integers, and the others. */
 function split(inputs: number, needs: Conditions): readonly [readonly Term[], readonly Term[]] {
   const [integers, others]: [Term[], Term[]] = [[], []];
-  for (const at of upTo(inputs)) {
-    // The program's own type may take integers, tuples or both.
-    const hasOwnType = needs.some(
-      (claim) => claim.kind === "accepted" && claim.args.some((arg) => same(arg, place(at))),
-    );
-    if (hasOwnType || isInteger(needs, at)) integers.push(place(at));
-    if (!isInteger(needs, at)) others.push(place(at));
-  }
+  for (const at of upTo(inputs)) (isInteger(needs, at) ? integers : others).push(place(at));
   return [integers, others];
 }
 
@@ -166,6 +160,32 @@ export function possibleNeeds(
   ]);
 }
 /**
+ * That the program's types accept what a loop is given. A loop may go through
+ * a tuple that a type went through: then what is left for one is left for the
+ * other, so the loop of the type accepts the same index and tuple.
+ */
+export function typeNeeds(
+  { captured, tuple }: Helper,
+  tests: ReadonlyMap<string, Layout>,
+): readonly Claim[] {
+  const before = tuple === null ? 0 : 1;
+  const places = captured.map((_, at) => place(at + before));
+  return [...tests].flatMap(([by, { inputs }]) => {
+    const isLoop = by.includes(".");
+    if (isLoop && tuple === null) return [];
+    let rows: readonly (readonly Term[])[] = isLoop ? [[place(0)]] : [[]];
+    while (rows.length <= mostRows && (rows[0]?.length ?? inputs) < inputs)
+      rows = rows.flatMap((row) =>
+        places.filter((of) => !row.includes(of)).map((of) => [...row, of]),
+      );
+    return rows
+      .slice(0, mostRows)
+      .filter((args) => args.length === inputs)
+      .map((args): Claim => ({ kind: "accepted", by, args, truth: true }));
+  });
+}
+const mostRows = 24;
+/**
  * Values that divide a loop in two: rounds up to there, and those after.
  * `for (x = xs[i]; i > 0) { x }` is shorter than xs because of round 0.
  */
@@ -205,6 +225,8 @@ export const byEmptiness = (arity: number, accepts: Conditions): readonly Condit
 export function measures(arity: number, needs: Conditions): readonly (readonly Term[])[] {
   const [integers, others] = split(arity, needs);
   const single = [...integers, ...others.map(size)];
+  // `n: any` or `n: even` may be a number all the same.
+  const unsure = others.filter((of) => !needs.some((claim) => same(claim, integer(of, false))));
   const pairs = <T>(make: (left: Term, right: Term) => T, among: readonly Term[]): T[] =>
     among.flatMap((left) =>
       among.filter((right) => right !== left).map((right) => make(left, right)),
@@ -219,5 +241,6 @@ export function measures(arity: number, needs: Conditions): readonly (readonly T
     ...sums(others.map(length)),
     ...sums(single),
     ...pairs((left, right) => [left, right], single),
+    ...unsure.map((term) => [term]),
   ];
 }

@@ -303,21 +303,26 @@ Definition well_formed p :=
   forallb (fact_over input) (needs p) && forallb (over_places input) (measure p) &&
   forallb (fact_over (fun k => k <? length (inputs p))) (gives p).
 
-(* What a relation promises to those after it. A type takes any arguments, so
-   by definition it has an answer where [Is] holds and none elsewhere. *)
-Definition takes_anything p :=
-  result_only (inputs p) && match needs p with [] => true | _ => false end &&
+(* A test ends for all arguments that fit its needs, with one answer or none.
+   Its needs say nothing of types, as they say where a type means something. *)
+Fixpoint says_type q := match q with Is _ _ => true | Each _ q _ => says_type q | _ => false end.
+Definition is_test p :=
+  result_only (inputs p) && negb (existsb (fun f => says_type (fst f)) (needs p)) &&
   match eff p with Succeeds | Decides => true | _ => false end.
+(* What a relation promises to those after it. By definition a type has an
+   answer where [Is] holds and none elsewhere. *)
 Definition type_promises t p :=
   let args := map Arg (seq 0 (pred (length (inputs p)))) in
-  if takes_anything p then
-    [Promise (inputs p) [(Is t args,true)] Succeeds (gives p) (measure p);
-     Promise (inputs p) [(Is t args,false)] Never [] (measure p)]
+  if is_test p then
+    [Promise (inputs p) (needs p ++ [(Is t args,true)]) Succeeds (gives p) (measure p);
+     Promise (inputs p) (needs p ++ [(Is t args,false)]) Never [] (measure p)]
   else [].
-(* Whether [Is] says something of this many arguments: the relation is known
-   to end for all of them. *)
-Definition is_type_of n r :=
-  is_type r && existsb (fun p => takes_anything p && (length (inputs p) =? S n)) (promises r).
+(* Whether these arguments surely fit a test of the relation, so that [Is]
+   means something for them. *)
+Definition surely_takes w r (es:list exp) :=
+  is_type r && existsb (fun p => is_test p && (length (inputs p) =? S (length es)) &&
+    forallb (fun f => match decide_plain w (subst_query (at_places (es ++ [Const 0])) (fst f)) with
+      | Some b => Bool.eqb b (snd f) | None => false end) (needs p)) (promises r).
 Definition offered t r := (if is_type r then flat_map (type_promises t) (promises r) else []) ++ promises r.
 Fixpoint library_of code :=
   match code with [] => [] | r::rest => offered (length rest) r::library_of rest end.
@@ -341,7 +346,7 @@ Fixpoint unfold_types rest own cur w (facts:world) (otherwise:out unit) : out un
       let i := length rest - S t in
       match nth_error rest i with
       | Some r =>
-          if (t <? length rest) && is_type_of (length es) r then
+          if (t <? length rest) && surely_takes w r es then
             match try_type rest own cur w i r es with
             | Good rows => if Bool.eqb (0 <? length rows) b then unfold_types rest own cur w facts otherwise else Good tt
             | Halt (Ask q) => Halt (Ask q)

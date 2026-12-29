@@ -42,6 +42,7 @@ import {
   remaining,
   shapeOf,
   splits,
+  typeNeeds,
 } from "./guesses.ts";
 import type { Helper } from "./loops.ts";
 import { callsIn } from "./loops.ts";
@@ -273,6 +274,7 @@ function helperNeeds(
       body: { kind: "yes" },
     },
   ]);
+  const tests = new Map(code.flatMap((relation) => [...(relation.tests ?? [])]));
   for (const { arity, accepts, body, helpers } of definitions)
     // A helper comes after those inside it, so its own needs are found first.
     for (const helper of [...helpers].reverse()) {
@@ -300,10 +302,25 @@ function helperNeeds(
         return moved === null ? [] : [moved];
       });
       const always = indexNeeds(helper);
-      const candidates = distinct([...inherited, ...possibleNeeds(helper, known, holding)]).filter(
-        (claim) => !always.some((other) => same(claim, other)),
-      );
-      needs.set(helper.name, [...always, ...holding(candidates)]);
+      const candidates = distinct([
+        ...inherited,
+        ...possibleNeeds(helper, known, holding),
+        ...typeNeeds(helper, tests),
+      ]).filter((claim) => !always.some((other) => same(claim, other)));
+      const { name, body: loop } = helper;
+      const again: Relation = { name: `${name}?`, promises: [], body: link(loop, links) };
+      /** What still holds in the next round, if all of it holds in this one. */
+      const staying = (claims: readonly Claim[]): readonly Claim[] => {
+        const asked = {
+          ...anything(helper.inputs, "iterates", []),
+          needs: [...always, ...claims],
+        };
+        const left = plausible([...assumed, ...code], again, asked, claims, name);
+        return left.length === claims.length ? claims : staying(left);
+      };
+      const held = holding(candidates);
+      const isOfType = held.some(({ kind }) => kind === "accepted");
+      needs.set(name, [...always, ...(isOfType && callsIn(loop).has(name) ? staying(held) : held)]);
     }
   return needs;
 }
@@ -522,7 +539,10 @@ function proveTogether(
   const called = new Set(membersOf(definitions).flatMap(({ body }) => [...callsIn(body)]));
   const mentioned = typesIn(definitions);
   const hasTypes = before.code.some(
-    ({ name, isType }) => isType === true && (called.has(name) || mentioned.has(name)),
+    ({ name, tests }) =>
+      tests !== undefined &&
+      (called.has(name) ||
+        [...tests.keys()].some((test) => called.has(test) || mentioned.has(test))),
   );
   if (hasTypes) {
     const next = proveWith(definitions, before, { ...whole, depth: 2 });
@@ -614,21 +634,40 @@ function typesIn(definitions: readonly Definition[]): ReadonlySet<string> {
 }
 /**
  * A type has to end for every value, so that what it accepts is well defined.
- * Its body checks its own parameters, so it can be given anything.
+ * Its body checks its own parameters, so it can be given anything. Functions
+ * that call each other are proved to be types together, with their loops.
  */
-function proveType(definition: Definition, before: Library): Proved | null {
-  const { arity, lambda, helpers } = definition;
-  if (helpers.length > 0) return null;
-  const proved = proveWith([{ ...definition, takesAnything: true }], before, whole);
-  const [proof] = proved.proofs;
-  const [relation, ...rest] = proved.library.code;
-  if (proof?.outcome.kind !== "proved" || relation === undefined) return null;
-  const returned = equal(place(arity), place(0));
-  const [only] = proof.outcome.cases;
-  const isReturned = only?.found.some((claim) => same(claim, returned)) ?? false;
-  if (arity === 1 && returnsArgument(lambda) && !isReturned) return null;
-  const code = [{ ...relation, isType: true }, ...rest];
-  return { proofs: [{ ...proof, code }], library: { ...proved.library, code } };
+function proveTypes(
+  definitions: readonly Definition[],
+  wanted: ReadonlySet<string>,
+  before: Library,
+  proved: ReadonlyMap<string, Definition>,
+): Proved | null {
+  const asTypes = definitions.map((each) =>
+    wanted.has(each.name) ? { ...each, takesAnything: true } : each,
+  );
+  const { proofs, library } = proveTogether(asTypes, before, proved);
+  for (const { definition, outcome } of proofs) {
+    if (outcome.kind !== "proved" || definition === undefined) return null;
+    if (definition.takesAnything !== true) continue;
+    const { arity, lambda } = definition;
+    const returned = equal(place(arity), place(0));
+    const isReturned = outcome.cases.every(({ found }) =>
+      found.some((claim) => same(claim, returned)),
+    );
+    if (arity === 1 && returnsArgument(lambda) && !isReturned) return null;
+  }
+  const added = library.code.length - before.code.length;
+  const code = library.code.map((relation, at) => {
+    if (at >= added) return relation;
+    const parts = [...library.links].filter(([, layout]) => layout.relation === relation.name);
+    return { ...relation, tests: new Map(parts) };
+  });
+  const older = library.code.length;
+  return {
+    proofs: proofs.map((proof) => ({ ...proof, code: code.slice(older - proof.code.length) })),
+    library: { ...library, code },
+  };
 }
 
 /** The largest program that was proved so far asked about 600. */
@@ -678,11 +717,11 @@ export function proveProgram(source: string): readonly Proof[] {
     // so is everything that is proved together with it.
     const rests = definitions.flatMap(({ unguarded }) => unguarded ?? []);
     const proved = within(mostQuestions, () => {
-      const [only] = definitions;
-      if (only !== undefined && definitions.length === 1 && wanted.has(only.name)) {
-        const type = proveType(only, library);
+      const asTypes = definitions.filter(({ name }) => wanted.has(name));
+      if (asTypes.length > 0 && rests.length === 0) {
+        const type = proveTypes(definitions, wanted, library, known);
         if (type !== null) {
-          types.add(only.name);
+          for (const { name } of asTypes) types.add(name);
           return type;
         }
       }
