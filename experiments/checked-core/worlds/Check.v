@@ -4,7 +4,8 @@
    question splits the world in two, and the run starts again in each. *)
 Require Export Facts.
 
-Inductive effect := Succeeds | Decides | Iterates.
+(* Exactly one answer, at most one, any number, none. *)
+Inductive effect := Succeeds | Decides | Iterates | Never.
 (* A direction of a relation. Facts and the measure speak of its places as
    [Arg 0], [Arg 1], ...; needs and the measure may only use the inputs. *)
 Record promise := Promise { inputs:list bool; needs:world; eff:effect; gives:world; measure:exp }.
@@ -151,6 +152,7 @@ Fixpoint results who (args:row exp) j k (xs:row exp) : row exp :=
 Definition call_sym (d:bool) (t:nat) who args : out (list (row exp)) :=
   let* p := chosen who args in
   match d,eff p with
+  | _,Never => Good []
   | true,Iterates => stop ManyAnswers
   | _,_ =>
       let j := if d then First else Any t in
@@ -180,7 +182,7 @@ Fixpoint arguments k (ins:list bool) : row exp :=
   | [] => [] | b::rest => (if b then Some (Arg k) else None)::arguments (S k) rest
   end.
 Definition count_ok f n :=
-  match f with Succeeds => n =? 1 | Decides => n <=? 1 | Iterates => true end.
+  match f with Succeeds => n =? 1 | Decides => n <=? 1 | Iterates => true | Never => n =? 0 end.
 Definition judge library own (g:goal) p w : out unit :=
   let* rows := invoke (enact_sym w) (call_sym w library own (measure p)) Tuple (set_sym w)
                  g (counting p) (arguments 0 (inputs p)) in

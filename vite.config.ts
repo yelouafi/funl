@@ -4,7 +4,10 @@ import react from "@vitejs/plugin-react";
 export default defineConfig(({ mode }) => ({
   base: "./",
   plugins: [react()],
+  // Compiled from the Coq development; see experiments/checked-core/worlds/build.sh.
+  fmt: { ignorePatterns: ["scripts/worlds/worlds.cjs"] },
   lint: {
+    ignorePatterns: ["scripts/worlds/worlds.cjs"],
     options: { typeAware: true, typeCheck: true },
   },
   test: {

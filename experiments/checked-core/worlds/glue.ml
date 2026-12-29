@@ -1,0 +1,154 @@
+(* Text in, text out: the one part of the compiled checker that isn't proved.
+   Terms are written (Constructor argument ...), lists [item ...], and an
+   absent value is written as "none". *)
+open Worlds
+
+type term = Word of string | Node of term list | Items of term list
+exception Bad of string
+
+let parse text =
+  let at = ref 0 and size = String.length text in
+  let rec skip () = if !at < size && text.[!at] = ' ' then (incr at; skip ()) in
+  let rec until close found =
+    skip ();
+    if !at >= size then raise (Bad "end of text")
+    else if text.[!at] = close then (incr at; List.rev found)
+    else let next = term () in until close (next :: found)
+  and term () =
+    skip ();
+    match text.[!at] with
+    | '(' -> incr at; Node (until ')' [])
+    | '[' -> incr at; Items (until ']' [])
+    | _ ->
+      let start = !at in
+      while !at < size && not (String.contains " ()[]" text.[!at]) do incr at done;
+      if !at = start then raise (Bad "a word") else Word (String.sub text start (!at - start)) in
+  let result = term () in
+  skip (); if !at < size then raise (Bad "text after the end") else result
+
+(* Integers are written in binary, sign first, so any size works. *)
+let z = function
+  | Word "0" -> Z0
+  | Word w when String.length w > 1 && (w.[0] = '+' || w.[0] = '-') && w.[1] = '1' ->
+    let p = ref XH in
+    for i = 2 to String.length w - 1 do
+      p := (match w.[i] with '1' -> XI !p | '0' -> XO !p | _ -> raise (Bad w)) done;
+    if w.[0] = '+' then Zpos !p else Zneg !p
+  | _ -> raise (Bad "an integer")
+let rec digits = function XH -> "1" | XO p -> digits p ^ "0" | XI p -> digits p ^ "1"
+let show_z = function Z0 -> "0" | Zpos p -> "+" ^ digits p | Zneg p -> "-" ^ digits p
+let nat = function
+  | Word w -> let rec go n = if n = 0 then O else S (go (n - 1)) in
+    let n = int_of_string w in if n < 0 || n > 100000 then raise (Bad w) else go n
+  | _ -> raise (Bad "a number")
+let rec int_of = function O -> 0 | S n -> 1 + int_of n
+let show_nat n = string_of_int (int_of n)
+let list f = function Items xs -> List.map f xs | _ -> raise (Bad "a list")
+let option f = function Word "none" -> None | x -> Some (f x)
+let bool = function Word "true" -> true | Word "false" -> false | _ -> raise (Bad "true or false")
+let show_list f xs = "[" ^ String.concat " " (List.map f xs) ^ "]"
+let show_option f = function None -> "none" | Some x -> f x
+let show_bool b = if b then "true" else "false"
+
+let rec value = function Items xs -> Tup (List.map value xs) | x -> Int (z x)
+let rec show_value = function Int n -> show_z n | Tup vs -> show_list show_value vs
+let operator = function Word "+" -> Add | Word "-" -> Sub | Word "*" -> Mul | _ -> raise (Bad "an operator")
+let show_operator = function Add -> "+" | Sub -> "-" | Mul -> "*"
+let target = function Word "self" -> Self | x -> Earlier (nat x)
+let show_target = function Self -> "self" | Earlier i -> show_nat i
+let rec exp = function
+  | Node [Word "arg"; k] -> Arg (nat k)
+  | Node [Word "const"; n] -> Const (z n)
+  | Node [Word "part"; e; i] -> Part (exp e, exp i)
+  | Node [Word "len"; e] -> Len (exp e)
+  | Node [Word "size"; e] -> Size (exp e)
+  | Node [Word "op"; o; a; b] -> Op (operator o, exp a, exp b)
+  | Items es -> Tuple (List.map exp es)
+  | _ -> raise (Bad "an expression")
+let rec show_exp = function
+  | Arg k -> "(arg " ^ show_nat k ^ ")"
+  | Const n -> "(const " ^ show_z n ^ ")"
+  | Tuple es -> show_list show_exp es
+  | Part (e, i) -> "(part " ^ show_exp e ^ " " ^ show_exp i ^ ")"
+  | Len e -> "(len " ^ show_exp e ^ ")"
+  | Size e -> "(size " ^ show_exp e ^ ")"
+  | Op (o, a, b) -> "(op " ^ show_operator o ^ " " ^ show_exp a ^ " " ^ show_exp b ^ ")"
+  | Res (who, args, j, k) -> "(res " ^ show_call who args j ^ " " ^ show_nat k ^ ")"
+and show_call who args j =
+  show_target who ^ " " ^ show_list (show_option show_exp) args ^ " "
+  ^ (match j with First -> "first" | Any d -> show_nat d)
+let claim = function
+  | Node [q; truth] ->
+    let query = match q with
+      | Node [Word "int"; e] -> IsInt (exp e)
+      | Node [Word "le"; a; b] -> Le (exp a, exp b)
+      | Node [Word "eq"; a; b] -> Eq0 (exp a, exp b)
+      | _ -> raise (Bad "a fact") in
+    (query, bool truth)
+  | _ -> raise (Bad "a fact")
+let show_claim (q, truth) =
+  let text = match q with
+    | IsInt e -> "(int " ^ show_exp e ^ ")"
+    | Le (a, b) -> "(le " ^ show_exp a ^ " " ^ show_exp b ^ ")"
+    | Eq0 (a, b) -> "(eq " ^ show_exp a ^ " " ^ show_exp b ^ ")"
+    | Has (who, args, j) -> "(has " ^ show_call who args j ^ ")" in
+  "(" ^ text ^ " " ^ show_bool truth ^ ")"
+
+let equation = function
+  | Node [Word "same"; x; y] -> Same (nat x, nat y)
+  | Node [Word "lit"; x; n] -> Lit (nat x, z n)
+  | Node [Word "pack"; x; xs] -> Pack (nat x, list nat xs)
+  | Node [Word "arith"; o; x; y; r] -> Arith (operator o, nat x, nat y, nat r)
+  | Node [Word "atmost"; x; y] -> AtMost (nat x, nat y)
+  | Node [Word "below"; x; y] -> Below (nat x, nat y)
+  | Node [Word "number"; x] -> Number (nat x)
+  | Node [Word "item"; x; i; y] -> Item (nat x, nat i, nat y)
+  | _ -> raise (Bad "an equation")
+let rec goal = function
+  | Word "yes" -> Yes
+  | Word "no" -> No
+  | Node [Word "or"; a; b] -> Or (goal a, goal b)
+  | Node [Word "and"; a; b] -> And (goal a, goal b)
+  | Node [Word "use"; who; args] -> Use (target who, list nat args)
+  | Node [Word "if"; m; c; a; b] -> If (nat m, goal c, goal a, goal b)
+  | Node [Word "once"; f; m; g] -> Once (bool f, nat m, goal g)
+  | Node [Word "all"; m; g; item; whole] -> All (nat m, goal g, nat item, nat whole)
+  | Node [Word "for"; m; c; b; item; whole] -> For (nat m, goal c, goal b, nat item, nat whole)
+  | x -> Tell (equation x)
+let effect = function
+  | Word "succeeds" -> Succeeds | Word "decides" -> Decides | Word "iterates" -> Iterates
+  | Word "never" -> Never | _ -> raise (Bad "an effect")
+let promise = function
+  | Node [inputs; needs; eff; gives; measure] ->
+    { inputs = list bool inputs; needs = list claim needs; eff = effect eff;
+      gives = list claim gives; measure = exp measure }
+  | _ -> raise (Bad "a promise")
+let relation = function
+  | Node [ps; g] -> { promises = list promise ps; body = goal g }
+  | _ -> raise (Bad "a relation")
+
+let show_reason = function
+  | Waiting -> "Waiting" | NotAnInteger -> "NotAnInteger" | NotATuple -> "NotATuple"
+  | OuterUnknown -> "OuterUnknown" | WrongCount -> "WrongCount" | NoDirection -> "NoDirection"
+  | NotSmaller -> "NotSmaller" | ManyAnswers -> "ManyAnswers" | BrokenEffect -> "BrokenEffect"
+  | BrokenRange -> "BrokenRange" | BadName -> "BadName" | TooDeep -> "TooDeep"
+
+let answer text =
+  match parse text with
+  (* Does the relation keep this promise, given what the others promise? *)
+  | Node [Word "check"; library; r; p] ->
+    (match complaint (list (list promise) library) (relation r) (promise p) with
+     | None -> "ok"
+     | Some (world, why) -> "(" ^ show_reason why ^ " " ^ show_list show_claim world ^ ")")
+  | Node [Word "approve"; code] -> show_bool (approve_all (list relation code))
+  | Node [Word "run"; budget; code; args] ->
+    (match run (nat budget) (list goal code) (list (option value) args) with
+     | Good rows -> show_list (show_list (show_option show_value)) rows
+     | Halt (Refuse why) -> show_reason why
+     | Halt (Ask _) -> "Ask")
+  | _ -> raise (Bad "a request")
+
+let () = Js_of_ocaml.Js.export "answer" (Js_of_ocaml.Js.wrap_callback (fun text ->
+  Js_of_ocaml.Js.string (try answer (Js_of_ocaml.Js.to_string text) with
+    | Bad what -> "error: expected " ^ what
+    | Stack_overflow -> "error: stack overflow")))

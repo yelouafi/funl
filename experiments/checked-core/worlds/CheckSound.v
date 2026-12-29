@@ -15,6 +15,9 @@ Definition kept en p (xs:row val) (rows:list (row val)) :=
   Forall (fun r => length r = length xs /\ Forall (fun x => known (fun _:nat => x) 0 = true) r /\
                    (forall i v, nth i xs None = Some v -> nth i r None = Some v) /\ facts_at en r (gives p)) rows.
 
+Lemma one_answer {A} f (rows:list A) : count_ok f (length rows) = true -> f <> Iterates ->
+  rows = match nth_error rows 0 with Some r => [r] | None => [] end.
+Proof. destruct rows as [|r [|? ?]]; auto. destruct f; simpl; intros; congruence. Qed.
 Section Check.
 Variable en : env.
 Notation den := (fun e v => eval en e = v).
@@ -280,13 +283,13 @@ Proof.
     cbn [holds] in F. rewrite D in F. cbn [bind]. destruct (nth_error _ _) as [r|] eqn:N; subst b; apply outs_good; [|constructor].
     constructor; [|constructor]. rewrite Forall_forall in Ro. destruct (Ro _ (nth_error_In _ _ N)) as (L&K&E&_).
     eapply results_related; eauto. }
-  destruct d.
-  - assert (One: eff p <> Iterates -> answers en who xs = match nth_error (answers en who xs) (position en First) with Some r => [r] | None => [] end).
-    { intros NI. simpl. destruct (answers en who xs) as [|r [|? ?]]; auto. destruct (eff p); simpl in Co; try discriminate. tauto. }
-    destruct (eff p) eqn:E; [rewrite One by congruence; apply G..|left; exact I].
-  - replace (match nth_error (answers en who xs) (followed en t) with Some r => Good [r] | None => Good [] end)
-      with (Good (match nth_error (answers en who xs) (position en (Any t)) with Some r => [r] | None => [] end))
-      by (simpl; now destruct (nth_error _ _)). destruct (eff p); apply G.
+  pose proof (one_answer _ _ Co) as One.
+  destruct (eff p) eqn:Ne; cycle 3.
+  { (* No answers. *)
+    simpl in Co. apply Nat.eqb_eq in Co. destruct (answers en who xs); [|discriminate].
+    destruct d; [apply outs_good; constructor|]. destruct (followed en t); apply outs_good; constructor. }
+  all: destruct d; [try (left; exact I); rewrite One by congruence; exact (G First)|].
+  all: specialize (G (Any t)); cbn [position] in G; destruct (nth_error (answers en who xs) (followed en t)); exact G.
 Qed.
 
 (* What the checker adds to a world when a call has an answer. *)
