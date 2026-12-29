@@ -155,19 +155,39 @@ export function placesIn(goal: Goal): Known {
   visit(goal);
   return places;
 }
-export function callsIn(goal: Goal): ReadonlySet<string> {
-  const names = new Set<string>();
-  const visit = (each: Goal): void => {
-    if (each.kind === "call") names.add(each.callee);
-    else if (each.kind === "and") each.goals.forEach(visit);
-    else if (each.kind === "or") [each.left, each.right].forEach(visit);
-    else if (each.kind === "if") [each.condition, each.thenGoal, each.elseGoal].forEach(visit);
-    else if (each.kind === "once" || each.kind === "all") visit(each.goal);
-    else if (each.kind === "for") [each.condition, each.goal].forEach(visit);
-  };
-  visit(goal);
-  return names;
-}
+type Call = Extract<Goal, { readonly kind: "call" }>;
+const callGoals = (goal: Goal): readonly Call[] => {
+  switch (goal.kind) {
+    case "call":
+      return [goal];
+    case "and":
+      return goal.goals.flatMap(callGoals);
+    case "or":
+      return [goal.left, goal.right].flatMap(callGoals);
+    case "if":
+      return [goal.condition, goal.thenGoal, goal.elseGoal].flatMap(callGoals);
+    case "once":
+    case "all":
+      return callGoals(goal.goal);
+    case "for":
+      return [goal.condition, goal.goal].flatMap(callGoals);
+    default:
+      return [];
+  }
+};
+export const callsIn = (goal: Goal): ReadonlySet<string> =>
+  new Set(callGoals(goal).map(({ callee }) => callee));
+/**
+ * The functions that this goal calls for each item of a tuple, and which
+ * argument the item is. The result is then taken to be the tuple, so whoever
+ * proves the goal has to show that they give back that argument.
+ */
+export const returningIn = (goal: Goal): Tests =>
+  new Map(
+    callGoals(goal).flatMap(({ callee, take }) =>
+      typeof take === "object" ? [[callee, take.each] as const] : [],
+    ),
+  );
 
 /** Which places are known after these goals, and which goals still wait. */
 function flow(goals: readonly Goal[], before: Known): { known: Set<number>; waiting: Goal[] } {

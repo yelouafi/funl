@@ -234,3 +234,138 @@ right(z: zipper): zipper := { exists l, x, r { z = (l, x, r); if (r = ()) then {
 left(z: zipper): zipper := { exists l, x, r { z = (l, x, r); if (l = ()) then { z } else { exists h, t { l = (h, t); (t, h, (x, r)) } } } };
 left[right[((), 1, (2, (3, ())))]]`,
 ];
+/** Functions that are made by others: types such as `list[int]`, and local ones. */
+export const madeByOthers: readonly string[] = [
+  `list(xs: any)<decides> := if (xs = ()) then { xs } else { exists h, t { xs = (h, t); int[h]; list[t]; xs } };
+map(f: type{(:int) => :int}, xs: list): list := if (xs = ()) then { xs } else { exists h, t { xs = (h, t); (f[h], map[f, t]) } };
+map[((x: int) => x * 2), (1, (2, ()))]`,
+  `list(xs: any)<decides> := if (xs = ()) then { xs } else { exists h, t { xs = (h, t); int[h]; list[t]; xs } };
+fold(f: type{(:int, :int) => :int}, z: int, xs: list): int := if (xs = ()) then { z } else { exists h, t { xs = (h, t); f[h, fold[f, z, t]] } };
+fold[((a: int, b: int) => a + b), 0, (1, (2, ()))]`,
+  `listOf(elem: type{(:any)<decides> => :any}, xs: any)<decides> := if (xs = ()) then { xs } else { exists h, t { xs = (h, t); elem[h]; listOf[elem, t]; xs } };
+nat(x: any)<decides> := { 0 <= int[x]; x };
+f(xs: any)<decides> := listOf[nat, xs];
+f[(1, (2, ()))]`,
+  `listOf(elem: any) := ((xs: any)<decides> => { if (xs = ()) then { xs } else { exists h, t { xs = (h, t); elem[h]; listOf[elem][t]; xs } } });
+f(xs: listOf[int]): listOf[int] := xs;
+f[(1, (2, ()))]`,
+  `sumTo(n: int)<decides>: int := { n >= 0; go(k: int, acc: int)<decides>: int := { k >= 0; if (k = 0) then { acc } else { go[k - 1, acc + k] } }; go[n, 0] };
+sumTo[5]`,
+  `tree(t: any)<decides> := if (t = ()) then { t } else { exists l, v, r { t = (l, v, r); tree[l]; int[v]; tree[r]; t } };
+map(f: type{(:int) => :int}, t: tree): tree := if (t = ()) then { t } else { exists l, v, r { t = (l, v, r); (map[f, l], f[v], map[f, r]) } };
+map[((x: int) => x + 1), ((), 5, ())]`,
+  `list(xs: any)<decides> := if (xs = ()) then { xs } else { exists h, t { xs = (h, t); int[h]; list[t]; xs } };
+filter(p: type{(:int)<decides> => :any}, xs: list): list := if (xs = ()) then { xs } else { exists h, t { xs = (h, t); if (p[h]) then { (h, filter[p, t]) } else { filter[p, t] } } };
+filter[((x: int)<decides> => { x > 1; x }), (1, (2, ()))]`,
+  `digits(xs: tuple)<decides> := for (x: xs) { 0 <= int[x]; x <= 9 };
+value(xs: digits, i: int, acc: int)<decides>: int := { i >= 0; if (d := xs[i]) then { value[xs, i + 1, 10 * acc + d] } else { acc } };
+value[(1, 2, 3), 0, 0]`,
+  `shape(s: any)<decides> := { exists tag, a { s = (tag, a); (tag = 0; int[a]) | (tag = 1; exists w, h { a = (w, h); int[w]; int[h] }); s } };
+area(s: shape): int := { exists tag, a { s = (tag, a); if (tag = 0) then { a * a } else { a[0] * a[1] } } };
+area[(1, (3, 4))]`,
+  `pair(p: any)<decides> := { exists a, b { p = (a, b); int[a]; int[b]; p } };
+swap(p: pair): pair := (p[1], p[0]);
+sortPair(p: pair): pair := if (p[0] <= p[1]) then { p } else { swap[p] };
+sortPair[(2, 1)]`,
+  `listOf(elem: type{(:any)<decides> => :any}, xs: any)<decides> := if (xs = ()) then { xs } else { exists h, t { xs = (h, t); elem[h]; listOf[elem, t]; xs } };
+nat(x: any)<decides> := { 0 <= int[x]; x };
+nats(xs: any)<decides> := listOf[nat, xs];
+sum(xs: nats): nat := if (xs = ()) then { 0 } else { exists h, t { xs = (h, t); h + sum[t] } };
+sum[(1, (2, ()))]`,
+  `listOf(elem: type{(:any)<decides> => :any}, xs: any)<decides> := if (xs = ()) then { xs } else { exists h, t { xs = (h, t); elem[h]; listOf[elem, t]; xs } };
+sum(xs: ((v: any)<decides> => { listOf[int, v]; v })): int := if (xs = ()) then { 0 } else { exists h, t { xs = (h, t); h + sum[t] } };
+sum[(1, (2, ()))]`,
+  `list(t: any) := ((xs: any)<decides> => { if (xs = ()) then { xs } else { exists h, r { xs = (h, r); t[h]; list[t][r]; xs } } });
+total(xs: list[list[int]]): int := if (xs = ()) then { 0 } else { exists h, r { xs = (h, r); sum[h] + total[r] } };
+sum(xs: list[int]): int := if (xs = ()) then { 0 } else { exists h, r { xs = (h, r); h + sum[r] } };
+total[((1, (2, ())), ((3, ()), ()))]`,
+  `list(t: any) := ((xs: any)<decides> => { if (xs = ()) then { xs } else { exists h, r { xs = (h, r); t[h]; list[t][r]; xs } } });
+nat(n: int)<decides> := { n >= 0; n };
+append(xs: list[nat], ys: list[nat]): list[nat] := if (xs = ()) then { ys } else { exists h, r { xs = (h, r); (h, append[r, ys]) } };
+append[(1, ()), (2, ())]`,
+  `list(t: any) := ((xs: any)<decides> => { if (xs = ()) then { xs } else { exists h, r { xs = (h, r); t[h]; list[t][r]; xs } } });
+map(f: type{(:int) => :int}, xs: list[int]): list[int] := if (xs = ()) then { xs } else { exists h, r { xs = (h, r); (f[h], map[f, r]) } };
+map[((x: int) => x * x), (3, (4, ()))]`,
+  `tree(t: any) := ((x: any)<decides> => { if (x = ()) then { x } else { exists l, v, r { x = (l, v, r); tree[t][l]; t[v]; tree[t][r]; x } } });
+size(x: tree[any]): int := if (x = ()) then { 0 } else { exists l, v, r { x = (l, v, r); size[l] + 1 + size[r] } };
+mirror(x: tree[any]): tree[any] := if (x = ()) then { x } else { exists l, v, r { x = (l, v, r); (mirror[r], v, mirror[l]) } };
+size[mirror[((), 1, ((), 2, ()))]]`,
+  `list(t: any) := ((xs: any)<decides> => { if (xs = ()) then { xs } else { exists h, r { xs = (h, r); t[h]; list[t][r]; xs } } });
+reverse(xs: list[any]): list[any] := { go(ys: list[any], acc: list[any]): list[any] := if (ys = ()) then { acc } else { exists h, r { ys = (h, r); go[r, (h, acc)] } }; go[xs, ()] };
+reverse[(1, (2, (3, ())))]`,
+  `powers(b: int, n: int)<decides>: tuple := { n >= 0; go(k: int)<decides>: tuple := { k >= 0; if (k = 0) then { (1,) } else { rest := go[k - 1]; (b * rest[0],) + rest } }; go[n] };
+powers[2, 3]`,
+  `below(n: int, xs: any)<decides> := if (xs = ()) then { xs } else { exists h, r { xs = (h, r); int[h] < n; below[n, r]; xs } };
+clip(n: int, xs: any)<decides>: ((r: any)<decides> => { below[n + 1, r]; r }) := if (xs = ()) then { () } else { exists h, r { xs = (h, r); if (int[h] < n) then { (h, clip[n, r]) } else { (n, clip[n, r]) } } };
+clip[3, (5, (1, ()))]`,
+  `f(n: int): int := { go(k: int): int := if (k = 0) then { 0 } else { go[k - 1] }; go[n] };
+f[3]`,
+  `list(t: any) := ((xs: any)<decides> => { if (xs = ()) then { xs } else { exists h, r { xs = (h, r); t[h]; list[t][r]; xs } } });
+nat(n: int)<decides> := { n >= 0; n };
+dec(xs: list[nat]): list[nat] := if (xs = ()) then { xs } else { exists h, r { xs = (h, r); (h - 1, dec[r]) } };
+dec[(1, ())]`,
+  `pair(a: any, b: any) := ((p: any)<decides> => { exists x, y { p = (x, y); a[x]; b[y]; p } });
+swap(p: pair[int, tuple]): pair[tuple, int] := (p[1], p[0]);
+swap[(1, ())]`,
+  `option(t: any) := ((o: any)<decides> => { if (o = ()) then { o } else { exists x { o = (x,); t[x]; o } } });
+get(o: option[int], d: int): int := if (o = ()) then { d } else { o[0] };
+find(xs: tuple, x: int)<decides>: option[int] := { go(i: int)<decides>: option[int] := { i >= 0; if (y := xs[i]) then { if (y = x) then { (i,) } else { go[i + 1] } } else { () } }; go[0] };
+get[find[(4, 5, 6), 5], 0 - 1]`,
+  `list(t: any) := ((xs: any)<decides> => { if (xs = ()) then { xs } else { exists h, r { xs = (h, r); t[h]; list[t][r]; xs } } });
+queue(q: any)<decides> := { exists f, b { q = (f, b); list[int][f]; list[int][b]; q } };
+rev(xs: list[int], acc: list[int]): list[int] := if (xs = ()) then { acc } else { exists h, r { xs = (h, r); rev[r, (h, acc)] } };
+push(q: queue, x: int): queue := (q[0], (x, q[1]));
+pop(q: queue)<decides>: queue := { exists f, b { q = (f, b); if (f = ()) then { exists h, r { rev[b, ()] = (h, r); (r, ()) } } else { exists h, r { f = (h, r); (r, b) } } } };
+pop[push[push[((), ()), 1], 2]]`,
+  `even(n: int)<decides>: int := { n >= 0; e(k: int)<decides>: int := { k >= 0; if (k = 0) then { 1 } else { o[k - 1] } }; o(k: int)<decides>: int := { k >= 0; if (k = 0) then { 0 } else { e[k - 1] } }; e[n] };
+even[4]`,
+  `f(n: int): int := { go(k: int)<decides>: int := { k >= 0; if (k = 0) then { n } else { exists n { n = k; go[n - 1] } } }; if (r := go[3]) then { r } else { 0 } };
+f[7]`,
+  `f(n: int): int := { exists m { go(k: int)<decides>: int := { k >= 0; if (k = 0) then { m } else { go[k - 1] } }; r := (if (x := go[1]) then { x } else { 0 }); m = 5; r } };
+f[7]`,
+  `f(n: int)<decides>: int := { n >= 0; add(m: int, k: int)<decides>: int := { k >= 0; if (k = 0) then { m } else { 1 + add[m, k - 1] } }; a := add[1, n]; b := add[2, n]; a + b };
+f[3]`,
+  `times(n: int) := ((k: int)<decides> => { k >= 0; if (k = 0) then { 0 } else { n + times[n][k - 1] } });
+f(a: int, b: int)<decides>: int := { b >= 0; times[a][b] + times[b][b] };
+f[3, 2]`,
+  `upto(n: int) := ((x: int)<decides> => { 0 <= x; x <= n; x });
+f(n: int, x: int)<decides>: int := { upto[n][x]; n - x };
+g(n: int)<decides>: ((r: int)<decides> => { upto[n][r]; r }) := { n > 0; n - 1 };
+g[4]`,
+  `f(n: int)<decides>: int := { n >= 0; go(k: int, s: any)<decides>: int := { k >= 0; if (k = 0) then { 0 } else { h(x: int): int := x + k; go[k - 1, (s, k)] } }; go[n, ()] };
+f[3]`,
+  `map(f: type{(:int) => :int}, xs: tuple)<decides>: tuple := for (x: xs) { f[int[x]] };
+f(n: int, xs: tuple)<decides>: tuple := { go(k: int, ys: tuple)<decides>: tuple := { k >= 0; if (k = 0) then { ys } else { go[k - 1, map[((x: int) => x + n), ys]] } }; go[2, xs] };
+f[10, (1, 2)]`,
+  `f(x: int): int := { go(y: any)<decides>: int := { exists x, r { y = (x, r); int[x]; if (r = ()) then { x } else { go[r] } } }; if (z := go[(1, (x, ()))]) then { z } else { 0 - x } };
+f[7]`,
+  `f(n: int): int := { below(x: int)<decides> := { x < n; x }; g(x: below): int := n - x; if (n > 0) then { g[0] } else { 0 } };
+f[4]`,
+  `f(n: int): int := { go(k: int) := { if (k <= 0) then { (1 | 2) } else { go[k - 1] } }; one { go[n] } };
+f[2]`,
+  `f(n: int): tuple := { go(k: int)<iterates> := { k > 0; (k | go[k - 1]) }; all { go[n] } };
+f[3]`,
+  `f(n: int)<decides>: int := { n >= 0; r := go[n]; go(k: int)<decides>: int := { k >= 0; if (k = 0) then { 0 } else { go[k - 1] } }; r };
+f[2]`,
+  `f(m: int, xs: tuple)<decides>: tuple := { go(k: int)<decides>: int := { k >= 0; if (k = 0) then { m } else { 1 + go[k - 1] } }; for (x: xs) { go[int[x]] } };
+f[5, (1, 2)]`,
+  `f(xs: tuple)<decides>: tuple := for (x: xs) { int[x] >= 0; go(k: int)<decides>: int := { k >= 0; if (k = 0) then { x } else { 1 + go[k - 1] } }; go[x] };
+f[(1, 2)]`,
+  `f(n: int, b: int)<decides>: int := { n >= 0; if (b = 0) then { go(k: int)<decides>: int := { k >= 0; if (k = 0) then { b } else { go[k - 1] } }; go[n] } else { go(k: int)<decides>: int := { k >= 0; if (k = 0) then { n } else { go[k - 1] } }; go[n] } };
+(f[2, 0], f[2, 1])`,
+  `f(n: int): tuple := all { m := (1 | 2); go(k: int)<decides>: int := { k >= 0; if (k = 0) then { m } else { go[k - 1] } }; go[n] };
+f[2]`,
+  `adder(n: int) := { go(k: int)<decides>: int := { k >= 0; if (k = 0) then { n } else { 1 + go[k - 1] } }; go };
+f(a: int, b: int)<decides>: int := adder[a][b] + adder[b][b];
+f[3, 2]`,
+  `f(n: int)<decides>: tuple := { n >= 0; exists m { go(k: int)<decides>: any := { k >= 0; if (k = 0) then { m } else { go[k - 1] } }; go[n] = 4; (m, n) } };
+f[1]`,
+  `f(p: any)<decides>: int := { exists a, b { p = (a, b); int[a]; int[b]; b >= 0; q := (a, b); go(k: int)<decides>: int := { k >= 0; if (k = 0) then { q[0] } else { q[1] + go[k - 1] } }; go[b] } };
+f[(3, 2)]`,
+  `f(t: int, x: int)<decides>: int := { up(x: int)<decides> := { x >= t; x }; go(x: up): int := if (x = t) then { 0 } else { 1 + go[x - 1] }; go[x] };
+f[2, 5]`,
+  `list(t: any) := ((xs: any)<decides> => { if (xs = ()) then { xs } else { exists h, r { xs = (h, r); t[h]; list[t][r]; xs } } });
+nat(x: any)<decides> := { 0 <= int[x]; x };
+f(xs: list[nat]): int := { nat(x: any)<decides> := { x < 0; x }; g(ys: list[nat]): int := if (ys = ()) then { 0 } else { 1 }; 5 };
+f[(1, ())]`,
+];

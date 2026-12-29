@@ -145,13 +145,18 @@ export function findCall(
   };
   let endless: Finding | null = null;
   let endlessRuns = 0;
-  let runs = 0;
   let left = total;
-  const accepted = acceptedIn(source, definition);
+  const accepted = acceptedIn(source, definition, code);
+  const tried: (readonly Value[])[] = [];
   for (const args of rowsOf(samplesFor(code), name === mainName ? 0 : arity)) {
-    if (runs >= most || left <= 0 || endlessRuns >= 3) break;
-    if (!accepts.some((needs) => needs.every((claim) => holds(claim, args, accepted)))) continue;
-    runs++;
+    if (tried.length >= most) break;
+    if (accepts.some((needs) => needs.every((claim) => holds(claim, args, accepted))))
+      tried.push(args);
+  }
+  // The shortest call that goes wrong says most.
+  const lengthOf = (args: readonly Value[]) => args.map(valueText).join().length;
+  for (const args of [...tried].sort((one, other) => lengthOf(one) - lengthOf(other))) {
+    if (left <= 0 || endlessRuns >= 3) break;
     const run = machineRun(source, definition, args, steps);
     left -= run.steps;
     if ("stopped" in run && run.stopped === "limited") {
@@ -237,7 +242,7 @@ function provedText(
 
 function titleOf({ name, definition }: Proof): string {
   if (name === mainName) return "the program";
-  if (definition?.special !== undefined)
+  if (definition?.special?.kind === "given")
     return `${definition.special.of}, for a function that it is given (${name})`;
   if (definition?.backwards === undefined) return name;
   const given = namesOf(definition).slice(0, -1).join(" and ");
@@ -282,7 +287,8 @@ export function explain(source: string, proof: Proof, proofs: readonly Proof[]):
       ? `${reasons[complaint.reason]}${where}${caseText(outcome, definition)}`
       : `it calls ${titleOf(callee)}, which is not proved`;
   const finding = findCall(source, definition, { code: proof.code });
-  if (finding === null) return `${title}: not proved, and no small call goes wrong\n  ${why}`;
+  if (finding === null)
+    return `${title}: not proved, and no call that was tried goes wrong\n  ${why}`;
   return `${title}: ${finding.wrong ? "WRONG" : "not proved"}: ${finding.text}\n  ${why}`;
 }
 

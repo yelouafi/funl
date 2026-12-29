@@ -114,13 +114,24 @@ export function coreRun(
   budget = 200,
 ): Run & { readonly results: readonly Value[] } {
   if (layout === undefined) return { stopped: "without code", results: [] };
-  const { tag, inputs, width } = layout;
-  const padding = Array.from({ length: width - inputs }, () => 0n);
-  const row = [...(tag === null ? [] : [BigInt(tag)]), ...args, ...padding, null];
-  const result = run(budget, code, row);
+  const result = run(budget, code, rowFor(layout, args));
   if ("stopped" in result) return { ...result, results: [] };
   const results = result.rows.map((each) => each.at(-1) ?? 0n);
   return { answers: results.map(valueText), results };
+}
+
+/** The same for a relation that is one of the program's types. */
+function relationRun(code: readonly Relation[], name: string, args: readonly Value[]): Run {
+  const at = code.findIndex(({ tests }) => tests?.has(name) === true);
+  const layout = code[at]?.tests?.get(name);
+  if (layout === undefined) throw new Error(`${name} is not a type here.`);
+  const result = run(200, code.slice(at), rowFor(layout, args));
+  if ("stopped" in result) return result;
+  return { answers: result.rows.map((row) => valueText(row.at(-1) ?? 0n)) };
+}
+function rowFor({ tag, inputs, width }: Layout, args: readonly Value[]): readonly (Value | null)[] {
+  const padding = Array.from({ length: width - inputs }, () => 0n);
+  return [...(tag === null ? [] : [BigInt(tag)]), ...args, ...padding, null];
 }
 
 const integerOf = (value: Value): bigint => (typeof value === "bigint" ? value : 0n);
@@ -161,17 +172,23 @@ function evaluate(term: Term, places: readonly Value[]): Value {
   }
 }
 type Accepted = (by: string, args: readonly Value[]) => boolean;
-/** What the program's own types accept, by running them on the Machine. */
-export function acceptedIn(source: string, { lambda }: Definition): Accepted {
+/**
+ * What the program's own types accept, by running them on the Machine. One
+ * without a name, such as `list[int]`, can only run as a relation of `code`.
+ */
+export function acceptedIn(
+  source: string,
+  { lambda }: Definition,
+  code: readonly Relation[],
+): Accepted {
   const known = new Map<string, boolean>();
   return (by, args) => {
     const call = `${by}[${args.map(valueText).join(", ")}]`;
     const before = known.get(call);
     if (before !== undefined) return before;
     const type = scopeOf(lambda).get(by);
-    if (typeof type !== "object" || type.kind !== "definition")
-      throw new Error(`${by} is not a type here.`);
-    const run = machineRun(source, type, args);
+    const isNamed = typeof type === "object" && type.kind === "definition";
+    const run = isNamed ? machineRun(source, type, args) : relationRun(code, by, args);
     const accepts = "answers" in run && run.answers.length > 0;
     known.set(call, accepts);
     return accepts;
@@ -234,13 +251,11 @@ const mostAccepted = 12;
  * Values that a type of the program accepts. They are grown from small ones,
  * since the parts of such a value are often accepted too.
  */
-function acceptedBy(code: readonly Relation[], { tag, inputs, width }: Layout): readonly Value[] {
+function acceptedBy(code: readonly Relation[], layout: Layout): readonly Value[] {
   /** With any small integers before it, as in `sorted_from[low, xs]`. */
   const isAccepted = (value: Value): boolean => {
-    const unused = Array.from({ length: width - inputs }, () => 0n);
-    return [...rowsOf(few, inputs - 1)].some((row) => {
-      const args = tag === null ? [...row, value] : [BigInt(tag), ...row, value, ...unused];
-      const result = run(100, code, [...args, null]);
+    return [...rowsOf(few, layout.inputs - 1)].some((row) => {
+      const result = run(100, code, rowFor(layout, [...row, value]));
       return "rows" in result && result.rows.length > 0;
     });
   };
@@ -255,7 +270,7 @@ function acceptedBy(code: readonly Relation[], { tag, inputs, width }: Layout): 
       const text = valueText(value);
       if (tried.has(text)) continue;
       tried.add(text);
-      if (inputs <= 3 && isAccepted(value)) next.push(value);
+      if (layout.inputs <= 3 && isAccepted(value)) next.push(value);
     }
     found.push(...next);
     // A list of children is not accepted itself, but a node with it may be.
@@ -318,7 +333,7 @@ export function compare(source: string, proof: Proof, most = 200): Comparison {
   if (definition.assumed.length > 0 || definition.special !== undefined)
     return { runs, problems, unfinished };
   const { count } = definition;
-  const accepted = acceptedIn(source, definition);
+  const accepted = acceptedIn(source, definition, proof.code);
   for (const args of rowsOf(samplesFor(proof.code), definition.arity)) {
     if (runs >= (name === mainName ? 1 : most)) break;
     const fitting = outcome.cases.filter(({ needs }) =>

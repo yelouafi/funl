@@ -68,6 +68,36 @@ const typed: Readonly<Record<string, string>> = {
     tail(xs: zeros): ones := if (xs = ()) then { xs } else { exists t { xs = (0, t); t } };
     tail[(0, (1, ()))]`,
 };
+const list = `list(t: any) := ((xs: any)<decides> =>
+    { if (xs = ()) then { xs } else { exists h, r { xs = (h, r); t[h]; list[t][r]; xs } } });
+  nat(x: any)<decides> := { 0 <= int[x]; x };`;
+/** Programs with functions that are made while another one runs. */
+const made: Readonly<Record<string, string>> = {
+  "a type that another function makes": `${list}
+    append(xs: list[nat], ys: list[nat]): list[nat] :=
+      if (xs = ()) then { ys } else { exists h, r { xs = (h, r); (h, append[r, ys]) } };
+    append[(1, ()), (2, ())]`,
+  "a type made from a type that is made": `${list}
+    heads(xs: list[list[nat]]): list[nat] := if (xs = ()) then { xs } else {
+      exists h, r { xs = (h, r); if (h = ()) then { heads[r] } else { (h[0], heads[r]) } } };
+    heads[((1, ()), ((), ((2, (3, ())), ())))]`,
+  "a local function that calls itself": `reverse(xs: tuple): tuple := {
+      go(i: int, acc: tuple)<decides>: tuple :=
+        { i >= 0; if (x := xs[i]) then { go[i + 1, (x,) + acc] } else { acc } };
+      if (r := go[0, ()]) then { r } else { () } };
+    reverse[(1, 2, 3)]`,
+  "local functions that call each other": `even(n: int)<decides>: int := {
+      n >= 0;
+      e(k: int)<decides>: int := { k >= 0; if (k = 0) then { 1 } else { o[k - 1] } };
+      o(k: int)<decides>: int := { k >= 0; if (k = 0) then { 0 } else { e[k - 1] } };
+      e[n] };
+    even[4]`,
+  "a local function that uses parts of a tuple": `f(p: any)<decides>: int := { exists a, b {
+      p = (a, b); int[a]; int[b]; b >= 0; q := (a, b);
+      go(k: int)<decides>: int := { k >= 0; if (k = 0) then { q[0] } else { q[1] + go[k - 1] } };
+      go[b] } };
+    f[(3, 2)]`,
+};
 /** Functions named f that a type does not make right. */
 const untrue: Readonly<Record<string, string>> = {
   "builds what the type does not accept": `list(xs: any)<decides> :=
@@ -85,6 +115,23 @@ const untrue: Readonly<Record<string, string>> = {
       { exists v, kids { t = (v, kids); int[v]; tuple[kids]; for (k: kids) { rose[k] }; t } };
     f(t: rose): rose :=
       { exists v, kids { t = (v, kids); (v, for (k: kids) { k[0] }) } }; 0`,
+};
+const untrueMade: Readonly<Record<string, string>> = {
+  "breaks a type that another function makes": `${list}
+    f(xs: list[nat]): list[nat] :=
+      if (xs = ()) then { xs } else { exists h, r { xs = (h, r); (h - 1, f[r]) } }; 0`,
+  "gives another type to a function of the first": `${list}
+    g(xs: list[nat]): int := 1;
+    f(xs: list[int]): int := g[xs]; 0`,
+  "has a local function that does not end":
+    "f(n: int): int := { go(k: int): int := if (k = 0) then { 0 } else { go[k - 1] }; go[n] }; 0",
+  "loops over a function that seems to give back its argument": `
+    t(v: any)<decides> := if (v = ()) then { v } else {
+      exists h, r { v = (h, r); t[r]; if (v := 7) then { v } else { v } } };
+    f(xs: tuple)<decides> := { exists a, b {
+      xs[0] = (a, b); r := for (k: xs) { t[k] }; r[0][0] } }; 0`,
+  "uses a type that makes ever more types": `bad(t: any) := ((x: any)<decides> => { bad[bad[t]][x]; x });
+    f(x: bad[int]): int := 1; 0`,
 };
 /** Programs with a function that goes wrong, and the call that shows it. */
 const wrong: Readonly<Record<string, readonly [string, string]>> = {
@@ -186,14 +233,20 @@ describe("the proved checker", () => {
     expect(proveProgram("f(x: int): int := x").map(({ name }) => name)).toEqual(["f"]);
   });
 
-  it.each(Object.entries(untrue))("does not prove a function that %s", (_, source) => {
-    expect(outcomeOf(source)).not.toBe("proved");
-  });
-  it.each(Object.entries({ ...proved, ...typed }))(
+  it.each(Object.entries({ ...untrue, ...untrueMade }))(
+    "does not prove a function that %s",
+    (_, source) => {
+      expect(outcomeOf(source)).not.toBe("proved");
+    },
+  );
+  it.each(Object.entries({ ...proved, ...typed, ...made }))(
     "proves %s",
     { timeout: 30_000 },
     (_, source) => {
-      const proofs = proveProgram(source);
+      // `list` gives a function, which is checked where it is used.
+      const proofs = proveProgram(source).filter(
+        ({ name }) => name !== "list" || !source.startsWith("list(t: any)"),
+      );
       expect(proofs.map(({ name, outcome }) => [name, outcome.kind])).toEqual(
         proofs.map(({ name }) => [name, "proved"]),
       );

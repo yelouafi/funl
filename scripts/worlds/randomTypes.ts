@@ -13,32 +13,39 @@ type Field =
   | { readonly kind: "int" }
   | { readonly kind: "natural" }
   | { readonly kind: "type"; readonly of: string }
-  | { readonly kind: "list"; readonly of: string };
+  | { readonly kind: "list"; readonly of: string }
+  | { readonly kind: "chain" };
 interface Type {
   readonly name: string;
   /** Whether a bare integer is a value too. */
   readonly hasLeaf: boolean;
   /** The fields after the tag of each kind of tuple. The first has no types. */
   readonly forms: readonly (readonly Field[])[];
-  /** Whether some values come out as another one, as in `t(x: any) := (0, 1)`. */
-  readonly changes: boolean;
+  /** How some values come out as another one, as in `t(x: any) := (0, 1)`. */
+  readonly changes: "no" | "openly" | "shadowed";
+  /** Whether its lists are checked by a function that makes types. */
+  readonly usesMaker: boolean;
 }
 const helpers = `ints(xs: tuple)<decides> := for (x: xs) { int[x] };
-sum(xs: ints): int := if (x := xs[0]) then { rest := for (i: int; y := xs[i]; i > 0) { y }; x + sum[rest] } else { 0 };`;
+sum(xs: ints): int := if (x := xs[0]) then { rest := for (i: int; y := xs[i]; i > 0) { y }; x + sum[rest] } else { 0 };
+all_of(p: any) := ((xs: any)<decides> => { tuple[xs]; for (k: xs) { p[k] }; xs });
+chain(p: any) := ((xs: any)<decides> => { if (xs = ()) then { xs } else { exists h, r { xs = (h, r); p[h]; chain[p][r]; xs } } });`;
 const upTo = (count: number): readonly number[] => Array.from({ length: count }, (_, at) => at);
 
 export function typedProgram(random: Random): string {
   const { chance, one } = random;
   const names = chance(0.4) ? ["t", "u"] : ["t"];
   const fieldOf = (name: string, isFirst: boolean): Field => {
-    if (isFirst || chance(0.3)) return chance(0.7) ? { kind: "int" } : { kind: "natural" };
+    if (isFirst || chance(0.3))
+      return { kind: one(["int", "int", "int", "natural", "chain"] as const) };
     const of = chance(0.7) ? name : one(names);
     return chance(0.25) ? { kind: "list", of } : { kind: "type", of };
   };
   const types = names.map((name): Type => ({
     name,
     hasLeaf: chance(0.3),
-    changes: chance(0.1),
+    changes: chance(0.15) ? one(["openly", "shadowed"] as const) : "no",
+    usesMaker: chance(0.3),
     forms: upTo(one([2, 2, 3])).map((form) =>
       upTo(one(form === 0 ? [0, 1, 1] : [1, 2, 2])).map(() => fieldOf(name, form === 0)),
     ),
@@ -62,7 +69,10 @@ export function typedProgram(random: Random): string {
       if (now) isWrong = false;
       return now;
     };
-    const call = (of: string, value: string): string => `${f}_${of}[${value}${extra ? ", n" : ""}]`;
+    // A local function finds n outside itself.
+    const isLocal = types.length === 1 && chance(0.4);
+    const call = (of: string, value: string): string =>
+      isLocal ? `go[${value}]` : `${f}_${of}[${value}${extra ? ", n" : ""}]`;
     const partOf = (field: Field, at: number): string => {
       const part = `a${at}`;
       switch (field.kind) {
@@ -70,6 +80,9 @@ export function typedProgram(random: Random): string {
           return mistake() ? `${part}[0]` : one([part, `${part} + 1`, `${part} * 2`]);
         case "natural":
           return mistake() ? `${part} - 1` : one([part, `${part} + 1`]);
+        case "chain":
+          if (toNumber) return mistake() ? part : `(if (h := ${part}[0]) then { h } else { 0 })`;
+          return mistake() ? `(${part}, 1)` : one([part, `(1, ${part})`]);
         case "type":
           return mistake() ? one([part, call(field.of, "x")]) : call(field.of, part);
         case "list": {
@@ -85,7 +98,10 @@ export function typedProgram(random: Random): string {
       return `(${[tag, ...parts].join(", ")}${parts.length === 0 ? "," : ""})`;
     });
     const range = toNumber ? "int" : type.name;
-    return `${f}_${type.name}(x: ${type.name}${extra ? ", n: int" : ""}): ${range} := ${body}`;
+    const head = `${f}_${type.name}(x: ${type.name}${extra ? ", n: int" : ""}): ${range}`;
+    return isLocal
+      ? `${head} := { go(x: ${type.name}): ${range} := ${body}; go[x] }`
+      : `${head} := ${body}`;
   }
   function valueOf(name: string, depth: number): string {
     const type = types.find((each) => each.name === name);
@@ -94,6 +110,7 @@ export function typedProgram(random: Random): string {
     const form = depth <= 0 ? 0 : one([...type.forms.keys()]);
     const fields = (type.forms[form] ?? []).map((field) => {
       if (field.kind === "int" || field.kind === "natural") return one(["0", "1", "2"]);
+      if (field.kind === "chain") return one(["()", "(1, ())", "(2, (0, ()))"]);
       if (field.kind === "type") return valueOf(field.of, depth - 1);
       const items = upTo(one([0, 1, 2])).map(() => valueOf(field.of, depth - 1));
       return `(${items.join(", ")}${items.length === 1 ? "," : ""})`;
@@ -124,17 +141,21 @@ function branches(
   return hasLeaf ? `if (int[x]) then { ${leaf} } else { ${all} }` : all;
 }
 function typeText(type: Type): string {
-  const { name, hasLeaf, changes } = type;
+  const { name, hasLeaf, changes, usesMaker } = type;
   const test = (field: Field, at: number): string => {
     if (field.kind === "int") return `int[a${at}]; `;
     if (field.kind === "natural") return `0 <= int[a${at}]; `;
+    if (field.kind === "chain") return `chain[int][a${at}]; `;
     if (field.kind === "type") return `${field.of}[a${at}]; `;
+    if (usesMaker) return `all_of[${field.of}][a${at}]; `;
     return `tuple[a${at}]; for (k: a${at}) { ${field.of}[k] }; `;
   };
   const body = branches(type, "x", (fields, form) => {
-    const result =
-      changes && form === 1 ? `(1, ${fields.map((_, at) => `a${at}`).join(", ")}, 0)` : "x";
-    return `${fields.map(test).join("")}${result}`;
+    const tests = fields.map(test).join("");
+    if (changes === "no" || form !== 1) return `${tests}x`;
+    // The x that the condition declares hides the argument.
+    if (changes === "shadowed") return `${tests}if (x := a0) then { x } else { x }`;
+    return `${tests}(1, ${fields.map((_, at) => `a${at}`).join(", ")}, 0)`;
   });
   return `${name}(x: any)<decides> := { ${hasLeaf ? "" : "tuple[x]; "}${body} }`;
 }

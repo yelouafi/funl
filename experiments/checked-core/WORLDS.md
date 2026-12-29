@@ -25,7 +25,7 @@ With `nat(x: int)<decides> := { x >= 0; x }` and `fact(n: nat)` it is proved.
 or gave another number of answers. A run that doesn't end may just be long.
 Runs stop after 10,000 steps or two seconds, so the number of steps in that
 message can differ between machines. What is proved can't.
-"Not proved, and no small call goes wrong" means just that: the function may
+"Not proved, and no call that was tried goes wrong" means just that: the function may
 well be fine.
 
 ## The idea
@@ -91,21 +91,35 @@ estimate is never relied on. Where the translation takes something as known,
 it adds a goal that asks for it, and the proved checker refuses if it isn't so.
 Where it can't tell, the program isn't covered. The fuzzer now writes such
 programs too. With `--types` it writes recursive types, and functions that take
-their values apart, many with a mistake. Over 160 programs nothing that was
-proved went wrong. 107 functions were refused. For all but 4 of them it found a
-call that goes wrong, of the function or of one that it calls. As a test of the test, a bug was put into a copy of the
-translation (a type that changes its argument was taken for one that doesn't).
-The fuzzer found it within 40 programs.
+their values apart, many with a mistake. In 160 programs of its first version
+nothing that was proved went wrong. 107 functions were refused. For all but 4 of
+them it found a call that goes wrong, of the function or of one that it calls. As
+a test of the test, a bug was put into a copy of the translation (a type that changes its argument was taken for one that doesn't).
+The fuzzer found it within 40 programs. That says little about other
+bugs: a sixth review found one of nearly the same kind, that the fuzzer couldn't
+write. A loop such as `for (k: kids) { tree[k] }` was taken to give `kids`
+itself, because `tree` looked like a function that gives back its argument:
+
+```text
+t(v: any)<decides> := … if (v := 7) then { v } else { v }     # another v
+```
+
+What a function looks like is only a guess now. The loop is accepted if it is
+proved that the function gives back its argument. The fuzzer writes such types
+too.
 
 ## Beyond first-order functions
 
-The core has relations and nothing else. Three things turn into more of
+The core has relations and nothing else. Four things turn into more of
 them, when a call needs them:
 
 - **Loops.** A `for`, or a range such as `i: int` that is found by `xs[i]`,
   becomes a recursive relation over the tuple.
 - **Functions given to recursive functions.** `fold[f, …]` gets a version of
   `fold` for that `f`. If `f` mentions local values, they become more arguments.
+- **Functions made while another one runs**, if they call themselves. A local
+  `go` in `reverse` becomes the relation `reverse/go`, with the values it
+  mentions as more arguments.
 - **Functions run backwards.** `(1, 2) = app[a, b]` calls `app` with a known
   result and unknown arguments, which is a relation of its own with its own
   promise, `app` from its result.
@@ -164,8 +178,29 @@ These limits are guesses. They decide what is proved, not what is true.
 
 A type may also ask something of every item, as in `for (k: kids) { rose[k] }`.
 That is a relation of its own: it has one answer, the tuple, if the type has an
-answer for each item. So a node can have a list of children, and
+answer for each item. That the tuple is what the loop gives is up to
+`loops.ts`, which asks for a proof that the type gives back its argument. So a node can have a list of children, and
 `(v + 1, for (k: kids) { bump[k] })` is proved to be such a node again.
+
+A function can also **make** types. It isn't a relation itself, but each type
+that it makes for known functions is one:
+
+```text
+list(t: any) := ((xs: any)<decides> => { if (xs = ()) then { xs } else {
+  exists h, r { xs = (h, r); t[h]; list[t][r]; xs } } });
+append(xs: list[nat], ys: list[nat]): list[nat] := …
+
+list: not covered (it gives a function, which is checked where it is used)
+list<nat>: proved to end without getting stuck
+append: proved to end without getting stuck
+  accepts: list<nat> accepts xs; list<nat> accepts ys
+  gives: one answer; list<nat> accepts the result; …
+```
+
+`list[list[int]]` and `pair[int, tuple]` work in the same way. Inside the body,
+`list[t]` is recognised as the type that is being checked, since it is the same
+text about the same functions. A type that needs ever more types, such as
+`bad(t)` with `bad[bad[t]]` in it, is not covered.
 
 Limits:
 
@@ -175,7 +210,8 @@ Limits:
 - If a type changes its argument, as `next(x: int) := x + 1` does, then
   `f(x: next)` gets the changed value, as in Verse.
 - A result type that depends on the arguments has to be written as a function,
-  `((r: any)<decides> => { sorted_from[low, r]; r })`.
+  `((r: any)<decides> => { sorted_from[low, r]; r })`. A made type may depend on
+  functions only: `upto[3]` and `upto[n]` are not covered.
 - What is proved is what the type says. That `sort` gives back the same numbers
   is not in `sorted`, and is not proved.
 
@@ -216,6 +252,10 @@ test for regular expressions, `(nullable[a] | nullable[b])`, gives two answers
 if both sides are nullable, though it is declared to give one at most. The same
 warning applies: one person wrote both.
 
+Local functions and types that are made came after that, with 46 more programs
+in `examples.ts`. They were used to find and close gaps, so they are tests and no
+estimate.
+
 The guide and the catalogue contain many functions that are wrong on purpose.
 `verify` checks something else: it doesn't ask whether a function ends, and it
 keeps ranges opaque. `worlds-corpus.ts` counts more functions than this table, as
@@ -224,16 +264,17 @@ it includes the program itself and each version of a function.
 Not covered, and reported as such:
 
 - references, characters and strings,
-- functions as results, or inside a tuple that is passed on,
+- a recursive function that gives a function, and functions inside a tuple
+  that is passed to one,
 - a function picked while the program runs,
-- types that are computed, tuple types such as `(int, int)`, a `where` that
+- tuple types such as `(int, int)`, a `where` that
   mentions an earlier parameter, and `check<fails>`,
-- recursive functions that are defined inside another, and names that are used
-  before their definition at the top level,
+- names that are used before their definition at the top level, and local
+  functions with functions as arguments,
 - a loop that gives an outer name its value, and a search after something that may or
   may not be known,
 - a function compared with a value that is only known when the program runs,
-- functions with function parameters run backwards.
+- functions with function parameters, and local ones, run backwards.
 
 Not proved, though right:
 

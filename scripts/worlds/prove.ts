@@ -44,7 +44,8 @@ import {
   splits,
 } from "./guesses.ts";
 import type { Helper } from "./loops.ts";
-import { callsIn } from "./loops.ts";
+import { callsIn, returningIn } from "./loops.ts";
+import { typesIn } from "./meaning.ts";
 import type { Assumed, Conditions } from "./meaning.ts";
 import { isDefinition, translate } from "./translate.ts";
 import type { Definition } from "./translate.ts";
@@ -567,7 +568,7 @@ function proveWith(definitions: readonly Definition[], before: Library, split: S
     links: before.links,
     code: [...definitions.flatMap(({ assumed }) => assumed.map(assumedRelation)), ...before.code],
   };
-  const groups = connected(membersOf(definitions));
+  const groups = connected(membersOf(definitions), ({ body }) => callsIn(body));
   // What one helper finds can be what the next relies on, so go round until
   // no helper learns anything new.
   let earlier: Earlier = new Map();
@@ -612,18 +613,6 @@ function proveWith(definitions: readonly Definition[], before: Library, split: S
   }
 }
 
-/** The functions that claims about these definitions use as types. */
-function typesIn(definitions: readonly Definition[]): ReadonlySet<string> {
-  const names = new Set<string>();
-  const visit = (claim: Claim): void => {
-    if (claim.kind === "accepted") names.add(claim.by);
-    if (claim.kind === "each") visit(claim.item);
-  };
-  for (const { accepts, gives, assumed } of definitions)
-    for (const each of [{ accepts, gives }, ...assumed])
-      [...each.accepts, ...each.gives].flat().forEach(visit);
-  return names;
-}
 /**
  * A type has to end for every value, so that what it accepts is well defined.
  * Its body checks its own parameters, so it can be given anything. Functions
@@ -643,11 +632,12 @@ function proveTypes(
     if (outcome.kind !== "proved" || definition === undefined) return null;
     if (definition.takesAnything !== true) continue;
     const { arity, lambda } = definition;
-    const returned = equal(place(arity), place(0));
-    const isReturned = outcome.cases.every(({ found }) =>
-      found.some((claim) => same(claim, returned)),
-    );
-    if (arity === 1 && returnsArgument(lambda) && !isReturned) return null;
+    if (
+      arity === 1 &&
+      returnsArgument(lambda) &&
+      !proofs.some((proof) => proof.definition === definition && givesBack(proof, 0))
+    )
+      return null;
   }
   const added = library.code.length - before.code.length;
   const code = library.code.map((relation, at) => {
@@ -662,12 +652,44 @@ function proveTypes(
   };
 }
 
+/** Whether a function is proved to give back its argument at a place. */
+const givesBack = ({ definition, outcome }: Proof, at: number): boolean => {
+  if (outcome.kind !== "proved" || definition === undefined) return false;
+  const returned = equal(place(definition.arity), place(at));
+  return (
+    outcome.cases.length > 0 &&
+    outcome.cases.every(({ found }) => found.some((claim) => same(claim, returned)))
+  );
+};
+/**
+ * A loop such as `for (k: kids) { tree[k] }` was taken to give `kids` itself,
+ * as `tree` looks like a function that gives back its argument. Find a loop
+ * for which that is not proved. In a function that calls itself, the loop's
+ * calls are smaller, so the proof may use what it shows: this is induction.
+ */
+function unprovedLoop(
+  proofs: readonly Proof[],
+  earlier: ReadonlyMap<string, Proof>,
+): string | null {
+  const known = new Map([...earlier, ...proofs.map((proof) => [proof.name, proof] as const)]);
+  for (const { definition, outcome } of proofs) {
+    if (definition === undefined || outcome.kind !== "proved") continue;
+    for (const { body } of membersOf([definition]))
+      for (const [callee, at] of returningIn(body)) {
+        const proof = known.get(callee);
+        if (proof === undefined || !givesBack(proof, at)) return callee;
+      }
+  }
+  return null;
+}
+
 /** The largest program that was proved so far asked about 600. */
 const mostQuestions = 3_000;
 /** Every top-level function of a program, those it uses first, then the program. */
 export function proveProgram(source: string): readonly Proof[] {
   let library: Library = { code: [], links: new Map() };
   const known = new Map<string, Definition>();
+  const earlier = new Map<string, Proof>();
   const groups = translate(source);
   const all = groups.flat().filter(isDefinition);
   // A function that returns what it is given is a test. What a call of it says
@@ -685,7 +707,7 @@ export function proveProgram(source: string): readonly Proof[] {
       const missing = [...typesIn([each])].find((name) => !types.has(name));
       return missing === undefined
         ? null
-        : `the type ${missing}, which is not proved to end for every value`;
+        : `the type ${missing}, which is not proved to accept or reject every value`;
     };
     const unable = group.flatMap((each): readonly Proof[] => {
       const { name } = each;
@@ -719,14 +741,21 @@ export function proveProgram(source: string): readonly Proof[] {
       }
       return proveAny([...rests, ...definitions], library, known);
     });
-    if (proved === null) {
+    const loop = proved === null ? null : unprovedLoop(proved.proofs, earlier);
+    if (proved === null || loop !== null) {
       giveUp();
+      for (const { name } of definitions) types.delete(name);
+      const what =
+        loop === null
+          ? "it takes too long to find a proof"
+          : `a loop over ${loop}, which is not proved to give back its argument`;
       return definitions.map(({ name }) => ({
         name,
         code: [],
-        outcome: { kind: "unsupported", what: "it takes too long to find a proof" },
+        outcome: { kind: "unsupported", what },
       }));
     }
+    for (const proof of proved.proofs) earlier.set(proof.name, proof);
     // One that takes functions is never called as a relation.
     if (definitions.every(({ assumed }) => assumed.length === 0)) ({ library } = proved);
     for (const { name, definition, outcome } of proved.proofs)

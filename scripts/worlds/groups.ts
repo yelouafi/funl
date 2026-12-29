@@ -7,7 +7,7 @@
 import { constant, equal, integer, place } from "./claims.ts";
 import type { Move } from "./claims.ts";
 import type { Claim, Goal } from "./core.ts";
-import { all, callsIn, move } from "./loops.ts";
+import { all, move } from "./loops.ts";
 
 /** Where a member's places are in the relation that it became a part of. */
 export interface Layout {
@@ -122,10 +122,11 @@ export function merge(members: readonly Body[], layouts: readonly Layout[], link
 }
 
 /** Groups of members that call each other, each after those it calls. */
-export function connected<Member extends Body>(
+export function connected<Member extends { readonly name: string }>(
   members: readonly Member[],
+  callsOf: (member: Member) => ReadonlySet<string>,
 ): readonly (readonly Member[])[] {
-  const calls = new Map(members.map((member) => [member.name, callsIn(member.body)]));
+  const calls = new Map(members.map((member) => [member.name, callsOf(member)]));
   const reached = new Map(members.map(({ name }) => [name, reach(name, calls)]));
   const groups: Member[][] = [];
   const done = new Set<string>();

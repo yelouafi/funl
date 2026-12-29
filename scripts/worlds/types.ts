@@ -5,8 +5,8 @@
 // readings, and accepts a value if one of them does.
 import type { Atom, Expression } from "../../src/index.ts";
 import type { Claim, Term } from "./core.ts";
-import { argumentNames, closureOf, parameterName, staticOf } from "./meaning.ts";
-import type { Conditions, Lambda, Scope, Static } from "./meaning.ts";
+import { argumentNames, bind, closureOf, parameterName, staticOf } from "./meaning.ts";
+import type { Closure, Conditions, Lambda, Scope, Static } from "./meaning.ts";
 import { constant, each, integer, moveClaim, outside, place } from "./claims.ts";
 import { Unsupported } from "./unsupported.ts";
 
@@ -20,7 +20,16 @@ export interface Reading {
    * or a choice in it, is then taken as a type of its own.
    */
   readonly single?: boolean;
+  readonly typeOf: TypeOf;
 }
+/** A function that is taken as a type for what it accepts. */
+interface OwnType {
+  readonly by: string;
+  readonly arity: number;
+  readonly lambda: Lambda;
+}
+/** Makes a type of a function without a name, such as `list[int]`. */
+export type TypeOf = (closure: Closure) => OwnType | null;
 type Known = Omit<Reading, "value">;
 
 /** A name that a later match gives a value to. */
@@ -125,9 +134,41 @@ function readBlock(block: Expression, scope: Scope, before: Known): readonly Rea
     } else break;
   }
   const outer = new Map([...before.known].filter(([variable]) => !names.has(variable)));
-  return readMatches(matches, scope, { ...before, known: outer }).flatMap((after) =>
-    read(rest, scope, after),
+  const { others, inside } = nameFunctions(matches, names, scope);
+  return readMatches(others, inside, { ...before, known: outer }).flatMap((after) =>
+    read(rest, inside, after),
   );
+}
+/**
+ * Matches that only name a function, as in `{ t = list[int]; t[x] }`, have no
+ * place in a claim. They go into the scope.
+ */
+export function nameFunctions(
+  matches: readonly Expression[],
+  declared: ReadonlySet<string>,
+  outer: Scope,
+): { others: readonly Expression[]; inside: Scope } {
+  let others = matches;
+  let inside = outer;
+  const named = new Set<string>();
+  for (;;) {
+    const at = others.findIndex(
+      (match) =>
+        match.kind === "equal" &&
+        match.left.kind === "variable" &&
+        declared.has(match.left.name) &&
+        !named.has(match.left.name) &&
+        staticOf(match.right, inside) !== null,
+    );
+    const match = others[at];
+    if (match?.kind !== "equal" || match.left.kind !== "variable") return { others, inside };
+    const { name: function_ } = match.left;
+    const value = staticOf(match.right, inside);
+    if (value === null) return { others, inside };
+    named.add(function_);
+    inside = bind(inside, function_, value);
+    others = others.filter((each) => each !== match);
+  }
 }
 export function readMatches(
   matches: readonly Expression[],
@@ -200,7 +241,8 @@ function accept(
         return [ownType(type, given)];
       return readings.map(({ claims, value: result }) => ({ ...given, claims, value: result }));
     } catch (error) {
-      if (!(error instanceof Unsupported) || type.kind !== "definition") throw error;
+      if (!(error instanceof Unsupported)) throw error;
+      if (type.kind !== "definition" && type.kind !== "closure") throw error;
       return [ownType(type, given)];
     }
   });
@@ -212,9 +254,9 @@ function accept(
  */
 function ownType(type: Static, given: Reading): Reading {
   if (type.kind === "self") throw new Unsupported("a type that is used to define itself");
-  if (type.kind !== "definition" || type.assumed.length > 0 || type.count === "iterates")
-    throw new Unsupported("this type");
-  const { name: by, arity, lambda } = type;
+  const own = type.kind === "closure" ? given.typeOf(type) : ownDefinition(type);
+  if (own === null) throw new Unsupported("this type");
+  const { by, arity, lambda } = own;
   const { value } = given;
   const args = arity === 1 ? [value] : value.kind === "tuple" ? value.items : [];
   if (args.length !== arity) throw new Unsupported("a type of several arguments, given one value");
@@ -225,12 +267,18 @@ function ownType(type: Static, given: Reading): Reading {
   };
   return {
     ...and(given, { kind: "accepted", by, args, truth: true }),
-    value: returnsArgument(lambda) ? value : result,
+    value: arity === 1 && returnsArgument(lambda) ? value : result,
   };
 }
+function ownDefinition(type: Static): OwnType | null {
+  if (type.kind !== "definition" || type.assumed.length > 0 || type.count === "iterates")
+    return null;
+  return { by: type.name, arity: type.arity, lambda: type.lambda };
+}
 /**
- * Whether every way through a function ends with all that it is given or, if
- * `which` says so, with the argument at that place or with any argument.
+ * Whether every way through a function seems to end with all that it is given
+ * or, if `which` says so, with the argument at that place or with any argument.
+ * This only says what is worth trying: `prove.ts` checks that it is so.
  */
 export function returnsArgument(lambda: Lambda, which?: number | "any"): boolean {
   const parameter = parameterName(lambda);
@@ -263,8 +311,18 @@ export function returnsArgument(lambda: Lambda, which?: number | "any"): boolean
           ["int", "char", "string", "tuple", "any"].includes(body.callee.name) &&
           ends(body.argument, names)
         );
-      case "if":
-        return ends(body.thenBody, names) && ends(body.elseBody, names);
+      case "if": {
+        // What the condition declares is another name in what follows it.
+        const inside = new Set(names);
+        for (let part = body.condition; ;) {
+          if (part.kind === "exists") {
+            inside.delete(part.name);
+            part = part.body;
+          } else if (part.kind === "sequence") part = part.second;
+          else break;
+        }
+        return ends(body.thenBody, inside) && ends(body.elseBody, names);
+      }
       case "choice":
         return ends(body.left, names) && ends(body.right, names);
       case "fail":
@@ -349,7 +407,7 @@ function everyItem(
   const outer = [...known.known].map(([name, term]) => [name, outside(term)] as const);
   const names = new Map([...outer, [item.name, place(0)] as const]);
   // A for that is matched against a value names each item of it.
-  const readings = read(body, scope, { claims: [], known: names });
+  const readings = read(body, scope, { claims: [], known: names, typeOf: known.typeOf });
   const [only] = readings;
   if (only === undefined || readings.length > 1) throw new Unsupported("this type");
   const result = input === undefined ? only.value : only.known.get(input.item);
@@ -379,11 +437,11 @@ function wholeTuple(condition: Expression): { tuple: Atom; name: string } | null
 export function rangeOf(
   { range }: Lambda,
   scope: Scope,
-  known: ReadonlyMap<string, Term>,
+  { known, typeOf }: Known,
   result: Term,
 ): readonly Conditions[] {
   if (range === undefined) return [[]];
   const names = new Map(known).set(range.input, result);
-  const readings = read(range.check, scope, { claims: [], known: names, single: true });
+  const readings = read(range.check, scope, { claims: [], known: names, single: true, typeOf });
   return readings.map(({ claims }) => claims);
 }

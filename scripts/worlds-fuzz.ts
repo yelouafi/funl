@@ -318,7 +318,7 @@ for (let at = 0; at < wanted; at++) {
         continue;
       unexplained++;
       count(`refused without a failing call: ${outcome.complaint.reason}`);
-      if (process.env["REFUSED"] === outcome.complaint.reason)
+      if (["any", outcome.complaint.reason].includes(process.env["REFUSED"] ?? ""))
         console.log(`REFUSED ${name} in ${outcome.member}:\n${source}\n`);
     }
   }
