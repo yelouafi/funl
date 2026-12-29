@@ -71,6 +71,7 @@ export function move(goal: Goal, to: (place: number) => number): Goal {
   switch (goal.kind) {
     case "yes":
     case "no":
+    case "called":
       return goal;
     case "same":
     case "at most":
@@ -221,6 +222,7 @@ function flow(goals: readonly Goal[], before: Known): { known: Set<number>; wait
         return goal.goals.every(runs);
       case "yes":
       case "no":
+      case "called":
         return true;
     }
   };
@@ -259,15 +261,14 @@ function planFor(goals: readonly Goal[], known: Known): Plan {
   return { kind: "plain" };
 }
 
+/** Goals that only compare or build values, whatever is known of them. */
+const isShape = ({ kind }: Goal): boolean =>
+  kind === "same" || kind === "literal" || kind === "pack";
 /** Goals with at most one answer that wait by themselves if they have to. */
-const isEquation = ({ kind }: Goal): boolean =>
-  kind === "same" ||
-  kind === "literal" ||
-  kind === "pack" ||
-  kind === "arithmetic" ||
-  kind === "at most" ||
-  kind === "below" ||
-  kind === "number";
+const isEquation = (goal: Goal): boolean =>
+  isShape(goal) || waitsForNumbers(goal) || goal.kind === "called";
+const waitsForNumbers = ({ kind }: Goal): boolean =>
+  kind === "arithmetic" || kind === "at most" || kind === "below" || kind === "number";
 /** Whether no choice is made in a goal that shows in its answers. */
 function isSingle(goal: Goal): boolean {
   switch (goal.kind) {
@@ -300,8 +301,9 @@ function mustBeClear(ready: readonly Goal[], rest: readonly Goal[], inside: Know
 /**
  * What is left of a relation if all that waits for numbers never happens. If
  * it ends, a run ends in which those comparisons come too late. Null if the
- * rest depends on them, or if it could call itself without making a choice,
- * which is when the Machine looks ahead.
+ * rest depends on them, or on a function whose body runs here, as the Machine
+ * does not look into calls. Null too if it could call itself without making a
+ * choice, which is when the Machine looks ahead.
  */
 export function unguarded(goal: Goal, nameOf: (callee: string) => string): Goal | null {
   let forked = false;
@@ -406,21 +408,39 @@ class Lowering {
       left = rest;
       const before = flow(done, known).known;
       if (goal.kind === "call") {
-        const equations = rest.slice(0, count(rest, isEquation));
-        const later = flow([...done, ...equations], known).known;
-        const isBackwards = goal.args.slice(0, -1).some((place) => !before.has(place));
-        // Only equations that make more of the call known have to come first.
-        const ahead =
-          isBackwards && goal.args.some((place) => later.has(place) && !before.has(place));
-        if (ahead) {
-          done.push(...equations);
-          left = rest.slice(equations.length);
+        const ahead = this.ahead(goal, done, rest, known);
+        if (ahead !== null) {
+          done.push(...rest.slice(0, ahead.count).filter(isShape));
+          left = rest.filter((each, at) => at >= ahead.count || !isShape(each));
         }
-        done.push(this.turned(goal, ahead ? later : before, ahead || this.shared.ahead));
+        const now = ahead?.known ?? before;
+        done.push(this.turned(goal, now, ahead !== null || this.shared.ahead));
         continue;
       }
       done.push(this.single(goal, before));
     }
+  }
+  /**
+   * How many of the goals after a call the Machine tries before a choice in it,
+   * and what is known then. Null if that is no more than what is known anyway.
+   *
+   * This claims as little as possible. The Machine does not look into calls,
+   * nor go back to arithmetic that waits from before, so only plain equations
+   * count, up to the first call.
+   */
+  private ahead(
+    { args }: Extract<Goal, { readonly kind: "call" }>,
+    done: readonly Goal[],
+    rest: readonly Goal[],
+    known: Known,
+  ): { readonly count: number; readonly known: Known } | null {
+    const { known: before, waiting } = flow(done, known);
+    if (args.slice(0, -1).every((place) => before.has(place))) return null;
+    const tried = count(rest, (each) => isEquation(each) && each.kind !== "called");
+    const shapes = [...waiting, ...rest.slice(0, tried)].filter(isShape);
+    const later = flow(shapes, before).known;
+    const isMore = args.some((place) => later.has(place) && !before.has(place));
+    return isMore ? { count: tried, known: later } : null;
   }
   /** A call from what is known now, which may include its result. */
   private turned(

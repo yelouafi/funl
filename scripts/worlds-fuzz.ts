@@ -22,6 +22,12 @@ function one<T>(choices: readonly T[]): T {
   if (chosen === undefined) throw new Error("No choices");
   return chosen;
 }
+function shuffled<T>(items: readonly T[]): readonly T[] {
+  const left = [...items];
+  const taken: T[] = [];
+  while (left.length > 0) taken.push(...left.splice(Math.floor(random() * left.length), 1));
+  return taken;
+}
 const chance = (of: number): boolean => random() < of;
 
 /** What the generator believes of a name, right or wrong most of the time. */
@@ -109,6 +115,19 @@ function searching(kind: Kind, scope: Scope): string {
 /** A call with an unknown argument and a known result. */
 function backwards(scope: Scope, item: string): readonly string[] {
   if (chance(0.4)) {
+    // What is known of the result, in any order and said in several ways.
+    const [known, number] = [simple("tuple", scope), simple("int", scope)];
+    const [result, middle] = [`${item}r`, `${item}m`];
+    const statements = shuffled([
+      `${result} = ${one([`app[${item}, ${item}b]`, `ident[app[${item}, ${item}b]]`, `app[ident[${item}], ${item}b]`])}`,
+      `${result} = ${one([middle, `ident[${middle}]`, `(${middle}, ())`, `(${middle}, 1)[0]`])}`,
+      `${middle} = ${one([known, known, `ident[${known}]`, `${number} + 1`])}`,
+      ...(chance(0.3) ? [`${number} <= ${simple("int", scope)}`] : []),
+    ]);
+    const names = [item, `${item}b`, result, middle].join(", ");
+    return [`(exists ${names} { ${statements.join("; ")}; ${item} })`];
+  }
+  if (chance(0.2)) {
     const known = simple("tuple", scope);
     return [`(exists ${item}, ${item}b { ${known} = app[${item}, ${item}b]; ${item} })`];
   }
@@ -228,8 +247,9 @@ ints(xs: tuple)<decides> := for (x: xs) { int[x] };
 map(f: type{(:any)<decides> => :any}, xs: tuple)<decides> := for (x: xs) { f[x] };
 iter(f: type{(:any)<decides> => :any}, x: any, n: int)<decides> := { n >= 0; if (n = 0) then { x } else { iter[f, f[x], n - 1] } };
 mapFrom(f: type{(:any)<decides> => :any}, xs: tuple, i: int)<decides>: tuple := if (x := xs[i]) then { (f[x],) + mapFrom[f, xs, i + 1] } else { () };
-app(xs: any, ys: any)<iterates> := ((xs = (); ys) | (exists h, t { xs = (h, t); (h, app[t, ys]) }));`;
-const given = ["nat", "ints", "map", "iter", "mapFrom", "app"];
+app(xs: any, ys: any)<iterates> := ((xs = (); ys) | (exists h, t { xs = (h, t); (h, app[t, ys]) }));
+ident(v: any) := v;`;
+const given = ["ident", "nat", "ints", "map", "iter", "mapFrom", "app"];
 function program(): string {
   made = 0;
   let functions: readonly Callable[] = [];

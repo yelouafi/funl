@@ -25,6 +25,9 @@ export const valueText = (value: Value): string => {
 /** Only the program's definitions, with another main expression after them. */
 function withMain(program: Expression, main: Expression, defined: Scope): Expression {
   if (program.kind === "exists") return { ...program, body: withMain(program.body, main, defined) };
+  // A program may end with a definition.
+  if (program.kind === "equal")
+    return withMain({ kind: "sequence", first: program, second: program.left }, main, defined);
   if (program.kind !== "sequence") return main;
   const { first, second } = program;
   if (first.kind !== "equal" || first.left.kind !== "variable" || !defined.has(first.left.name))

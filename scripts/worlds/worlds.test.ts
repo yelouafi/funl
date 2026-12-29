@@ -77,7 +77,43 @@ const subtle: Readonly<Record<string, string>> = {
     h(p: int): int := if (p = int) then { 1 } else { 0 - 7 }; 0`,
 };
 
+const backwards = (statements: string): string => `
+  app(xs: any, ys: any)<iterates> :=
+    ((xs = (); ys) | (exists h, t { xs = (h, t); (h, app[t, ys]) }));
+  ident(v: any) := v;
+  f(w: any, n: int): tuple := all { exists a, b, r, y { ${statements}; (a, b) } }; 0`;
+/** Later equations that the Machine tries before it makes a choice in the call. */
+const seenAhead = [
+  "r = app[a, b]; r = w",
+  "r = app[a, b]; n > 0; r = w",
+  "r = app[a, b]; (r, 1) = y; y = (w, 1)",
+];
+/** And some that it does not, so that it never ends. */
+const notSeenAhead = [
+  "r = app[a, b]; r = ident[w]",
+  "r = app[a, b]; r = (w, 1)[0]",
+  "w = ident[app[a, b]]",
+  "r = y + 1; r = app[a, b]; y = n",
+];
+
 describe("the proved checker", () => {
+  const outcomeOf = (source: string) =>
+    proveProgram(source).find(({ name }) => name === "f")?.outcome.kind;
+  it.each(seenAhead)("proves a call run backwards with %s", (statements) => {
+    expect(outcomeOf(backwards(statements))).toBe("proved");
+  });
+  it.each(notSeenAhead)("does not prove one with %s", (statements) => {
+    expect(outcomeOf(backwards(statements))).toBe("refused");
+  });
+
+  it("finds a definition that is the whole program", () => {
+    const source = "f(n: int): int := if (n = 0) then { 1 } else { n * f[n - 1] }";
+    const proofs = proveProgram(source);
+    expect(proofs.map((proof) => explain(source, proof, proofs))).toEqual([
+      expect.stringContaining("not proved: f[-1] does not end within"),
+    ]);
+  });
+
   it.each(Object.entries(subtle))("agrees with the Machine on %s", (_, source) => {
     const compared = proveProgram(source).map((proof) => compare(source, proof, 60));
     expect(compared.flatMap(({ problems }) => problems)).toEqual([]);

@@ -76,7 +76,7 @@ parameters are compared through their callers only.
 
 The first version of this layer passed 33,000 such comparisons, and was still
 wrong. A review by hand then found four kinds of programs that were "proved"
-and went wrong on the Machine. Three had one cause: the translation estimated what
+and went wrong on the Machine, and a second review a fifth. Three had one cause: the translation estimated what
 is known at each point, and relied on it.
 
 ```text
@@ -114,11 +114,15 @@ down(k: int): int := (k <= 0; 0) | (k > 0; down[k - 1])
 f(n: int): int := { r := down[y]; y := n - 1; r }     # runs forever
 ```
 
-So a call may use what later equations say only if the function also ends with
-its comparisons left out, by the shape of tuples alone, and if it can't call
-itself without making a choice. The first is proved. **That this is enough for
-the Machine to end is an argument about the Machine, not a theorem**, and
-it says nothing about Verse.
+Nor does it look into function calls, so `r := app[a, b]; r = ident[w]` runs
+forever as well, though `r = w` doesn't. The translation therefore assumes as little as
+it can. Later equations count only if they compare or build tuples directly and come
+before any other call. Even then the function has to end with its comparisons
+left out, by the shape of tuples alone, and must not call itself without making a
+choice. The first is proved. **That this is enough for the Machine to end is an
+argument about the Machine, not a theorem**, and it says nothing about Verse.
+Two of the errors found in review were in this argument, so it is
+the first place to look for another.
 
 ## Departures
 

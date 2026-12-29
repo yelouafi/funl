@@ -344,7 +344,7 @@ class Translator {
     const value = this.fresh();
     const goal = this.define(lambda.body, value, bind(scope, parameterName(lambda), argument));
     this.running = before;
-    return all([goal, this.same(target, value)]);
+    return all([{ kind: "called" }, goal, this.same(target, value)]);
   }
 
   private item(tuple: number, argument: Atom, index: number, target: number): Goal {
@@ -353,7 +353,8 @@ class Translator {
     if (known?.kind !== "tuple" || argument.kind !== "integer")
       throw new Unsupported("a search through functions");
     const found = known.places[Number(argument.value)];
-    return found === undefined ? no : this.same(target, found);
+    // The Machine does not look into this either.
+    return found === undefined ? no : all([{ kind: "called" }, this.same(target, found)]);
   }
 
   private builtin(name: string, place: number, target: number): Goal {

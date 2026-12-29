@@ -11,6 +11,8 @@ export type Operator = "+" | "-" | "*";
 export type Take = "all" | "first";
 export type Goal =
   | { readonly kind: "yes" | "no" }
+  /** Does nothing. What follows came from a function that is called here. */
+  | { readonly kind: "called" }
   | { readonly kind: "same"; readonly left: number; readonly right: number }
   | { readonly kind: "literal"; readonly place: number; readonly value: bigint }
   | { readonly kind: "pack"; readonly place: number; readonly items: readonly number[] }
@@ -149,6 +151,8 @@ function goalText(goal: Goal, targets: Targets): string {
     case "yes":
     case "no":
       return goal.kind;
+    case "called":
+      return "yes";
     case "same":
       return `(same ${goal.left} ${goal.right})`;
     case "literal":
