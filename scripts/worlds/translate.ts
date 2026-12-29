@@ -8,8 +8,9 @@ import { bodySpine, contractCall, freeVariables } from "../../src/ast.ts";
 import { parse } from "../../src/index.ts";
 import type { Atom, Expression } from "../../src/index.ts";
 import type { Count, Goal, Term } from "./core.ts";
-import { all, callsIn, lower } from "./loops.ts";
-import { bind, closureOf, parameterName, scopes, staticOf } from "./meaning.ts";
+import { all, callsIn, joined, lower, move } from "./loops.ts";
+import type { Backwards } from "./loops.ts";
+import { bind, closureOf, parameterName, scopeOf, scopes, staticOf } from "./meaning.ts";
 import type { Assumed, Definition, Lambda, Scope, Static, Translated } from "./meaning.ts";
 import { rangeOf, read, readMatches } from "./types.ts";
 import { Unsupported } from "./unsupported.ts";
@@ -181,8 +182,11 @@ class Translator {
       case "if": {
         const own = this.next;
         return this.aside(() => {
+          const { fixed } = this;
           const [condition, inside] = this.condition(expression.condition, scope);
           const thenGoal = this.aside(() => this.define(expression.thenBody, target, inside));
+          // The condition says nothing where it fails.
+          this.fixed = fixed;
           const elseGoal = this.aside(() => this.define(expression.elseBody, target, scope));
           return { kind: "if", own, condition, thenGoal, elseGoal };
         });
@@ -628,7 +632,10 @@ interface Function {
   readonly name: string;
   readonly lambda: Lambda;
 }
-/** Functions that call each other. Where one is refused, all are. */
+/**
+ * Functions that call each other, after the backwards relations that they
+ * need. Where one is refused, all are.
+ */
 function together(
   functions: readonly Function[],
   outer: Scope,
@@ -637,23 +644,55 @@ function together(
   let scope = outer;
   for (const { name, lambda } of functions)
     scope = bind(scope, name, { kind: "self", name, lambda });
-  const translated = functions.map((each) => one(each, functions, scope, before));
-  const refused = translated.find((each) => each.kind === "refused");
-  if (refused === undefined) return translated;
+  const wanted = new Map<string, NonNullable<Definition["backwards"]>>();
+  const context: Context = {
+    functions,
+    before,
+    backwards: (of, known) => {
+      const name = `${of}<-${known.map((is) => (is ? "+" : "-")).join("")}`;
+      if (!before.some((each) => each.name === name)) wanted.set(name, { of, known });
+      return name;
+    },
+  };
+  const translated = functions.map((each) => one(each, scope, context));
+  const turned: Translated[] = [];
+  // One that runs backwards may need others, so the list grows meanwhile.
+  for (const [name, { of, known }] of wanted) {
+    const lambda =
+      functions.find((each) => each.name === of)?.lambda ??
+      before.find((each) => each.name === of)?.lambda;
+    if (lambda !== undefined) turned.push(oneBackwards(name, lambda, { of, known }, context));
+  }
+  const group = [...turned, ...translated];
+  const refused = group.find((each) => each.kind === "refused");
+  if (refused === undefined) return group;
+  // The reason belongs to the function that wants to run another backwards.
   return translated.map((each) =>
     each.kind === "refused"
       ? each
       : { ...each, kind: "refused", unsupported: `${refused.name}, which it calls` },
   );
 }
-function one(
-  { name, lambda }: Function,
-  functions: readonly Function[],
-  scope: Scope,
-  before: readonly Definition[],
-): Translated {
+interface Context {
+  readonly functions: readonly Function[];
+  readonly before: readonly Definition[];
+  readonly backwards: Backwards;
+}
+function severalIn(
+  { functions, before }: Context,
+  assumed: readonly Assumed[],
+): ReadonlySet<string> {
+  return new Set(
+    [
+      ...[...before, ...assumed].filter(({ count }) => count === "iterates"),
+      ...functions.filter((each) => countOf(each.lambda) === "iterates"),
+    ].map((each) => each.name),
+  );
+}
+function one({ name, lambda }: Function, scope: Scope, context: Context): Translated {
   try {
     scopes.set(lambda, scope);
+    const { functions, backwards } = context;
     const arity = argumentNames(lambda).length;
     const { assumed, names } = functionParameters(name, lambda, scope);
     const args = Array.from({ length: arity }, (_, at) => at);
@@ -667,11 +706,7 @@ function one(
     if (reading === undefined) throw new Unsupported("a parameter that accepts nothing");
     if (readings.length > 1 && lambda.range !== undefined)
       throw new Unsupported("a declared range with alternatives in a parameter");
-    const several = [
-      ...[...before, ...assumed].filter(({ count }) => count === "iterates"),
-      ...functions.filter((each) => countOf(each.lambda) === "iterates"),
-    ].map((each) => each.name);
-    const group = new Set(functions.map((each) => each.name));
+    const group = new Set(recursive ? functions.map((each) => each.name) : []);
     return {
       kind: "definition",
       name,
@@ -679,15 +714,63 @@ function one(
       arity,
       recursive,
       opaque: recursive || lambda.range !== undefined,
-      ...lower(name, body, arity, new Set(several), recursive ? group : new Set()),
+      ...lower(name, body, arity, severalIn(context, assumed), group, backwards),
       accepts: readings.map(({ claims }) => claims),
       count: countOf(lambda),
       gives: rangeOf(lambda, scope, reading.known, place(arity)),
       assumed,
     };
   } catch (error) {
-    if (error instanceof Unsupported)
-      return { kind: "refused", name, lambda, unsupported: error.message };
-    throw error;
+    return refusal(error, name, lambda);
+  }
+}
+function refusal(error: unknown, name: string, lambda: Lambda): Translated {
+  if (error instanceof Unsupported)
+    return { kind: "refused", name, lambda, unsupported: error.message };
+  throw error;
+}
+/**
+ * A function from other places than its arguments. Its places are the known
+ * ones, then the tuple of the others. It takes anything, and may have any
+ * number of answers.
+ */
+function oneBackwards(
+  name: string,
+  lambda: Lambda,
+  direction: NonNullable<Definition["backwards"]>,
+  context: Context,
+): Translated {
+  try {
+    const scope = scopeOf(lambda);
+    const { known } = direction;
+    const result = known.length - 1;
+    const places = known.map((_, at) => at);
+    const translator = new Translator(name, known.length, []);
+    const forwards = translator.whole(lambda, places.slice(0, result), result, scope);
+    const given = places.filter((at) => known[at]);
+    const order = [...given, known.length, ...places.filter((at) => !known[at])];
+    const to = (at: number): number => {
+      if (at < known.length) return order.indexOf(at);
+      return at + 1;
+    };
+    const unknown = places.filter((at) => !known[at]).map(to);
+    const body = all([move(forwards, to), joined(given.length, unknown)]);
+    const several = severalIn(context, []);
+    return {
+      kind: "definition",
+      name,
+      lambda,
+      arity: given.length,
+      recursive: true,
+      opaque: true,
+      ...lower(name, body, given.length, several, new Set([name]), context.backwards),
+      accepts: [[]],
+      count: "iterates",
+      gives: [[]],
+      assumed: [],
+      backwards: direction,
+    };
+  } catch (error) {
+    return refusal(error, name, lambda);
   }
 }

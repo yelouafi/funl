@@ -7,6 +7,11 @@
 // and `()` past the end. `all { range[1, n] }` becomes a helper with the body's
 // answers, and a call that takes all of them. A helper is a relation like any
 // other, with one result, and is proved like any other.
+//
+// A call with an unknown argument runs backwards: `w = append[a, b]` with a
+// known w becomes a call of a relation that gives (a, b) for w. As the Machine
+// looks at later equations before it splits a choice, the equations after such
+// a call come first.
 import type { Goal } from "./core.ts";
 import { Unsupported } from "./unsupported.ts";
 
@@ -239,6 +244,22 @@ function planFor(goals: readonly Goal[], known: Known): Plan {
   return { kind: "plain" };
 }
 
+/** Goals with at most one answer that wait by themselves if they have to. */
+const isEquation = ({ kind }: Goal): boolean =>
+  kind === "same" ||
+  kind === "literal" ||
+  kind === "pack" ||
+  kind === "arithmetic" ||
+  kind === "at most" ||
+  kind === "below" ||
+  kind === "number";
+
+/**
+ * The name of the relation that runs a function from the places that are
+ * known, its result last, and gives the tuple of the others.
+ */
+export type Backwards = (callee: string, known: readonly boolean[]) => string;
+
 /** What collects or uses the answers of a condition. */
 type Use =
   | { readonly kind: "all"; readonly item: number }
@@ -250,6 +271,7 @@ interface Shared {
   readonly several: ReadonlySet<string>;
   /** The function, and those that are defined together with it. */
   readonly recursive: ReadonlySet<string>;
+  readonly backwards: Backwards;
 }
 /** Rewrites the goals of one relation. */
 class Lowering {
@@ -293,12 +315,38 @@ class Lowering {
   /** Goals outside any construct that counts answers. */
   sequence(goals: readonly Goal[], known: Known): Goal {
     const done: Goal[] = [];
-    for (const [at, goal] of goals.entries()) {
+    let left = goals;
+    for (;;) {
+      const [goal, ...rest] = left;
+      if (goal === undefined) return all(done);
+      left = rest;
+      const before = flow(done, known).known;
+      if (goal.kind === "call" && goal.args.slice(0, -1).some((place) => !before.has(place))) {
+        const equations = rest.slice(0, count(rest, isEquation));
+        done.push(...equations);
+        left = rest.slice(equations.length);
+        done.push(this.turned(goal, flow(done, known).known));
+        continue;
+      }
       // A search gives its index a value for what comes after it.
-      const { waiting } = flow([...done, ...goals.slice(at)], known);
-      done.push(this.single(goal, flow(done, known).known, waiting.includes(goal)));
+      const { waiting } = flow([...done, ...left, goal], known);
+      done.push(this.single(goal, before, waiting.includes(goal)));
     }
-    return all(done);
+  }
+  /** A call from what is known now, which may include its result. */
+  private turned(goal: Extract<Goal, { readonly kind: "call" }>, known: Known): Goal {
+    const { callee, args } = goal;
+    const pattern = args.map((place) => known.has(place));
+    if (goal.take !== undefined || pattern.slice(0, -1).every((is) => is)) return goal;
+    // Without anything to start from there is nothing to get smaller.
+    if (!pattern.includes(true)) return goal;
+    const found = this.fresh();
+    const unknown = args.filter((place) => !known.has(place));
+    const given = args.filter((place) => known.has(place));
+    return all([
+      { kind: "call", callee: this.shared.backwards(callee, pattern), args: [...given, found] },
+      joined(found, unknown),
+    ]);
   }
   private single(goal: Goal, known: Known, waits: boolean): Goal {
     switch (goal.kind) {
@@ -663,9 +711,14 @@ class Lowering {
     return this.add(name, helper, []);
   }
 }
+/** How many of the first ones satisfy a test. */
+const count = <T>(all: readonly T[], test: (each: T) => boolean): number => {
+  const end = all.findIndex((each) => !test(each));
+  return end < 0 ? all.length : end;
+};
 const upTo = (count: number): Known => new Set(Array.from({ length: count }, (_, at) => at));
 /** One place that holds several values, or the only one itself. */
-const joined = (place: number, items: readonly number[]): Goal => {
+export const joined = (place: number, items: readonly number[]): Goal => {
   const [only] = items;
   return items.length === 1 && only !== undefined
     ? same(place, only)
@@ -692,10 +745,16 @@ export function lower(
   inputs: number,
   several: ReadonlySet<string>,
   recursive: ReadonlySet<string>,
+  backwards: Backwards,
 ): { readonly body: Goal; readonly helpers: readonly Helper[] } {
   const helpers: Helper[] = [];
   const next = Math.max(inputs, ...placesIn(body)) + 1;
   const known = upTo(inputs);
-  const lowering = new Lowering(name, next, [...known], { helpers, several, recursive });
+  const lowering = new Lowering(name, next, [...known], {
+    helpers,
+    several,
+    recursive,
+    backwards,
+  });
   return { body: lowering.sequence(steps(body), known), helpers };
 }

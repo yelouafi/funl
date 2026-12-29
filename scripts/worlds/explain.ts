@@ -9,19 +9,26 @@ import type { Run } from "./compare.ts";
 import { approveAll } from "./core.ts";
 import type { Claim, Count, Reason, Term } from "./core.ts";
 import { fromLayout } from "./groups.ts";
+import { callsIn } from "./loops.ts";
 import type { Definition } from "./meaning.ts";
 import type { Case, Proof, Refusal } from "./prove.ts";
 import { argumentNames, mainName } from "./translate.ts";
 
 type Names = readonly string[];
 /** The source name of each argument, then the result. */
-function namesOf({ lambda, arity }: Definition): Names {
-  const names = argumentNames(lambda).map((name, at) => {
+function namesOf({ lambda, backwards }: Definition): Names {
+  const args = argumentNames(lambda);
+  const names = args.map((name, at) => {
     const written = name?.replace(/'+$/, "") ?? "";
     if (written !== "" && !written.startsWith("'")) return written;
-    return arity === 1 ? "the argument" : `argument ${at + 1}`;
+    return args.length === 1 ? "the argument" : `argument ${at + 1}`;
   });
-  return [...names, "the result"];
+  if (backwards === undefined) return [...names, "the result"];
+  const all = [...names, "the result"];
+  const side = (known: boolean) => all.filter((_, at) => backwards.known[at] === known);
+  const [only, ...more] = side(false);
+  const unknown = more.length === 0 ? (only ?? "") : `(${[only, ...more].join(", ")})`;
+  return [...side(true), unknown];
 }
 
 function termText(term: Term, names: Names): string {
@@ -98,17 +105,26 @@ function wrongIn(run: Run, count: Count): string | null {
   return found === 0 ? "gives no answer" : `gives ${found} answers`;
 }
 /** A call that goes wrong although its arguments are accepted. */
-export function failingCall(source: string, definition: Definition, most = 200): string | null {
-  const { name, count, accepts, arity, assumed } = definition;
+export function failingCall(
+  source: string,
+  definition: Definition,
+  most = 200,
+  steps = 10_000,
+): string | null {
+  const { name, count, accepts, arity, assumed, backwards } = definition;
   if (assumed.length > 0) return null;
   let runs = 0;
   for (const args of argumentsOf(name === mainName ? 0 : arity)) {
     if (runs >= most) return null;
     if (!accepts.some((needs) => needs.every((claim) => holds(claim, args)))) continue;
     runs++;
-    const wrong = wrongIn(machineRun(source, definition, args), count);
+    const wrong = wrongIn(machineRun(source, definition, args, steps), count);
     if (wrong === null) continue;
-    return name === mainName ? wrong : `${name}[${args.map(valueText).join(", ")}] ${wrong}`;
+    if (name === mainName) return wrong;
+    const given = args.map(valueText).join(", ");
+    return backwards === undefined
+      ? `${name}[${given}] ${wrong}`
+      : `${backwards.of}, run backwards from ${given}, ${wrong}`;
   }
   return null;
 }
@@ -160,12 +176,33 @@ function provedText(
   });
 }
 
+function titleOf({ name, definition }: Proof): string {
+  if (name === mainName) return "the program";
+  if (definition?.backwards === undefined) return name;
+  const given = namesOf(definition).slice(0, -1).join(" and ");
+  return `${definition.backwards.of}, run backwards from ${given}`;
+}
+/** A function that is called and was not proved. */
+export function unprovedCallee(
+  { definition, outcome }: Proof,
+  proofs: readonly Proof[],
+): Proof | undefined {
+  if (definition === undefined || outcome.kind !== "refused") return undefined;
+  const bodies = [definition.body, ...definition.helpers.map(({ body }) => body)];
+  const called = new Set(bodies.flatMap((body) => [...callsIn(body)]));
+  return proofs.find(
+    ({ name, outcome: { kind } }) =>
+      kind === "refused" && name !== definition.name && called.has(name),
+  );
+}
+
 /** A line or more about one function, or about the program itself. */
-export function explain(source: string, { name, definition, outcome }: Proof): string {
-  const title = name === mainName ? "the program" : name;
+export function explain(source: string, proof: Proof, proofs: readonly Proof[]): string {
+  const { name, definition, outcome } = proof;
+  const names = definition === undefined ? [] : namesOf(definition);
+  const title = titleOf(proof);
   if (outcome.kind === "unsupported") return `${title}: not covered (${outcome.what})`;
   if (definition === undefined) return `${title}: not covered`;
-  const names = namesOf(definition);
   if (outcome.kind === "proved") {
     const { cases, measure } = outcome;
     if (name === mainName) return `${title}: proved to end without getting stuck`;
@@ -178,7 +215,11 @@ export function explain(source: string, { name, definition, outcome }: Proof): s
   }
   const { complaint, member } = outcome;
   const where = member === definition.name ? "" : " (in a loop)";
-  const why = `${reasons[complaint.reason]}${where}${caseText(outcome, definition)}`;
+  const callee = unprovedCallee(proof, proofs);
+  const why =
+    callee === undefined
+      ? `${reasons[complaint.reason]}${where}${caseText(outcome, definition)}`
+      : `it calls ${titleOf(callee)}, which is not proved`;
   const failing = failingCall(source, definition);
   return failing === null
     ? `${title}: not proved, and no small call goes wrong\n  ${why}`

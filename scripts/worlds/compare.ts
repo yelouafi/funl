@@ -5,8 +5,8 @@ import type { Atom, Expression } from "../../src/index.ts";
 import { parse } from "../../src/index.ts";
 import { run } from "./core.ts";
 import type { Claim, Term, Value } from "./core.ts";
-import { scopeOf, without } from "./meaning.ts";
-import type { Lambda, Scope } from "./meaning.ts";
+import { bind, scopeOf, without } from "./meaning.ts";
+import type { Definition, Scope } from "./meaning.ts";
 import { mainName } from "./translate.ts";
 import type { Proof } from "./prove.ts";
 
@@ -33,26 +33,66 @@ function withMain(program: Expression, main: Expression, defined: Scope): Expres
   return { ...program, second: withMain(second, main, without(defined, first.left.name)) };
 }
 export type Run = { readonly answers: readonly string[] } | { readonly stopped: string };
-/** What the Machine gives for `name[args]`. */
+/** `name[args]`, or for a function run backwards `exists a { r = name[a]; a }`. */
+function callOf({ name, backwards }: Called, args: readonly Value[]): Expression {
+  const packed = (atoms: readonly Atom[]): Atom => {
+    const [only] = atoms;
+    return atoms.length === 1 && only !== undefined ? only : { kind: "tuple", items: atoms };
+  };
+  const apply = (callee: string, atoms: readonly Atom[]): Expression => ({
+    kind: "apply",
+    callee: { kind: "variable", name: callee },
+    argument: packed(atoms),
+  });
+  const given = args.map(atom);
+  if (backwards === undefined) return apply(name, given);
+  const unknown: Atom[] = [];
+  const names: string[] = [];
+  let next = 0;
+  const places = backwards.known.map((known, at): Atom => {
+    const value = known ? given[next++] : undefined;
+    if (value !== undefined) return value;
+    const variable: Atom = { kind: "variable", name: `'u${at}` };
+    unknown.push(variable);
+    names.push(variable.name);
+    return variable;
+  });
+  const result = places.at(-1) ?? packed([]);
+  const call: Expression = {
+    kind: "sequence",
+    first: { kind: "equal", left: result, right: apply(backwards.of, places.slice(0, -1)) },
+    second: packed(unknown),
+  };
+  return names.reduceRight<Expression>(
+    (body, each) => ({ kind: "exists", name: each, body }),
+    call,
+  );
+}
+type Called = Pick<Definition, "name" | "lambda" | "backwards">;
+/** What the Machine gives for a call on these values. */
 export function machineRun(
   source: string,
-  { name, lambda }: { readonly name: string; readonly lambda: Lambda },
+  definition: Called,
   args: readonly Value[],
   steps = 10_000,
 ): Run {
-  const [only] = args;
-  const argument = atom(args.length === 1 && only !== undefined ? only : args);
-  const callee: Atom = { kind: "variable", name };
   const program = parse(source);
   const main =
-    name === mainName
+    definition.name === mainName
       ? program
-      : withMain(program, { kind: "apply", callee, argument }, scopeOf(lambda));
+      : withMain(program, callOf(definition, args), scopeWith(definition));
   const result = new Machine(main).run(steps);
   return result.status === "complete"
     ? { answers: result.answers.map((answer) => answer.text) }
     : { stopped: result.status };
 }
+/** The definitions that a call needs: the function's own, and itself. */
+const scopeWith = ({ lambda, backwards }: Called): Scope => {
+  const scope = scopeOf(lambda);
+  return backwards === undefined || scope.has(backwards.of)
+    ? scope
+    : bind(scope, backwards.of, { kind: "closure", lambda, scope });
+};
 /** What the core evaluator gives for the same call. */
 export function coreRun(
   { code, layout }: Proof,

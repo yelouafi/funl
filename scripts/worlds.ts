@@ -11,6 +11,6 @@ if (file === undefined) {
 }
 const source = readFileSync(file === "-" ? 0 : file, "utf8");
 const proofs = proveProgram(source);
-for (const proof of proofs) console.log(explain(source, proof));
+for (const proof of proofs) console.log(explain(source, proof, proofs));
 if (!approved(proofs)) throw new Error("The checker does not approve what it proved in parts.");
 if (proofs.some(({ outcome }) => outcome.kind !== "proved")) process.exitCode = 1;

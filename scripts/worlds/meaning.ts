@@ -33,6 +33,8 @@ export interface Definition {
   readonly gives: readonly Conditions[];
   /** Parameters that are functions, which the body calls by these promises. */
   readonly assumed: readonly Assumed[];
+  /** For a function run backwards: which one, and which of its places are known. */
+  readonly backwards?: { readonly of: string; readonly known: readonly boolean[] };
 }
 /** A parameter that is a function, known by what its type says. */
 export interface Assumed {

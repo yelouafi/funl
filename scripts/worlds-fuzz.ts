@@ -3,7 +3,7 @@
 // node scripts/worlds-fuzz.ts [seed] [programs]
 import { parse } from "../src/index.ts";
 import { compare } from "./worlds/compare.ts";
-import { approved, failingCall } from "./worlds/explain.ts";
+import { approved, failingCall, unprovedCallee } from "./worlds/explain.ts";
 import { proveProgram } from "./worlds/prove.ts";
 
 const seed = Number(process.argv[2] ?? 1);
@@ -195,6 +195,8 @@ let invalid = 0;
 let runs = 0;
 let unexplained = 0;
 let slowest = 0;
+let proving = 0;
+const began = performance.now();
 const problems: string[] = [];
 for (let at = 0; at < wanted; at++) {
   const source = program();
@@ -209,6 +211,7 @@ for (let at = 0; at < wanted; at++) {
   const start = performance.now();
   const proofs = proveProgram(source);
   const took = performance.now() - start;
+  proving += took;
   if (took > slowest) slowest = took;
   if (process.env["SLOW"] !== undefined && took > Number(process.env["SLOW"]))
     console.log(`SLOW ${Math.round(took)} ms:\n${source}\n`);
@@ -223,7 +226,8 @@ for (let at = 0; at < wanted; at++) {
     for (const problem of compared.problems.slice(0, 1))
       problems.push(`${name}: ${problem}\n${source}`);
     if (outcome.kind === "refused" && defined !== undefined) {
-      if (failingCall(source, defined, 60) !== null) continue;
+      if (unprovedCallee(proof, proofs) !== undefined) continue;
+      if (failingCall(source, defined, 60, 1_500) !== null) continue;
       unexplained++;
       count(`refused without a failing call: ${outcome.complaint.reason}`);
       if (process.env["REFUSED"] === outcome.complaint.reason)
@@ -234,5 +238,8 @@ for (let at = 0; at < wanted; at++) {
 for (const problem of problems.slice(0, 5)) console.log(`PROBLEM ${problem}\n`);
 console.log(Object.fromEntries([...reasons].sort((a, b) => b[1] - a[1])));
 console.log({ seed, ...totals, unexplained, invalid, runs, problems: problems.length });
-console.log(`slowest ${Math.round(slowest)} ms`);
+const seconds = (time: number) => (time / 1000).toFixed(1);
+console.log(
+  `proving ${seconds(proving)} s of ${seconds(performance.now() - began)} s, slowest ${seconds(slowest)} s`,
+);
 if (problems.length > 0) process.exitCode = 1;

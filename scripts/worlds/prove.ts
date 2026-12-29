@@ -512,11 +512,11 @@ function proveWith(definitions: readonly Definition[], before: Library, split: S
       }
     }
     if (refusals.length === 0 || now === last) {
-      // A refused function has no promise, so nothing that calls it is proved.
-      const [newest, ...rest] = library.code;
-      if (refusals.length > 0 && newest !== undefined)
-        library = { ...library, code: [{ ...newest, promises: [] }, ...rest] };
-      return { proofs, library };
+      if (refusals.length === 0) return { proofs, library };
+      // What is refused has no promise, so nothing that calls it is proved.
+      const added = library.code.length - known.code.length;
+      const code = library.code.map((each, at) => (at < added ? { ...each, promises: [] } : each));
+      return { proofs, library: { ...library, code } };
     }
     last = now;
     earlier = learnt;
