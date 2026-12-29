@@ -19,7 +19,7 @@
 // looks at later equations before it splits a choice, the equations after such
 // a call come first. It does not look again at comparisons that wait, so the
 // function also has to end without them (`unguarded`).
-import type { Goal } from "./core.ts";
+import type { Goal, Origin } from "./core.ts";
 import { Unsupported } from "./unsupported.ts";
 
 export interface Helper {
@@ -67,6 +67,14 @@ const steps = (goal: Goal): readonly Goal[] =>
   goal.kind === "and" ? goal.goals.flatMap(steps) : goal.kind === "yes" ? [] : [goal];
 const same = (left: number, right: number): Goal => ({ kind: "same", left, right });
 
+/** Say where the goals come from that do not say so already. */
+export function marked(goal: Goal, origin: Origin): Goal {
+  if (goal.origin !== undefined) return goal;
+  if (goal.kind !== "and") return { ...goal, origin };
+  if (goal.goals.every((each) => each.origin !== undefined)) return goal;
+  return { ...goal, goals: goal.goals.map((each) => marked(each, origin)) };
+}
+
 /** The same goal on other places. */
 export function move(goal: Goal, to: (place: number) => number): Goal {
   const inner = (each: Goal) => move(each, to);
@@ -96,7 +104,7 @@ export function move(goal: Goal, to: (place: number) => number): Goal {
       return { ...goal, args: goal.args.map(to) };
     case "if":
       return {
-        kind: "if",
+        ...goal,
         own: to(goal.own),
         condition: inner(goal.condition),
         thenGoal: inner(goal.thenGoal),
@@ -106,7 +114,7 @@ export function move(goal: Goal, to: (place: number) => number): Goal {
       return { ...goal, own: to(goal.own), goal: inner(goal.goal) };
     case "all":
       return {
-        kind: "all",
+        ...goal,
         own: to(goal.own),
         goal: inner(goal.goal),
         item: to(goal.item),
@@ -114,7 +122,7 @@ export function move(goal: Goal, to: (place: number) => number): Goal {
       };
     case "for":
       return {
-        kind: "for",
+        ...goal,
         own: to(goal.own),
         condition: inner(goal.condition),
         goal: inner(goal.goal),
@@ -378,6 +386,8 @@ type Use =
 
 interface Shared {
   readonly helpers: Helper[];
+  /** Where the construct comes from that is being lowered. */
+  origin: Origin | undefined;
   /** Relations that may give several answers. */
   readonly several: ReadonlySet<string>;
   /** Functions that return the argument at a place, if they have an answer. */
@@ -443,7 +453,8 @@ class Lowering {
           left = rest.filter((each, at) => at >= ahead.count || !isShape(each));
         }
         const now = ahead?.known ?? before;
-        done.push(this.turned(goal, now, ahead !== null || this.shared.ahead));
+        const turned = this.turned(goal, now, ahead !== null || this.shared.ahead);
+        done.push(...steps(goal.origin === undefined ? turned : marked(turned, goal.origin)));
         continue;
       }
       done.push(this.single(goal, before));
@@ -495,6 +506,14 @@ class Lowering {
     ]);
   }
   private single(goal: Goal, known: Known): Goal {
+    const { origin: before } = this.shared;
+    const origin = goal.origin ?? before;
+    this.shared.origin = origin;
+    const lowered = this.lowered(goal, known);
+    this.shared.origin = before;
+    return origin === undefined ? lowered : marked(lowered, origin);
+  }
+  private lowered(goal: Goal, known: Known): Goal {
     switch (goal.kind) {
       case "item": {
         if (known.has(goal.index) || !known.has(goal.tuple)) return all([need(goal.index), goal]);
@@ -872,7 +891,9 @@ class Lowering {
       const at = place === undefined ? -1 : captured.indexOf(place);
       return at < 0 ? undefined : at + before;
     });
-    this.shared.helpers.push({ ...helper, name, caller: this.owner, parameters });
+    const { origin } = this.shared;
+    const body = origin === undefined ? helper.body : marked(helper.body, origin);
+    this.shared.helpers.push({ ...helper, body, name, caller: this.owner, parameters });
     return name;
   }
 
@@ -1063,6 +1084,7 @@ export function lower(
   const known = upTo(inputs);
   const lowering = new Lowering(name, next, [...known], {
     helpers,
+    origin: undefined,
     several,
     tests,
     recursive,

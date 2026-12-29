@@ -19,7 +19,8 @@ import {
   textOf,
   upTo,
 } from "./claims.ts";
-import { complaint, plausible, within } from "./core.ts";
+import type { SourceRange } from "../../src/source.ts";
+import { approveAll, complaint, plausible, within } from "./core.ts";
 import type { Claim, Complaint, CorePromise, Count, Goal, Relation, Term } from "./core.ts";
 import {
   alone,
@@ -62,6 +63,9 @@ export interface Case {
 }
 export interface Refusal {
   readonly complaint: Complaint;
+  /** What the checker was asked: the relation, those it can call, a promise. */
+  readonly code: readonly Relation[];
+  readonly promise: CorePromise;
   /** The function, or one of its helpers, and where its places are. */
   readonly member: string;
   readonly layout: Layout;
@@ -69,7 +73,11 @@ export interface Refusal {
   readonly isOutside?: true;
 }
 export type Outcome =
-  | { readonly kind: "unsupported"; readonly what: string }
+  | {
+      readonly kind: "unsupported";
+      readonly what: string;
+      readonly at?: SourceRange | undefined;
+    }
   | ({ readonly kind: "refused" } & Refusal)
   | {
       readonly kind: "proved";
@@ -191,8 +199,11 @@ function check(library: Library, proposals: readonly Proposal[], depth: number):
     return current.flatMap(({ member, layout, measure, cases }) => {
       for (const each of cases) {
         const tried = withGuesses ? each : { ...each, found: [] };
-        const found = attempt(promiseOf(layout, measure, tried), promises);
-        if (found !== null) return [{ complaint: found, member: member.name, layout }];
+        const promise = promiseOf(layout, measure, tried);
+        const found = attempt(promise, promises);
+        const code = [{ name, promises, body, depth }, ...library.code];
+        if (found !== null)
+          return [{ complaint: found, code, promise, member: member.name, layout }];
       }
       return [];
     });
@@ -222,6 +233,32 @@ function check(library: Library, proposals: readonly Proposal[], depth: number):
       return { ...proposal, cases, never };
     });
     refusals = refusalsNow(stable);
+    if (!stable || !refusals.some(isBrokenGuess)) continue;
+    // What is plausible may still not be proved. Then drop just those guesses.
+    const now = promisesNow();
+    let dropped = false;
+    current = current.map((proposal) => {
+      const { layout, measure } = proposal;
+      const cases = proposal.cases.map((each) => {
+        const provedOf = (some: readonly Claim[]): readonly Claim[] => {
+          if (some.length === 0) return some;
+          const promise = promiseOf(layout, measure, { ...each, found: some });
+          if (attempt(promise, now) === null) return some;
+          const half = Math.ceil(some.length / 2);
+          return some.length === 1
+            ? []
+            : [...provedOf(some.slice(0, half)), ...provedOf(some.slice(half))];
+        };
+        const found = provedOf(each.found);
+        if (found.length < each.found.length) dropped = true;
+        return { ...each, found };
+      });
+      return { ...proposal, cases };
+    });
+    if (dropped) {
+      stable = false;
+      refusals = [];
+    }
   }
   return {
     relation: { name, promises: promisesNow(), body, depth },
@@ -235,6 +272,7 @@ function check(library: Library, proposals: readonly Proposal[], depth: number):
   };
 }
 
+const isBrokenGuess = ({ complaint: { reason } }: Refusal): boolean => reason === "BrokenRange";
 const certain = integer(constant(0n));
 const impossible = integer(constant(0n), false);
 /** Every way that arguments can be outside each of the alternatives. */
@@ -515,6 +553,8 @@ function proveGroup(
     if (checked.refusals.length === 0) return checked;
     // Among failures, a measure that works says more than one that does not.
     refused ??= checked;
+    // Then the reason is another one, which no other measure takes away.
+    if (checked.refusals.every(({ complaint: { reason } }) => reason !== "NotSmaller")) break;
   }
   if (refused === undefined) throw new Error("No measure was tried.");
   return refused;
@@ -772,8 +812,33 @@ function withRest(proof: Proof, library: Library, known: ReadonlyMap<string, Def
 const tooLong = "it takes too long to find a proof";
 /** The largest program that was proved so far asked about 600. */
 const mostQuestions = 3_000;
-/** Every top-level function of a program, those it uses first, then the program. */
+/**
+ * Every top-level function of a program, those it uses first, then the program.
+ * What is said to be proved here is approved by the check that the theorem is about.
+ */
 export function proveProgram(source: string, misread?: Misread): readonly Proof[] {
+  const proofs = searchProofs(source, misread);
+  // The longest code has most of the others in it, so that goes first.
+  const approval = new Map(
+    [...proofs]
+      .sort((one, other) => other.code.length - one.code.length)
+      .map((proof) => [proof, isApproved(proof)] as const),
+  );
+  return proofs.map((proof): Proof =>
+    approval.get(proof) === true
+      ? proof
+      : { name: proof.name, code: [], outcome: { kind: "unsupported", what: tooLong } },
+  );
+}
+/** False if the checker gives up. It never refuses, unless the two versions differ. */
+function isApproved({ name, code, definition, outcome }: Proof): boolean {
+  // A function parameter is taken at its word, so there is no whole program.
+  if (outcome.kind !== "proved" || (definition?.assumed.length ?? 0) > 0) return true;
+  const said = within(Infinity, () => [code, ...outcome.outside].every(approveAll));
+  if (said === false) throw new Error(`The proof of ${name} is not approved.`);
+  return said === true;
+}
+function searchProofs(source: string, misread?: Misread): readonly Proof[] {
   let library: Library = { code: [], links: new Map() };
   const known = new Map<string, Definition>();
   const earlier = new Map<string, Proof>();
@@ -799,7 +864,8 @@ export function proveProgram(source: string, misread?: Misread): readonly Proof[
     const unable = group.flatMap((each): readonly Proof[] => {
       const { name } = each;
       const what = isDefinition(each) ? notCovered(each) : each.unsupported;
-      return what === null ? [] : [{ name, code: [], outcome: { kind: "unsupported", what } }];
+      const at = isDefinition(each) ? undefined : each.at;
+      return what === null ? [] : [{ name, code: [], outcome: { kind: "unsupported", what, at } }];
     });
     const giveUp = (): void => {
       // Whatever calls these is refused, as they have no promise.

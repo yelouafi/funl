@@ -18,8 +18,11 @@ import {
 import { proveProgram } from "./worlds/prove.ts";
 
 const showAll = process.argv.includes("--all");
+/** What a definition says. Where it was written makes no difference. */
 const text = (value: unknown) =>
-  JSON.stringify(value, (_, each: unknown) => (typeof each === "bigint" ? Number(each) : each));
+  JSON.stringify(value, (key, each: unknown) =>
+    key === "origin" ? undefined : typeof each === "bigint" ? Number(each) : each,
+  );
 const numbered = (name: string, programs: readonly string[]) =>
   programs.map((source, at) => ({ name: `${name} ${at + 1}`, source }));
 const examples = [

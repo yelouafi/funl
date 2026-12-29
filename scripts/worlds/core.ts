@@ -1,7 +1,9 @@
 // The language of experiments/checked-core/worlds, and calls to its proved
 // checker and evaluator. A program there is a list of relations over
 // numbered places: the arguments, then the result, then local variables.
+import type { SourceRange } from "../../src/source.ts";
 import type { Layout } from "./groups.ts";
+import quick from "./quick.cjs";
 import checker from "./worlds.cjs";
 
 export type Operator = "+" | "-" | "*";
@@ -11,7 +13,13 @@ export type Operator = "+" | "-" | "*";
  * a tuple, and the call has one answer if the callee has one for every item.
  */
 export type Take = "all" | "first" | { readonly each: number };
-export type Goal =
+/**
+ * What a goal was translated from, for messages: the calls that lead to it,
+ * each in the body of the one before, and then the expression itself.
+ */
+export type Origin = readonly SourceRange[];
+export type Goal = { readonly origin?: Origin } & Step;
+type Step =
   | { readonly kind: "yes" | "no" }
   /** Does nothing. What follows came from a function that is called here. */
   | { readonly kind: "called" }
@@ -306,6 +314,11 @@ function parseTree(text: string): Tree {
   return next();
 }
 const unexpected = (tree: Tree): Error => new Error(`Unexpected answer: ${JSON.stringify(tree)}`);
+const treeText = (tree: Tree | undefined): string => {
+  if (typeof tree === "string") return tree;
+  const inner = items(tree).map(treeText).join(" ");
+  return tree?.list === true ? `[${inner}]` : `(${inner})`;
+};
 function word(tree: Tree | undefined): string {
   if (typeof tree !== "string") throw unexpected(tree ?? "nothing");
   return tree;
@@ -434,6 +447,7 @@ function reasonOf(text: string): Reason {
 const known = new Map<string, Tree>();
 const mostKnown = 5_000;
 class GaveUp extends Error {}
+const tooDeep = "the checker ran out of stack";
 let questionsLeft = Infinity;
 /**
  * Stop a search after so many questions, and give null. Questions are counted
@@ -451,13 +465,17 @@ export function within<Result>(questions: number, search: () => Result): Result 
     questionsLeft = before;
   }
 }
+/**
+ * Ask the fast version of the checker, which counts with machine integers. What
+ * it proves is only taken as proved after `approveAll`, which asks the other.
+ */
 function ask(request: string): Tree {
   if (questionsLeft-- <= 0) throw new GaveUp();
   const before = known.get(request);
   if (before !== undefined) return before;
-  const text = checker.answer(request);
+  const text = quick.answer(request);
   // A search that goes too deep has no answer, like one that takes too long.
-  if (text === "error: stack overflow") throw new GaveUp("the checker ran out of stack");
+  if (text === "error: stack overflow") throw new GaveUp(tooDeep);
   if (text.startsWith("error:")) throw new Error(`The checker said: ${text}`);
   const answer = parseTree(text);
   if (known.size >= mostKnown) known.clear();
@@ -474,6 +492,8 @@ const questionText = (code: readonly Relation[]): string => {
 export interface Complaint {
   readonly reason: Reason;
   readonly world: readonly Claim[];
+  /** The world as the checker wrote it. */
+  readonly text: string;
 }
 /**
  * Ask the proved checker whether a relation keeps a promise, if the calls in
@@ -492,7 +512,65 @@ export function complaint(
   return {
     reason: reasonOf(word(reason)),
     world: items(world).map((claim) => answers.claimOf(claim)),
+    text: treeText(world),
   };
+}
+export interface Blamed {
+  readonly goal: Goal;
+  readonly origin: Origin;
+}
+/** The first step of the relation's body that is to blame, if one can be told. */
+export function blamedGoal(
+  code: readonly Relation[],
+  promise: CorePromise,
+  { reason, text }: Complaint,
+): Blamed | null {
+  const [relation] = code;
+  if (relation === undefined || !blamesStep.has(reason)) return null;
+  const said = ask(
+    `(where ${questionText(code)} ${promiseText(promise, typesIn(code))} ${text} ${reason})`,
+  );
+  if (said === "none") return null;
+  let goal = relation.body;
+  let origin = goal.origin ?? [];
+  for (const step of items(said)) {
+    goal = partsOf(goal)[Number(word(step))] ?? goal;
+    origin = goal.origin ?? origin;
+  }
+  return { goal, origin };
+}
+/** These are about a step, and the others about the whole body or the search. */
+const blamesStep: ReadonlySet<Reason> = new Set([
+  "Waiting",
+  "NotAnInteger",
+  "NotATuple",
+  "OuterUnknown",
+  "WrongCount",
+  "NoDirection",
+  "NotSmaller",
+  "ManyAnswers",
+  "BrokenEffect",
+]);
+/** The parts of a goal, in the order in which `goalText` writes them. */
+function partsOf(goal: Goal): readonly Goal[] {
+  switch (goal.kind) {
+    case "and": {
+      const [first, ...rest] = goal.goals;
+      if (first === undefined) return [];
+      return rest.length === 0 ? partsOf(first) : [first, { kind: "and", goals: rest }];
+    }
+    case "or":
+      return [goal.left, goal.right];
+    case "if":
+      return [goal.condition, goal.thenGoal, goal.elseGoal];
+    case "once":
+    case "all":
+      return [goal.goal];
+    case "for":
+      return [goal.condition, goal.goal];
+    default:
+      return [];
+  }
 }
 /**
  * The claims that seem true after every run that ends, or, given a callee, at
@@ -520,8 +598,15 @@ export function plausible(
 /** The check that the theorem is about, on a whole program, newest first. */
 export function approveAll(code: readonly Relation[]): boolean {
   const texts = code.map((_, at) => relationText(code, at, true));
-  return ask(`(approve ${list(texts)})`) === "true";
+  if (approvedCode.has(list(texts))) return true;
+  const said = checker.answer(`(approve ${list(texts)})`);
+  if (said === "error: stack overflow") throw new GaveUp(tooDeep);
+  if (said !== "true") return false;
+  // What a program can call was approved with it.
+  for (const at of texts.keys()) approvedCode.add(list(texts.slice(at)));
+  return true;
 }
+const approvedCode = new Set<string>();
 /** Run the first relation; a string says why the run stops. */
 export function run(
   budget: number,

@@ -38,11 +38,10 @@ let z = function
 let rec digits = function XH -> "1" | XO p -> digits p ^ "0" | XI p -> digits p ^ "1"
 let show_z = function Z0 -> "0" | Zpos p -> "+" ^ digits p | Zneg p -> "-" ^ digits p
 let nat = function
-  | Word w -> let rec go n = if n = 0 then O else S (go (n - 1)) in
-    let n = int_of_string w in if n < 0 || n > 100000 then raise (Bad w) else go n
+  | Word w -> let n = int_of_string w in
+    if n < 0 || n > 100000 then raise (Bad w) else Numbers.of_int n
   | _ -> raise (Bad "a number")
-let rec int_of = function O -> 0 | S n -> 1 + int_of n
-let show_nat n = string_of_int (int_of n)
+let show_nat n = string_of_int (Numbers.to_int n)
 let list f = function Items xs -> List.map f xs | _ -> raise (Bad "a list")
 let option f = function Word "none" -> None | x -> Some (f x)
 let bool = function Word "true" -> true | Word "false" -> false | _ -> raise (Bad "true or false")
@@ -65,6 +64,7 @@ let rec show_target = function
   | Listed who -> "(listed " ^ show_target who ^ ")"
   | Headed who -> "(headed " ^ show_target who ^ ")"
   | Everywhere (n, who) -> "(everywhere " ^ show_nat n ^ " " ^ show_target who ^ ")"
+let which = function Word "first" -> First | d -> Any (nat d)
 let rec exp = function
   | Node [Word "arg"; k] -> Arg (nat k)
   | Node [Word "const"; n] -> Const (z n)
@@ -73,6 +73,7 @@ let rec exp = function
   | Node [Word "size"; e] -> Size (exp e)
   | Node [Word "join"; a; b] -> Join (exp a, exp b)
   | Node [Word "op"; o; a; b] -> Op (operator o, exp a, exp b)
+  | Node [Word "res"; who; args; j; k] -> Res (target who, list (option exp) args, which j, nat k)
   | Items es -> Tuple (List.map exp es)
   | _ -> raise (Bad "an expression")
 let rec show_exp = function
@@ -94,6 +95,7 @@ let rec query = function
   | Node [Word "eq"; a; b] -> Eq0 (exp a, exp b)
   | Node [Word "each"; e; q; truth] -> Each (exp e, query q, bool truth)
   | Node [Word "is"; t; es] -> Is (nat t, list exp es)
+  | Node [Word "has"; who; args; j] -> Has (target who, list (option exp) args, which j)
   | _ -> raise (Bad "a fact")
 let claim = function Node [q; truth] -> (query q, bool truth) | _ -> raise (Bad "a fact")
 let rec show_query = function
@@ -139,6 +141,50 @@ let relation = function
     { promises = list promise ps; body = goal g; is_type = bool is_type; depth = nat depth }
   | _ -> raise (Bad "a relation")
 
+(* Where a run is refused in a world: the way to the first step that is to
+   blame, counting the parts of each goal from 0. Only messages rely on this.
+   The steps before it are run without what follows; [No] keeps a run that gets
+   to the end from being judged. Where a part has to give one answer, the step
+   to blame is the one after which there is none, or too many. The whole body is
+   such a part if the relation has to give one answer; a choice in it is then
+   blamed as a whole. *)
+let locate library r p world why =
+  let is_whole = why = BrokenEffect in
+  let why = if is_whole then WrongCount else why in
+  let whole goal = if is_whole then Once (p.eff = Decides, nat (Word "0"), goal) else goal in
+  let refused goal =
+    match explore library r.promises p.measure
+            (fun w -> judge library r.promises (And (goal, No)) p w)
+            (nat (Word "1000")) mostSplits [] world with
+    | Some (_, found) -> found = why
+    | None -> false in
+  let rec find around goal way =
+    let into n around part = find around part (n :: way) in
+    match goal with
+    | And (a, b) ->
+      if refused (around a) then into 0 around a else into 1 (fun x -> around (And (a, x))) b
+    | Or _ when is_whole -> way
+    | Or (a, b) ->
+      if refused (around a) then into 0 around a
+      else if refused (around b) then into 1 around b else way
+    | If (m, c, a, b) ->
+      let condition x = around (If (m, x, Yes, Yes)) in
+      if refused (condition c) then into 0 condition c
+      else if refused (around (If (m, c, a, Yes))) then into 1 (fun x -> around (If (m, c, x, Yes))) a
+      else into 2 (fun x -> around (If (m, c, Yes, x))) b
+    | Once (f, m, g) ->
+      let alone x = around (If (m, x, Yes, Yes)) in
+      into 0 (if refused (alone g) then alone else fun x -> around (Once (f, m, x))) g
+    | All (m, g, item, whole) ->
+      let alone x = around (If (m, x, Yes, Yes)) in
+      if refused (alone g) then into 0 alone g else way
+    | For (m, c, g, item, whole) ->
+      let condition x = around (If (m, x, Yes, Yes)) in
+      if refused (condition c) then into 0 condition c
+      else into 1 (fun x -> around (For (m, c, x, item, whole))) g
+    | _ -> way in
+  if refused (whole r.body) then Some (List.rev (find whole r.body [])) else None
+
 let show_reason = function
   | Waiting -> "Waiting" | NotAnInteger -> "NotAnInteger" | NotATuple -> "NotATuple"
   | OuterUnknown -> "OuterUnknown" | WrongCount -> "WrongCount" | NoDirection -> "NoDirection"
@@ -159,6 +205,13 @@ let answer text =
     (match complaint (list relation library) (relation r) (promise p) with
      | None -> "ok"
      | Some (world, why) -> "(" ^ show_reason why ^ " " ^ show_list show_claim world ^ ")")
+  | Node [Word "where"; library; r; p; world; why] ->
+    let library = library_of (list relation library) in
+    let why = List.find (fun each -> Word (show_reason each) = why)
+      [Waiting; NotAnInteger; NotATuple; OuterUnknown; WrongCount; NoDirection; NotSmaller; ManyAnswers;
+       BrokenEffect] in
+    show_option (show_list string_of_int)
+      (locate library (relation r) (promise p) (list claim world) why)
   | Node [Word "approve"; code] -> show_bool (approve_all (list relation code))
   | Node [Word "run"; budget; code; args] ->
     (match run (nat budget) (list goal code) (list (option value) args) with

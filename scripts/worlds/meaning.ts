@@ -3,6 +3,7 @@
 import { bodySpine, freeVariables } from "../../src/ast.ts";
 import type { BuiltinName } from "../../src/ast.ts";
 import type { Atom, Expression } from "../../src/index.ts";
+import type { SourceRange } from "../../src/source.ts";
 import { outsideBy, place as placeTerm } from "./claims.ts";
 import type { Claim, Count, Goal, Term } from "./core.ts";
 import type { Helper } from "./loops.ts";
@@ -83,6 +84,7 @@ export interface Refused {
   readonly name: string;
   readonly lambda: Lambda;
   readonly unsupported: string;
+  readonly at?: SourceRange | undefined;
 }
 export type Translated = Definition | Refused;
 
@@ -163,8 +165,26 @@ export function onlyTypes(lambda: Lambda): Lambda {
     (inner, name) => ({ kind: "exists", name, body: inner }),
     checks,
   );
-  return { ...rest, body };
+  const types = { ...rest, body };
+  // They ask the same, so that is the same type.
+  const asked = conditions.get(lambda);
+  if (asked !== undefined) conditions.set(types, asked);
+  return types;
 }
+/**
+ * What the parameters of a function ask of its arguments, as a type of its own.
+ */
+export function conditionsOf(name: string, lambda: Lambda): Lambda {
+  const before = conditions.get(lambda);
+  if (before !== undefined) return before;
+  const made: Lambda = { ...onlyTypes(lambda), declared: { effect: "decides", domain: 0 } };
+  conditions.set(lambda, made);
+  askedFor.set(made, { name, lambda });
+  return made;
+}
+const conditions = new WeakMap<Lambda, Lambda>();
+/** The function that conditions are of. */
+export const askedFor = new WeakMap<Lambda, { readonly name: string; readonly lambda: Lambda }>();
 export const matchesOf = (lambda: Lambda): readonly Expression[] =>
   bodySpine(lambda.body, lambda.declared?.domain ?? 0).matches;
 /** The names of the arguments, from the tuple that the parameter equals. */

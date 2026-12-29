@@ -356,8 +356,9 @@ Proof.
     assert (A: sat en (learnt ++ w)) by (unfold sat in *; rewrite forallb_app,L; exact S);
     destruct (f (learnt ++ w)) as [[]|[q|r]] eqn:F; try discriminate; eauto.
   destruct splits as [|n]; [discriminate|]. destruct (decide w q) as [b|] eqn:D.
-  { eapply (IHfuel _ ((q,b)::learnt)); [|exact S|exact E]. unfold sat. cbn [forallb]. unfold fact_holds at 1. cbn [fst snd].
-    rewrite (decide_sound _ _ _ _ S D),eqb_reflx. exact L. }
+  { assert (T: forall u, sat en u -> sat en ((q,b)::u)).
+    { intros u U. unfold sat. cbn [forallb]. unfold fact_holds at 1. cbn [fst snd]. rewrite (decide_sound _ _ _ _ S D),eqb_reflx. exact U. }
+    destruct (tells_length (q,b)); [exact (IHfuel _ _ _ L (T _ S) E)|exact (IHfuel _ _ _ (T _ L) S E)]. }
   cbv zeta in E. destruct (holds en q) eqn:Q.
   - assert (S': sat en ((q,true)::consequences (learnt ++ w) library own cur q ++ w)).
     { unfold sat. cbn [app forallb]. rewrite forallb_app. unfold fact_holds at 1. cbn [fst snd].
@@ -618,8 +619,9 @@ Qed.
 Lemma with_types_sound n f w : sat en w -> with_types rest (promises r) (measure p) n f w = Good tt -> f w = Good tt.
 Proof.
   intros Sw H. unfold with_types in H. destruct (f w) as [[]|[]]; auto; try discriminate. exfalso.
-  apply unfold_sound in H; [discriminate|exact Sw|]. unfold sat in Sw. rewrite forallb_forall in *. intros x X. apply Sw.
-  unfold of_types in X. set (l := _ ++ _) in X.
+  apply unfold_sound in H; [discriminate|exact Sw|]. unfold of_types. set (all := with_items _ w) in *.
+  assert (Sa: sat en all) by now apply with_items_sat.
+  unfold sat in *. rewrite forallb_forall in *. intros x X. apply Sa. set (l := _ ++ _) in X.
   assert (I: In x l) by (rewrite <-(firstn_skipn mostUnfolded); apply in_or_app; now left).
   subst l. apply in_app_or in I. destruct I as [I|I]; apply filter_In in I; now apply in_rev.
 Qed.

@@ -32,7 +32,8 @@ Fixpoint events fuel splits learnt w : list event :=
       | S k,S n =>
           let called := match q with Has who args _ => [Called learnt w who args] | _ => [] end in
           match decide w q with
-          | Some b => called ++ events k splits ((q,b)::learnt) w
+          | Some b => called ++ (if tells_length (q,b) then events k splits learnt ((q,b)::w)
+                                 else events k splits ((q,b)::learnt) w)
           | None =>
               let enter u := if absurd u then [] else events k n learnt u in
               let all := learnt ++ w in

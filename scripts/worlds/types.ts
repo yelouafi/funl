@@ -16,8 +16,18 @@ import type {
   Static,
   Value,
 } from "./meaning.ts";
-import { constant, each, integer, moveClaim, outside, outsideBy, place, same } from "./claims.ts";
-import { Unsupported } from "./unsupported.ts";
+import {
+  atMost,
+  constant,
+  each,
+  integer,
+  moveClaim,
+  outside,
+  outsideBy,
+  place,
+  same,
+} from "./claims.ts";
+import { locating, Unsupported } from "./unsupported.ts";
 
 export interface Reading {
   readonly value: Term;
@@ -26,6 +36,8 @@ export interface Reading {
   readonly known: ReadonlyMap<string, Term>;
   /** The names of functions, such as t in `{ t = list[int]; t[x] }`. */
   readonly functions: ReadonlyMap<string, Static | Items>;
+  /** Arguments that are functions, which are only known in a call. */
+  readonly givenFunctions: readonly Term[];
   /** How many claims about the items of tuples this one is inside of. */
   readonly depth: number;
   /**
@@ -49,9 +61,14 @@ interface OwnType {
 export type TypeOf = (closure: Closure, depth: number) => OwnType | null;
 type Known = Omit<Reading, "value">;
 /** Where reading starts: with names for values, and nothing said about them. */
-export const nothingSaid = (known: ReadonlyMap<string, Term>, typeOf: TypeOf): Known => ({
+export const nothingSaid = (
+  known: ReadonlyMap<string, Term>,
+  typeOf: TypeOf,
+  givenFunctions: readonly Term[] = [],
+): Known => ({
   claims: [],
   known,
+  givenFunctions,
   functions: new Map(),
   depth: 0,
   typeOf,
@@ -73,7 +90,7 @@ class Later extends Unsupported {}
 
 function and(known: Known, ...claims: readonly Claim[]): Known {
   if (claims.some((claim) => moveClaim(claim, place) === null))
-    throw new Unsupported("the result of a type that does not return its argument");
+    throw new Unsupported("the value of a call, used in a type");
   return { ...known, claims: [...known.claims, ...claims] };
 }
 const name = (known: Known, variable: string, term: Term): Known => ({
@@ -98,7 +115,9 @@ const negated = (claim: Claim): Claim => ({ ...claim, truth: !claim.truth });
 export const failures = (claims: Conditions): readonly Conditions[] =>
   claims.map((claim, at) => [...claims.slice(0, at), negated(claim)]);
 
-export function read(expression: Expression, scope: Scope, known: Known): readonly Reading[] {
+export const read = (expression: Expression, scope: Scope, known: Known): readonly Reading[] =>
+  locating(expression.source, () => readHere(expression, scope, known));
+function readHere(expression: Expression, scope: Scope, known: Known): readonly Reading[] {
   switch (expression.kind) {
     case "variable": {
       const term = known.known.get(expression.name);
@@ -164,12 +183,40 @@ export function read(expression: Expression, scope: Scope, known: Known): readon
         accept(found, expression.value, scope, after),
       );
     case "apply":
+      if (isValue(expression.callee, scope, known))
+        return readAll([expression.callee, expression.argument], scope, known).flatMap(
+          ({ values: [tuple = constant(0n), index = constant(0n)], ...rest }) =>
+            itemAt(tuple, index, rest),
+        );
       return readFunction(expression.callee, scope, known).flatMap(({ found, ...after }) =>
         accept(found, expression.argument, scope, after),
       );
     default:
       throw new Unsupported("this type");
   }
+}
+/** Whether a name stands for a value, so that `h[0]` in a type is an item of it. */
+function isValue(atom: Atom, scope: Scope, known: Known): boolean {
+  if (atom.kind !== "variable" || known.functions.has(atom.name)) return false;
+  if (known.known.has(atom.name)) return true;
+  const meaning = scope.get(atom.name);
+  return meaning !== undefined && valueOf(meaning) !== null;
+}
+/** The item of a tuple, and when there is one. */
+function itemAt(tuple: Term, index: Term, known: Known): readonly Reading[] {
+  if (known.givenFunctions.some((each) => same(outsideBy(known.depth, each), tuple)))
+    throw new Unsupported("a type that is only known in a call");
+  if (tuple.kind === "tuple" && index.kind === "constant") {
+    const item = index.value < 0n ? undefined : tuple.items[Number(index.value)];
+    return item === undefined ? [] : [{ ...known, value: item }];
+  }
+  const isThere = [
+    integer(tuple, false),
+    integer(index),
+    atMost(constant(0n), index),
+    atMost({ kind: "length", of: tuple }, index, false),
+  ];
+  return [{ ...and(known, ...isThere), value: { kind: "part", tuple, index } }];
 }
 /**
  * The matches of a block in any order that works: `{ x > 7; x: int }` says
@@ -309,6 +356,34 @@ function givesFunction(expression: Expression, scope: Scope): boolean {
       rest = match.right;
     } else return kind === "lambda";
   }
+}
+/** What can be read of these matches, leaving out those that can't be. */
+export function readSome(
+  matches: readonly Expression[],
+  scope: Scope,
+  known: Known,
+): readonly Known[] {
+  let readings: readonly Known[] = [known];
+  const after = (match: Expression): readonly Known[] | null => {
+    try {
+      return readings.flatMap(
+        (reading) => nameFunction(match, scope, reading) ?? read(match, scope, reading),
+      );
+    } catch (error) {
+      if (error instanceof Unsupported) return null;
+      throw error;
+    }
+  };
+  let left = matches;
+  for (let size = -1; size !== left.length;) {
+    size = left.length;
+    left = left.filter((match) => {
+      const next = after(match);
+      if (next !== null) readings = next;
+      return next === null;
+    });
+  }
+  return readings;
 }
 export function readMatches(
   matches: readonly Expression[],

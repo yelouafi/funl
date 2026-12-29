@@ -16,8 +16,11 @@ npm run prove -- program.verse   # or - for standard input
 ```text
 fact(n: int): int := if (n = 0) then { 1 } else { n * fact[n - 1] }
 
-fact: not proved: fact[-1] does not end within 10,000 steps
-  nothing was found that gets smaller at every recursive call, …
+fact: not proved
+  line 1: `fact[n - 1]`
+  nothing was found that gets smaller at every recursive call
+  when n is not 0 and 0 > n
+  fact[-1] has not ended after 10,000 steps, but no call that was tried goes wrong
 ```
 
 With `nat(x: int)<decides> := { x >= 0; x }` and `fact(n: nat)` it is proved.
@@ -25,8 +28,10 @@ With `nat(x: int)<decides> := { x >= 0; x }` and `fact(n: nat)` it is proved.
 or gave another number of answers. A run that doesn't end may just be long.
 Runs stop after 10,000 steps or two seconds, so the number of steps in that
 message can differ between machines. What is proved can't.
-"Not proved, and no call that was tried goes wrong" means just that: the function may
-well be fine.
+"No call that was tried goes wrong" means just that: the function may
+well be fine. The line is the first step that the checker couldn't show to go right,
+and "when" is the case it was looking at. Both are found by trying, and only
+help the reader.
 
 ## The idea
 
@@ -56,6 +61,13 @@ approves a program, every promise holds. The call ends, isn't stuck, and gives
 the promised number of answers with the promised facts. It uses no axioms, and
 `coqchk` accepts it. The program that runs in `scripts/worlds/worlds.cjs`
 is extracted from that same Coq code.
+
+There is a second version, `quick.cjs`, in which places and counts are machine integers.
+It is about four times as fast and does all the searching. Nothing relies on it:
+a function is only said to be proved after the first version has approved it. The one
+exception is a function with a function parameter, as `f: type{(:int) => :int}`. It is
+checked for a stand-in that is taken at its word, so there is no whole program to approve.
+Each call of it with a known function is approved.
 
 ## Who has to be right
 
@@ -165,6 +177,13 @@ random programs had passed. Whether a loop is a test is still
 decided by its form, but it isn't relied on now. The checker has to show that the condition
 leaves nothing out and that the body gives back the item.
 
+Since a reading isn't relied on, it can also be incomplete. The condition in
+`f(xs: tuple, hi: nat where hi <= length[xs])` calls a function, so it is no claim that the
+checker knows. Then all that is asked of the arguments becomes a type of its own,
+"f's conditions". The checker runs it where it matters: to prove f, and where f is called.
+This is not done for local functions, for functions that take functions, or for a condition
+that calls f itself.
+
 ### What the tests can notice
 
 Many random runs without a problem say little if the tests can't notice one. So 23
@@ -256,6 +275,7 @@ three ways:
 
 Unfolding has to stop, as the tail of a list has a tail. Only facts about
 values at most one or two tuples deep are unfolded, and at most 12 at a time.
+What is said of every item of a tuple is said of the items that a run mentions.
 These limits are guesses. They decide what is proved, not what is true.
 
 A type may also ask something of every item, as in `for (k: kids) { rose[k] }`.
@@ -359,7 +379,7 @@ Limits:
 | Programs                    | Functions | Proved here | Proved by `verify` |
 | --------------------------- | --------- | ----------- | ------------------ |
 | 31 ordinary programs        | 54        | 54          | 13                 |
-| The guide and the catalogue | 124       | 94          | 83                 |
+| The guide and the catalogue | 124       | 95          | 83                 |
 
 The [ordinary programs](../../scripts/worlds/examples.ts) include quicksort,
 merge, gcd, Ackermann, permutations, primes, trees, digits and folds. They
@@ -406,7 +426,46 @@ four:
   that is declared is all that a caller may know. The calculus has no declared
   effects, and there the program just runs.
 
-Both estimates are small, and all these programs are short.
+### A newcomer
+
+The hardest test so far: an agent that knew neither the checker nor its code wrote
+eight programs of about 30 lines, only from the language guide. They are an
+inventory, scoped expressions, a compiler to a stack machine, heapsort, matrices, binary
+search, reachability in a graph, and dates. **At the first run 64 of their 81 functions were
+proved**, and three of the programs completely. The rest could be repaired,
+mostly by saying more in a type. One function was given up: inserting into a sorted tuple.
+
+The verdict was that the proving was better than expected and the rest was not good enough:
+messages without a place, up to 18 minutes for a failure, and too few calls that
+show an error. This was changed after that:
+
+| Then                                                       | Now                                               |
+| ---------------------------------------------------------- | ------------------------------------------------- |
+| 64 of 81 functions proved                                  | 69 of 81                                          |
+| "a part that has to give one answer may give none"         | the line, the step, and the case                  |
+| up to 1,083 s for a program (matrices)                     | up to 92 s, most take 7 to 30                     |
+| the one real mistake was refused without a call to show it | `ship[((1, 1, 1), (1, 0, 1)), (1, 1)] gets stuck` |
+| of 8 mistakes put in later, 3 without such a call          | all 3 have one                                    |
+
+"Now" is no estimate, as the checker was changed for these very programs. The first
+number is. What is left of the 81: a stock that needs an argument about sums, the real mistake,
+a search in a graph that needs an argument about the nodes that are left, and
+an insertion into a sorted tuple. Two functions fail as `drain` calls `pop`, which is
+declared `<decides>`, where it can't fail. Four belong to a binary search, whose
+`half(n)` only says that it is at most n. With `r + r <= n` in its type three of the four
+are proved.
+
+Three things matter more than the number:
+
+- "Proved" says that a function keeps to its types and ends. Two mistakes were
+  put in that the types don't mention, leap years that are wrong by a month for example,
+  and both programs were proved.
+- What works well is lists built from pairs, with types that depend on values. Loops
+  over plain tuples can't be proved to keep an order: neither
+  `for (x: xs; x <= k) { x }` nor `for (x: xs) { x + 1 }` is shown to give an ascending tuple.
+- When a function is wrong or unclear, the checker takes longest, and that is when one waits.
+
+Both of the other estimates are small, and all those programs are short.
 
 The guide and the catalogue contain many functions that are wrong on purpose.
 `verify` checks something else: it doesn't ask whether a function ends, and it
@@ -419,8 +478,7 @@ Not covered, and reported as such:
 - a recursive function that gives a function, and functions inside a tuple
   that is passed to one,
 - a function picked while the program runs,
-- tuple types such as `(int, int)`, a `where` that
-  mentions an earlier parameter, and `check<fails>`,
+- tuple types such as `(int, int)`, and `check<fails>`,
 - names that are used before their definition at the top level, and local
   functions with functions as arguments,
 - a loop that gives an outer name its value, and a search after something that may or
@@ -440,8 +498,8 @@ Not proved, though right:
 - functions whose cases are too many, or that take more than 3,000 questions to
   the checker. The search is cut off. It never approves because of that.
 
-Most programs take well under a second. Merge takes about 3. Programs with types
-of their own take 1 to 10, and random ones up to 45.
+Most small programs take a second. Programs of 30 lines with types of their own take
+3 to 30 seconds, and matrices with both sizes in their types a minute and a half.
 
 ## Run it
 

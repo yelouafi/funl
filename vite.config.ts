@@ -5,9 +5,9 @@ export default defineConfig(({ mode }) => ({
   base: "./",
   plugins: [react()],
   // Compiled from the Coq development; see experiments/checked-core/worlds/build.sh.
-  fmt: { ignorePatterns: ["scripts/worlds/worlds.cjs"] },
+  fmt: { ignorePatterns: ["scripts/worlds/{worlds,quick}.cjs"] },
   lint: {
-    ignorePatterns: ["scripts/worlds/worlds.cjs"],
+    ignorePatterns: ["scripts/worlds/{worlds,quick}.cjs"],
     options: { typeAware: true, typeCheck: true },
   },
   test: {

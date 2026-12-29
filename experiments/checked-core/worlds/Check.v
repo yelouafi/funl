@@ -293,9 +293,11 @@ Definition absurd (w:world) :=
     | _ => false end) w || contradicts w [].
 (* The first world in which the run goes wrong, if there is one. [learnt] are
    the answers that follow from the facts w: they are kept apart, because more
-   facts make arithmetic slower. Where an answer does not follow, the world
-   splits. *)
+   facts make arithmetic slower. Only a length is a fact at once, as the size of
+   a tuple is the sum of its parts where its length is known. Where an answer
+   does not follow, the world splits. *)
 Definition mostSplits := 40.
+Definition tells_length (f:claim) := match f with (Eq (Len _) (Const _),true) => true | _ => false end.
 Fixpoint explore library own cur (f:world -> out unit) fuel splits learnt w : option (world * reason) :=
   match f (learnt ++ w) with
   | Good _ => None
@@ -304,7 +306,8 @@ Fixpoint explore library own cur (f:world -> out unit) fuel splits learnt w : op
       match fuel,splits with
       | S k,S n =>
           match decide w q with
-          | Some b => explore library own cur f k splits ((q,b)::learnt) w
+          | Some b => if tells_length (q,b) then explore library own cur f k splits learnt ((q,b)::w)
+                      else explore library own cur f k splits ((q,b)::learnt) w
           | None =>
               let enter u := if absurd u then None else explore library own cur f k n learnt u in
               let all := learnt ++ w in
@@ -404,11 +407,13 @@ Fixpoint deep e :=
   | Op _ a b | Join a b => Nat.max (deep a) (deep b)
   | _ => 0
   end.
-(* The facts to unfold: those of a clear shape first, and the oldest first. *)
+(* The facts to unfold: those of a clear shape first, and the oldest first.
+   What is said of every item of a tuple is said of the items in this world. *)
 Definition mostUnfolded := 12.
 Definition of_types depth (w:world) : world :=
+  let all := with_items (unique_parts (flat_map (fun f => query_parts (fst f)) w)) w in
   let about b := filter (fun f => match fst f with
-    | Is _ es => forallb (fun e => deep e <=? depth) es && Bool.eqb (clear_shape w es) b | _ => false end) (rev w) in
+    | Is _ es => forallb (fun e => deep e <=? depth) es && Bool.eqb (clear_shape w es) b | _ => false end) (rev all) in
   firstn mostUnfolded (about true ++ about false).
 (* Only where a run would be refused. *)
 Definition with_types rest own cur depth (f:world -> out unit) w : out unit :=

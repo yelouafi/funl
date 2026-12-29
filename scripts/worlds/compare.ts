@@ -126,7 +126,7 @@ const scopeWith = ({ lambda, backwards }: Called): Scope => {
 };
 /** What the core evaluator gives for the same call. */
 export function coreRun(
-  { code, layout }: Proof,
+  { code, layout }: Pick<Proof, "code" | "layout">,
   args: readonly Value[],
   budget = 200,
 ): Run & { readonly results: readonly Value[] } {
@@ -192,11 +192,13 @@ type Accepted = (by: string, args: readonly Value[]) => boolean;
 /**
  * What the program's own types accept, by running them on the Machine. One
  * without a name, such as `list[int]`, can only run as a relation of `code`.
+ * With `quickly`, all of them run in that way.
  */
 export function acceptedIn(
   source: string,
   { lambda }: Definition,
   code: readonly Relation[],
+  quickly = false,
 ): Accepted {
   const known = new Map<string, boolean>();
   return (by, args) => {
@@ -204,7 +206,8 @@ export function acceptedIn(
     const before = known.get(call);
     if (before !== undefined) return before;
     const type = scopeOf(lambda).get(by);
-    const isNamed = typeof type === "object" && type.kind === "definition";
+    const isRelation = quickly && code.some(({ tests }) => tests?.has(by) === true);
+    const isNamed = !isRelation && typeof type === "object" && type.kind === "definition";
     const run = isNamed ? machineRun(source, type, args) : relationRun(code, by, args);
     const accepts = "answers" in run && run.answers.length > 0;
     known.set(call, accepts);

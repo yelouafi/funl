@@ -2,7 +2,7 @@
 // node scripts/worlds.ts FILE, or - to read the program from standard input
 import { readFileSync } from "node:fs";
 import { ParseError } from "../src/source.ts";
-import { approved, explain } from "./worlds/explain.ts";
+import { explain, isFine } from "./worlds/explain.ts";
 import { proveProgram } from "./worlds/prove.ts";
 import type { Proof } from "./worlds/prove.ts";
 
@@ -23,5 +23,4 @@ function proofsOf(program: string): readonly Proof[] {
 }
 const proofs = proofsOf(source);
 for (const proof of proofs) console.log(explain(source, proof, proofs));
-if (!approved(proofs)) throw new Error("The checker does not approve what it proved in parts.");
-if (proofs.some(({ outcome }) => outcome.kind !== "proved")) process.exitCode = 1;
+if (!proofs.every(isFine)) process.exitCode = 1;

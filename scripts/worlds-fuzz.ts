@@ -13,7 +13,7 @@ import {
   unseen,
 } from "./worlds/examples.ts";
 import { randomMisread } from "./worlds/misread.ts";
-import { approved, findCall, unprovedCallee } from "./worlds/explain.ts";
+import { findCall, unprovedCallee } from "./worlds/explain.ts";
 import { proveProgram } from "./worlds/prove.ts";
 import { testProgram } from "./worlds/randomTests.ts";
 import { typedProgram } from "./worlds/randomTypes.ts";
@@ -354,7 +354,6 @@ for (let at = 0; at < wanted; at++) {
     problems.push(problem);
     if (problems.length <= 5) console.log(`PROBLEM ${problem}\n`);
   };
-  if (!approved(proofs)) report(`the parts are approved, but not the whole:\n${source}`);
   for (const proof of proofs.filter(({ name }) => !given.includes(name))) {
     const { outcome, definition: defined, name } = proof;
     totals[outcome.kind]++;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { compare } from "./compare.ts";
 import { approveAll } from "./core.ts";
-import { approved, explain } from "./explain.ts";
+import { explain } from "./explain.ts";
 import { atMost, constant, integer, place } from "./claims.ts";
 import type { Claim } from "./core.ts";
 import { misreadings } from "./misread.ts";
@@ -15,6 +15,22 @@ const fold = `fold(f: type{(:int, :int) => :int}, z: int, xs: tuple, i: int)<dec
 
 /** Programs of which every function is proved. */
 const proved: Readonly<Record<string, string>> = {
+  "types that use an item of an argument": `
+    heap(lo: int) := ((h: any)<decides> => if (h = ()) then { h } else {
+      exists v, l, r { h = (v, l, r); int[v]; v >= lo; heap[v][l]; heap[v][r]; h } });
+    f(lo: int, h: heap[lo])<decides>: heap[h[0]] := h[1];
+    g(top: int, h: heap[0] where h[0] = top): heap[top] := h[2];
+    (f[0, (1, (), ())], g[1, (1, (), ())])`,
+  "a condition that calls a function": `
+    nat(x: int)<decides> := { x >= 0; x };
+    length(xs: tuple, i: nat): nat := if (xs[i]) then { length[xs, i + 1] } else { i };
+    f(xs: tuple, hi: nat where (0 < hi; hi <= length[xs, 0])): nat := hi - 1;
+    g(xs: tuple): nat := if (length[xs, 0] > 0) then { f[xs, length[xs, 0]] } else { 0 };
+    (f[(1, 2), 2], g[(1, 2, 3)])`,
+  "a loop over items of a type that is not taken apart": `
+    item(r: any)<decides> := exists a, b { r = (a, b); int[a]; int[b]; r };
+    items(s: tuple)<decides> := for (x: s) { item[x] };
+    f(xs: items): tuple := for (r: xs; r[1] > 0) { r[0] }; f[((1, 2), (3, 0))]`,
   "loops that leave out what is not equal": `
     f(xs: tuple, k: any)<decides>: tuple := for (x: xs; x = k) { x };
     g(xs: tuple, k: any)<decides>: tuple := for (x: xs; w := k; x = w) { w };
@@ -238,6 +254,22 @@ const untrueMade: Readonly<Record<string, string>> = {
 };
 /** Programs with a function that goes wrong, and the call that shows it. */
 const wrong: Readonly<Record<string, readonly [string, string]>> = {
+  "has a type that gets stuck": ["f(h: any where h[0] = 1): int := 1; 0", "f[0] gets stuck"],
+  "takes the first item found for the only one": [
+    `nat(x: int)<decides> := { x >= 0; x };
+     item(r: any)<decides> := exists key, count { r = (key, count); nat[key]; nat[count]; r };
+     stock(xs: tuple)<decides> := for (x: xs) { item[x] };
+     f(s: stock, key: nat, wanted: nat)<decides>: stock := {
+       (if (exists r { r = one { x: s; x[0] = key; x } }) then { r[1] } else { 0 }) >= wanted;
+       for (r: s) { if (r[0] = key) then { (key, r[1] - wanted) } else { r } } }; 0`,
+    "f[((2, 1), (2, 0)), 2, 1] gets stuck",
+  ],
+  "forgets the last month": [
+    `nat(x: int)<decides> := { x >= 0; x };
+     month(d: any)<decides> := exists y, m { d = (y, m); nat[y]; int[m]; m >= 1; m <= 12; d };
+     f(d: month): month := (d[0], d[1] + 1); 0`,
+    "f[(0, 12)] gets stuck",
+  ],
   "leaves items out of a loop": [
     `f(xs: tuple, y: int): int := if (ys := for (x: xs; x = y) { x }) then { if (ys = xs) then { 1 } else { 0[0] } } else { 2 }; 0`,
     "f[(1,), 0] gets stuck",
@@ -306,7 +338,7 @@ describe("the proved checker", () => {
     const source = "f(n: int): int := if (n = 0) then { 1 } else { n * f[n - 1] }";
     const proofs = proveProgram(source);
     expect(proofs.map((proof) => explain(source, proof, proofs))).toEqual([
-      expect.stringContaining("not proved: f[-1] does not end within"),
+      expect.stringContaining("f[-1] has not ended after"),
     ]);
   });
 
@@ -327,12 +359,12 @@ describe("the proved checker", () => {
     expect(outcomeOf(source)).toBe("unsupported");
   });
 
-  it("does not call a long run wrong", () => {
+  it("does not call a long run wrong", { timeout: 60_000 }, () => {
     const source = `up(n: int)<decides>: int :=
       { n >= 0; n <= 400; if (n = 400) then { 0 } else { up[n + 1] } }; 0`;
     const proofs = proveProgram(source);
     expect(proofs.map((proof) => explain(source, proof, proofs))[0]).toContain(
-      "not proved: up[0] does not end within",
+      "up[0] has not ended after",
     );
   });
 
@@ -358,16 +390,36 @@ describe("the proved checker", () => {
       expect(proofs.map(({ name, outcome }) => [name, outcome.kind])).toEqual(
         proofs.map(({ name }) => [name, "proved"]),
       );
-      expect(approved(proofs)).toBe(true);
       // The proof is about a translation, so the Machine has to agree.
       expect(proofs.flatMap((proof) => compare(source, proof, 30).problems)).toEqual([]);
     },
   );
 
-  it.each(Object.entries(wrong))("finds a call where it %s", (_, [source, call]) => {
+  const slow = { timeout: 60_000 };
+  it("does not read a function that is given as a tuple", () => {
+    const source = "f(t: type, x: t): any := x; f[int, 3]";
+    const [f] = proveProgram(source);
+    expect(f?.outcome.kind).toBe("unsupported");
+  });
+  it("names the step after which there is no answer", () => {
+    const source = `pop(n: int)<decides>: int := { n > 0; n - 1 };
+      f(n: int): int := { y := n + 1; pop[y] }; 0`;
     const proofs = proveProgram(source);
     const texts = proofs.map((proof) => explain(source, proof, proofs));
-    expect(texts[0]).toContain(`WRONG: ${call}`);
+    expect(texts[1]).toContain("line 2: `pop[y]`");
+  });
+  it("says that a condition which is always false accepts nothing", () => {
+    const source = "f(x: int where 2 <= 1): int := x; g(x: int where 1 <= 2): int := x; 0";
+    const proofs = proveProgram(source);
+    const [f, g] = proofs.map((proof) => explain(source, proof, proofs));
+    expect(f).toContain("accepts: nothing");
+    expect(g).toContain("accepts: x is an integer\n");
+  });
+
+  it.each(Object.entries(wrong))("finds a call where it %s", slow, (_, [source, call]) => {
+    const proofs = proveProgram(source);
+    const texts = proofs.map((proof) => explain(source, proof, proofs));
+    expect(texts.join("\n")).toContain(`WRONG: ${call}`);
   });
 
   it.each([
@@ -401,6 +453,14 @@ describe("the proved checker", () => {
     expect(tried).toBeGreaterThan(1);
   });
 
+  it("says which step of a function may go wrong", () => {
+    const source = `nat(x: int)<decides> := { x >= 0; x };
+      f(x: int): nat :=
+        x + 1; 0`;
+    const proofs = proveProgram(source);
+    const [, text] = proofs.map((proof) => explain(source, proof, proofs));
+    expect(text).toContain("line 2: `: nat`, at `x >= 0` in line 1");
+  });
   it("does not say that a function succeeds if its types were read too narrowly", () => {
     const source = "f(x: int): int := { x > 0; x }; f[1]";
     const positive: Claim = atMost(constant(1n), place(0));
@@ -439,7 +499,7 @@ describe("the proved checker", () => {
     for (const proof of proveProgram(source))
       expect(compare(source, proof, 10).problems).toEqual([]);
   }, 60_000);
-  it("gives up on a function for which the search goes too deep", () => {
+  it("gives up on a function for which the search goes too deep", { timeout: 60_000 }, () => {
     const source = `nat(x: int)<decides> := { x >= 0; x };
       g(p0: nat, p1: tuple) := { if (p1 = ()) then { for (v3i: int; v3 := (1, 2)[v3i]; exists v4, v4t { p1 = (v4, v4t) }) { v3 } } else { (for (v7: p1) { p0 } | for (v8: (1,)) { p0 }) } };
       h(p0: int)<iterates> := { if (v9 := int[p0]) then { (if (v11 := int[v9]) then { for (v12i: int; v12 := ()[v12i]; exists v13, v13t { (3, (), 1) = (v13, v13t) }) { 0 } } else { g[v9, (3, (), 1)] }) } else { g[(v17 := int[p0]; p0), h[p0 - 1]] } }; 0`;

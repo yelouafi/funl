@@ -1,6 +1,6 @@
 #!/bin/sh
-# Prove everything, then compile the checker to DIRECTORY/worlds.cjs.
-# Copy that file to scripts/worlds to use it.
+# Prove everything, then compile the checker to DIRECTORY/worlds.cjs, and to
+# DIRECTORY/quick.cjs for searching. Copy these to scripts/worlds to use them.
 # build.sh DIRECTORY [--proofs-only|--js-only]; needs Coq 8.18, OCaml and js_of_ocaml.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
@@ -13,7 +13,16 @@ if [ "$2" != --js-only ]; then
   compile Limit CheckSound Approved
 fi
 [ "$2" = --proofs-only ] && exit
-coqc -R . Worlds Extract.v
-rm -f worlds.mli
-ocamlfind ocamlc -w -a -package js_of_ocaml -linkpkg worlds.ml glue.ml -o worlds.byte
-js_of_ocaml --opt 3 worlds.byte -o worlds.cjs
+# numbers.ml says what a nat is in each of the two versions.
+version() {
+  mkdir -p "$1" && cp glue.ml "$1"
+  coqc -R . Worlds "$2.v" && mv worlds.ml "$1" && rm -f worlds.mli
+  printf '%s\n' "$3" > "$1/numbers.ml"
+  (cd "$1" && ocamlfind ocamlc -w -a -package js_of_ocaml -linkpkg \
+    worlds.ml numbers.ml glue.ml -o worlds.byte)
+  js_of_ocaml --opt 3 "$1/worlds.byte" -o "$1.cjs"
+}
+version worlds Extract 'open Worlds
+let rec of_int n = if n = 0 then O else S (of_int (n - 1))
+let rec to_int = function O -> 0 | S n -> 1 + to_int n'
+version quick ExtractQuick 'let of_int n = n let to_int n = n'

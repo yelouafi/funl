@@ -7,16 +7,19 @@
 import { bodySpine, contractCall, freeVariables } from "../../src/ast.ts";
 import { parse } from "../../src/index.ts";
 import type { Atom, Expression } from "../../src/index.ts";
-import type { Count, Goal, Term } from "./core.ts";
+import type { SourceRange } from "../../src/source.ts";
+import type { Count, Goal, Origin, Term } from "./core.ts";
 import { outsideBy, same } from "./claims.ts";
 import { connected } from "./groups.ts";
-import { all, callsIn, joined, lower, move, placesIn, unguarded } from "./loops.ts";
+import { all, callsIn, joined, lower, marked, move, placesIn, unguarded } from "./loops.ts";
 import type { Backwards, Tests } from "./loops.ts";
 import {
   alike,
   argumentNames,
+  askedFor,
   bind,
   closureOf,
+  conditionsOf,
   matchesOf,
   moveScope,
   namesIn,
@@ -44,9 +47,9 @@ import type {
   Translated,
   Value,
 } from "./meaning.ts";
-import { nothingSaid, rangeOf, read, readMatches, returnsArgument } from "./types.ts";
+import { nothingSaid, rangeOf, read, readMatches, readSome, returnsArgument } from "./types.ts";
 import type { TypeOf } from "./types.ts";
-import { Unsupported } from "./unsupported.ts";
+import { locating, Unsupported } from "./unsupported.ts";
 
 export type { Definition, Translated } from "./meaning.ts";
 export const isDefinition = (each: Translated): each is Definition => each.kind === "definition";
@@ -91,6 +94,9 @@ class CallsItself extends Error {
     this.lambda = lambda;
   }
 }
+
+/** No fault: such a function is checked at each call. */
+export const givesFunction = "it gives a function, which is checked where it is used";
 
 const yes: Goal = { kind: "yes" };
 const no: Goal = { kind: "no" };
@@ -217,8 +223,15 @@ class Translator {
     return all(known.places.map((item, at) => this.same(items[at] ?? item, item)));
   }
 
+  /** The calls whose bodies are being run, and where they were made. */
+  private calls: Origin = [];
   /** The goal that makes `target` the value of the expression. */
   define(expression: Expression, target: number, scope: Scope): Goal {
+    const { source } = expression;
+    const goal = locating(source, () => this.translated(expression, target, scope));
+    return source === undefined ? goal : marked(goal, [...this.calls, source]);
+  }
+  private translated(expression: Expression, target: number, scope: Scope): Goal {
     switch (expression.kind) {
       case "variable": {
         const meaning = scope.get(expression.name);
@@ -327,9 +340,9 @@ class Translator {
         // A run computes the value and checks it; both are in the body.
         return this.define(expression.body, target, scope);
       case "ofType":
-        return this.apply(expression.type, expression.value, target, scope);
+        return this.apply(expression.type, expression.value, target, scope, expression.source);
       case "apply":
-        return this.apply(expression.callee, expression.argument, target, scope);
+        return this.apply(expression.callee, expression.argument, target, scope, expression.source);
       case "char":
         throw new Unsupported("characters");
       case "current":
@@ -375,7 +388,13 @@ class Translator {
     return goal;
   }
 
-  private apply(callee: Atom, argument: Atom, target: number, scope: Scope): Goal {
+  private apply(
+    callee: Atom,
+    argument: Atom,
+    target: number,
+    scope: Scope,
+    source: SourceRange | undefined,
+  ): Goal {
     const [called, before] = this.place(callee, scope);
     const [given, after] = this.place(argument, scope);
     const goals = [...before, ...after];
@@ -407,7 +426,11 @@ class Translator {
     if (closure === null) throw new Unsupported("a function passed to a recursive function");
     if (this.context.callsItself.has(closure.lambda))
       return all([...goals, this.callMade(closure, given, target)]);
-    return all([...goals, this.runBody(closure, given, target)]);
+    const { calls } = this;
+    this.calls = source === undefined ? calls : [...calls, source];
+    const body = this.runBody(closure, given, target);
+    this.calls = calls;
+    return all([...goals, body]);
   }
 
   /** Run a function's body here, on a place that holds its argument. */
@@ -603,6 +626,7 @@ function acceptedBy(
   arity: number,
   functions: ReadonlyMap<string, Term>,
   typeOf: TypeOf,
+  readAll = readMatches,
 ) {
   // Values from outside the function are places in its scope.
   const outer = [...scope].flatMap(([name, meaning]) => {
@@ -618,10 +642,42 @@ function acceptedBy(
       match.kind !== "equal" || match.left.kind !== "variable" || !functions.has(match.left.name),
   );
   const inside = new Map([...scope].filter(([name]) => !declared.includes(name)));
-  const readings = readMatches(matches, inside, nothingSaid(known, typeOf));
+  const start = nothingSaid(known, typeOf, [...functions.values()]);
+  const readings = readAll(matches, inside, start);
   if (readings.length > 8) throw new Unsupported("this many alternatives in a parameter");
   return readings;
 }
+
+/**
+ * The same where some condition can't be read, as `n <= length[xs]`. All of
+ * them together are then a type that the arguments have to be accepted by.
+ */
+function askedBy(
+  { name, lambda }: Function,
+  scope: Scope,
+  arity: number,
+  { functions, typeOf }: Context,
+): ReturnType<typeof acceptedBy> {
+  const none = new Map<string, Term>();
+  try {
+    return acceptedBy(lambda, scope, arity, none, typeOf);
+  } catch (error) {
+    if (!(error instanceof Unsupported)) throw error;
+    const asked = conditionsOf(name, lambda);
+    const usesItself = functions.some((each) => freeVariables(asked).has(each.name));
+    const type = usesItself ? null : typeOf({ lambda: asked, scope }, 0);
+    if (type === null || type.captured.length > 0) throw error;
+    const claim = { kind: "accepted", by: type.by, args: [wholeOf(arity)], truth: true } as const;
+    return clearlyAskedBy(lambda, scope, typeOf).map((reading) => ({
+      ...reading,
+      claims: [...reading.claims, claim],
+    }));
+  }
+}
+
+/** What can be read of the parameters' types, leaving out what can't be. */
+const clearlyAskedBy = (lambda: Lambda, scope: Scope, typeOf: TypeOf) =>
+  acceptedBy(lambda, scope, argumentNames(lambda).length, new Map(), typeOf, readSome);
 
 /** The parameters that are functions, by the type they are matched with. */
 function functionParameters(
@@ -972,7 +1028,9 @@ function together(
   if (refused === undefined) return group;
   // The reason belongs to the function that needs another in this way.
   return translated.map((each) =>
-    each.kind === "refused" ? each : { ...each, kind: "refused", unsupported: refused.unsupported },
+    each.kind === "refused"
+      ? each
+      : { ...each, kind: "refused", unsupported: refused.unsupported, at: refused.at },
   );
 }
 /** Functions that have a relation: where one takes functions, none has. */
@@ -1036,6 +1094,8 @@ function titleOf(
   inside: readonly Closure[] = [],
 ): { readonly of: string; readonly title: string | null } {
   const { lambda, scope } = closure;
+  const asking = askedFor.get(lambda);
+  if (asking !== undefined) return { of: asking.name, title: `${asking.name}'s conditions` };
   const maker = written.find((each) => placeOf(lambda, each.lambda) !== null);
   if (maker === undefined || inside.includes(closure))
     return { of: maker?.name ?? mainName, title: null };
@@ -1084,7 +1144,10 @@ function one({ name, lambda }: Function, scope: Scope, context: Context): Transl
     const { functions, backwards, typeOf } = context;
     const arity = argumentNames(lambda).length;
     const { assumed, names } = functionParameters(name, lambda, scope, typeOf);
-    const readings = acceptedBy(lambda, scope, arity, names, typeOf);
+    const readings =
+      assumed.length > 0 || name === mainName
+        ? acceptedBy(lambda, scope, arity, names, typeOf)
+        : askedBy({ name, lambda }, scope, arity, context);
     const [reading] = readings;
     if (reading === undefined) throw new Unsupported("a parameter that accepts nothing");
     if (readings.length > 1 && lambda.range !== undefined)
@@ -1102,8 +1165,7 @@ function one({ name, lambda }: Function, scope: Scope, context: Context): Transl
     const own = { ...context, asTypes };
     const translator = new Translator(name, arity + 1, givenOf(assumed), [], own);
     const body = translator.whole(lambda, args, arity, scope);
-    if (translator.hasFunction(arity))
-      throw new Unsupported("it gives a function, which is checked where it is used");
+    if (translator.hasFunction(arity)) throw new Unsupported(givesFunction);
     const recursive = functions.length > 1 || callsIn(body).has(name);
     const group = new Set(recursive ? functions.map((each) => each.name) : []);
     return {
@@ -1142,7 +1204,7 @@ function attempt(
       return make();
     } catch (error) {
       if (error instanceof Unsupported)
-        return { kind: "refused", name, lambda, unsupported: error.message };
+        return { kind: "refused", name, lambda, unsupported: error.message, at: error.at };
       if (!(error instanceof CallsItself) || callsItself.has(error.lambda)) throw error;
       callsItself.add(error.lambda);
     }
@@ -1198,7 +1260,11 @@ function oneMade({ name, of, closure, captured }: Made, context: Context): Trans
     const result = arity + captured;
     const args = Array.from({ length: arity }, (_, at) => at);
     const extra = Array.from({ length: captured }, (_, at) => arity + at);
-    const translator = new Translator(name, result + 1, [], extra, context);
+    // The function itself calls a type that it isn't said more of, so this does too.
+    const asking = askedFor.get(lambda);
+    const known = asking === undefined ? [] : clearlyAskedBy(asking.lambda, scope, typeOf);
+    const own = { ...context, asTypes: namesIn(known.flatMap(({ claims }) => claims)) };
+    const translator = new Translator(name, result + 1, [], extra, own);
     const numbers = numbersOf(closure).filter((at) => at >= arity);
     // As a type it has to end for any value. See `callMade` for the calls.
     const body = all([
