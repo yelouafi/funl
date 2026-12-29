@@ -4,7 +4,15 @@
 // fail to see that it is right. So a refused function is run on small
 // arguments, and a call that goes wrong is shown if there is one.
 import { integer, moveClaim, place, same } from "./claims.ts";
-import { acceptedIn, holds, machineRun, rowsOf, samplesFor, valueText } from "./compare.ts";
+import {
+  acceptedIn,
+  holds,
+  machineRun,
+  rejectedByTypes,
+  rowsOf,
+  samplesFor,
+  valueText,
+} from "./compare.ts";
 import type { Run } from "./compare.ts";
 import { approveAll } from "./core.ts";
 import type { Claim, Count, Reason, Relation, Term, Value } from "./core.ts";
@@ -166,7 +174,9 @@ export function findCall(
       continue;
     }
     const what = wrongIn(run, count);
-    if (what !== null) return { wrong: true, text: callText(args, what) };
+    // The call is only wrong if the types accept it, whatever was read of them.
+    if (what !== null && !rejectedByTypes(source, definition, args))
+      return { wrong: true, text: callText(args, what) };
   }
   return endless;
 }
@@ -279,13 +289,15 @@ export function explain(source: string, proof: Proof, proofs: readonly Proof[]):
     ];
     return [...lines, ...(definition.recursive ? [`  gets smaller: ${smaller}`] : [])].join("\n");
   }
-  const { complaint, member } = outcome;
+  const { complaint, member, isOutside = false } = outcome;
   const where = member === definition.name ? "" : " (in a loop)";
   const callee = unprovedCallee(proof, proofs);
   const why =
     callee === undefined
       ? `${reasons[complaint.reason]}${where}${caseText(outcome, definition)}`
       : `it calls ${titleOf(callee)}, which is not proved`;
+  if (isOutside)
+    return `${title}: not proved\n  it may accept more than the checker sees in its types: ${reasons[complaint.reason]}`;
   const finding = findCall(source, definition, { code: proof.code });
   if (finding === null)
     return `${title}: not proved, and no call that was tried goes wrong\n  ${why}`;
@@ -297,6 +309,6 @@ export function approved(proofs: readonly Proof[]): boolean {
   return proofs.every(({ outcome, code, definition }) => {
     // A function parameter is taken at its word, so there is no whole program.
     if (outcome.kind !== "proved" || (definition?.assumed.length ?? 0) > 0) return true;
-    return approveAll(code);
+    return [code, ...outcome.outside].every(approveAll);
   });
 }

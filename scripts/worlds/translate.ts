@@ -19,6 +19,8 @@ import {
   closureOf,
   matchesOf,
   moveScope,
+  namesIn,
+  onlyTypes,
   nameIn,
   numbersOf,
   parameterName,
@@ -31,6 +33,7 @@ import {
 import type {
   Assumed,
   Closure,
+  Conditions,
   Definition,
   Direction,
   Lambda,
@@ -390,7 +393,9 @@ class Translator {
       const [parameters, captured] = isOwn ? [this.parameters, this.captured] : [[], []];
       return all([...goals, this.call(known.name, arity, parameters, given, target, captured)]);
     }
-    if (known.kind === "definition" && known.opaque && known.assumed.length === 0)
+    const isCalled =
+      known.kind === "definition" && (known.opaque || this.context.asTypes.has(known.name));
+    if (isCalled && known.assumed.length === 0)
       return all([...goals, this.call(known.name, known.arity, [], given, target)]);
     // A function that has no relation, as its group was refused, runs here.
     const closure =
@@ -695,12 +700,17 @@ interface Definer {
   /** Its number among the statements of the program. */
   readonly at: number;
 }
+/** Something else than was read of a type, to test that nothing relies on it. */
+export type Misread = (accepts: Conditions, arity: number) => Conditions;
 /**
  * The top-level functions of a program, in groups that call each other, each
  * after those it uses. The program itself comes last, as a function that
  * ignores its argument.
  */
-export function translate(source: string): readonly (readonly Translated[])[] {
+export function translate(
+  source: string,
+  misread: Misread = (accepts) => accepts,
+): readonly (readonly Translated[])[] {
   const names: string[] = [];
   const statements: Expression[] = [];
   let rest: Expression = parse(source);
@@ -733,7 +743,7 @@ export function translate(source: string): readonly (readonly Translated[])[] {
   const written = [...definers.values()].flatMap(({ name, value }) =>
     value.kind === "lambda" ? [{ name, lambda: value }] : [],
   );
-  const versions: Versions = { wanted: [], written };
+  const versions: Versions = { wanted: [], written, misread };
   const defined = new Set<number>();
   let scope: Scope = new Map();
   for (const group of groupsOf(definers)) {
@@ -870,7 +880,7 @@ function together(
   functions: readonly Function[],
   outer: Scope,
   before: readonly Definition[],
-  { wanted: versions, written }: Versions,
+  { wanted: versions, written, misread }: Versions,
 ): readonly Translated[] {
   let scope = outer;
   for (const { name, lambda } of functions)
@@ -910,6 +920,8 @@ function together(
     before,
     special,
     callsItself: new Set(),
+    asTypes: new Set(),
+    misread,
     isRelation: (name) => functions.some((each) => each.name === name) || directions.has(name),
     withFunctions: (of, given, captured) => {
       const known = usable().find(
@@ -952,7 +964,7 @@ function together(
       return name;
     },
   };
-  const translated = functions.map((each) => one(each, scope, context));
+  const translated = functions.map((each) => withTypes(one(each, scope, context), scope, context));
   const turned: Translated[] = [];
   for (const make of needed) turned.push(make());
   const group = [...turned, ...translated];
@@ -979,6 +991,9 @@ interface Context {
   readonly special: readonly Wanted[];
   /** Functions without a name that were found to call themselves. */
   readonly callsItself: Set<Lambda>;
+  /** Functions of the program that the function's claims mention as types. */
+  readonly asTypes: ReadonlySet<string>;
+  readonly misread: Misread;
   /** Whether a function of this group can be called as a relation. */
   readonly isRelation: (name: string) => boolean;
   /** The relation of a function for these functions as arguments. */
@@ -995,6 +1010,7 @@ interface Context {
 interface Versions {
   readonly wanted: Wanted[];
   readonly written: readonly Function[];
+  readonly misread: Misread;
 }
 /** The name that a term gives to a function in it, if the function is there. */
 function placeOf(lambda: Lambda, term: unknown): { readonly name: string | null } | null {
@@ -1068,18 +1084,27 @@ function one({ name, lambda }: Function, scope: Scope, context: Context): Transl
     const { functions, backwards, typeOf } = context;
     const arity = argumentNames(lambda).length;
     const { assumed, names } = functionParameters(name, lambda, scope, typeOf);
-    const args = Array.from({ length: arity }, (_, at) => at);
-    const translator = new Translator(name, arity + 1, givenOf(assumed), [], context);
-    const body = translator.whole(lambda, args, arity, scope);
-    if (translator.hasFunction(arity))
-      throw new Unsupported("it gives a function, which is checked where it is used");
-    const recursive = functions.length > 1 || callsIn(body).has(name);
-
     const readings = acceptedBy(lambda, scope, arity, names, typeOf);
     const [reading] = readings;
     if (reading === undefined) throw new Unsupported("a parameter that accepts nothing");
     if (readings.length > 1 && lambda.range !== undefined)
       throw new Unsupported("a declared range with alternatives in a parameter");
+    // The program itself has no types to read.
+    const isRead = name !== mainName;
+    const accepts = readings.map(({ claims }) =>
+      isRead ? context.misread(claims, arity) : claims,
+    );
+    const gives = rangeOf(lambda, scope, reading, place(arity));
+    // A type that is not taken apart is called, so that the call says of a
+    // value just what is claimed of it.
+    const asTypes = namesIn([...accepts, ...gives].flat());
+    const args = Array.from({ length: arity }, (_, at) => at);
+    const own = { ...context, asTypes };
+    const translator = new Translator(name, arity + 1, givenOf(assumed), [], own);
+    const body = translator.whole(lambda, args, arity, scope);
+    if (translator.hasFunction(arity))
+      throw new Unsupported("it gives a function, which is checked where it is used");
+    const recursive = functions.length > 1 || callsIn(body).has(name);
     const group = new Set(recursive ? functions.map((each) => each.name) : []);
     return {
       kind: "definition",
@@ -1089,12 +1114,19 @@ function one({ name, lambda }: Function, scope: Scope, context: Context): Transl
       recursive,
       opaque: recursive || lambda.range !== undefined,
       ...lower(name, body, arity, severalIn(context, assumed), testsIn(context), group, backwards),
-      accepts: readings.map(({ claims }) => claims),
+      accepts,
       count: countOf(lambda),
-      gives: rangeOf(lambda, scope, reading, place(arity)),
+      gives,
       assumed,
     };
   });
+}
+function withTypes(made: Translated, scope: Scope, context: Context): Translated {
+  if (made.kind === "refused" || made.name === mainName) return made;
+  const { name, lambda } = made;
+  const own = { name: `${name}'s types`, lambda: onlyTypes(lambda) };
+  const types = one(own, scope, { ...context, misread: (accepts) => accepts });
+  return types.kind === "refused" ? { ...types, name, lambda } : { ...made, types };
 }
 /**
  * Translate a function, or say why it is not covered. When another function
@@ -1141,12 +1173,14 @@ function oneGiven({ name, of, given, captured }: WithFunctions, context: Context
     const [reading] = readings;
     if (reading === undefined) throw new Unsupported("a parameter that accepts nothing");
     const several = severalIn(context, []);
+    // Its calls are checked one by one, so nobody asks what else its types accept.
+    const { types: _, ...rest } = of;
     return {
-      ...of,
+      ...rest,
       name,
       arity: result,
       ...lower(name, body, result, several, testsIn(context), new Set([name]), context.backwards),
-      accepts: readings.map(({ claims }) => claims),
+      accepts: readings.map(({ claims }) => context.misread(claims, arity)),
       gives: rangeOf(lambda, scope, reading, place(result)),
       assumed: [],
       special: { kind: "given", of: of.name, captured },
@@ -1186,7 +1220,7 @@ function oneMade({ name, of, closure, captured }: Made, context: Context): Trans
       recursive: callsIn(body).has(name),
       opaque: true,
       ...lower(name, body, result, several, testsIn(context), new Set([name]), backwards),
-      accepts: readings.map(({ claims }) => claims),
+      accepts: readings.map(({ claims }) => context.misread(claims, arity)),
       count: countOf(lambda),
       gives: rangeOf(lambda, scope, reading, place(result)),
       assumed: [],

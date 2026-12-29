@@ -36,9 +36,11 @@ export interface Helper {
   readonly tuple: number | null;
   /**
    * A tuple of what the loop finds, the first find, each item with its index,
-   * or each answer of a goal.
+   * each answer of a goal, or an item that is given back if it passes a test.
    */
-  readonly result: "tuple" | "first" | "items" | "answers";
+  readonly result: "tuple" | "first" | "items" | "answers" | "test";
+  /** The input that is an item, for a test. The caller's place is its tuple. */
+  readonly item?: number;
   /** How many values the result has, if it is a tuple of a known length. */
   readonly parts: number | null;
   readonly body: Goal;
@@ -546,7 +548,8 @@ class Lowering {
     own: number,
     known: Known,
   ): Goal {
-    const every = this.everyItem(goals, use, whole, known);
+    const every =
+      this.everyItem(goals, use, whole, known) ?? this.testItems(goals, use, whole, own, known);
     if (every !== null) return every;
     const plan = planFor(goals, known);
     if (this.givesSeveral(goals)) return this.collectAnswers(goals, use, whole, own, known);
@@ -616,16 +619,7 @@ class Lowering {
     const at = this.shared.tests.get(call.callee);
     if (at === undefined || call.take !== undefined || !goals.includes(search)) return null;
     // Places that are the same as the item, and as the result of the test.
-    const equalTo = (place: number): ReadonlySet<number> => {
-      const found = new Set([place]);
-      for (let size = 0; size < found.size;) {
-        size = found.size;
-        for (const each of [...goals, ...body])
-          if (each.kind === "same" && (found.has(each.left) || found.has(each.right)))
-            found.add(each.left).add(each.right);
-      }
-      return found;
-    };
+    const equalTo = (place: number) => equalPlaces(place, [...goals, ...body]);
     const { args, callee } = call;
     const [result = whole] = args.slice(-1);
     const item = equalTo(search.result);
@@ -643,6 +637,64 @@ class Lowering {
     const given = args.slice(0, -1).map((place, index) => (index === at ? search.tuple : place));
     return all([
       { kind: "call", callee, args: [...given, found], take: { each: at } },
+      same(whole, found),
+    ]);
+  }
+
+  /**
+   * `for (x: xs) { x > 0; x }` gives back xs itself if every item passes. The
+   * body becomes a helper that gives back its item, which the last goal makes
+   * sure of. A loop on the index could only say what holds from there on.
+   */
+  private testItems(
+    goals: readonly Goal[],
+    use: Use,
+    whole: number,
+    own: number,
+    known: Known,
+  ): Goal | null {
+    if (use.kind !== "for") return null;
+    const search = searchGivenBack(goals, use.body, use.item, own);
+    if (search === null || !known.has(search.tuple)) return null;
+    const names = goals.filter((goal) => goal !== search);
+    const isItem = same(use.item, search.result);
+    const body = all([...names, use.body, isItem]);
+    const recurs = [...callsIn(body)].some((name) => this.shared.recursive.has(name));
+    if (recurs || this.givesSeveral([body])) return null;
+    const inside = new Set(known).add(search.result);
+    const { captured, inputs, rename } = this.scopeOf([body], own, inside, []);
+    const { inner, to } = rename(inputs + 1);
+    const item = captured.indexOf(search.result);
+    const tested = inner.sequence(steps(move(all([...names, use.body]), to)), upTo(inputs));
+    // The checker has to show that the condition leaves nothing out, and that the
+    // body gives back the item. So it doesn't matter if this looked wrongly.
+    const surely = (goal: Goal): Goal => ({
+      kind: "once",
+      mayFail: false,
+      own: inner.fresh(),
+      goal,
+    });
+    const first = names.length;
+    const [before, after] = [steps(tested).slice(0, first), steps(tested).slice(first)];
+    const given = captured.map((place, at) => (at === item ? search.tuple : place));
+    const helper = {
+      inputs,
+      captured: given,
+      tuple: null,
+      result: "test",
+      item,
+      parts: null,
+      body: all([
+        { kind: "once", mayFail: false, own: inputs + 1, goal: all(before) },
+        ...after,
+        surely(move(isItem, to)),
+        same(inputs, item),
+      ]),
+    } as const;
+    const callee = this.add(inner.owner, helper, captured);
+    const found = this.fresh();
+    return all([
+      { kind: "call", callee, args: [...given, found], take: { each: item } },
       same(whole, found),
     ]);
   }
@@ -912,6 +964,62 @@ class Lowering {
     return this.add(name, helper, []);
   }
 }
+/**
+ * The search of a loop that goes through a whole tuple and only gives back its
+ * items, so that the loop gives back the tuple. An inner loop may do the same
+ * with the item. The places from `own` on belong to the loop.
+ */
+function searchGivenBack(
+  goals: readonly Goal[],
+  body: Goal,
+  result: number,
+  own: number,
+): Item | null {
+  const isPlain = ({ kind }: Goal) => kind === "same" || kind === "called";
+  const [search, ...others] = goals.filter((goal) => !isPlain(goal));
+  if (search?.kind !== "item" || others.length > 0) return null;
+  const tested = [...goals.filter((goal) => goal !== search), ...steps(body)];
+  const isLocal = search.index >= own && search.result >= own && search.index !== search.result;
+  if (!isLocal || placesIn(all(tested)).has(search.index)) return null;
+  // `x = k` in the condition leaves items out. Only new names are allowed there.
+  if (!onlyNames(goals, (place) => place < own || place === search.result)) return null;
+  const inner = tested.flatMap((goal) => {
+    if (goal.kind !== "for") return [];
+    const found = searchGivenBack(steps(goal.condition), goal.goal, goal.item, goal.own);
+    return found === null ? [] : [same(goal.whole, found.tuple)];
+  });
+  return equalPlaces(search.result, [...tested, ...inner]).has(result) ? search : null;
+}
+/** Whether no two places with a value of their own are compared, also not through others. */
+function onlyNames(goals: readonly Goal[], hasValue: (place: number) => boolean): boolean {
+  const places = [...placesIn(all(goals.filter(({ kind }) => kind === "same")))];
+  const equations = goals.filter(({ kind }) => kind === "same");
+  return places
+    .filter(hasValue)
+    .every((place) => [...equalPlaces(place, equations)].filter(hasValue).length === 1);
+}
+/** The places that these goals say are the same as this one. */
+export function equalPlaces(place: number, goals: readonly Goal[]): ReadonlySet<number> {
+  const found = new Set([place]);
+  const within = (goal: Goal, before: readonly Goal[] = []): ReadonlySet<number> =>
+    new Set([...found].flatMap((each) => [...equalPlaces(each, [...before, ...steps(goal)])]));
+  for (let size = 0; size < found.size;) {
+    size = found.size;
+    for (const goal of goals)
+      if (goal.kind === "same") {
+        if (found.has(goal.left) || found.has(goal.right)) found.add(goal.left).add(goal.right);
+      } else if (goal.kind === "if") {
+        // What both branches say holds after them. One that fails says nothing.
+        const yes = within(goal.thenGoal, steps(goal.condition));
+        const no = within(goal.elseGoal);
+        const both = fails(goal.thenGoal) ? no : fails(goal.elseGoal) ? yes : common(yes, no);
+        for (const each of both) found.add(each);
+      }
+  }
+  return found;
+}
+const common = (one: ReadonlySet<number>, other: ReadonlySet<number>): ReadonlySet<number> =>
+  new Set([...one].filter((place) => other.has(place)));
 /** How many of the first ones satisfy a test. */
 const count = <T>(all: readonly T[], test: (each: T) => boolean): number => {
   const end = all.findIndex((each) => !test(each));

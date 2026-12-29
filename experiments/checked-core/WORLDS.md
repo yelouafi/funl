@@ -64,10 +64,11 @@ is extracted from that same Coq code.
 | Coq, extraction, js_of_ocaml                                                      | yes     | anything                                  |
 | Translation from funl                                                             | **yes** | something is proved about another program |
 | Joining relations that call each other (`groups.ts`), and printing (`explain.ts`) | yes     | the sentence says more than was proved    |
+| Reading a type as claims (`types.ts`), see below for functions as parameters      | no      | a function isn't proved                   |
 | Guesses of facts and measures                                                     | no      | a function isn't proved                   |
 | Search for useful consequences                                                    | no      | a function isn't proved                   |
 
-The translation (`translate.ts`, `meaning.ts`, `loops.ts`, `types.ts`) is the
+The translation (`translate.ts`, `meaning.ts`, `loops.ts`) is the
 weak link. It is tested, not proved: the proved functions run on both the
 Machine and the Coq evaluator, and the answers and their order have to agree
 with each other and with the promise. `scripts/worlds-corpus.ts` does this for the
@@ -107,6 +108,62 @@ t(v: any)<decides> := … if (v := 7) then { v } else { v }     # another v
 What a function looks like is only a guess now. The loop is accepted if it is
 proved that the function gives back its argument. The fuzzer writes such types
 too.
+
+### Types are run, not only read
+
+To prove something of `f(x: nat)`, the checker needs to know what `nat` accepts, as
+claims about x. `types.ts` reads those from the text of the type. For a long
+time that was trusted, and most of the serious errors were in it: a type was said to
+accept less than it does, so the function was proved for too few arguments.
+
+Now two things are proved of every function:
+
+1. for all that its types are **said to accept**, it does what it promises,
+2. its types, run on their own, **reject everything else** and don't get stuck.
+
+For the second, the function is also translated without its body, so that only the
+types run. If too little is said to be accepted, some other argument gets past
+them, and that proof fails. If too much is said, the first proof fails, or the
+function also keeps its promise for the arguments that the types reject. Before a call is
+called WRONG, the Machine runs the types on it, so a wrong reading can't
+accuse a right function either.
+
+A first version of this asked in 2 that the whole function gives no answer. A
+review showed what that hides: `f(x: int): int := { x > 0; x }` gives no answer for 0,
+which breaks its promise. If `int` were read as "an integer above 0", that would have
+counted as rejecting 0.
+
+This was tested by reading types wrongly on purpose: leaving out a claim, saying the
+opposite, or adding one. `--misread` does this for random programs, and a test
+does it for every claim of four small ones. Without the second proof this finds
+false proofs quickly (37 of 287 functions), with it none so far.
+
+This relies on two things. Where a function's types end and its body begins is taken
+from the parser, as the Machine does. And if the types reject known arguments, a call
+gives no answer, whatever the body is: the Machine lets a failure win over a step
+that is stuck.
+
+Two things are outside of this. Local functions have only the first proof,
+and the checker shows for each call of one that its arguments are among those. The type
+of a parameter that is a function, as in `f: type{(:int) => :int}`, can't be run on
+all functions. It is still trusted, but only for what is printed about
+the function on its own: each call with a known function is proved again for that
+function.
+
+The second proof cost nothing in the end: the same functions of the guide and the
+examples are proved. It needed two changes, which also simplify other proofs:
+
+- `for (x: xs) { int[x] }` was a loop on the index, so what it says could only be said
+  of the items from there on. Now the body is a test of one item, and the loop
+  gives an answer if each item passes. It gives back xs itself.
+- A type that isn't read as claims about its parts was copied into the function.
+  Now it is called.
+
+The first of these brought a new error with it, which the same review found:
+`for (x: xs; x = k) { x }` leaves items out, and was taken for a test. All tests and
+random programs had passed. Whether a loop is a test is still
+decided by its form, but it isn't relied on now. The checker has to show that the condition
+leaves nothing out and that the body gives back the item.
 
 ### What the tests can notice
 
@@ -340,8 +397,10 @@ four:
 - Three have a real mistake, which the checker showed with a call that gets stuck
   on the Machine: `m: tuple` allows a matrix with a number as a row, for example.
   With small changes, in up to three places, two of them are proved.
-- The third of these is a selection sort. It ends, as removing an item makes the
-  tuple shorter, but the checker doesn't see that. **This is its own weakness.**
+- The third of these is a selection sort. Its `remove[xs, m]` gives back xs if m
+  isn't in it, so the sort only ends because `smallest` gives an item of xs. The
+  checker doesn't see that. With a `remove` that fails if there is nothing to remove,
+  selection sort is proved.
 - One calls a function that is declared `<decides>` but never fails for that call,
   where an answer is promised. The Verse language refuses that as well: the effect
   that is declared is all that a caller may know. The calculus has no declared

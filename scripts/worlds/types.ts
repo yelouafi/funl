@@ -4,7 +4,7 @@
 // 0 is at most n. A pattern with a choice, `x := (3 | 4)`, gives several
 // readings, and accepts a value if one of them does.
 import type { Atom, Expression } from "../../src/index.ts";
-import type { Claim, Term } from "./core.ts";
+import type { Claim, Operator, Term } from "./core.ts";
 import { argumentNames, closureOf, parameterName, staticOf, valueOf } from "./meaning.ts";
 import type {
   Closure,
@@ -80,6 +80,19 @@ const name = (known: Known, variable: string, term: Term): Known => ({
   ...known,
   known: new Map(known.known).set(variable, term),
 });
+/** The result of an operation, worked out if both sides are constants. */
+function arithmetic(operator: Operator, left: Term, right: Term): Term {
+  if (left.kind !== "constant" || right.kind !== "constant")
+    return { kind: "arithmetic", operator, left, right };
+  switch (operator) {
+    case "+":
+      return constant(left.value + right.value);
+    case "-":
+      return constant(left.value - right.value);
+    case "*":
+      return constant(left.value * right.value);
+  }
+}
 const negated = (claim: Claim): Claim => ({ ...claim, truth: !claim.truth });
 /** One reading for each way that some claim fails after those before it. */
 export const failures = (claims: Conditions): readonly Conditions[] =>
@@ -131,7 +144,7 @@ export function read(expression: Expression, scope: Scope, known: Known): readon
       return readAll([expression.left, expression.right], scope, known).map(
         ({ values: [left = constant(0n), right = constant(0n)], ...rest }) => ({
           ...rest,
-          value: { kind: "arithmetic", operator: expression.operator, left, right },
+          value: arithmetic(expression.operator, left, right),
         }),
       );
     case "compare":

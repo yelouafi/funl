@@ -38,17 +38,19 @@ function withMain(program: Expression, main: Expression, defined: Scope): Expres
 }
 type Counted = { readonly steps: number };
 export type Run = { readonly answers: readonly string[] } | { readonly stopped: string };
+const packed = (atoms: readonly Atom[]): Atom => {
+  const [only] = atoms;
+  return atoms.length === 1 && only !== undefined ? only : { kind: "tuple", items: atoms };
+};
+const applied = (callee: Atom, atoms: readonly Atom[]): Expression => ({
+  kind: "apply",
+  callee,
+  argument: packed(atoms),
+});
 /** `name[args]`, or for a function run backwards `exists a { r = name[a]; a }`. */
 function callOf({ name, backwards }: Called, args: readonly Value[]): Expression {
-  const packed = (atoms: readonly Atom[]): Atom => {
-    const [only] = atoms;
-    return atoms.length === 1 && only !== undefined ? only : { kind: "tuple", items: atoms };
-  };
-  const apply = (callee: string, atoms: readonly Atom[]): Expression => ({
-    kind: "apply",
-    callee: { kind: "variable", name: callee },
-    argument: packed(atoms),
-  });
+  const apply = (callee: string, atoms: readonly Atom[]) =>
+    applied({ kind: "variable", name: callee }, atoms);
   const given = args.map(atom);
   if (backwards === undefined) return apply(name, given);
   const unknown: Atom[] = [];
@@ -88,6 +90,9 @@ export function machineRun(
     definition.name === mainName
       ? program
       : withMain(program, callOf(definition, args), scopeWith(definition));
+  return runInTime(main, steps);
+}
+function runInTime(main: Expression, steps: number): Run & Counted {
   const machine = new Machine(main);
   const began = performance.now();
   for (let done = 0; ;) {
@@ -99,6 +104,18 @@ export function machineRun(
     const isOver = done >= steps || performance.now() - began > mostTime;
     if (status !== "limited" || isOver) return { stopped: status, steps: done };
   }
+}
+/** Whether the Machine finds that the types of the parameters reject these values. */
+export function rejectedByTypes(
+  source: string,
+  definition: Definition,
+  args: readonly Value[],
+): boolean {
+  if (definition.types === undefined) return false;
+  const { lambda } = definition.types;
+  const main = withMain(parse(source), applied(lambda, args.map(atom)), scopeOf(lambda));
+  const run = runInTime(main, 10_000);
+  return "answers" in run && run.answers.length === 0;
 }
 /** The definitions that a call needs: the function's own, and itself. */
 const scopeWith = ({ lambda, backwards }: Called): Scope => {
@@ -353,7 +370,6 @@ export function compare(source: string, proof: Proof, most = 200): Comparison {
   const problems: string[] = [];
   const unfinished: string[] = [];
   let runs = 0;
-  let outside = 0;
   let tried = 0;
   const { outcome, name, definition } = proof;
   if (outcome.kind !== "proved" || definition === undefined) return { runs, problems, unfinished };
@@ -369,15 +385,8 @@ export function compare(source: string, proof: Proof, most = 200): Comparison {
     );
     const fits = fitting.length > 0;
     const call = `${name}[${args.map(valueText).join(", ")}]`;
-    if (!fits && !outcome.rejectsOthers) {
-      // What is said to be accepted has to be all that is. The function might
-      // be proved for less than its types accept.
-      if (outside++ >= most) continue;
-      const { steps: _, ...machine } = machineRun(source, definition, args);
-      if ("stopped" in machine ? machine.stopped !== "limited" : machine.answers.length > 0)
-        problems.push(`${call}: not accepted, but the Machine gives ${JSON.stringify(machine)}`);
-      continue;
-    }
+    if (!fits && !rejectedByTypes(source, definition, args))
+      problems.push(`${call}: accepted, though its types were not read so`);
     runs++;
     const { steps: _, ...machine } = machineRun(source, definition, args);
     if ("stopped" in machine && machine.stopped === "limited") {

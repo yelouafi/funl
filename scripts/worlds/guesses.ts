@@ -105,8 +105,17 @@ export function helperGuesses(
   helper: Helper,
   needs: Conditions,
   types: readonly string[],
+  hoped: Conditions,
 ): readonly Claim[] {
-  const { inputs, result, tuple } = helper;
+  const { inputs, result, tuple, item } = helper;
+  // What is said of the item is said of every item where the test is called.
+  if (item !== undefined) {
+    const { [item]: of = place(item) } = upTo(inputs).map(place);
+    return distinct([...guesses(inputs, needs, of), ...ofTypes(of, types), ...hoped]).filter(
+      (claim) =>
+        !((claim.kind === "equal" || claim.kind === "at most") && same(claim.left, claim.right)),
+    );
+  }
   const whole = place(inputs);
   const left = remaining(helper);
   return distinct([
@@ -125,6 +134,21 @@ export function helperGuesses(
   ]).filter((claim) => !shapeOf(helper).some((other) => same(claim, other)));
 }
 
+/** Claims about every item of a tuple as claims about the one that a test is given. */
+export const aboutItem = (
+  claims: Conditions,
+  item: number,
+  to: (outer: number) => number | null = (outer) => outer,
+): readonly Claim[] =>
+  claims.flatMap((claim) => {
+    if (claim.kind !== "each" || claim.of.kind !== "place" || to(claim.of.place) !== item)
+      return [];
+    const moved = moveClaim(claim.item, (at) => {
+      const found = at === 0 ? item : to(at - 1);
+      return found === null || (at > 0 && found === item) ? null : place(found);
+    });
+    return moved === null ? [] : [moved];
+  });
 /** The index is an integer, and not past the end of the tuple. */
 export const indexNeeds = ({ tuple }: Helper): Conditions =>
   tuple === null

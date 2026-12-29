@@ -37,6 +37,11 @@ export interface Definition {
   readonly gives: readonly Conditions[];
   /** Parameters that are functions, which the body calls by these promises. */
   readonly assumed: readonly Assumed[];
+  /**
+   * The function without what follows its parameters. It gives 0 if their types
+   * accept the arguments. This is what the types mean, however they were read.
+   */
+  readonly types?: Definition;
   /** For a function run backwards: which one, and which of its places are known. */
   readonly backwards?: Direction;
   /** The relation without its comparisons, which has to end as well. */
@@ -115,15 +120,20 @@ export const bind = (scope: Scope, name: string, meaning: Meaning): Scope =>
   new Map(scope).set(name, meaning);
 
 /** The functions that claims about these definitions use as types. */
-export function typesIn(definitions: readonly Definition[]): ReadonlySet<string> {
+export const typesIn = (definitions: readonly Definition[]): ReadonlySet<string> =>
+  namesIn(
+    definitions
+      .flatMap(({ accepts, gives, assumed }) => [{ accepts, gives }, ...assumed])
+      .flatMap(({ accepts, gives }) => [...accepts, ...gives].flat()),
+  );
+/** The functions that claims mention as types. */
+export function namesIn(claims: readonly Claim[]): ReadonlySet<string> {
   const names = new Set<string>();
   const visit = (claim: Claim): void => {
     if (claim.kind === "accepted") names.add(claim.by);
     if (claim.kind === "each") visit(claim.item);
   };
-  for (const { accepts, gives, assumed } of definitions)
-    for (const each of [{ accepts, gives }, ...assumed])
-      [...each.accepts, ...each.gives].flat().forEach(visit);
+  claims.forEach(visit);
   return names;
 }
 
@@ -140,6 +150,21 @@ export function parameterName({ parameter }: Lambda): string {
   return parameter.name;
 }
 
+/** The function that only runs the types of its parameters, and gives 0. */
+export function onlyTypes(lambda: Lambda): Lambda {
+  const { names, matches } = bodySpine(lambda.body, lambda.declared?.domain ?? 0);
+  const { range: _, ...rest } = lambda;
+  const zero: Expression = { kind: "integer", value: 0n };
+  const checks = matches.reduceRight<Expression>(
+    (second, first) => ({ kind: "sequence", first, second }),
+    zero,
+  );
+  const body = names.reduceRight<Expression>(
+    (inner, name) => ({ kind: "exists", name, body: inner }),
+    checks,
+  );
+  return { ...rest, body };
+}
 export const matchesOf = (lambda: Lambda): readonly Expression[] =>
   bodySpine(lambda.body, lambda.declared?.domain ?? 0).matches;
 /** The names of the arguments, from the tuple that the parameter equals. */

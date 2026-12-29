@@ -1,8 +1,18 @@
 // Random funl programs. Whatever is proved of them has to be true on the
 // Machine: that a call ends, how many answers it has and which.
-// node scripts/worlds-fuzz.ts [seed] [programs] [--types | --values | --tests]
+// node scripts/worlds-fuzz.ts [seed] [programs] [--types | --values | --tests | --misread]
 import { parse } from "../src/index.ts";
 import { compare } from "./worlds/compare.ts";
+import {
+  dependent,
+  dependentUnseen,
+  madeByOthers,
+  ordinary,
+  typed,
+  typedUnseen,
+  unseen,
+} from "./worlds/examples.ts";
+import { randomMisread } from "./worlds/misread.ts";
 import { approved, findCall, unprovedCallee } from "./worlds/explain.ts";
 import { proveProgram } from "./worlds/prove.ts";
 import { testProgram } from "./worlds/randomTests.ts";
@@ -17,6 +27,8 @@ const withTypes = process.argv.includes("--types");
 const withValues = process.argv.includes("--values");
 /** Only types that are tests, and functions that take them. */
 const withTests = process.argv.includes("--tests");
+/** Programs from the examples too, with types that are read wrongly on purpose. */
+const withMisreading = process.argv.includes("--misread");
 
 let state = seed * 7919;
 /** Mulberry32, so that a seed names a run. */
@@ -203,6 +215,16 @@ function value(kind: Kind, scope: Scope, depth: number): string {
         return `for (${item}i: int; ${item} := ${from}[${item}i]; ${test}) { ${inner("any", inside)} }`;
       },
       () => `all { ${inner("any")} }`,
+      // A loop that gives back its items, but maybe not all of them.
+      () => {
+        const known = simple(one(["int", "any"]), scope);
+        const test = one([
+          `${item} = ${known}`,
+          `${item}k := ${known}; ${item} = ${item}k`,
+          `int[${item}]`,
+        ]);
+        return `for (${item}: ${simple("tuple", scope)}; ${test}) { ${item} }`;
+      },
       () => {
         const inside = withName(scope, item, "any");
         return `all { ${item} := (:${simple("tuple", scope)}); ${inner("any", inside)} }`;
@@ -277,24 +299,40 @@ function program(): string {
   return `${prelude}\n${texts.join(";\n")};\n${main}`;
 }
 
+const examples = [
+  ...ordinary,
+  ...unseen,
+  ...typed,
+  ...typedUnseen,
+  ...madeByOthers,
+  ...dependent,
+  ...dependentUnseen,
+];
 const totals = { proved: 0, refused: 0, unsupported: 0 };
 const reasons = new Map<string, number>();
 let invalid = 0;
 let runs = 0;
 let unexplained = 0;
 let unfinished = 0;
+let misreadTypes = 0;
 let slowest = 0;
 let proving = 0;
 const began = performance.now();
 const problems: string[] = [];
 for (let at = 0; at < wanted; at++) {
-  const source = withTests
-    ? testProgram({ chance, one })
-    : withValues
-      ? valueProgram({ chance, one })
-      : withTypes
-        ? typedProgram({ chance, one })
-        : program();
+  const source = withMisreading
+    ? one([
+        () => one(examples),
+        () => testProgram({ chance, one }),
+        () => valueProgram({ chance, one }),
+      ])()
+    : withTests
+      ? testProgram({ chance, one })
+      : withValues
+        ? valueProgram({ chance, one })
+        : withTypes
+          ? typedProgram({ chance, one })
+          : program();
   try {
     parse(source);
   } catch (error) {
@@ -304,7 +342,9 @@ for (let at = 0; at < wanted; at++) {
   }
   if (process.env["TRACE"] !== undefined) console.log(`${at}:\n${source}`);
   const start = performance.now();
-  const proofs = proveProgram(source);
+  const { misread, count: misreadings } = randomMisread({ chance, one });
+  const proofs = withMisreading ? proveProgram(source, misread) : proveProgram(source);
+  misreadTypes += withMisreading ? misreadings() : 0;
   const took = performance.now() - start;
   proving += took;
   if (took > slowest) slowest = took;
@@ -327,7 +367,7 @@ for (let at = 0; at < wanted; at++) {
       console.log(`UNFINISHED ${call}\n${source}\n`);
     unfinished += compared.unfinished.length;
     for (const problem of compared.problems.slice(0, 1)) report(`${name}: ${problem}\n${source}`);
-    if (outcome.kind === "refused" && defined !== undefined) {
+    if (outcome.kind === "refused" && defined !== undefined && !withMisreading) {
       if (unprovedCallee(proof, proofs) !== undefined) continue;
       if (findCall(source, defined, { code: proof.code, most: 60, steps: 1_500 }) !== null)
         continue;
@@ -339,6 +379,7 @@ for (let at = 0; at < wanted; at++) {
   }
 }
 console.log(Object.fromEntries([...reasons].sort((a, b) => b[1] - a[1])));
+if (withMisreading) console.log({ misreadTypes });
 console.log({ seed, ...totals, unexplained, unfinished, invalid, runs, problems: problems.length });
 const seconds = (time: number) => (time / 1000).toFixed(1);
 console.log(

@@ -2,6 +2,9 @@ import { describe, expect, it } from "vite-plus/test";
 import { compare } from "./compare.ts";
 import { approveAll } from "./core.ts";
 import { approved, explain } from "./explain.ts";
+import { atMost, constant, integer, place } from "./claims.ts";
+import type { Claim } from "./core.ts";
+import { misreadings } from "./misread.ts";
 import { proveProgram } from "./prove.ts";
 
 const split = `for (i: int; z := xs[i]; i > 0) { z }`;
@@ -12,6 +15,12 @@ const fold = `fold(f: type{(:int, :int) => :int}, z: int, xs: tuple, i: int)<dec
 
 /** Programs of which every function is proved. */
 const proved: Readonly<Record<string, string>> = {
+  "loops that leave out what is not equal": `
+    f(xs: tuple, k: any)<decides>: tuple := for (x: xs; x = k) { x };
+    g(xs: tuple, k: any)<decides>: tuple := for (x: xs; w := k; x = w) { w };
+    h(xs: tuple, k: int)<decides>: tuple := for (x: xs) { tuple[x]; for (z: x; z = k) { z } };
+    r(xs: tuple): tuple := for (x: xs; y := x) { y };
+    (f[(1, 2), 1], g[(1, 2), 1], h[((1, 2),), 1], r[(1, 2)])`,
   "a natural number that gets smaller": `nat(x: int)<decides> := { x >= 0; x };
     fib(n: nat): nat := if (n < 2) then { n } else { fib[n - 1] + fib[n - 2] }; fib[7]`,
   "two arguments, one after the other": `ack(m: int, n: int)<decides>: int := {
@@ -229,6 +238,10 @@ const untrueMade: Readonly<Record<string, string>> = {
 };
 /** Programs with a function that goes wrong, and the call that shows it. */
 const wrong: Readonly<Record<string, readonly [string, string]>> = {
+  "leaves items out of a loop": [
+    `f(xs: tuple, y: int): int := if (ys := for (x: xs; x = y) { x }) then { if (ys = xs) then { 1 } else { 0[0] } } else { 2 }; 0`,
+    "f[(1,), 0] gets stuck",
+  ],
   "gets stuck": ["f(x: int): int := exists y { x + y = 3; 1 }; f[1]", "f[0] gets stuck"],
   "gives two answers": ["f(x: int): int := (x | 2); f[1]", "f[0] gives 2 answers"],
   "may give no answer": ["f(x: int): int := { x > 0; x }; f[1]", "f[0] gives no answer"],
@@ -355,6 +368,51 @@ describe("the proved checker", () => {
     const proofs = proveProgram(source);
     const texts = proofs.map((proof) => explain(source, proof, proofs));
     expect(texts[0]).toContain(`WRONG: ${call}`);
+  });
+
+  it.each([
+    `nat(x: int)<decides> := { x >= 0; x }; f(n: nat): nat := n + 1; f[1]`,
+    `ints(a: tuple)<decides> := for (x: a) { int[x] };
+     first(xs: ints): int := if (x := xs[0]) then { x } else { 0 }; first[(1, 2)]`,
+    `vec(n: int) := ((xs: any)<decides> => { if (xs = ()) then { n = 0; xs } else {
+       n > 0; exists h, r { xs = (h, r); int[h]; vec[n - 1][r]; xs } } });
+     head(n: int, xs: vec[n]): any := if (n > 0) then { xs[0] } else { () }; head[1, (3, ())]`,
+    `f(x: any, y := (x | 0)) := y; f[1, 0]`,
+  ])("relies on no reading of a type: %#", (source) => {
+    /** The proofs if one function's types are read wrongly in one way, if there is such a way. */
+    const readWrongly = (wanted: number, way: number) => {
+      let at = 0;
+      let isWrong = false;
+      const proofs = proveProgram(source, (accepts) => {
+        const other = at++ === wanted ? misreadings(accepts)[way] : undefined;
+        isWrong ||= other !== undefined;
+        return other ?? accepts;
+      });
+      return isWrong ? proofs : null;
+    };
+    let tried = 0;
+    for (const wanted of proveProgram(source).keys())
+      for (let way = 0; ; way++) {
+        const proofs = readWrongly(wanted, way);
+        if (proofs === null) break;
+        tried++;
+        expect(proofs.flatMap((proof) => compare(source, proof, 30).problems)).toEqual([]);
+      }
+    expect(tried).toBeGreaterThan(1);
+  });
+
+  it("does not say that a function succeeds if its types were read too narrowly", () => {
+    const source = "f(x: int): int := { x > 0; x }; f[1]";
+    const positive: Claim = atMost(constant(1n), place(0));
+    const [proof] = proveProgram(source, (accepts) => [...accepts, positive]);
+    expect(proof?.outcome.kind).toBe("refused");
+  });
+  it("calls nothing wrong that the types reject, if they were read too widely", () => {
+    const source = "nat(x: int)<decides> := { x >= 0; x }; f(n: nat): nat := n; f[1]";
+    const proofs = proveProgram(source, (_, arity) => (arity === 1 ? [integer(place(0))] : []));
+    const texts = proofs.map((proof) => explain(source, proof, proofs));
+    expect(texts[1]).toContain("f: not proved");
+    expect(texts.join()).not.toContain("WRONG");
   });
 
   it("does not approve a promise that was not proved", () => {

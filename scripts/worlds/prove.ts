@@ -20,7 +20,7 @@ import {
   upTo,
 } from "./claims.ts";
 import { complaint, plausible, within } from "./core.ts";
-import type { Claim, Complaint, CorePromise, Count, Relation, Term } from "./core.ts";
+import type { Claim, Complaint, CorePromise, Count, Goal, Relation, Term } from "./core.ts";
 import {
   alone,
   connected,
@@ -33,6 +33,7 @@ import {
 } from "./groups.ts";
 import type { Body, Layout, Links } from "./groups.ts";
 import {
+  aboutItem,
   byEmptiness,
   guesses,
   helperGuesses,
@@ -44,11 +45,11 @@ import {
   splits,
 } from "./guesses.ts";
 import type { Helper } from "./loops.ts";
-import { callsIn, returningIn } from "./loops.ts";
+import { callsIn, equalPlaces, returningIn } from "./loops.ts";
 import { typesIn } from "./meaning.ts";
 import type { Assumed, Conditions } from "./meaning.ts";
 import { isDefinition, translate } from "./translate.ts";
-import type { Definition } from "./translate.ts";
+import type { Definition, Misread } from "./translate.ts";
 import { failures, returnsArgument } from "./types.ts";
 
 /** What is said of a function, about its own places: arguments, then result. */
@@ -64,6 +65,8 @@ export interface Refusal {
   /** The function, or one of its helpers, and where its places are. */
   readonly member: string;
   readonly layout: Layout;
+  /** Whether this is about arguments that the types are said not to accept. */
+  readonly isOutside?: true;
 }
 export type Outcome =
   | { readonly kind: "unsupported"; readonly what: string }
@@ -73,8 +76,11 @@ export type Outcome =
       /** One for each way to accept the arguments. */
       readonly cases: readonly Case[];
       readonly measure: readonly Term[];
-      /** Whether a call with other arguments is proved to give no answer. */
-      readonly rejectsOthers: boolean;
+      /**
+       * The code of the proofs that the types accept no other arguments. A
+       * local function has none: it is only called where its needs are proved.
+       */
+      readonly outside: readonly (readonly Relation[])[];
     };
 export interface Proof {
   readonly name: string;
@@ -125,7 +131,6 @@ interface Checked {
     readonly layout: Layout;
     readonly cases: readonly Case[];
     readonly measure: readonly Term[];
-    readonly rejectsOthers: boolean;
   }[];
   readonly refusals: readonly Refusal[];
 }
@@ -220,25 +225,33 @@ function check(library: Library, proposals: readonly Proposal[], depth: number):
   }
   return {
     relation: { name, promises: promisesNow(), body, depth },
-    results: current.map(({ member, layout, cases, measure, never }, at) => ({
+    results: current.map(({ member, layout, cases, measure }) => ({
       member,
       layout,
       cases,
       measure,
-      rejectsOthers: never.length === proposals[at]?.rejected.length,
     })),
     refusals,
   };
 }
 
+const certain = integer(constant(0n));
 const impossible = integer(constant(0n), false);
 /** Every way that arguments can be outside each of the alternatives. */
-function rejections(accepts: readonly Conditions[]): readonly Conditions[] {
+function rejections(accepts: readonly Conditions[]): readonly Conditions[] | null {
+  // A parameter that is a function has a place, of which nothing is claimed.
+  const isSure = (claim: Claim): boolean =>
+    claim.kind === "equal" && claim.truth && same(claim.left, claim.right);
   let ways: readonly Conditions[] = [[]];
-  for (const claims of accepts)
-    ways = ways.flatMap((way) => failures(distinct(claims)).map((each) => [...way, ...each]));
+  for (const claims of accepts) {
+    const unsure = distinct(claims).filter((claim) => !isSure(claim));
+    ways = ways.flatMap((way) => failures(unsure).map((each) => [...way, ...each]));
+    if (ways.length > mostWays) return null;
+  }
   return ways;
 }
+const mostWays = 1_000;
+/** More than these are not tried together with the function itself. */
 const mostRejections = 32;
 
 /** The functions of one argument that claims can use as types. */
@@ -270,7 +283,7 @@ function helperNeeds(
     ...definition.helpers.map((helper) => {
       const known = earlier.get(helper.name);
       const { result, inputs, name } = helper;
-      const guessed = result === "tuple" || result === "first" ? "decides" : "iterates";
+      const guessed = result === "items" || result === "answers" ? "iterates" : "decides";
       const gives = known === undefined ? shapeOf(helper) : [...known.gives, ...known.found];
       const promises = [anything(inputs, known?.count ?? guessed, gives)];
       return { name, promises, body: { kind: "yes" } } as const;
@@ -281,7 +294,7 @@ function helperNeeds(
       body: { kind: "yes" },
     },
   ]);
-  for (const { arity, accepts, body, helpers } of definitions)
+  for (const { arity, accepts, count, body, helpers } of definitions)
     // A helper comes after those inside it, so its own needs are found first.
     for (const helper of [...helpers].reverse()) {
       const calling = helpers.find((other) => other.name === helper.caller);
@@ -299,11 +312,16 @@ function helperNeeds(
           const asked = { ...anything(inputs, "iterates", []), needs: conditions };
           return plausible([...assumed, ...code], caller, asked, left, helper.name);
         }, claims);
-      const before = helper.inputs - helper.captured.length;
+      // Where nothing may be accepted, a loop may never be reached.
+      if (count === "never" && holding([certain]).length === 0) {
+        needs.set(helper.name, [impossible]);
+        continue;
+      }
+      const to = inHelper(calling?.body ?? body, helper);
       const inherited = known.flatMap((claim) => {
         const moved = moveClaim(claim, (at) => {
-          const found = helper.captured.indexOf(at);
-          return found < 0 ? null : place(found + before);
+          const found = to(at);
+          return found === null ? null : place(found);
         });
         return moved === null ? [] : [moved];
       });
@@ -312,11 +330,37 @@ function helperNeeds(
         ...inherited,
         ...possibleNeeds(helper, known, typesOf(code), holding),
       ]).filter((claim) => !always.some((other) => same(claim, other)));
-      needs.set(helper.name, [...always, ...holding(candidates)]);
+      const held = [...always, ...holding(candidates)];
+      const { item } = helper;
+      // The caller has a tuple where a test has an item.
+      const ofOthers = (claim: Claim) =>
+        moveClaim(claim, (at) => (at === item ? null : place(at))) !== null;
+      needs.set(
+        helper.name,
+        item === undefined
+          ? held
+          : [
+              ...held.filter(ofOthers),
+              ...aboutItem(
+                held.filter(({ truth }) => truth),
+                item,
+              ),
+            ],
+      );
     }
   return needs;
 }
 
+/** Where a place of the caller, or one that is said to be the same, is in a helper. */
+function inHelper(body: Goal, helper: Helper): (at: number) => number | null {
+  const goals = body.kind === "and" ? body.goals : [];
+  const before = helper.inputs - helper.captured.length;
+  return (at) => {
+    const alike = equalPlaces(at, goals);
+    const found = helper.captured.findIndex((given) => alike.has(given));
+    return found < 0 ? null : found + before;
+  };
+}
 const helperCounts: readonly Count[] = ["succeeds", "decides", "iterates"];
 /** Every choice of one item from each list, but no more than `most`. */
 function choices<T>(lists: readonly (readonly T[])[], most: number): readonly (readonly T[])[] {
@@ -406,8 +450,10 @@ function proveGroup(
           const found = guessed.filter((guess) => !gives.some((claim) => same(claim, guess)));
           return { needs: each, count, gives, found };
         });
-        const ways = withGuesses ? rejections(accepts) : [];
-        const rejected = ways.length > mostRejections ? [] : ways;
+        const ways = rejections(accepts);
+        const isTried =
+          withGuesses && count !== "never" && ways !== null && ways.length <= mostRejections;
+        const rejected = isTried ? ways : [];
         return { member, cases, rejected, measure: measure[at] ?? [] };
       }
       const relied = needs.get(name) ?? [];
@@ -418,7 +464,12 @@ function proveGroup(
               .slice(0, split.loops + 1)
               .at(-1);
       const count = helperCounts[counts.get(name) ?? 0] ?? "iterates";
-      const found = withGuesses ? helperGuesses(helper, relied, types) : [];
+      const { item } = helper;
+      const hoped =
+        item === undefined || helper.caller !== definition.name
+          ? []
+          : aboutItem(definition.accepts.flat(), item, inHelper(definition.body, helper));
+      const found = withGuesses ? helperGuesses(helper, relied, types, hoped) : [];
       const sides =
         apart === undefined
           ? [relied]
@@ -586,7 +637,7 @@ function proveWith(definitions: readonly Definition[], before: Library, split: S
       const links = new Map(library.links);
       for (const { member, layout } of results) links.set(member.name, layout);
       library = { code: [relation, ...library.code], links };
-      for (const { member, layout, cases, measure, rejectsOthers } of results) {
+      for (const { member, layout, cases, measure } of results) {
         const { name, helper, definition } = member;
         // What holds in both parts of a loop is what callers may expect.
         const [only] = cases;
@@ -596,7 +647,7 @@ function proveWith(definitions: readonly Definition[], before: Library, split: S
         const [refusal] = refusals;
         const outcome: Outcome =
           refusal === undefined
-            ? { kind: "proved", cases, measure, rejectsOthers }
+            ? { kind: "proved", cases, measure, outside: [] }
             : { kind: "refused", ...refusal };
         proofs.push({ name, definition, code: library.code, layout, outcome });
       }
@@ -674,8 +725,11 @@ function unprovedLoop(
   const known = new Map([...earlier, ...proofs.map((proof) => [proof.name, proof] as const)]);
   for (const { definition, outcome } of proofs) {
     if (definition === undefined || outcome.kind !== "proved") continue;
+    const own = new Set(definition.helpers.map(({ name }) => name));
     for (const { body } of membersOf([definition]))
       for (const [callee, at] of returningIn(body)) {
+        // A test that was made for a loop gives back its item by the way it is made.
+        if (own.has(callee)) continue;
         const proof = known.get(callee);
         if (proof === undefined || !givesBack(proof, at)) return callee;
       }
@@ -683,14 +737,47 @@ function unprovedLoop(
   return null;
 }
 
+/**
+ * Prove as well that the types of a function accept nothing else than what was
+ * read. So nothing depends on how they were read: the code runs them. If
+ * too little were said to be accepted, some other call would get past them.
+ */
+function withRest(proof: Proof, library: Library, known: ReadonlyMap<string, Definition>): Proof {
+  const { name, outcome, definition } = proof;
+  const types = definition?.types;
+  if (outcome.kind !== "proved" || definition === undefined || types === undefined) return proof;
+  const unsupported = (what: string): Proof => ({
+    name,
+    code: [],
+    outcome: { kind: "unsupported", what },
+  });
+  const ways = rejections(definition.accepts);
+  if (ways === null) return unsupported("a type with this many alternatives");
+  const proveFor = (accepts: readonly Conditions[]): Proved => {
+    const rest: Definition = { ...types, accepts, count: "never", gives: [[]] };
+    return proveTogether([rest], library, known);
+  };
+  const tried = within(mostQuestions, () => {
+    const together = proveFor(ways);
+    return failed(together) ? ways.map((way) => proveFor([way])) : [together];
+  });
+  if (tried === null) return unsupported(tooLong);
+  const proofs = tried.flatMap((each) => each.proofs);
+  for (const each of proofs)
+    if (each.outcome.kind === "refused")
+      return { ...each, name, definition, outcome: { ...each.outcome, isOutside: true } };
+  return { ...proof, outcome: { ...outcome, outside: proofs.map(({ code }) => code) } };
+}
+
+const tooLong = "it takes too long to find a proof";
 /** The largest program that was proved so far asked about 600. */
 const mostQuestions = 3_000;
 /** Every top-level function of a program, those it uses first, then the program. */
-export function proveProgram(source: string): readonly Proof[] {
+export function proveProgram(source: string, misread?: Misread): readonly Proof[] {
   let library: Library = { code: [], links: new Map() };
   const known = new Map<string, Definition>();
   const earlier = new Map<string, Proof>();
-  const groups = translate(source);
+  const groups = translate(source, misread);
   const all = groups.flat().filter(isDefinition);
   // A function that returns what it is given is a test. What a call of it says
   // is kept too: `even[n]` in a body.
@@ -747,7 +834,7 @@ export function proveProgram(source: string): readonly Proof[] {
       for (const { name } of definitions) types.delete(name);
       const what =
         loop === null
-          ? "it takes too long to find a proof"
+          ? tooLong
           : `a loop over ${loop}, which is not proved to give back its argument`;
       return definitions.map(({ name }) => ({
         name,
@@ -755,12 +842,13 @@ export function proveProgram(source: string): readonly Proof[] {
         outcome: { kind: "unsupported", what },
       }));
     }
-    for (const proof of proved.proofs) earlier.set(proof.name, proof);
+    const proofs = proved.proofs.map((proof) => withRest(proof, proved.library, known));
+    for (const proof of proofs) earlier.set(proof.name, proof);
     // One that takes functions is never called as a relation.
     if (definitions.every(({ assumed }) => assumed.length === 0)) ({ library } = proved);
-    for (const { name, definition, outcome } of proved.proofs)
+    for (const { name, definition, outcome } of proofs)
       if (outcome.kind === "proved" && definition?.assumed.length === 0)
         known.set(name, definition);
-    return proved.proofs.filter(({ name }) => !rests.some((rest) => rest.name === name));
+    return proofs.filter(({ name }) => !rests.some((rest) => rest.name === name));
   });
 }
