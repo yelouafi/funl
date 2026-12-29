@@ -4,6 +4,11 @@
 import checker from "./worlds.cjs";
 
 export type Operator = "+" | "-" | "*";
+/**
+ * What a call takes of the callee's answers, when not each of them in turn:
+ * the tuple of all results, or the first answer.
+ */
+export type Take = "all" | "first";
 export type Goal =
   | { readonly kind: "yes" | "no" }
   | { readonly kind: "same"; readonly left: number; readonly right: number }
@@ -30,7 +35,12 @@ export type Goal =
     }
   | { readonly kind: "or"; readonly left: Goal; readonly right: Goal }
   | { readonly kind: "and"; readonly goals: readonly Goal[] }
-  | { readonly kind: "call"; readonly callee: string; readonly args: readonly number[] }
+  | {
+      readonly kind: "call";
+      readonly callee: string;
+      readonly args: readonly number[];
+      readonly take?: Take;
+    }
   /** `own` is the first place that belongs to the construct itself. */
   | {
       readonly kind: "if";
@@ -79,13 +89,14 @@ export type Term =
 /** An answer of a call; `answer` tells apart calls that may have many. */
 export interface Call {
   readonly callee: string;
+  readonly take?: Take;
   readonly args: readonly (Term | null)[];
   readonly answer: "first" | number;
 }
 export type Claim = { readonly truth: boolean } & (
   | { readonly kind: "integer"; readonly of: Term }
   | { readonly kind: "at most" | "equal"; readonly left: Term; readonly right: Term }
-  /** Every item of a tuple satisfies a claim, in which place 0 is the item. */
+  /** Every item of a tuple satisfies a claim. In it place 0 is the item, and place k + 1 is what place k is outside. */
   | { readonly kind: "each"; readonly of: Term; readonly item: Claim }
   | { readonly kind: "answers"; readonly call: Call }
 );
@@ -95,7 +106,8 @@ export interface CorePromise {
   readonly needs: readonly Claim[];
   readonly count: Count;
   readonly gives: readonly Claim[];
-  readonly measure: Term;
+  /** Compared like words in a dictionary; smaller at each recursive call. */
+  readonly measure: readonly Term[];
 }
 /** Relations call each other by name; a program lists the newest first. */
 export interface Relation {
@@ -127,6 +139,8 @@ function integerText(value: bigint): string {
   if (value === 0n) return "0";
   return value > 0n ? `+${value.toString(2)}` : `-${(-value).toString(2)}`;
 }
+const takenText = (target: string, take: Take | undefined): string =>
+  take === undefined ? target : `(${take === "all" ? "listed" : "headed"} ${target})`;
 /** The target that a relation's calls to a name have. */
 type Targets = (callee: string) => string;
 function goalText(goal: Goal, targets: Targets): string {
@@ -160,7 +174,7 @@ function goalText(goal: Goal, targets: Targets): string {
       return `(and ${text(first)} ${text({ kind: "and", goals: rest })})`;
     }
     case "call":
-      return `(use ${targets(goal.callee)} ${list(goal.args.map(String))})`;
+      return `(use ${takenText(targets(goal.callee), goal.take)} ${list(goal.args.map(String))})`;
     case "if":
       return `(if ${goal.own} ${text(goal.condition)} ${text(goal.thenGoal)} ${text(goal.elseGoal)})`;
     case "once":
@@ -210,7 +224,7 @@ function queryText(claim: Claim): string {
 const claimText = (claim: Claim): string => `(${queryText(claim)} ${claim.truth})`;
 function promiseText(promise: CorePromise): string {
   const { inputs, needs, count, gives, measure } = promise;
-  return `(${list(inputs.map(String))} ${list(needs.map(claimText))} ${count} ${list(gives.map(claimText))} ${termText(measure)})`;
+  return `(${list(inputs.map(String))} ${list(needs.map(claimText))} ${count} ${list(gives.map(claimText))} ${list(measure.map(termText))})`;
 }
 /** The names that the relation at `index` can call, as the core's targets. */
 function targetsAt(names: readonly string[], index: number): Targets {
@@ -262,12 +276,16 @@ class Answers {
     this.names = names;
   }
   private callOf(parts: readonly Tree[]): Call {
-    const target = word(parts[0]);
+    const [first] = parts;
+    // (listed f) or (headed f); the translation never nests them.
+    const [form, inside] = typeof first === "object" ? first.items : [undefined, first];
+    const target = word(inside);
     const callee = this.names[target === "self" ? 0 : Number(target) + 1];
     if (callee === undefined) throw unexpected(target);
     const [, args, which] = parts;
     return {
       callee,
+      ...(form === undefined ? {} : { take: form === "listed" ? "all" : "first" }),
       args: items(args).map((arg) => (arg === "none" ? null : this.termOf(arg))),
       answer: which === "first" ? "first" : Number(word(which)),
     };
@@ -374,6 +392,29 @@ export function complaint(
     reason: reasonOf(word(reason)),
     world: items(world).map((claim) => answers.claimOf(claim)),
   };
+}
+/**
+ * The claims that seem true after every run that ends, or, given a callee, at
+ * every call of it. Nothing is proved about this: it is a source of guesses.
+ */
+export function plausible(
+  library: readonly Relation[],
+  relation: Relation,
+  promise: CorePromise,
+  claims: readonly Claim[],
+  callee?: string,
+): readonly Claim[] {
+  const names = [relation.name, ...library.map(({ name }) => name)];
+  const promises = list(library.map((each) => list(each.promises.map(promiseText))));
+  const own = relationText(relation, targetsAt(names, 0));
+  const asked = `${promises} ${own} ${promiseText(promise)}`;
+  const texts = list(claims.map(claimText));
+  const said =
+    callee === undefined
+      ? ask(`(after ${asked} ${texts})`)
+      : ask(`(at ${asked} ${targetsAt(names, 0)(callee)} ${texts})`);
+  const truths = items(said);
+  return claims.filter((_, at) => truths[at] === "true");
 }
 /** The check that the theorem is about, on a whole program, newest first. */
 export function approveAll(code: readonly Relation[]): boolean {

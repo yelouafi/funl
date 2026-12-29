@@ -64,8 +64,15 @@ Definition enact_val e (s:frame val) : out (list (frame val)) :=
 
 Definition proc := row val -> out (list (row val)).
 Definition missing : proc := fun _ => stop BadName.
-Definition reach (self:proc) (lib:list proc) who : proc :=
-  match who with Self => self | Earlier i => nth i lib missing end.
+Definition last_value (r:row val) := match last r None with Some v => v | None => Int 0 end.
+Definition listed (f:proc) : proc := fun xs =>
+  let* rows := f xs in Good [removelast xs ++ [Some (Tup (map last_value rows))]].
+Definition headed (f:proc) : proc := fun xs => let* rows := f xs in Good (firstn 1 rows).
+Fixpoint reach (self:proc) (earlier:nat -> proc) who : proc :=
+  match who with
+  | Self => self | Earlier i => earlier i
+  | Listed f => listed (reach self earlier f) | Headed f => headed (reach self earlier f)
+  end.
 Definition exact (calls:target -> proc) (d:bool) (t:nat) who := calls who.
 Definition solve calls := interp enact_val (exact calls) Tup set_val.
 (* Programs list the newest definition first, and [Earlier 0] is the one
@@ -76,7 +83,6 @@ Fixpoint run n (code:list goal) : proc :=
   | S k => match code with
            | [] => missing
            | g::rest => fun xs => invoke enact_val
-               (exact (fun who => match who with
-                  | Self => run k code | Earlier i => run k (skipn i rest) end)) Tup set_val g false xs
+               (exact (reach (run k code) (fun i => run k (skipn i rest)))) Tup set_val g false xs
            end
   end.

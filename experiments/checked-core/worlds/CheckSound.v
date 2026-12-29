@@ -8,7 +8,14 @@ Definition given (xs:row val) := map (fun x => match x with Some _ => true | Non
 Definition at_row en (r:row val) := Env (fill r) (answers en) (followed en).
 Definition facts_at en (r:row val) (fs:world) := forallb (fact_holds (at_row en r)) fs = true.
 Definition matches en p (xs:row val) := given xs = inputs p /\ facts_at en xs (needs p).
-Definition measured en p (xs:row val) := num (eval (at_row en xs) (measure p)).
+Definition measured en p (xs:row val) := map (fun e => num (eval (at_row en xs) e)) (measure p).
+(* The first number that differs is smaller, and was not negative. *)
+Fixpoint below (new old:list Z) :=
+  match new,old with
+  | n::ns,o::os => ((0 <=? o) && (n <? o))%Z || ((n =? o)%Z && below ns os)
+  | _,_ => false
+  end.
+Definition less_than new old := (length new =? length old) && below new old.
 (* What a promise says of the answers to a call. *)
 Definition kept en p (xs:row val) (rows:list (row val)) :=
   count_ok (eff p) (length rows) = true /\
@@ -29,8 +36,8 @@ Proof.
   intros H; induction H; simpl; auto. f_equal; auto. destruct x,y; simpl in *; try tauto; auto.
 Qed.
 Lemma fact_at args xs (f:claim) : Forall2 (maybe den) args xs ->
-  holds en (subst_query (filled args) (fst f)) = holds (at_row en xs) (fst f).
-Proof. intros H. rewrite subst_holds, (filled_fill _ _ H). reflexivity. Qed.
+  holds en (subst_query (at_places (filled args)) (fst f)) = holds (at_row en xs) (fst f).
+Proof. intros H. rewrite (subst_holds _ _ _ _ (placed_row en _)), (filled_fill _ _ H). reflexivity. Qed.
 
 Section InWorld.
 Variable w : world.
@@ -101,10 +108,10 @@ Lemma truth_of_sound k : forall q t, truth_of w k q = Good t -> holds en q = t.
 Proof.
   induction k; intros q t H; destruct q; cbn [truth_of] in H; try discriminate;
     try (exact (find_out_sound _ _ H)); try (exact (equal_sound _ _ _ H)).
-  rename q into c. set (item x := let* b := truth_of w k (subst_query [x] c) in Good (Bool.eqb b truth)) in H.
-  assert (I: forall x r, item x = Good r -> Bool.eqb (holds (Env [eval en x] (answers en) (followed en)) c) truth = r).
-  { intros x r X. unfold item in X. apply bind_good in X as (b&B&X). injection X as <-. apply IHk in B. rewrite subst_holds in B.
-    cbn [map] in B. now rewrite B. }
+  rename q into c. set (item x := let* b := truth_of w k (subst_query (for_item x) c) in Good (Bool.eqb b truth)) in H.
+  assert (I: forall x r, item x = Good r -> Bool.eqb (holds (Env (eval en x::inputs_of en) (answers en) (followed en)) c) truth = r).
+  { intros x r X. unfold item in X. apply bind_good in X as (b&B&X). injection X as <-. apply IHk in B. rewrite (subst_holds _ _ _ _ (placed_item en x)) in B.
+    now rewrite B. }
   revert t H. induction e; intros t H; try (exact (find_out_sound _ _ H)).
   - cbn [holds eval items]. clear - H I. revert t H. induction es as [|x es IH]; intros t H; [injection H as <-; reflexivity|].
     cbn [every] in H. apply bind_good in H as (b&B&H). cbn [map forallb]. rewrite (I _ _ B). destruct b; [exact (IH _ H)|now injection H].
@@ -220,10 +227,28 @@ Qed.
 (* Calls are taken by their promises. *)
 Variable library : list (list promise).
 Variable own : list promise.
-Variable current : exp.
+Variable current : list exp.
 Variable real : target -> proc.
-Definition allowed who p xs := match who with
-  | Earlier _ => True | Self => (0 <= num (eval en current) /\ measured en p xs < num (eval en current))%Z end.
+Fixpoint allowed who p xs := match who with
+  | Earlier _ => True | Listed f | Headed f => allowed f p xs
+  | Self => less_than (measured en p xs) (map (fun e => num (eval en e)) current) = true end.
+Lemma descends_sound old : forall new, descends w old new = Good tt ->
+  below (map (fun e => num (eval en e)) new) (map (fun e => num (eval en e)) old) = true.
+Proof.
+  induction old as [|a old IH]; intros [|b new] H; try discriminate. cbn [descends] in H. cbn [map below].
+  apply bind_good in H as (up&U&H). apply find_out_sound in U. cbn [holds] in U. destruct up.
+  - apply bind_good in H as (l&L&H). apply find_out_sound in L. cbn [holds] in L. destruct l; [|discriminate].
+    rewrite (IH _ H). apply Z.leb_le in U. apply Z.leb_le in L. replace (_ =? _)%Z with true; [now rewrite orb_true_r|]. symmetry. apply Z.eqb_eq. lia.
+  - apply bind_good in H as (l&L&H). apply find_out_sound in L. cbn [holds eval num] in L. destruct l; [|discriminate].
+    apply Z.leb_gt in U. rewrite L. replace (_ <? _)%Z with true; [reflexivity|]. symmetry. apply Z.ltb_lt. lia.
+Qed.
+Lemma smaller_sound who args xs p : Forall2 (maybe den) args xs -> smaller w current who args p = Good tt -> allowed who p xs.
+Proof.
+  intros H; induction who; cbn [smaller allowed]; auto. destruct (Nat.eqb_spec (length current) (length (measure p))) as [L|]; [|discriminate].
+  intros D. apply descends_sound in D. unfold less_than. unfold measured. rewrite !map_length,L,Nat.eqb_refl. cbn [andb].
+  rewrite map_map in D. rewrite <-D. f_equal. apply map_ext. intros e. f_equal. unfold at_row. rewrite <-(filled_fill _ _ H).
+  symmetry. apply subst_eval,placed_row.
+Qed.
 Hypothesis promised : forall who xs p, In p (offers library own who) -> matches en p xs -> allowed who p xs ->
   real who xs = Good (answers en who xs) /\ kept en p xs (answers en who xs).
 
@@ -241,11 +266,7 @@ Lemma chosen_sound who args xs p : Forall2 (maybe den) args xs -> chosen w libra
   In p (offers library own who) /\ matches en p xs /\ allowed who p xs.
 Proof.
   intros H X. unfold chosen in X. apply bind_good in X as (q&Q&X). apply bind_good in X as (u&U&X). injection X as <-.
-  destruct (select_sound _ _ _ _ H Q) as [A B]. repeat split; auto; try apply B. destruct who; simpl; auto. simpl in U.
-  apply bind_good in U as (lo&L&U). apply bind_good in U as (hi&K&U). apply find_out_sound in L. apply find_out_sound in K.
-  destruct (lo && negb hi) eqn:E; [|discriminate]. apply andb_true_iff in E as [-> E]. apply negb_true_iff in E as ->.
-  simpl in L,K. rewrite subst_eval,(filled_fill _ _ H) in K. apply Z.leb_le in L. apply Z.leb_gt in K.
-  now split.
+  destruct (select_sound _ _ _ _ H Q) as [A B]. repeat split; auto; try apply B. destruct u. eapply smaller_sound; eauto.
 Qed.
 Lemma den_args args xs : Forall2 (maybe den) args xs -> map (option_map (eval en)) args = xs.
 Proof. intros H; induction H; simpl; auto. f_equal; auto. destruct x,y; simpl in *; try tauto; congruence. Qed.

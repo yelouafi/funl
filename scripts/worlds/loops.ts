@@ -1,27 +1,34 @@
-// Turn searches through a tuple into recursion on the index.
+// Turn searches through a tuple into recursion on the index, and a collection
+// of any number of answers into a call.
 //
 // In funl `xs[i]` with an unknown i gives every item of xs in turn. The core
 // language waits for the index instead. So `for (x: xs) { e }` becomes a call
 // to a helper relation: `loop(k)` is the item for xs[k] joined to `loop(k+1)`,
-// and `()` past the end. A helper is a relation like any other, and is proved
-// like any other.
+// and `()` past the end. `all { range[1, n] }` becomes a helper with the body's
+// answers, and a call that takes all of them. A helper is a relation like any
+// other, with one result, and is proved like any other.
 import type { Goal } from "./core.ts";
 import { Unsupported } from "./unsupported.ts";
 
 export interface Helper {
-  readonly kind: "loop";
   readonly name: string;
   /** What calls it: a function, or another helper. */
   readonly caller: string;
-  /** How many places are inputs: the index, then the captured places. */
+  /** How many places are inputs. The result comes after them. */
   readonly inputs: number;
-  readonly outputs: number;
-  /** The caller's place for each input after the index. */
+  /** The caller's place for each input after the index, if there is one. */
   readonly captured: readonly number[];
-  /** The input that is the tuple it goes through. */
-  readonly tuple: number;
-  /** A tuple of what it finds, the first find, or each item with its index. */
-  readonly result: "tuple" | "first" | "items";
+  /** Where the parameters of the function are among the inputs, if known. */
+  readonly parameters: readonly (number | undefined)[];
+  /** Input 0 is an index into the tuple in this input. */
+  readonly tuple: number | null;
+  /**
+   * A tuple of what the loop finds, the first find, each item with its index,
+   * or each answer of a goal.
+   */
+  readonly result: "tuple" | "first" | "items" | "answers";
+  /** How many values the result has, if it is a tuple of a known length. */
+  readonly parts: number | null;
   readonly body: Goal;
 }
 
@@ -39,7 +46,7 @@ const steps = (goal: Goal): readonly Goal[] =>
 const same = (left: number, right: number): Goal => ({ kind: "same", left, right });
 
 /** The same goal on other places. */
-function move(goal: Goal, to: (place: number) => number): Goal {
+export function move(goal: Goal, to: (place: number) => number): Goal {
   const inner = (each: Goal) => move(each, to);
   switch (goal.kind) {
     case "yes":
@@ -127,7 +134,7 @@ export function placesIn(goal: Goal): Known {
   visit(goal);
   return places;
 }
-function callsIn(goal: Goal): ReadonlySet<string> {
+export function callsIn(goal: Goal): ReadonlySet<string> {
   const names = new Set<string>();
   const visit = (each: Goal): void => {
     if (each.kind === "call") names.add(each.callee);
@@ -237,55 +244,72 @@ type Use =
   | { readonly kind: "all"; readonly item: number }
   | { readonly kind: "for"; readonly item: number; readonly body: Goal };
 
+interface Shared {
+  readonly helpers: Helper[];
+  /** Relations that may give several answers. */
+  readonly several: ReadonlySet<string>;
+  /** The function, and those that are defined together with it. */
+  readonly recursive: ReadonlySet<string>;
+}
 /** Rewrites the goals of one relation. */
 class Lowering {
   private next: number;
   private readonly owner: string;
-  private readonly helpers: Helper[];
-  /** Relations that may give several answers. */
-  private readonly several: ReadonlySet<string>;
-  private readonly recursive: string;
+  private readonly parameters: readonly (number | undefined)[];
+  private readonly shared: Shared;
   constructor(
     owner: string,
     next: number,
-    shared: { helpers: Helper[]; several: ReadonlySet<string>; recursive: string },
+    parameters: readonly (number | undefined)[],
+    shared: Shared,
   ) {
     this.owner = owner;
     this.next = next;
+    this.parameters = parameters;
     this.shared = shared;
-    this.helpers = shared.helpers;
-    this.several = shared.several;
-    this.recursive = shared.recursive;
   }
-  private readonly shared: {
-    helpers: Helper[];
-    several: ReadonlySet<string>;
-    recursive: string;
-  };
 
   private fresh(): number {
     return this.next++;
   }
+  /** Whether the goals can have more answers than those of choices in them. */
+  private givesSeveral(goals: readonly Goal[]): boolean {
+    return goals.some((goal) => {
+      switch (goal.kind) {
+        case "call":
+          return this.shared.several.has(goal.callee);
+        case "and":
+          return this.givesSeveral(goal.goals);
+        case "or":
+          return this.givesSeveral([goal.left, goal.right]);
+        case "if":
+          return this.givesSeveral([goal.thenGoal, goal.elseGoal]);
+        default:
+          return false;
+      }
+    });
+  }
 
   /** Goals outside any construct that counts answers. */
   sequence(goals: readonly Goal[], known: Known): Goal {
-    const { waiting } = flow(goals, known);
-    let before = known;
     const done: Goal[] = [];
-    goals.forEach((goal, at) => {
-      done.push(this.single(goal, before, waiting.includes(goal)));
-      before = flow(goals.slice(0, at + 1), known).known;
-    });
+    for (const [at, goal] of goals.entries()) {
+      // A search gives its index a value for what comes after it.
+      const { waiting } = flow([...done, ...goals.slice(at)], known);
+      done.push(this.single(goal, flow(done, known).known, waiting.includes(goal)));
+    }
     return all(done);
   }
   private single(goal: Goal, known: Known, waits: boolean): Goal {
     switch (goal.kind) {
       case "item": {
         if (!waits || !known.has(goal.tuple)) return goal;
-        const [from, index, item] = [this.fresh(), this.fresh(), this.fresh()];
+        const [from, found] = [this.fresh(), this.fresh()];
+        const [index, item] = [this.fresh(), this.fresh()];
         return all([
           { kind: "literal", place: from, value: 0n },
-          { kind: "call", callee: this.items(), args: [from, goal.tuple, index, item] },
+          { kind: "call", callee: this.items(), args: [from, goal.tuple, found] },
+          { kind: "pack", place: found, items: [index, item] },
           same(goal.index, index),
           same(goal.result, item),
         ]);
@@ -331,6 +355,7 @@ class Lowering {
     known: Known,
   ): Goal {
     const plan = planFor(goals, known);
+    if (this.givesSeveral(goals)) return this.collectAnswers(goals, use, whole, own, known);
     switch (plan.kind) {
       case "plain": {
         const goal = this.sequence(goals, known);
@@ -357,8 +382,8 @@ class Lowering {
           }));
         const used = use.kind === "all" ? goals : [...goals, use.body];
         const { index } = plan.item;
-        return this.helper("tuple", plan.item, used, own, known, [whole], (inner, to, places) => {
-          const [part, rest, result] = [inner.fresh(), inner.fresh(), places.outputs[0] ?? 0];
+        return this.loop("tuple", plan.item, used, own, known, whole, (inner, to, places) => {
+          const [part, rest, { result }] = [inner.fresh(), inner.fresh(), places];
           const moved = goals.map((goal) => move(goal, to));
           return {
             found: all([
@@ -369,7 +394,7 @@ class Lowering {
                 places.own,
                 places.known,
               ),
-              places.again([rest]),
+              places.again(rest),
               { kind: "arithmetic", operator: "+", left: part, right: rest, result },
             ]),
             past: { kind: "pack", place: result, items: [] },
@@ -379,9 +404,60 @@ class Lowering {
     }
   }
 
+  /**
+   * `all { goals }` as a call that takes all answers of a helper. For a `for`,
+   * the body is part of the helper, and has to give exactly one answer.
+   */
+  private collectAnswers(
+    goals: readonly Goal[],
+    use: Use,
+    whole: number,
+    own: number,
+    known: Known,
+  ): Goal {
+    const goal: Goal =
+      use.kind === "all"
+        ? all(goals)
+        : all([...goals, { kind: "once", mayFail: false, own: use.item, goal: use.body }]);
+    const { callee, captured } = this.answers(goal, [use.item], own, known);
+    const list = this.fresh();
+    return all([
+      { kind: "call", callee, args: [...captured, list], take: "all" },
+      same(whole, list),
+    ]);
+  }
+  /** A helper with the answers of a goal. */
+  private answers(goal: Goal, outputs: readonly number[], own: number, known: Known) {
+    const scope = this.scopeOf([goal], own, known, outputs);
+    const { captured, inputs, rename } = scope;
+    const { inner, to } = rename(inputs + 1);
+    const moved = inner.sequence(steps(move(goal, to)), upTo(inputs));
+    const helper = {
+      inputs,
+      captured,
+      tuple: null,
+      result: "answers",
+      parts: outputs.length === 1 ? null : outputs.length,
+      body: all([moved, joined(inputs, outputs.map(to))]),
+    } as const;
+    return { callee: this.add(inner.owner, helper, captured), captured };
+  }
+
   /** The goals of a condition, of which only the first answer matters. */
   private condition(goals: readonly Goal[], known: Known, own: number, reader: Goal): Goal {
     const plan = planFor(goals, known);
+    const read = placesIn(reader);
+    const outputsOf = (used: readonly Goal[]) =>
+      [...placesIn(all(used))].filter((place) => read.has(place) && !known.has(place));
+    if (this.givesSeveral(goals)) {
+      const outputs = outputsOf(goals);
+      const { callee, captured } = this.answers(all(goals), outputs, own, known);
+      const first = this.fresh();
+      return all([
+        { kind: "call", callee, args: [...captured, first], take: "first" },
+        joined(first, outputs),
+      ]);
+    }
     switch (plan.kind) {
       case "plain":
         return this.sequence(goals, known);
@@ -391,9 +467,7 @@ class Lowering {
         return { kind: "or", left: branch(plan.either.left), right: branch(plan.either.right) };
       }
       case "search": {
-        const read = placesIn(reader);
         if (!known.has(plan.item.tuple)) {
-          this.oneAnswer(goals.slice(0, plan.at));
           const { known: inside, waiting } = flow(goals.slice(0, plan.at), known);
           const before = goals.slice(0, plan.at).filter((goal) => !waiting.includes(goal));
           return all([
@@ -401,25 +475,34 @@ class Lowering {
             this.condition([...waiting, ...goals.slice(plan.at)], inside, own, reader),
           ]);
         }
-        const outputs = [...placesIn(all(goals))].filter(
-          (place) => read.has(place) && !known.has(place),
-        );
+        const outputs = outputsOf(goals);
         const { index } = plan.item;
-        return this.helper("first", plan.item, goals, own, known, outputs, (inner, to, places) => {
-          const moved = goals.map((goal) => move(goal, to));
-          const results = outputs.map((place, at) => same(places.outputs[at] ?? 0, to(place)));
-          const condition = [same(to(index), places.index), ...moved];
-          return {
-            found: {
-              kind: "if",
-              own: places.own,
-              condition: inner.condition(condition, places.known, places.own, all(results)),
-              thenGoal: all(results),
-              elseGoal: places.again(places.outputs),
-            },
-            past: { kind: "no" },
-          };
-        });
+        const found = this.fresh();
+        const search = this.loop(
+          "first",
+          plan.item,
+          goals,
+          own,
+          known,
+          found,
+          (inner, to, places) => {
+            const moved = goals.map((goal) => move(goal, to));
+            const results = joined(places.result, outputs.map(to));
+            const condition = [same(to(index), places.index), ...moved];
+            return {
+              found: {
+                kind: "if",
+                own: places.own,
+                condition: inner.condition(condition, places.known, places.own, results),
+                thenGoal: results,
+                elseGoal: places.again(places.result),
+              },
+              past: { kind: "no" },
+            };
+          },
+          outputs,
+        );
+        return all([search, joined(found, outputs)]);
       }
     }
   }
@@ -437,7 +520,6 @@ class Lowering {
       rename: (place: number) => number,
     ) => { thenGoal: Goal; elseGoal: Goal },
   ): Goal {
-    this.oneAnswer(goals.slice(0, at));
     const { known: inside, waiting } = flow(goals.slice(0, at), known);
     const before = goals.slice(0, at).filter((goal) => !waiting.includes(goal));
     // What is left has its own places after those that are now settled.
@@ -449,76 +531,93 @@ class Lowering {
     const branches = then(rest, inside, bound, rename);
     return { kind: "if", own, condition: this.sequence(before, known), ...branches };
   }
-  private oneAnswer(goals: readonly Goal[]): void {
-    const callees = [...callsIn(all(goals))];
-    if (callees.some((name) => this.several.has(name)))
-      throw new Unsupported("a search after a call with several answers");
+
+  /** What a helper needs from here, and how places here are numbered there. */
+  private scopeOf(goals: readonly Goal[], own: number, known: Known, outputs: readonly number[]) {
+    const goal = all(goals);
+    const mentioned = [...placesIn(goal)];
+    if (mentioned.some((place) => place < own && !known.has(place) && !outputs.includes(place)))
+      throw new Unsupported("a loop that finds the value of an outer name");
+    const captured = mentioned.filter((place) => known.has(place));
+    // What a recursion gets smaller by is said of the function's parameters.
+    if ([...callsIn(goal)].some((name) => this.shared.recursive.has(name)))
+      for (const place of this.parameters)
+        if (place !== undefined && known.has(place) && !captured.includes(place))
+          captured.push(place);
+    /** Put the inputs after `before` places, and locals at `firstLocal`. */
+    const rename = (firstLocal: number, before = 0) => {
+      const lowest = Math.min(own, ...mentioned.filter((place) => !known.has(place)));
+      const highest = Math.max(this.next, ...mentioned);
+      const to = (place: number) => {
+        const at = captured.indexOf(place);
+        return at >= 0 ? at + before : place - lowest + firstLocal;
+      };
+      const name = `${this.owner}.${this.shared.helpers.length + 1}`;
+      const parameters = this.parameters.map((place) =>
+        place !== undefined && captured.includes(place) ? to(place) : undefined,
+      );
+      const inner = new Lowering(name, highest - lowest + firstLocal + 1, parameters, this.shared);
+      return { inner, to };
+    };
+    return { captured, inputs: captured.length, rename };
+  }
+  private add(
+    name: string,
+    helper: Omit<Helper, "name" | "caller" | "parameters">,
+    captured: readonly number[],
+  ): string {
+    const before = helper.inputs - captured.length;
+    const parameters = this.parameters.map((place) => {
+      const at = place === undefined ? -1 : captured.indexOf(place);
+      return at < 0 ? undefined : at + before;
+    });
+    this.shared.helpers.push({ ...helper, name, caller: this.owner, parameters });
+    return name;
   }
 
   /** A relation that tries the index, and calls itself with the next one. */
-  private helper(
+  private loop(
     result: "tuple" | "first",
     { tuple }: Item,
     used: readonly Goal[],
     own: number,
     known: Known,
-    outputs: readonly number[],
+    target: number,
     make: (
       inner: Lowering,
       to: (place: number) => number,
       places: {
         readonly index: number;
-        readonly outputs: readonly number[];
+        readonly result: number;
         readonly own: number;
         readonly known: Known;
-        again(results: readonly number[]): Goal;
+        again(result: number): Goal;
       },
     ) => { found: Goal; past: Goal },
+    outputs: readonly number[] = [target],
   ): Goal {
-    const goal = all(used);
-    if (callsIn(goal).has(this.recursive))
-      throw new Unsupported("a loop whose body calls the function itself");
-    const mentioned = [...placesIn(goal)];
-    const captured = mentioned.filter((place) => known.has(place));
-    if (mentioned.some((place) => place < own && !known.has(place) && !outputs.includes(place)))
-      throw new Unsupported("a loop that finds the value of an outer name");
+    const { captured, rename } = this.scopeOf(used, own, known, outputs);
     const inputs = captured.length + 1;
-    const results = outputs.map((_, at) => inputs + at);
-    const firstLocal = inputs + outputs.length;
     // Local places keep their order, after the item, the step and the next index.
-    const [item, one, next, inside] = [firstLocal, firstLocal + 1, firstLocal + 2, firstLocal + 3];
-    const lowest = Math.min(own, ...mentioned.filter((place) => !known.has(place)));
-    const to = (place: number) => {
-      const at = captured.indexOf(place);
-      return at >= 0 ? at + 1 : place - lowest + inside;
-    };
-    const highest = Math.max(this.next, ...mentioned);
-    const name = `${this.owner}.${result}${this.helpers.length + 1}`;
-    const inner = new Lowering(name, highest - lowest + inside + 1, this.shared);
-    const again = (rest: readonly number[]): Goal =>
+    const [item, one, next, inside] = [inputs + 1, inputs + 2, inputs + 3, inputs + 4];
+    const { inner, to } = rename(inside, 1);
+    const name = inner.owner;
+    const again = (rest: number): Goal =>
       all([
         { kind: "literal", place: one, value: 1n },
         { kind: "arithmetic", operator: "+", left: 0, right: one, result: next },
-        { kind: "call", callee: name, args: [next, ...captured.map((_, at) => at + 1), ...rest] },
+        { kind: "call", callee: name, args: [next, ...captured.map((_, at) => at + 1), rest] },
       ]);
-    const inputPlaces = new Set(Array.from({ length: inputs }, (_, at) => at));
-    const { found, past } = make(inner, to, {
-      index: 0,
-      outputs: results,
-      own: inside,
-      known: inputPlaces,
-      again,
-    });
+    const places = { index: 0, result: inputs, own: inside, known: upTo(inputs), again };
+    // Helpers inside this one get their names after it.
+    const { found, past } = make(inner, to, places);
     const at = captured.indexOf(tuple) + 1;
-    this.helpers.push({
-      kind: "loop",
-      name,
-      caller: this.owner,
+    const helper = {
       inputs,
-      outputs: outputs.length,
       captured,
       tuple: at,
       result,
+      parts: result === "tuple" || outputs.length === 1 ? null : outputs.length,
       body: {
         kind: "if",
         own: item,
@@ -526,46 +625,52 @@ class Lowering {
         thenGoal: found,
         elseGoal: past,
       },
-    });
+    } as const;
+    this.add(name, helper, captured);
     const from = this.fresh();
     return all([
       { kind: "literal", place: from, value: 0n },
-      { kind: "call", callee: name, args: [from, ...captured, ...outputs] },
+      { kind: "call", callee: name, args: [from, ...captured, target] },
     ]);
   }
 
-  /** `items(k, xs, i, x)`: every item x of xs from index k on, with its index i. */
+  /** `items(k, xs, r)`: r is (i, x) for every item x of xs from index k on. */
   private items(): string {
-    const name = `${this.owner}.items${this.helpers.length + 1}`;
+    const name = `${this.owner}.${this.shared.helpers.length + 1}`;
     const found: Goal = {
       kind: "or",
-      left: all([same(2, 0), same(3, 4)]),
+      left: { kind: "pack", place: 2, items: [0, 3] },
       right: all([
-        { kind: "literal", place: 5, value: 1n },
-        { kind: "arithmetic", operator: "+", left: 0, right: 5, result: 6 },
-        { kind: "call", callee: name, args: [6, 1, 2, 3] },
+        { kind: "literal", place: 4, value: 1n },
+        { kind: "arithmetic", operator: "+", left: 0, right: 4, result: 5 },
+        { kind: "call", callee: name, args: [5, 1, 2] },
       ]),
     };
-    this.helpers.push({
-      kind: "loop",
-      name,
-      caller: this.owner,
+    const helper = {
       inputs: 2,
-      outputs: 2,
       captured: [],
       tuple: 1,
       result: "items",
+      parts: 2,
       body: {
         kind: "if",
-        own: 4,
-        condition: { kind: "item", tuple: 1, index: 0, result: 4 },
+        own: 3,
+        condition: { kind: "item", tuple: 1, index: 0, result: 3 },
         thenGoal: found,
         elseGoal: { kind: "no" },
       },
-    });
-    return name;
+    } as const;
+    return this.add(name, helper, []);
   }
 }
+const upTo = (count: number): Known => new Set(Array.from({ length: count }, (_, at) => at));
+/** One place that holds several values, or the only one itself. */
+const joined = (place: number, items: readonly number[]): Goal => {
+  const [only] = items;
+  return items.length === 1 && only !== undefined
+    ? same(place, only)
+    : { kind: "pack", place, items };
+};
 const replace = (goals: readonly Goal[], at: number, by: readonly Goal[]) => [
   ...goals.slice(0, at),
   ...by,
@@ -578,17 +683,19 @@ const renameUse = (use: Use, to: (place: number) => number): Use =>
 
 /**
  * The body without searches, and the helpers it calls, each after those that
- * it calls itself. `several` names the relations with any number of answers.
+ * it calls. `several` names the relations with any number of answers, and
+ * `recursive` the functions that are defined together with this one.
  */
 export function lower(
   name: string,
   body: Goal,
   inputs: number,
   several: ReadonlySet<string>,
+  recursive: ReadonlySet<string>,
 ): { readonly body: Goal; readonly helpers: readonly Helper[] } {
   const helpers: Helper[] = [];
   const next = Math.max(inputs, ...placesIn(body)) + 1;
-  const lowering = new Lowering(name, next, { helpers, several, recursive: name });
-  const known = new Set(Array.from({ length: inputs }, (_, place) => place));
+  const known = upTo(inputs);
+  const lowering = new Lowering(name, next, [...known], { helpers, several, recursive });
   return { body: lowering.sequence(steps(body), known), helpers };
 }

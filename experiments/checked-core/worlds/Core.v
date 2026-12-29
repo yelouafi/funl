@@ -10,7 +10,10 @@ Export ListNotations.
 Inductive val := Int (z:Z) | Tup (vs:list val).
 
 Inductive operator := Add | Sub | Mul.
-Inductive target := Self | Earlier (i:nat).
+(* A relation that a goal can use: the one that is running, an earlier one,
+   and two that every relation brings along. [Listed f] has one answer, the
+   tuple of all results of f. [Headed f] has only the first answer of f. *)
+Inductive target := Self | Earlier (i:nat) | Listed (who:target) | Headed (who:target).
 (* Which answer of a call: the first one, or any of them. *)
 Inductive index := First | Any (d:nat).
 (* A symbolic value. [Res] is a place of an answer of a call. *)
@@ -23,7 +26,8 @@ Inductive exp :=
 (* What a run on symbols may need to know. *)
 Inductive query :=
 | IsInt (e:exp) | Le (a b:exp) | Eq (a b:exp)
-(* Every item of e makes q true, or false. In q an item is [Arg 0]. *)
+(* Every item of e makes q true, or false. In q the item is [Arg 0], and
+   what is [Arg k] outside is [Arg (S k)]. *)
 | Each (e:exp) (q:query) (truth:bool)
 | Has (who:target) (args:list (option exp)) (j:index).
 

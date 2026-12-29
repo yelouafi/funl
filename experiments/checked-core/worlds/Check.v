@@ -7,8 +7,9 @@ Require Export Facts.
 (* Exactly one answer, at most one, any number, none. *)
 Inductive effect := Succeeds | Decides | Iterates | Never.
 (* A direction of a relation. Facts and the measure speak of its places as
-   [Arg 0], [Arg 1], ...; needs and the measure may only use the inputs. *)
-Record promise := Promise { inputs:list bool; needs:world; eff:effect; gives:world; measure:exp }.
+   [Arg 0], [Arg 1], ...; needs and the measure may only use the inputs.
+   Measures are compared like words in a dictionary. *)
+Record promise := Promise { inputs:list bool; needs:world; eff:effect; gives:world; measure:list exp }.
 Record relation := Relation { promises:list promise; body:goal }.
 
 Definition filled (xs:row exp) := map (fun x => match x with Some e => e | None => Const 0 end) xs.
@@ -54,7 +55,7 @@ Fixpoint truth_of fuel q : out bool :=
       match fuel with
       | 0 => stop TooDeep
       | S k =>
-          let item x := let* b := truth_of k (subst_query [x] c) in Good (Bool.eqb b t) in
+          let item x := let* b := truth_of k (subst_query (for_item x) c) in Good (Bool.eqb b t) in
           (fix go e := match e with
              | Tuple es => every item es
              | Join a b => let* x := go a in if x then go b else Good false
@@ -128,8 +129,23 @@ Definition enact_sym e (s:frame exp) : out (list (frame exp)) :=
 
 Variable library : list (list promise).
 Variable own : list promise.
-Variable current : exp.                   (* the measure of this call *)
-Definition offers who := match who with Self => own | Earlier i => nth i library [] end.
+Variable current : list exp.              (* the measure of this call *)
+(* What the relations that come with f promise, from what f promises. *)
+Definition headed_promise p :=
+  Promise (inputs p) (needs p) match eff p with Iterates => Decides | e => e end (gives p) (measure p).
+Definition result_only (ins:list bool) := negb (last ins true) && forallb (fun b => b) (removelast ins).
+Definition as_item n k := if k =? n then Arg 0 else Arg (S k).
+Definition listed_promise p :=
+  let n := pred (length (inputs p)) in
+  Promise (inputs p) (needs p) Succeeds
+    ((IsInt (Arg n),false)::map (fun f => (Each (Arg n) (subst_query (as_item n) (fst f)) (snd f),true)) (gives p))
+    (measure p).
+Fixpoint offers who :=
+  match who with
+  | Self => own | Earlier i => nth i library []
+  | Listed f => map listed_promise (filter (fun p => result_only (inputs p)) (offers f))
+  | Headed f => map headed_promise (offers f)
+  end.
 Definition pattern_eqb (xs:row exp) (p:promise) :=
   if list_eq_dec Bool.bool_dec (map (fun x => match x with Some _ => true | None => false end) xs) (inputs p)
   then true else false.
@@ -138,17 +154,24 @@ Fixpoint select (args:row exp) (ps:list promise) : out promise :=
   | [] => stop NoDirection
   | p::rest =>
       if pattern_eqb args p then
-        let* ok := every (fun f => holds_here (subst_query (filled args) (fst f),snd f)) (needs p) in
+        let* ok := every (fun f => holds_here (subst_query (at_places (filled args)) (fst f),snd f)) (needs p) in
         if ok then Good p else select args rest
       else select args rest
   end.
-Definition smaller who args p : out unit :=
+Fixpoint descends (old new:list exp) : out unit :=
+  match old,new with
+  | a::old,b::new =>
+      let* up := find_out (Le a b) in
+      if up then let* level := find_out (Le b a) in if level then descends old new else stop NotSmaller
+      else let* low := find_out (Le (Const 0) a) in if low then Good tt else stop NotSmaller
+  | _,_ => stop NotSmaller
+  end.
+Fixpoint smaller who args p : out unit :=
   match who with
   | Earlier _ => Good tt
-  | Self =>
-      let* low := find_out (Le (Const 0) current) in
-      let* down := find_out (Le current (subst (filled args) (measure p))) in
-      if low && negb down then Good tt else stop NotSmaller
+  | Listed f | Headed f => smaller f args p
+  | Self => if length current =? length (measure p)
+            then descends current (map (subst (at_places (filled args))) (measure p)) else stop NotSmaller
   end.
 Definition chosen who args : out promise :=
   let* p := select args (offers who) in let* _ := smaller who args p in Good p.
@@ -174,7 +197,7 @@ Definition consequences q : world :=
   match q with
   | Has who args j =>
       match chosen who args with
-      | Good p => map (fun f => (subst_query (filled (results who args j 0 args)) (fst f),snd f)) (gives p)
+      | Good p => map (fun f => (subst_query (at_places (filled (results who args j 0 args))) (fst f),snd f)) (gives p)
       | Halt _ => []
       end
   | _ => []
@@ -198,13 +221,19 @@ Definition judge library own (g:goal) p w : out unit :=
   let* rows := invoke (enact_sym w) (call_sym w library own (measure p)) Tuple (set_sym w)
                  g (counting p) (arguments 0 (inputs p)) in
   if count_ok (eff p) (length rows) then
-    let* ok := every (fun r => every (fun f => holds_here w (subst_query (filled r) (fst f),snd f)) (gives p)) rows in
+    let* ok := every (fun r => every (fun f => holds_here w (subst_query (at_places (filled r)) (fst f),snd f)) (gives p)) rows in
     if ok then Good tt else stop BrokenRange
   else stop BrokenEffect.
 
+(* No values have these facts: something is and is not an integer, or the
+   arithmetic is impossible. *)
+Definition absurd (w:world) :=
+  existsb (fun f => match f with
+    | (IsInt e,b) => match surely_int w e with Some c => negb (Bool.eqb b c) | None => false end
+    | _ => false end) w || contradicts w [].
 (* The first world in which the run goes wrong, if there is one. *)
 Fixpoint explore library own cur (f:world -> out unit) fuel w : option (world * reason) :=
-  if contradicts w [] then None else
+  if absurd w then None else
   match f w with
   | Good _ => None
   | Halt (Refuse r) => Some (w,r)
@@ -233,13 +262,13 @@ Fixpoint query_over ok q : bool :=
   match q with
   | IsInt a => over_places ok a
   | Le a b | Eq a b => over_places ok a && over_places ok b
-  | Each e q _ => over_places ok e && query_over (Nat.eqb 0) q
+  | Each e q _ => over_places ok e && query_over (fun k => match k with 0 => true | S k => ok k end) q
   | Has _ _ _ => false
   end.
 Definition fact_over ok (f:claim) := query_over ok (fst f).
 Definition well_formed p :=
   let input k := nth k (inputs p) false in
-  forallb (fact_over input) (needs p) && over_places input (measure p) &&
+  forallb (fact_over input) (needs p) && forallb (over_places input) (measure p) &&
   forallb (fact_over (fun k => k <? length (inputs p))) (gives p).
 Definition complaint library r p : option (world * reason) :=
   if well_formed p then

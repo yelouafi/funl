@@ -54,8 +54,15 @@ let rec value = function Items xs -> Tup (List.map value xs) | x -> Int (z x)
 let rec show_value = function Int n -> show_z n | Tup vs -> show_list show_value vs
 let operator = function Word "+" -> Add | Word "-" -> Sub | Word "*" -> Mul | _ -> raise (Bad "an operator")
 let show_operator = function Add -> "+" | Sub -> "-" | Mul -> "*"
-let target = function Word "self" -> Self | x -> Earlier (nat x)
-let show_target = function Self -> "self" | Earlier i -> show_nat i
+let rec target = function
+  | Word "self" -> Self
+  | Node [Word "listed"; who] -> Listed (target who)
+  | Node [Word "headed"; who] -> Headed (target who)
+  | x -> Earlier (nat x)
+let rec show_target = function
+  | Self -> "self" | Earlier i -> show_nat i
+  | Listed who -> "(listed " ^ show_target who ^ ")"
+  | Headed who -> "(headed " ^ show_target who ^ ")"
 let rec exp = function
   | Node [Word "arg"; k] -> Arg (nat k)
   | Node [Word "const"; n] -> Const (z n)
@@ -121,7 +128,7 @@ let effect = function
 let promise = function
   | Node [inputs; needs; eff; gives; measure] ->
     { inputs = list bool inputs; needs = list claim needs; eff = effect eff;
-      gives = list claim gives; measure = exp measure }
+      gives = list claim gives; measure = list exp measure }
   | _ -> raise (Bad "a promise")
 let relation = function
   | Node [ps; g] -> { promises = list promise ps; body = goal g }
@@ -135,6 +142,13 @@ let show_reason = function
 
 let answer text =
   match parse text with
+  (* Which claims hold after a run, or at the calls of a relation. *)
+  | Node [Word "after"; library; r; p; claims] ->
+    show_list show_bool
+      (true_after (list (list promise) library) (relation r) (promise p) (list claim claims))
+  | Node [Word "at"; library; r; p; who; claims] ->
+    show_list show_bool
+      (true_at (list (list promise) library) (relation r) (promise p) (target who) (list claim claims))
   (* Does the relation keep this promise, given what the others promise? *)
   | Node [Word "check"; library; r; p] ->
     (match complaint (list (list promise) library) (relation r) (promise p) with

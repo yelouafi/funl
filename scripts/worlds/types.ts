@@ -7,6 +7,7 @@ import type { Atom, Expression } from "../../src/index.ts";
 import type { Claim, Term } from "./core.ts";
 import { closureOf, parameterName, staticOf } from "./meaning.ts";
 import type { Conditions, Lambda, Scope, Static } from "./meaning.ts";
+import { constant, each, integer, outside, place } from "./claims.ts";
 import { Unsupported } from "./unsupported.ts";
 
 export interface Reading {
@@ -20,8 +21,6 @@ type Known = Omit<Reading, "value">;
 /** A name that a later match gives a value to. */
 class Later extends Unsupported {}
 
-const constant = (value: bigint): Term => ({ kind: "constant", value });
-const place = (at: number): Term => ({ kind: "place", place: at });
 const and = (known: Known, ...claims: readonly Claim[]): Known => ({
   ...known,
   claims: [...known.claims, ...claims],
@@ -267,7 +266,8 @@ function everyItem(
   if (item === null) throw new Unsupported("this type");
   const [whole, ...others] = read(item.tuple, scope, known);
   if (whole === undefined || others.length > 0) throw new Unsupported("this type");
-  const names = new Map([[item.name, place(0)]]);
+  const outer = [...known.known].map(([name, term]) => [name, outside(term)] as const);
+  const names = new Map([...outer, [item.name, place(0)] as const]);
   // A for that is matched against a value names each item of it.
   const readings = read(body, scope, { claims: [], known: names });
   const [only] = readings;
@@ -276,11 +276,7 @@ function everyItem(
   if (result?.kind !== "place" || result.place !== 0) throw new Unsupported("this type");
   const { value } = whole;
   return {
-    ...and(
-      whole,
-      { kind: "integer", of: value, truth: false },
-      ...only.claims.map((claim): Claim => ({ kind: "each", of: value, item: claim, truth: true })),
-    ),
+    ...and(whole, integer(value, false), ...only.claims.map((claim) => each(value, claim))),
     value,
   };
 }

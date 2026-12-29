@@ -53,11 +53,18 @@ Proof.
   destruct (invoke _ _ _ _ g d xs) as [a|h]; simpl in *; [|exact R].
   destruct R as (b&->&R). exists b; split; auto. now apply pointwise_rows.
 Qed.
+Lemma reach_more s1 s2 e1 e2 who : (forall ys, outs QD eq (s1 ys) (s2 ys)) -> (forall i ys, outs QD eq (e1 i ys) (e2 i ys)) ->
+  forall ys, outs QD eq (reach s1 e1 who ys) (reach s2 e2 who ys).
+Proof.
+  intros S E; induction who; intros ys; cbn [reach]; auto; unfold listed,headed; specialize (IHwho ys);
+    (destruct (reach s1 e1 who ys) as [rs|h]; simpl in *;
+      [destruct IHwho as (b&->&<-); eexists; split; reflexivity|destruct IHwho as [->| ->]; [left|right]; reflexivity]).
+Qed.
 Lemma run_more n : forall m code xs, n <= m -> outs QD eq (run n code xs) (run m code xs).
 Proof.
   induction n; intros m code xs L; [left; reflexivity|]. destruct m; [lia|]. simpl. destruct code as [|g rest].
   - right; reflexivity.
-  - apply invoke_pointwise. intros [|i] ys; apply IHn; lia.
+  - apply invoke_pointwise. intros who ys. apply reach_more; intros; apply IHn; lia.
 Qed.
 Lemma run_stable n m code xs rows : n <= m -> run n code xs = Good rows -> run m code xs = Good rows.
 Proof. intros L H. pose proof (run_more n m code xs L) as R. rewrite H in R. destruct R as (b&->&<-). reflexivity. Qed.

@@ -38,7 +38,7 @@ Fixpoint holds en q : bool :=
   | IsInt e => is_int (eval en e)
   | Le a b => (num (eval en a) <=? num (eval en b))%Z
   | Eq a b => val_eqb (eval en a) (eval en b)
-  | Each e q t => forallb (fun v => Bool.eqb (holds (Env [v] (answers en) (followed en)) q) t) (items (eval en e))
+  | Each e q t => forallb (fun v => Bool.eqb (holds (Env (v::inputs_of en) (answers en) (followed en)) q) t) (items (eval en e))
   | Has who args j => match nth_error (answers en who (map (option_map (eval en)) args)) (position en j) with
                       | Some _ => true | None => false end
   end.
@@ -47,28 +47,43 @@ Definition world := list claim.
 Definition fact_holds en (f:claim) := Bool.eqb (holds en (fst f)) (snd f).
 Definition sat en (w:world) := forallb (fact_holds en) w = true.
 
-Fixpoint subst (row:list exp) e : exp :=
+(* An item of a tuple that is written out is that item. *)
+Definition item_of e i :=
+  match e,i with
+  | Tuple es,Const z => if (0 <=? z)%Z then nth (Z.to_nat z) es (Const 0) else Const 0
+  | _,_ => Part e i
+  end.
+Fixpoint subst (f:nat -> exp) e : exp :=
   match e with
-  | Arg k => nth k row (Const 0)
+  | Arg k => f k
   | Const z => Const z
-  | Tuple es => Tuple (map (subst row) es)
-  | Part e i => Part (subst row e) (subst row i)
-  | Len e => Len (subst row e) | Size e => Size (subst row e)
-  | Join a b => Join (subst row a) (subst row b)
-  | Op o a b => Op o (subst row a) (subst row b)
-  | Res f args j k => Res f (map (option_map (subst row)) args) j k
+  | Tuple es => Tuple (map (subst f) es)
+  | Part e i => item_of (subst f e) (subst f i)
+  | Len e => Len (subst f e) | Size e => Size (subst f e)
+  | Join a b => Join (subst f a) (subst f b)
+  | Op o a b => Op o (subst f a) (subst f b)
+  | Res who args j k => Res who (map (option_map (subst f)) args) j k
   end.
-Definition subst_query row q :=
+(* The same substitution in the scope of an item. *)
+Definition under (f:nat -> exp) k := match k with 0 => Arg 0 | S k => subst (fun i => Arg (S i)) (f k) end.
+Fixpoint subst_query f q :=
   match q with
-  | IsInt e => IsInt (subst row e)
-  | Le a b => Le (subst row a) (subst row b)
-  | Eq a b => Eq (subst row a) (subst row b)
-  | Each e q t => Each (subst row e) q t
-  | Has f args j => Has f (map (option_map (subst row)) args) j
+  | IsInt e => IsInt (subst f e)
+  | Le a b => Le (subst f a) (subst f b)
+  | Eq a b => Eq (subst f a) (subst f b)
+  | Each e q t => Each (subst f e) (subst_query (under f) q) t
+  | Has who args j => Has who (map (option_map (subst f)) args) j
   end.
+Definition at_places (row:list exp) k := nth k row (Const 0).
+(* What q says of the item x. *)
+Definition for_item x k := match k with 0 => x | S k => Arg k end.
 
 Definition op_eqb a b := match a,b with Add,Add | Sub,Sub | Mul,Mul => true | _,_ => false end.
-Definition target_eqb a b := match a,b with Self,Self => true | Earlier i,Earlier j => i =? j | _,_ => false end.
+Fixpoint target_eqb a b :=
+  match a,b with
+  | Self,Self => true | Earlier i,Earlier j => i =? j
+  | Listed f,Listed g | Headed f,Headed g => target_eqb f g | _,_ => false
+  end.
 Definition index_eqb a b := match a,b with First,First => true | Any i,Any j => i =? j | _,_ => false end.
 Fixpoint exp_eqb (a b:exp) : bool :=
   match a,b with
@@ -216,28 +231,95 @@ Definition products (ps:list poly) : list poly :=
                                   (filter (mentions (fst ab)) ps)) (firstn 2 pairs)).
 
 (* Every polynomial in the list is at least 0. Look for a contradiction by
-   removing one monomial at a time. *)
-Fixpoint coefficient m (ts:list (Z * list exp)) : Z :=
-  match ts with
-  | [] => 0%Z | (c,n)::rest => if mono_eqb m n then c else coefficient m rest
+   removing one monomial at a time. Expressions are slow to compare, so each
+   monomial gets a number first. A row is a constant and the coefficients of
+   the numbers in increasing order. *)
+Definition row_of_numbers := (Z * list (positive * Z))%type.
+Fixpoint number m (ms:list (list exp)) : option nat :=
+  match ms with
+  | [] => None
+  | n::rest => if mono_eqb m n then Some 0 else option_map S (number m rest)
   end.
-Definition eliminate m (ps:list poly) : list poly :=
-  let sign f := filter (fun p:poly => f (coefficient m (snd p))) ps in
-  let up := sign (fun c => 0 <? c)%Z in
-  let down := sign (fun c => c <? 0)%Z in
-  sign (fun c => c =? 0)%Z ++
-  (if 300 <? length up * length down then [] else
-  flat_map (fun p:poly => map (fun q:poly =>
-    let a := coefficient m (snd p) in let b := (- coefficient m (snd q))%Z in
-    combine (combine (constant 0) b p) a q) down) up).
-Fixpoint refute fuel (ps:list poly) : bool :=
-  existsb (fun p:poly => match snd p with [] => (fst p <? 0)%Z | _ => false end) ps ||
+Definition monomials (ps:list poly) : list (list exp) :=
+  fold_left (fun ms t => match number (snd t) ms with Some _ => ms | None => ms ++ [snd t] end)
+    (flat_map (fun p:poly => snd p) ps) [].
+Fixpoint put i c (r:list (positive * Z)) :=
+  match r with
+  | [] => [(i,c)]
+  | (j,d)::rest => match Pos.compare i j with
+      | Lt => (i,c)::r
+      | Datatypes.Eq => if (c+d =? 0)%Z then rest else (i,c+d)%Z::rest
+      | Gt => (j,d)::put i c rest
+      end
+  end.
+Fixpoint numbered ms (ts:list (Z * list exp)) : option (list (positive * Z)) :=
+  match ts with
+  | [] => Some []
+  | (c,m)::rest => match number m ms,numbered ms rest with
+                   | Some n,Some r => Some (put (Pos.of_succ_nat n) c r) | _,_ => None end
+  end.
+(* a*r + b*s *)
+Fixpoint blend a (r:list (positive * Z)) b : list (positive * Z) -> list (positive * Z) :=
+  fix go s :=
+    match r,s with
+    | [],_ => map (fun t => (fst t,b * snd t)%Z) s
+    | _,[] => map (fun t => (fst t,a * snd t)%Z) r
+    | (i,c)::r',(j,d)::s' => match Pos.compare i j with
+        | Lt => (i,a * c)%Z::blend a r' b s
+        | Gt => (j,b * d)%Z::go s'
+        | Datatypes.Eq => let e := (a * c + b * d)%Z in if (e =? 0)%Z then blend a r' b s' else (i,e)::blend a r' b s'
+        end
+    end.
+Fixpoint coefficient i (r:list (positive * Z)) : Z :=
+  match r with
+  | [] => 0%Z
+  | (j,c)::rest => match Pos.compare i j with Datatypes.Eq => c | Lt => 0%Z | Gt => coefficient i rest end
+  end.
+Fixpoint sides i (rows:list row_of_numbers) :=
+  match rows with
+  | [] => ([],[],[])
+  | r::rest => let '(up,down,without) := sides i rest in
+      match coefficient i (snd r) with
+      | Zpos c => ((Zpos c,r)::up,down,without) | Zneg c => (up,(Zpos c,r)::down,without)
+      | Z0 => (up,down,r::without) end
+  end.
+Definition eliminate i rows : list row_of_numbers :=
+  let '(up,down,without) := sides i rows in
+  if 300 <? length up * length down then without else
+  flat_map (fun p:Z * row_of_numbers => flat_map (fun q:Z * row_of_numbers =>
+    let r := ((fst q * fst (snd p) + fst p * fst (snd q))%Z,blend (fst q) (snd (snd p)) (fst p) (snd (snd q))) in
+    (* A constant that is not negative says nothing. *)
+    match snd r with [] => if (fst r <? 0)%Z then [r] else [] | _ => [r] end) down) up ++ without.
+(* How often each number occurs with either sign. The one whose removal
+   leaves the fewest rows goes first. *)
+Fixpoint tally i (c:Z) (ts:list (positive * (nat * nat))) :=
+  let one := match c with Zpos _ => (1,0) | _ => (0,1) end in
+  match ts with
+  | [] => [(i,one)]
+  | (j,n)::rest => match Pos.compare i j with
+      | Lt => (i,one)::ts
+      | Datatypes.Eq => (i,(fst one + fst n,snd one + snd n))::rest
+      | Gt => (j,n)::tally i c rest
+      end
+  end.
+Definition easiest (rows:list row_of_numbers) : option positive :=
+  let ts := fold_left (fun ts r => fold_left (fun ts t => tally (fst t) (snd t) ts) (snd r) ts) rows [] in
+  let cost (n:nat * nat) := (Z.of_nat (fst n) * Z.of_nat (snd n) - Z.of_nat (fst n) - Z.of_nat (snd n))%Z in
+  match ts with
+  | [] => None
+  | (i,n)::rest => Some (fst (fold_left (fun best t => let c := cost (snd t) in
+                                 if (c <? snd best)%Z then (fst t,c) else best) rest (i,cost n)))
+  end.
+Fixpoint search fuel (rows:list row_of_numbers) : bool :=
+  existsb (fun r => match snd r with [] => (fst r <? 0)%Z | _ => false end) rows ||
   match fuel with
   | 0 => false
-  | S k => match flat_map (fun p:poly => map snd (snd p)) ps with
-           | [] => false | m::_ => refute k (eliminate m ps) end
+  | S k => match easiest rows with None => false | Some i => search k (eliminate i rows) end
   end.
-Definition effort := 12.
+Definition refute fuel (ps:list poly) : bool :=
+  let ms := monomials ps in
+  search fuel (flat_map (fun p:poly => match numbered ms (snd p) with Some r => [(fst p,r)] | None => [] end) ps).
+Definition effort := 60.
 (* x <> y between integers: once one side is impossible, use the other. *)
 Definition apart w (ps:list poly) (f:claim) : list poly :=
   match f with
@@ -306,7 +388,7 @@ Definition about_item w (p:exp * exp) : world :=
   | Some true,Some false =>
       (Le (Size (Part t j)) (Op Sub (Size t) (Const 1)),true) ::
       flat_map (fun f => match f with
-        | (Each u q b,true) => if exp_eqb t u then [(subst_query [Part t j] q,b)] else []
+        | (Each u q b,true) => if exp_eqb t u then [(subst_query (for_item (Part t j)) q,b)] else []
         | _ => [] end) w
   | _,_ => []
   end.

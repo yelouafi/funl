@@ -6,7 +6,7 @@ set -e
 here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$1" && cp "$here"/*.v "$here"/glue.ml "$1" && cd "$1"
 compile() { for module in "$@"; do coqc -R . Worlds "$module.v"; done; }
-compile Core Run Facts Check
+compile Core Run Facts Check Search
 if [ "$2" != --js-only ]; then
   compile Related FactsSound &
   compile RunLemmas Follow && wait $!

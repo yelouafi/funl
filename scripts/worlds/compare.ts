@@ -4,7 +4,7 @@ import { Machine } from "../../src/index.ts";
 import type { Atom, Expression } from "../../src/index.ts";
 import { parse } from "../../src/index.ts";
 import { run } from "./core.ts";
-import type { Claim, Relation, Term, Value } from "./core.ts";
+import type { Claim, Term, Value } from "./core.ts";
 import { scopeOf, without } from "./meaning.ts";
 import type { Lambda, Scope } from "./meaning.ts";
 import { mainName } from "./translate.ts";
@@ -38,7 +38,7 @@ export function machineRun(
   source: string,
   { name, lambda }: { readonly name: string; readonly lambda: Lambda },
   args: readonly Value[],
-  steps = 100_000,
+  steps = 10_000,
 ): Run {
   const [only] = args;
   const argument = atom(args.length === 1 && only !== undefined ? only : args);
@@ -54,15 +54,19 @@ export function machineRun(
     : { stopped: result.status };
 }
 /** What the core evaluator gives for the same call. */
-export function coreRun(code: readonly Relation[], args: readonly Value[], budget = 200): Run {
-  const result = run(budget, code, [...args, null]);
-  if ("stopped" in result) return result;
-  return {
-    answers: result.rows.map((row) => {
-      const last = row.at(-1);
-      return last === undefined || last === null ? "?" : valueText(last);
-    }),
-  };
+export function coreRun(
+  { code, layout }: Proof,
+  args: readonly Value[],
+  budget = 200,
+): Run & { readonly results: readonly Value[] } {
+  if (layout === undefined) return { stopped: "without code", results: [] };
+  const { tag, inputs, width } = layout;
+  const padding = Array.from({ length: width - inputs }, () => 0n);
+  const row = [...(tag === null ? [] : [BigInt(tag)]), ...args, ...padding, null];
+  const result = run(budget, code, row);
+  if ("stopped" in result) return { ...result, results: [] };
+  const results = result.rows.map((each) => each.at(-1) ?? 0n);
+  return { answers: results.map(valueText), results };
 }
 
 const integerOf = (value: Value): bigint => (typeof value === "bigint" ? value : 0n);
@@ -119,7 +123,7 @@ export function holds(claim: Claim, places: readonly Value[]): boolean {
     case "each": {
       const of = evaluate(claim.of, places);
       const items = typeof of === "bigint" ? [] : of;
-      return items.every((item) => holds(claim.item, [item])) === claim.truth;
+      return items.every((item) => holds(claim.item, [item, ...places])) === claim.truth;
     }
     case "answers":
       throw new Error("A promise cannot speak of a call.");
@@ -153,7 +157,6 @@ function* choices(count: number): Generator<readonly Value[]> {
 
 /** Run a proved function on small arguments, and say what differs. */
 export function compare(source: string, proof: Proof, most = 200) {
-  const { code } = proof;
   const problems: string[] = [];
   let runs = 0;
   const { outcome, name, definition } = proof;
@@ -163,15 +166,15 @@ export function compare(source: string, proof: Proof, most = 200) {
   const { count } = definition;
   for (const args of choices(definition.arity)) {
     if (runs >= (name === mainName ? 1 : most)) break;
-    const fitting = outcome.promises.filter(({ needs }) =>
-      needs.every((claim) => holds(claim, args)),
-    );
+    const fitting = outcome.cases.filter(({ needs }) => needs.every((claim) => holds(claim, args)));
     const fits = fitting.length > 0;
     if (!fits && !outcome.rejectsOthers) continue;
     runs++;
     const call = `${name}[${args.map(valueText).join(", ")}]`;
     const machine = machineRun(source, definition, args);
-    const core = coreRun(code, args);
+    // The Machine did not get to the end. The core has no such small limit.
+    if ("stopped" in machine && machine.stopped === "limited") continue;
+    const { results, ...core } = coreRun(proof, args);
     if (JSON.stringify(machine) !== JSON.stringify(core))
       problems.push(`${call}: Machine ${JSON.stringify(machine)}, core ${JSON.stringify(core)}`);
     if (!("answers" in machine)) {
@@ -189,13 +192,12 @@ export function compare(source: string, proof: Proof, most = 200) {
             ? found === 0
             : true;
     if (!wanted) problems.push(`${call}: ${found} answers, promised ${fits ? count : "none"}`);
-    const rows = run(200, code, [...args, null]);
-    if ("rows" in rows)
-      for (const row of rows.rows) {
-        const places = row.map((value) => value ?? 0n);
-        if (!fitting.every(({ gives }) => gives.every((claim) => holds(claim, places))))
-          problems.push(`${call}: a promised fact fails for ${places.map(valueText).join(", ")}`);
-      }
+    for (const each of results) {
+      const places = [...args, each];
+      const all = fitting.flatMap(({ gives, found }) => [...gives, ...found]);
+      if (!all.every((claim) => holds(claim, places)))
+        problems.push(`${call}: a promised fact fails for ${valueText(each)}`);
+    }
   }
   return { runs, problems };
 }

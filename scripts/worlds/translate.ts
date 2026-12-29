@@ -8,7 +8,7 @@ import { bodySpine, contractCall, freeVariables } from "../../src/ast.ts";
 import { parse } from "../../src/index.ts";
 import type { Atom, Expression } from "../../src/index.ts";
 import type { Count, Goal, Term } from "./core.ts";
-import { all, lower } from "./loops.ts";
+import { all, callsIn, lower } from "./loops.ts";
 import { bind, closureOf, parameterName, scopes, staticOf } from "./meaning.ts";
 import type { Assumed, Definition, Lambda, Scope, Static, Translated } from "./meaning.ts";
 import { rangeOf, read, readMatches } from "./types.ts";
@@ -30,7 +30,9 @@ class Translator {
   private running: readonly Lambda[] = [];
   /** The function's own parameters that are functions. */
   private readonly parameters: readonly Assumed[];
-  constructor(firstFree: number, parameters: readonly Assumed[]) {
+  private readonly name: string;
+  constructor(name: string, firstFree: number, parameters: readonly Assumed[]) {
+    this.name = name;
     this.next = firstFree;
     this.parameters = parameters;
     for (const each of parameters) this.fix(each.parameter, each);
@@ -269,8 +271,11 @@ class Translator {
       const { name, arity } = known;
       return all([...goals, this.call(name, arity, [], given, target)]);
     }
-    if (known.kind === "self")
-      return all([...goals, this.call(known.name, known.arity, this.parameters, given, target)]);
+    if (known.kind === "self") {
+      const arity = argumentNames(known.lambda).length;
+      const parameters = known.name === this.name ? this.parameters : [];
+      return all([...goals, this.call(known.name, arity, parameters, given, target)]);
+    }
     if (known.kind === "definition" && known.opaque && known.assumed.length === 0)
       return all([...goals, this.call(known.name, known.arity, [], given, target)]);
     const closure = closureOf(known);
@@ -487,41 +492,23 @@ function fromContract(plain: Assumed, wrapper: Lambda, scope: Scope): Assumed {
   return { ...plain, arity, accepts, count: countOf(wrapper), gives, wrapper };
 }
 
-/** Whether a goal calls the function itself. */
-function callsItself(goal: Goal, name: string): boolean {
-  const inside = (each: Goal) => callsItself(each, name);
-  switch (goal.kind) {
-    case "call":
-      return goal.callee === name;
-    case "or":
-      return inside(goal.left) || inside(goal.right);
-    case "and":
-      return goal.goals.some(inside);
-    case "if":
-      return [goal.condition, goal.thenGoal, goal.elseGoal].some(inside);
-    case "once":
-    case "all":
-      return inside(goal.goal);
-    case "for":
-      return inside(goal.condition) || inside(goal.goal);
-    default:
-      return false;
-  }
-}
-
 /** The name of what a program does after its definitions. */
 export const mainName = "(program)";
+/** A top-level match of a name that nothing before it matches. */
+interface Definer {
+  readonly name: string;
+  readonly value: Expression;
+  /** Its number among the statements of the program. */
+  readonly at: number;
+}
 /**
- * The top-level functions of a program, oldest first, and then the program
- * itself, as a function that ignores its argument.
+ * The top-level functions of a program, in groups that call each other, each
+ * after those it uses. The program itself comes last, as a function that
+ * ignores its argument.
  */
-export function translate(source: string): readonly Translated[] {
-  const translated: Translated[] = [];
-  let scope: Scope = new Map();
+export function translate(source: string): readonly (readonly Translated[])[] {
   const names: string[] = [];
   const statements: Expression[] = [];
-  /** A definition after a statement that uses it; that statement waits for it. */
-  let late: string | undefined;
   let rest: Expression = parse(source);
   for (;;) {
     while (rest.kind === "exists") {
@@ -529,28 +516,44 @@ export function translate(source: string): readonly Translated[] {
       rest = rest.body;
     }
     if (rest.kind !== "sequence") break;
-    const { first, second }: { first: Expression; second: Expression } = rest;
-    rest = second;
-    // A second match of a name is a test, not a definition.
-    if (first.kind !== "equal" || first.left.kind !== "variable" || scope.has(first.left.name)) {
-      statements.push(first);
-      continue;
-    }
-    const { name } = first.left;
-    if (statements.some((statement) => freeVariables(statement).has(name))) late ??= name;
-    if (first.right.kind === "lambda") {
-      const each = one(name, first.right, scope, translated.filter(isDefinition));
-      translated.push(each);
-      scope = bind(scope, name, each);
-      continue;
-    }
-    const known = staticOf(first.right, scope);
-    if (known !== null) scope = bind(scope, name, known);
-    else if (isLiteral(first.right, scope))
-      scope = bind(scope, name, { kind: "constant", value: first.right, scope });
-    else statements.push(first);
+    statements.push(rest.first);
+    rest = rest.second;
   }
-  const sequence = statements.reduceRight<Expression>(
+  // A second match of a name is a test, not a definition.
+  const definers = new Map<string, Definer>();
+  for (const [at, statement] of statements.entries())
+    if (statement.kind === "equal" && statement.left.kind === "variable") {
+      const { name } = statement.left;
+      if (!definers.has(name)) definers.set(name, { name, value: statement.right, at });
+    }
+
+  const groups: (readonly Translated[])[] = [];
+  const defined = new Set<number>();
+  let scope: Scope = new Map();
+  for (const group of groupsOf(definers)) {
+    const lambdas = group.flatMap(({ name, value }) =>
+      value.kind === "lambda" ? [{ name, lambda: value }] : [],
+    );
+    const [first] = group;
+    if (first === undefined) continue;
+    if (lambdas.length === group.length) {
+      const before = groups.flat().filter(isDefinition);
+      const functions = together(lambdas, scope, before);
+      groups.push(functions);
+      for (const each of functions) scope = bind(scope, each.name, each);
+    } else {
+      const known = staticOf(first.value, scope);
+      if (group.length > 1) continue;
+      if (known !== null) scope = bind(scope, first.name, known);
+      else if (isLiteral(first.value, scope))
+        scope = bind(scope, first.name, { kind: "constant", value: first.value, scope });
+      else continue;
+    }
+    for (const { at } of group) defined.add(at);
+  }
+
+  const others = statements.filter((_, at) => !defined.has(at));
+  const sequence = others.reduceRight<Expression>(
     (second, first) => ({ kind: "sequence", first, second }),
     rest,
   );
@@ -563,43 +566,112 @@ export function translate(source: string): readonly Translated[] {
     body,
     declared: { effect: "iterates", domain: 0 },
   };
-  if (late !== undefined) {
-    const unsupported = `the use of ${late} before its definition`;
-    return [...translated, { kind: "refused", name: mainName, lambda: main, unsupported }];
-  }
-  return [...translated, one(mainName, main, scope, translated.filter(isDefinition))];
+  // A statement before a definition that it uses waits for it, and its
+  // answers come in another order.
+  for (const [at, statement] of statements.entries())
+    if (!defined.has(at))
+      for (const { name, at: later } of usedBy(statement, definers))
+        if (later > at && defined.has(later)) {
+          const unsupported = `the use of ${name} before its definition`;
+          return [...groups, [{ kind: "refused", name: mainName, lambda: main, unsupported }]];
+        }
+  const before = groups.flat().filter(isDefinition);
+  return [...groups, together([{ name: mainName, lambda: main }], scope, before)];
 }
+
+/** The definitions that an expression uses, and those that they use. */
+function usedBy(
+  expression: Expression,
+  definers: ReadonlyMap<string, Definer>,
+): ReadonlySet<Definer> {
+  const found = new Set<Definer>();
+  const visit = (each: Expression): void => {
+    for (const name of freeVariables(each)) {
+      const definer = definers.get(name);
+      if (definer === undefined || found.has(definer)) continue;
+      found.add(definer);
+      visit(definer.value);
+    }
+  };
+  visit(expression);
+  return found;
+}
+/** Definitions that use each other, each group after those that it uses. */
+function groupsOf(definers: ReadonlyMap<string, Definer>): readonly (readonly Definer[])[] {
+  const uses = new Map(
+    [...definers.values()].map((definer) => [definer, usedBy(definer.value, definers)]),
+  );
+  const groups: Definer[][] = [];
+  const done = new Set<Definer>();
+  const visit = (definer: Definer): void => {
+    if (done.has(definer)) return;
+    const used = uses.get(definer) ?? new Set();
+    const group = [...definers.values()].filter(
+      (other) => other === definer || (used.has(other) && uses.get(other)?.has(definer) === true),
+    );
+    for (const each of group) done.add(each);
+    for (const each of group)
+      for (const other of uses.get(each) ?? []) if (!group.includes(other)) visit(other);
+    groups.push(group);
+  };
+  [...definers.values()].forEach(visit);
+  return groups;
+}
+
 /** Whether it is made of integers and names that are known already. */
 const isLiteral = (expression: Expression, scope: Scope): boolean =>
   expression.kind === "integer" ||
   (expression.kind === "variable" && scope.has(expression.name)) ||
   (expression.kind === "tuple" && expression.items.every((item) => isLiteral(item, scope)));
 
-function one(
-  name: string,
-  lambda: Lambda,
+interface Function {
+  readonly name: string;
+  readonly lambda: Lambda;
+}
+/** Functions that call each other. Where one is refused, all are. */
+function together(
+  functions: readonly Function[],
   outer: Scope,
+  before: readonly Definition[],
+): readonly Translated[] {
+  let scope = outer;
+  for (const { name, lambda } of functions)
+    scope = bind(scope, name, { kind: "self", name, lambda });
+  const translated = functions.map((each) => one(each, functions, scope, before));
+  const refused = translated.find((each) => each.kind === "refused");
+  if (refused === undefined) return translated;
+  return translated.map((each) =>
+    each.kind === "refused"
+      ? each
+      : { ...each, kind: "refused", unsupported: `${refused.name}, which it calls` },
+  );
+}
+function one(
+  { name, lambda }: Function,
+  functions: readonly Function[],
+  scope: Scope,
   before: readonly Definition[],
 ): Translated {
   try {
-    const arity = argumentNames(lambda).length;
-    const scope = bind(outer, name, { kind: "self", name, arity });
     scopes.set(lambda, scope);
+    const arity = argumentNames(lambda).length;
     const { assumed, names } = functionParameters(name, lambda, scope);
     const args = Array.from({ length: arity }, (_, at) => at);
-    const translator = new Translator(arity + 1, assumed);
+    const translator = new Translator(name, arity + 1, assumed);
     const body = translator.whole(lambda, args, arity, scope);
     if (translator.hasFunction(arity)) throw new Unsupported("a function as its result");
-    const recursive = callsItself(body, name);
+    const recursive = functions.length > 1 || callsIn(body).has(name);
 
     const readings = acceptedBy(lambda, scope, arity, names);
     const [reading] = readings;
     if (reading === undefined) throw new Unsupported("a parameter that accepts nothing");
     if (readings.length > 1 && lambda.range !== undefined)
       throw new Unsupported("a declared range with alternatives in a parameter");
-    const several = [...before, ...assumed]
-      .filter(({ count }) => count === "iterates")
-      .map((each) => each.name);
+    const several = [
+      ...[...before, ...assumed].filter(({ count }) => count === "iterates"),
+      ...functions.filter((each) => countOf(each.lambda) === "iterates"),
+    ].map((each) => each.name);
+    const group = new Set(functions.map((each) => each.name));
     return {
       kind: "definition",
       name,
@@ -607,7 +679,7 @@ function one(
       arity,
       recursive,
       opaque: recursive || lambda.range !== undefined,
-      ...lower(name, body, arity, new Set(several)),
+      ...lower(name, body, arity, new Set(several), recursive ? group : new Set()),
       accepts: readings.map(({ claims }) => claims),
       count: countOf(lambda),
       gives: rangeOf(lambda, scope, reading.known, place(arity)),

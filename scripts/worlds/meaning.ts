@@ -58,7 +58,8 @@ export type Translated = Definition | Refused;
 export type Static =
   | { readonly kind: "closure"; readonly lambda: Lambda; readonly scope: Scope }
   | { readonly kind: "builtin"; readonly name: BuiltinName }
-  | { readonly kind: "self"; readonly name: string; readonly arity: number }
+  /** A function that is defined together with the one being translated. */
+  | { readonly kind: "self"; readonly name: string; readonly lambda: Lambda }
   | Translated
   | Assumed;
 /** A name is a place, a function, or a constant that is computed at each use. */
