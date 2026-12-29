@@ -98,6 +98,10 @@ export function moveClaim(claim: Claim, to: Move): Claim | null {
       const right = moveTerm(claim.right, to);
       return left === null || right === null ? null : { ...claim, left, right };
     }
+    case "accepted": {
+      const args = claim.args.flatMap((arg) => moveTerm(arg, to) ?? []);
+      return args.length < claim.args.length ? null : { ...claim, args };
+    }
     case "answers":
       return null;
   }

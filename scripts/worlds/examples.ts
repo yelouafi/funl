@@ -61,3 +61,48 @@ export const unseen: readonly string[] = [
   "takeWhile(p: type{(:any)<decides> => :any}, xs: tuple, i: int)<decides>: tuple := { i >= 0; if (x := xs[i]; p[x]) then { (x,) + takeWhile[p, xs, i + 1] } else { () } }; takeWhile[((x: any)<decides> => { int[x] < 3; x }), (1, 2, 3, 1), 0]",
   "runs(xs: tuple, i: int, prev: any, n: int)<decides>: tuple := { i >= 0; if (x := xs[i]) then { if (x = prev) then { runs[xs, i + 1, prev, n + 1] } else { ((prev, n),) + runs[xs, i + 1, x, 1] } } else { ((prev, n),) } }; runs[(1, 1, 2), 0, 1, 0]",
 ];
+
+/**
+ * Programs that define their own types: tests that call themselves, such as a
+ * sorted list or a search tree.
+ */
+export const typed: readonly string[] = [
+  `nat(n: int)<decides> := { n >= 0; n };
+nats(xs: any)<decides> := if (xs = ()) then { xs } else { exists h, t { xs = (h, t); nat[h]; nats[t]; xs } };
+sum(xs: nats): nat := if (xs = ()) then { 0 } else { exists h, t { xs = (h, t); h + sum[t] } };
+upto(n: nat): nats := if (n = 0) then { () } else { (n, upto[n - 1]) };
+append(xs: nats, ys: nats): nats := if (xs = ()) then { ys } else { exists h, t { xs = (h, t); (h, append[t, ys]) } };
+sum[append[upto[3], upto[2]]]`,
+  `expr(e: any)<decides> := { exists tag, l, r { e = (tag, l, r); if (tag = 0) then { int[l]; r = 0; e } else { tag = 1; expr[l]; expr[r]; e } } };
+eval(e: expr): int := { exists tag, l, r { e = (tag, l, r); if (tag = 0) then { l } else { eval[l] + eval[r] } } };
+mirror(e: expr): expr := { exists tag, l, r { e = (tag, l, r); if (tag = 0) then { e } else { (1, mirror[r], mirror[l]) } } };
+double(e: expr): expr := (1, e, e);
+eval[double[mirror[(1, (0, 3, 0), (0, 4, 0))]]]`,
+  `even(n: int)<decides> := if (n = 0) then { n } else { n > 0; even[n - 2]; n };
+double(n: int)<decides>: even := { n >= 0; if (n = 0) then { 0 } else { double[n - 1] + 2 } };
+half(n: even): int := if (n = 0) then { 0 } else { half[n - 2] + 1 };
+half[double[4]]`,
+  `vector(n: int, xs: any)<decides> := if (n = 0) then { xs = (); xs } else { n > 0; exists h, t { xs = (h, t); int[h]; vector[n - 1, t]; xs } };
+zeros(n: int)<decides>: ((r: any)<decides> => { vector[n, r]; r }) := { n >= 0; if (n = 0) then { () } else { (0, zeros[n - 1]) } };
+dot(n: int, xs: any, ys: any)<decides>: int := { vector[n, xs]; vector[n, ys]; if (n = 0) then { 0 } else { exists x, s, y, t { xs = (x, s); ys = (y, t); x * y + dot[n - 1, s, t] } } };
+dot[3, (1, (2, (3, ()))), zeros[3]]`,
+  `tree(t: any)<decides> := if (t = ()) then { t } else { exists l, v, r { t = (l, v, r); tree[l]; int[v]; tree[r]; t } };
+size(t: tree): int := if (t = ()) then { 0 } else { exists l, v, r { t = (l, v, r); size[l] + 1 + size[r] } };
+insert(x: int, t: tree): tree := if (t = ()) then { ((), x, ()) } else { exists l, v, r { t = (l, v, r); if (x < v) then { (insert[x, l], v, r) } else { (l, v, insert[x, r]) } } };
+flip(t: tree): tree := if (t = ()) then { () } else { exists l, v, r { t = (l, v, r); (flip[r], v, flip[l]) } };
+size[insert[3, insert[5, flip[((), 1, ())]]]]`,
+  `bst(low: int, high: int, t: any)<decides> := if (t = ()) then { t } else { exists l, v, r { t = (l, v, r); int[v]; low <= v; v <= high; bst[low, v, l]; bst[v, high, r]; t } };
+insert(low: int, high: int, x: int, t: any)<decides>: ((r: any)<decides> => { bst[low, high, r]; r }) := { low <= x; x <= high; bst[low, high, t]; if (t = ()) then { ((), x, ()) } else { exists l, v, r { t = (l, v, r); if (x <= v) then { (insert[low, v, x, l], v, r) } else { (l, v, insert[v, high, x, r]) } } } };
+insert[0, 9, 3, ((), 5, ())]`,
+  `sorted(xs: any)<decides> := if (xs = ()) then { xs } else { exists h, t { xs = (h, t); int[h]; sorted[t]; if (t = ()) then { xs } else { h <= int[t[0]]; xs } } };
+inserted(x: int, xs: any, r: any)<decides> := { sorted[r]; if (r[0] = x) then { r } else { tuple[xs]; r[0] = xs[0]; r } };
+insert(x: int, xs: sorted): ((r: any)<decides> => { inserted[x, xs, r]; r }) := if (xs = ()) then { (x, ()) } else { exists h, t { xs = (h, t); if (x <= h) then { (x, xs) } else { (h, insert[x, t]) } } };
+ints(xs: any)<decides> := if (xs = ()) then { xs } else { exists h, t { xs = (h, t); int[h]; ints[t]; xs } };
+sort(xs: ints): sorted := if (xs = ()) then { () } else { exists h, t { xs = (h, t); insert[h, sort[t]] } };
+sort[(3, (1, (2, ())))]`,
+  `ints(xs: any)<decides> := if (xs = ()) then { xs } else { exists h, t { xs = (h, t); int[h]; ints[t]; xs } };
+code(depth: int, c: any)<decides> := if (c = ()) then { depth = 1; c } else { exists op, n, rest { c = ((op, n), rest); if (op = 0) then { int[n]; code[depth + 1, rest]; c } else { op = 1; n = 0; depth >= 2; code[depth - 1, rest]; c } } };
+stack(depth: int, s: any)<decides> := if (depth = 0) then { s = (); s } else { depth > 0; exists h, t { s = (h, t); int[h]; stack[depth - 1, t]; s } };
+run(depth: int, c: any, s: any)<decides>: int := { code[depth, c]; stack[depth, s]; if (c = ()) then { s[0] } else { exists op, n, rest { c = ((op, n), rest); if (op = 0) then { run[depth + 1, rest, (n, s)] } else { exists a, b, t { s = (a, (b, t)); run[depth - 1, rest, (a + b, t)] } } } } };
+run[0, ((0, 2), ((0, 3), ((1, 0), ()))), ()]`,
+];

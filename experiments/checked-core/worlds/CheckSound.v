@@ -5,7 +5,7 @@ Close Scope Z_scope.
 Definition fill (xs:row val) := map (fun x => match x with Some v => v | None => nowhere end) xs.
 Definition given (xs:row val) := map (fun x => match x with Some _ => true | None => false end) xs.
 (* Read the facts of a promise with these values at its places. *)
-Definition at_row en (r:row val) := Env (fill r) (answers en) (followed en).
+Definition at_row en (r:row val) := Env (fill r) (answers en) (followed en) (kinds en).
 Definition facts_at en (r:row val) (fs:world) := forallb (fact_holds (at_row en r)) fs = true.
 Definition matches en p (xs:row val) := given xs = inputs p /\ facts_at en xs (needs p).
 Definition measured en p (xs:row val) := map (fun e => num (eval (at_row en xs) e)) (measure p).
@@ -112,7 +112,7 @@ Proof.
   induction k; intros q t H; destruct q; cbn [truth_of] in H; try discriminate;
     try (exact (find_out_sound _ _ H)); try (exact (equal_sound _ _ _ H)).
   rename q into c. set (item x := let* b := truth_of w k (subst_query (for_item x) c) in Good (Bool.eqb b truth)) in H.
-  assert (I: forall x r, item x = Good r -> Bool.eqb (holds (Env (eval en x::inputs_of en) (answers en) (followed en)) c) truth = r).
+  assert (I: forall x r, item x = Good r -> Bool.eqb (holds (Env (eval en x::inputs_of en) (answers en) (followed en) (kinds en)) c) truth = r).
   { intros x r X. unfold item in X. apply bind_good in X as (b&B&X). injection X as <-. apply IHk in B. rewrite (subst_holds _ _ _ _ (placed_item en x)) in B.
     now rewrite B. }
   revert t H. induction e; intros t H; try (exact (find_out_sound _ _ H)).
@@ -273,27 +273,55 @@ Proof.
 Qed.
 Lemma den_args args xs : Forall2 (maybe den) args xs -> map (option_map (eval en)) args = xs.
 Proof. intros H; induction H; simpl; auto. f_equal; auto. destruct x,y; simpl in *; try tauto; congruence. Qed.
-Lemma results_related who j args xs r :
+Lemma fill_nth (r:row val) i : nth i (fill r) nowhere = match nth i r None with Some v => v | None => nowhere end.
+Proof. exact (map_nth (fun x : option val => match x with Some v => v | None => nowhere end) r None i). Qed.
+(* A result that is built from the inputs is what it is built as. *)
+Lemma built_right p args xs r k e : Forall2 (maybe den) args xs -> given xs = inputs p -> facts_at en r (gives p) ->
+  (forall i v, nth i xs None = Some v -> nth i r None = Some v) -> built p k = Some e ->
+  eval en (subst (at_places (filled args)) e) = nth k (fill r) nowhere.
+Proof.
+  intros H G F E B. unfold built in B. destruct (find _ _) as [[q t]|] eqn:Fi; [|discriminate]. apply find_some in Fi as [I Sa].
+  unfold says_what in Sa. destruct q; try discriminate. destruct a; try discriminate. destruct t; [|discriminate]. injection B as ->.
+  apply andb_true_iff in Sa as [K O]. apply Nat.eqb_eq in K as ->.
+  unfold facts_at in F. rewrite forallb_forall in F. specialize (F _ I). unfold fact_holds in F. cbn [fst snd holds eval] in F.
+  apply eqb_prop in F. apply val_eqb_true in F. cbn [at_row inputs_of] in F. rewrite F.
+  assert (A: forall i, nth i (inputs p) false = true -> eval en (at_places (filled args) i) = nth i (fill r) nowhere).
+  { intros i J. rewrite fill_nth. rewrite <-G in J. unfold given in J.
+    destruct (nth i xs None) as [v|] eqn:N.
+    - rewrite (E _ _ N). unfold at_places. change (eval en (nth i (filled args) (Const 0)) = v).
+      rewrite <-(map_nth (eval en)). change (nth i (map (eval en) (filled args)) nowhere = v). rewrite (filled_fill _ _ H),fill_nth,N. reflexivity.
+    - exfalso. clear - J N. revert i J N. induction xs as [|[x|] xs IH]; intros [|i] J N; simpl in *; try discriminate; eauto. }
+  clear - O A. induction e using exp_all; simpl in *; try discriminate; auto.
+  - f_equal. rewrite map_map. induction H; simpl in *; auto. apply andb_true_iff in O as [O1 O2]. f_equal; auto.
+  - apply andb_true_iff in O as [O1 O2]. now rewrite item_of_eval,(IHe1 O1),(IHe2 O2).
+  - now rewrite (IHe O).
+  - now rewrite (IHe O).
+  - apply andb_true_iff in O as [O1 O2]. now rewrite (IHe1 O1),(IHe2 O2).
+  - apply andb_true_iff in O as [O1 O2]. now rewrite (IHe1 O1),(IHe2 O2).
+Qed.
+Lemma results_related p who j args xs r : given xs = inputs p -> facts_at en r (gives p) ->
   Forall2 (maybe den) args xs -> nth_error (answers en who xs) (position en j) = Some r ->
   length r = length xs -> Forall (fun x => known (fun _:nat => x) 0 = true) r ->
   (forall i v, nth i xs None = Some v -> nth i r None = Some v) ->
-  Forall2 (maybe den) (results who args j 0 args) r.
+  Forall2 (maybe den) (results p who args j 0 args) r.
 Proof.
-  intros H N L K E. pose proof (den_args _ _ H) as D.
+  intros Gi Fa H N L K E. pose proof (den_args _ _ H) as D.
   assert (G: forall k ax xx rr, Forall2 (maybe den) ax xx -> length rr = length xx -> Forall (fun x => known (fun _:nat => x) 0 = true) rr ->
     (forall i v, nth i xx None = Some v -> nth i rr None = Some v) -> (forall i, i < length rr -> nth i rr None = nth (k+i) r None) ->
-    Forall2 (maybe den) (results who args j k ax) rr).
+    Forall2 (maybe den) (results p who args j k ax) rr).
   { intros k ax xx rr Hx. revert k rr. induction Hx as [|a x ax xx AX Hx IH]; intros k rr L' K' E' N'.
     - destruct rr; [constructor|discriminate].
     - destruct rr as [|y rr]; [discriminate|]. pose proof (N' 0 ltac:(simpl; lia)) as N0. rewrite Nat.add_0_r in N0. simpl in N0.
-      assert (R: Forall2 (maybe den) (results who args j (Datatypes.S k) ax) rr).
+      assert (R: Forall2 (maybe den) (results p who args j (Datatypes.S k) ax) rr).
       { apply IH; auto; [now inversion K'| |].
         - intros i v V. exact (E' (Datatypes.S i) v V).
         - intros i I. specialize (N' (Datatypes.S i) ltac:(simpl; lia)). simpl in N'. rewrite N'. f_equal. lia. }
       destruct a as [a|]; simpl; constructor; auto.
       + destruct x as [x|]; simpl in AX; [|tauto]. specialize (E' 0 x eq_refl). simpl in E'. subst y. exact AX.
       + pose proof (Forall_inv K') as KY. unfold known in KY. destruct y as [y|]; [|discriminate].
-        cbn [maybe eval]. rewrite D,N. simpl. now rewrite <-N0. }
+        destruct (built p k) as [e|] eqn:B.
+        * cbn [maybe]. rewrite (built_right p args xs r k e H Gi Fa E B),fill_nth. now rewrite <-N0.
+        * cbn [maybe eval]. rewrite D,N. simpl. now rewrite <-N0. }
   apply (G 0 args xs r); auto.
 Qed.
 Lemma call_related' d t who args xs : Forall2 (maybe den) args xs ->
@@ -303,12 +331,12 @@ Proof.
   destruct (chosen_sound _ _ _ _ H C) as (I1&M&A). destruct (promised _ _ _ I1 M A) as (Re&Co&Ro).
   unfold follow. rewrite Re. cbn [bind]. pose proof (den_args _ _ H) as D.
   assert (G: forall j, RO (Forall2 (Forall2 (maybe den)))
-     (let* there := find_out w (Has who args j) in Good (if there then [results who args j 0 args] else []))
+     (let* there := find_out w (Has who args j) in Good (if there then [results p who args j 0 args] else []))
      (Good (match nth_error (answers en who xs) (position en j) with Some r => [r] | None => [] end))).
   { intros j. destruct (find_out w (Has who args j)) as [b|] eqn:F; [|left; exact I]. apply find_out_sound in F.
     cbn [holds] in F. rewrite D in F. cbn [bind]. destruct (nth_error _ _) as [r|] eqn:N; subst b; apply outs_good; [|constructor].
-    constructor; [|constructor]. rewrite Forall_forall in Ro. destruct (Ro _ (nth_error_In _ _ N)) as (L&K&E&_).
-    eapply results_related; eauto. }
+    constructor; [|constructor]. rewrite Forall_forall in Ro. destruct (Ro _ (nth_error_In _ _ N)) as (L&K&E&Fa).
+    eapply results_related; eauto. apply M. }
   pose proof (one_answer _ _ Co) as One.
   destruct (eff p) eqn:Ne; cycle 3.
   { (* No answers. *)
@@ -327,7 +355,7 @@ Proof.
   destruct (chosen_sound _ _ _ _ A C) as (I1&M&Al). destruct (promised _ _ _ I1 M Al) as (_&_&Ro).
   cbn [holds] in H. fold xs in H. destruct (nth_error _ _) as [r|] eqn:N; [|discriminate].
   rewrite Forall_forall in Ro. destruct (Ro _ (nth_error_In _ _ N)) as (L&K&E&G).
-  pose proof (results_related _ _ _ _ _ A N L K E) as R. unfold sat. apply forallb_forall. intros f F.
+  pose proof (results_related _ _ _ _ _ _ (proj1 M) G A N L K E) as R. unfold sat. apply forallb_forall. intros f F. apply filter_In in F as [F _].
   apply in_map_iff in F as (g&<-&F). unfold fact_holds. cbn [fst snd]. rewrite (fact_at _ _ _ R).
   unfold facts_at in G. rewrite forallb_forall in G. exact (G _ F).
 Qed.

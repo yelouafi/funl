@@ -101,6 +101,8 @@ export type Claim = { readonly truth: boolean } & (
   /** Every item of a tuple satisfies a claim. In it place 0 is the item, and place k + 1 is what place k is outside. */
   | { readonly kind: "each"; readonly of: Term; readonly item: Claim }
   | { readonly kind: "answers"; readonly call: Call }
+  /** The program's own function `by`, used as a type, has an answer for these. */
+  | { readonly kind: "accepted"; readonly by: string; readonly args: readonly Term[] }
 );
 export type Count = "succeeds" | "decides" | "iterates" | "never";
 export interface CorePromise {
@@ -116,6 +118,10 @@ export interface Relation {
   readonly name: string;
   readonly promises: readonly CorePromise[];
   readonly body: Goal;
+  /** Whether claims may speak of what it accepts. It has to take anything. */
+  readonly isType?: boolean;
+  /** How deep inside a value claims about types are looked into. */
+  readonly depth?: number;
 }
 export type Value = bigint | readonly Value[];
 export type Row = readonly (Value | null)[];
@@ -211,7 +217,9 @@ function termText(term: Term): string {
       throw new Error("A promise cannot speak of a call.");
   }
 }
-function queryText(claim: Claim): string {
+/** The number that the core gives to a function used as a type. */
+type TypeNumber = (name: string) => number;
+function queryText(claim: Claim, numberOf: TypeNumber): string {
   switch (claim.kind) {
     case "integer":
       return `(int ${termText(claim.of)})`;
@@ -220,15 +228,19 @@ function queryText(claim: Claim): string {
     case "equal":
       return `(eq ${termText(claim.left)} ${termText(claim.right)})`;
     case "each":
-      return `(each ${termText(claim.of)} ${queryText(claim.item)} ${claim.item.truth})`;
+      return `(each ${termText(claim.of)} ${queryText(claim.item, numberOf)} ${claim.item.truth})`;
+    case "accepted":
+      return `(is ${numberOf(claim.by)} ${list(claim.args.map(termText))})`;
     case "answers":
       throw new Error("A promise cannot speak of a call.");
   }
 }
-const claimText = (claim: Claim): string => `(${queryText(claim)} ${claim.truth})`;
-function promiseText(promise: CorePromise): string {
+const claimText = (claim: Claim, numberOf: TypeNumber): string =>
+  `(${queryText(claim, numberOf)} ${claim.truth})`;
+function promiseText(promise: CorePromise, numberOf: TypeNumber): string {
   const { inputs, needs, count, gives, measure } = promise;
-  return `(${list(inputs.map(String))} ${list(needs.map(claimText))} ${count} ${list(gives.map(claimText))} ${list(measure.map(termText))})`;
+  const claims = (all: readonly Claim[]) => list(all.map((claim) => claimText(claim, numberOf)));
+  return `(${list(inputs.map(String))} ${claims(needs)} ${count} ${claims(gives)} ${list(measure.map(termText))})`;
 }
 /** The names that the relation at `index` can call, as the core's targets. */
 function targetsAt(names: readonly string[], index: number): Targets {
@@ -238,8 +250,28 @@ function targetsAt(names: readonly string[], index: number): Targets {
     return at === index ? "self" : String(at - index - 1);
   };
 }
-const relationText = ({ promises, body }: Relation, targets: Targets) =>
-  `(${list(promises.map(promiseText))} ${goalText(body, targets)})`;
+/** Types are numbered from the oldest relation, so later ones change nothing. */
+const numbersIn =
+  (code: readonly Relation[]): TypeNumber =>
+  (name) => {
+    const at = code.map((each) => each.isType === true && each.name === name).lastIndexOf(true);
+    if (at < 0) throw new Error(`${name} is not proved to be a type.`);
+    return code.length - 1 - at;
+  };
+/** The relation at `index`. Only the first one and types are looked into. */
+function relationText(code: readonly Relation[], index: number, whole = false): string {
+  const relation = code[index];
+  if (relation === undefined) throw new Error("No such relation.");
+  const { promises, body, isType = false, depth = 1 } = relation;
+  const numberOf = numbersIn(code);
+  const targets = targetsAt(
+    code.map(({ name }) => name),
+    index,
+  );
+  const goal = whole || isType || index === 0 ? goalText(body, targets) : "no";
+  const texts = list(promises.map((promise) => promiseText(promise, numberOf)));
+  return `(${texts} ${goal} ${isType} ${depth})`;
+}
 
 type Tree = string | { readonly list: boolean; readonly items: readonly Tree[] };
 function parseTree(text: string): Tree {
@@ -273,7 +305,7 @@ function integerOf(text: string): bigint {
 function valueOf(tree: Tree): Value {
   return typeof tree === "string" ? integerOf(tree) : tree.items.map(valueOf);
 }
-/** Reads what the checker says of the calls of the first of these relations. */
+/** Reads what the checker says of the first of these relations. */
 class Answers {
   private readonly names: readonly string[];
   constructor(names: readonly string[]) {
@@ -354,6 +386,11 @@ class Answers {
         };
       case "has":
         return { kind: "answers", call: this.callOf(rest), truth };
+      case "is": {
+        const by = this.names[this.names.length - 1 - Number(word(rest[0]))];
+        if (by === undefined) throw unexpected(query ?? "nothing");
+        return { kind: "accepted", by, args: items(rest[1]).map((arg) => this.termOf(arg)), truth };
+      }
       default:
         throw unexpected(query ?? "nothing");
     }
@@ -398,6 +435,11 @@ function ask(request: string): Tree {
   return answer;
 }
 
+/** What the first relation can call, then the relation itself. */
+const questionText = (code: readonly Relation[]): string => {
+  const library = code.slice(1).map((_, at) => relationText(code, at + 1));
+  return `${list(library)} ${relationText(code, 0)}`;
+};
 /** Why a promise cannot be kept, and the latest fact first of a case where. */
 export interface Complaint {
   readonly reason: Reason;
@@ -412,13 +454,11 @@ export function complaint(
   relation: Relation,
   promise: CorePromise,
 ): Complaint | null {
-  const names = [relation.name, ...library.map(({ name }) => name)];
-  const promises = list(library.map((each) => list(each.promises.map(promiseText))));
-  const own = relationText(relation, targetsAt(names, 0));
-  const said = ask(`(check ${promises} ${own} ${promiseText(promise)})`);
+  const code = [relation, ...library];
+  const said = ask(`(check ${questionText(code)} ${promiseText(promise, numbersIn(code))})`);
   if (said === "ok") return null;
   const [reason, world] = items(said);
-  const answers = new Answers(names);
+  const answers = new Answers(code.map(({ name }) => name));
   return {
     reason: reasonOf(word(reason)),
     world: items(world).map((claim) => answers.claimOf(claim)),
@@ -435,11 +475,11 @@ export function plausible(
   claims: readonly Claim[],
   callee?: string,
 ): readonly Claim[] {
-  const names = [relation.name, ...library.map(({ name }) => name)];
-  const promises = list(library.map((each) => list(each.promises.map(promiseText))));
-  const own = relationText(relation, targetsAt(names, 0));
-  const asked = `${promises} ${own} ${promiseText(promise)}`;
-  const texts = list(claims.map(claimText));
+  const code = [relation, ...library];
+  const numberOf = numbersIn(code);
+  const asked = `${questionText(code)} ${promiseText(promise, numberOf)}`;
+  const texts = list(claims.map((claim) => claimText(claim, numberOf)));
+  const names = code.map(({ name }) => name);
   const said =
     callee === undefined
       ? ask(`(after ${asked} ${texts})`)
@@ -449,8 +489,7 @@ export function plausible(
 }
 /** The check that the theorem is about, on a whole program, newest first. */
 export function approveAll(code: readonly Relation[]): boolean {
-  const names = code.map(({ name }) => name);
-  const texts = code.map((relation, at) => relationText(relation, targetsAt(names, at)));
+  const texts = code.map((_, at) => relationText(code, at, true));
   return ask(`(approve ${list(texts)})`) === "true";
 }
 /** Run the first relation; a string says why the run stops. */

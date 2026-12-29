@@ -4,7 +4,7 @@
 import { snippets } from "../src/learn/snippets.ts";
 import { catalog } from "../src/ui/catalog.ts";
 import { compare } from "./worlds/compare.ts";
-import { ordinary, unseen } from "./worlds/examples.ts";
+import { ordinary, typed, unseen } from "./worlds/examples.ts";
 import { proveProgram } from "./worlds/prove.ts";
 
 const showAll = process.argv.includes("--all");
@@ -12,7 +12,11 @@ const text = (value: unknown) =>
   JSON.stringify(value, (_, each: unknown) => (typeof each === "bigint" ? Number(each) : each));
 const numbered = (name: string, programs: readonly string[]) =>
   programs.map((source, at) => ({ name: `${name} ${at + 1}`, source }));
-const examples = [...numbered("ordinary", ordinary), ...numbered("unseen", unseen)];
+const examples = [
+  ...numbered("ordinary", ordinary),
+  ...numbered("unseen", unseen),
+  ...numbered("typed", typed),
+];
 const taught = [
   ...Object.entries(snippets).map(([name, { source }]) => ({ name, source })),
   ...catalog.map(({ id, source }) => ({ name: id, source })),

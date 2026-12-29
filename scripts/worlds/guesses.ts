@@ -28,7 +28,14 @@ const isInteger = (claims: Conditions, at: number): boolean =>
 /** The inputs that are integers, and the others. */
 function split(inputs: number, needs: Conditions): readonly [readonly Term[], readonly Term[]] {
   const [integers, others]: [Term[], Term[]] = [[], []];
-  for (const at of upTo(inputs)) (isInteger(needs, at) ? integers : others).push(place(at));
+  for (const at of upTo(inputs)) {
+    // The program's own type may take integers, tuples or both.
+    const hasOwnType = needs.some(
+      (claim) => claim.kind === "accepted" && claim.args.some((arg) => same(arg, place(at))),
+    );
+    if (hasOwnType || isInteger(needs, at)) integers.push(place(at));
+    if (!isInteger(needs, at)) others.push(place(at));
+  }
   return [integers, others];
 }
 
@@ -68,6 +75,7 @@ export function guesses(inputs: number, needs: Conditions, result: Term): readon
   });
   return distinct([
     ...aboutValue(result),
+    ...upTo(inputs).map((at) => equal(result, place(at))),
     ...integers.flatMap((other) => ordered(result, other)),
     ...others.flatMap((other) => [
       atMost(size(result), size(other)),

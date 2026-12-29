@@ -28,6 +28,8 @@ export interface Definition {
   readonly helpers: readonly Helper[];
   /** What the parameters' types accept: any one of these. */
   readonly accepts: readonly Conditions[];
+  /** Prove it for any arguments, although its parameters accept fewer. */
+  readonly takesAnything?: boolean;
   readonly count: Count;
   /** What the declared range says of the result: any one of these. */
   readonly gives: readonly Conditions[];

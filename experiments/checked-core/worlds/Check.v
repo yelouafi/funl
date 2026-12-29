@@ -10,9 +10,29 @@ Inductive effect := Succeeds | Decides | Iterates | Never.
    [Arg 0], [Arg 1], ...; needs and the measure may only use the inputs.
    Measures are compared like words in a dictionary. *)
 Record promise := Promise { inputs:list bool; needs:world; eff:effect; gives:world; measure:list exp }.
-Record relation := Relation { promises:list promise; body:goal }.
+(* A relation that is used as a type gets a fact of its own, [Is], that says
+   which arguments it accepts. To check the promises of a relation such facts
+   may be unfolded, if they are about values that are at most [depth] tuples
+   deep in another. Any depth is sound. *)
+Record relation := Relation { promises:list promise; body:goal; is_type:bool; depth:nat }.
 
 Definition filled (xs:row exp) := map (fun x => match x with Some e => e | None => Const 0 end) xs.
+
+(* Whether an expression speaks of these places only, and of no call. *)
+Fixpoint over_places (ok:nat -> bool) e : bool :=
+  match e with
+  | Arg k => ok k | Const _ => true
+  | Tuple es => forallb (over_places ok) es
+  | Part a b | Join a b | Op _ a b => over_places ok a && over_places ok b
+  | Len a | Size a => over_places ok a
+  | Res _ _ _ _ => false
+  end.
+(* A result that a promise says how to build from the inputs. *)
+Definition says_what (ins:list bool) k (f:claim) :=
+  match f with (Eq (Arg i) e,true) => (i =? k) && over_places (fun i => nth i ins false) e | _ => false end.
+Definition built p k : option exp :=
+  match find (says_what (inputs p) k) (gives p) with Some (Eq _ e,_) => Some e | _ => None end.
+Definition trivial (f:claim) := match f with (Eq a b,_) | (Le a b,_) => exp_eqb a b | _ => false end.
 
 Section World.
 Variable w:world.
@@ -181,11 +201,13 @@ Fixpoint smaller who args p : out unit :=
   end.
 Definition chosen who args : out promise :=
   let* p := select args (offers who) in let* _ := smaller who args p in Good p.
-Fixpoint results who (args:row exp) j k (xs:row exp) : row exp :=
+Fixpoint results p who (args:row exp) j k (xs:row exp) : row exp :=
   match xs with
   | [] => []
-  | Some e::rest => Some e::results who args j (S k) rest
-  | None::rest => Some (Res who args j k)::results who args j (S k) rest
+  | Some e::rest => Some e::results p who args j (S k) rest
+  | None::rest =>
+      Some match built p k with Some e => subst (at_places (filled args)) e | None => Res who args j k end
+      ::results p who args j (S k) rest
   end.
 (* Where answers are counted the callee may give at most one. Elsewhere the
    run follows any one of its answers. *)
@@ -197,13 +219,14 @@ Definition call_sym (d:bool) (t:nat) who args : out (list (row exp)) :=
   | _,_ =>
       let j := if d then First else Any t in
       let* there := find_out (Has who args j) in
-      Good (if there then [results who args j 0 args] else [])
+      Good (if there then [results p who args j 0 args] else [])
   end.
 Definition consequences q : world :=
   match q with
   | Has who args j =>
       match chosen who args with
-      | Good p => map (fun f => (subst_query (at_places (filled (results who args j 0 args))) (fst f),snd f)) (gives p)
+      | Good p => filter (fun f => negb (trivial f))
+          (map (fun f => (subst_query (at_places (filled (results p who args j 0 args))) (fst f),snd f)) (gives p))
       | Halt _ => []
       end
   | _ => []
@@ -266,33 +289,111 @@ Definition first_bad library own cur f w :=
   if absurd w then None else explore library own cur f 1000 mostSplits [] w.
 
 (* Needs and the measure mention inputs only, and no answers of calls. *)
-Fixpoint over_places (ok:nat -> bool) e : bool :=
-  match e with
-  | Arg k => ok k | Const _ => true
-  | Tuple es => forallb (over_places ok) es
-  | Part a b | Join a b | Op _ a b => over_places ok a && over_places ok b
-  | Len a | Size a => over_places ok a
-  | Res _ _ _ _ => false
-  end.
 Fixpoint query_over ok q : bool :=
   match q with
   | IsInt a => over_places ok a
   | Le a b | Eq a b => over_places ok a && over_places ok b
   | Each e q _ => over_places ok e && query_over (fun k => match k with 0 => true | S k => ok k end) q
   | Has _ _ _ => false
+  | Is _ es => forallb (over_places ok) es
   end.
 Definition fact_over ok (f:claim) := query_over ok (fst f).
 Definition well_formed p :=
   let input k := nth k (inputs p) false in
   forallb (fact_over input) (needs p) && forallb (over_places input) (measure p) &&
   forallb (fact_over (fun k => k <? length (inputs p))) (gives p).
-Definition complaint library r p : option (world * reason) :=
+
+(* What a relation promises to those after it. A type takes any arguments, so
+   by definition it has an answer where [Is] holds and none elsewhere. *)
+Definition takes_anything p :=
+  result_only (inputs p) && match needs p with [] => true | _ => false end &&
+  match eff p with Succeeds | Decides => true | _ => false end.
+Definition type_promises t p :=
+  let args := map Arg (seq 0 (pred (length (inputs p)))) in
+  if takes_anything p then
+    [Promise (inputs p) [(Is t args,true)] Succeeds (gives p) (measure p);
+     Promise (inputs p) [(Is t args,false)] Never [] (measure p)]
+  else [].
+(* Whether [Is] says something of this many arguments: the relation is known
+   to end for all of them. *)
+Definition is_type_of n r :=
+  is_type r && existsb (fun p => takes_anything p && (length (inputs p) =? S n)) (promises r).
+Definition offered t r := (if is_type r then flat_map (type_promises t) (promises r) else []) ++ promises r.
+Fixpoint library_of code :=
+  match code with [] => [] | r::rest => offered (length rest) r::library_of rest end.
+
+(* A target of the relation [Earlier i], as the current relation calls it. *)
+Fixpoint seen_from i who :=
+  match who with
+  | Self => Earlier i | Earlier j => Earlier (S i + j)
+  | Listed f => Listed (seen_from i f) | Headed f => Headed (seen_from i f)
+  end.
+(* Unfolding: run a type on arguments that it is said to accept, or not to.
+   A world in which the run ends otherwise is not possible. The run may ask
+   questions, and so finds out what accepting them means. *)
+Definition try_type (rest:list relation) own cur w i (r:relation) es : out (list (row exp)) :=
+  invoke (enact_sym w) (fun d t who => call_sym w (library_of rest) own cur d t (seen_from i who)) Tuple (set_sym w)
+    (body r) true (map Some es ++ [None]).
+Fixpoint unfold_types rest own cur w (facts:world) (otherwise:out unit) : out unit :=
+  match facts with
+  | [] => otherwise
+  | (Is t es,b)::facts =>
+      let i := length rest - S t in
+      match nth_error rest i with
+      | Some r =>
+          if (t <? length rest) && is_type_of (length es) r then
+            match try_type rest own cur w i r es with
+            | Good rows => if Bool.eqb (0 <? length rows) b then unfold_types rest own cur w facts otherwise else Good tt
+            | Halt (Ask q) => Halt (Ask q)
+            | Halt (Refuse _) => unfold_types rest own cur w facts otherwise
+            end
+          else unfold_types rest own cur w facts otherwise
+      | None => unfold_types rest own cur w facts otherwise
+      end
+  | _::facts => unfold_types rest own cur w facts otherwise
+  end.
+(* Unfolding says most where a value has been built or taken apart already:
+   the type then takes the same way through its body. *)
+Definition length_known (w:world) e :=
+  existsb (fun f => match f with (Eq (Len a) (Const _),_) => exp_eqb a e | _ => false end) w.
+Definition shape_known w e :=
+  match e with
+  | Tuple _ | Const _ => true
+  | _ => length_known w e
+  end.
+Definition clear_shape w es :=
+  existsb (shape_known w) es &&
+  forallb (fun e => shape_known w e || match surely_int w e with Some true => true | _ => false end) es.
+(* The part of a part of a value is two deep in it. Without a limit the tail
+   of a list would be unfolded, then its tail, and so on. *)
+Fixpoint deep e :=
+  match e with
+  | Part a _ => S (deep a)
+  | Op _ a b | Join a b => Nat.max (deep a) (deep b)
+  | _ => 0
+  end.
+(* The facts to unfold: those of a clear shape first, and the oldest first. *)
+Definition mostUnfolded := 12.
+Definition of_types depth (w:world) : world :=
+  let about b := filter (fun f => match fst f with
+    | Is _ es => forallb (fun e => deep e <=? depth) es && Bool.eqb (clear_shape w es) b | _ => false end) (rev w) in
+  firstn mostUnfolded (about true ++ about false).
+(* Only where a run would be refused. *)
+Definition with_types rest own cur depth (f:world -> out unit) w : out unit :=
+  match f w with
+  | Halt (Refuse why) => unfold_types rest own cur w (of_types depth w) (stop why)
+  | m => m
+  end.
+
+Definition complaint rest r p : option (world * reason) :=
   if well_formed p then
-    first_bad library (promises r) (measure p) (judge library (promises r) (body r) p) (needs p)
+    let library := library_of rest in
+    first_bad library (promises r) (measure p)
+      (with_types rest (promises r) (measure p) (depth r) (judge library (promises r) (body r) p)) (needs p)
   else Some ([],BadName).
 Fixpoint approve_all (code:list relation) : bool :=
   match code with
   | [] => true
   | r::rest => approve_all rest &&
-      forallb (fun p => match complaint (map promises rest) r p with None => true | _ => false end) (promises r)
+      forallb (fun p => match complaint rest r p with None => true | _ => false end) (promises r)
   end.

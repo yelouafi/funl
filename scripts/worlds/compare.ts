@@ -4,7 +4,7 @@ import { Machine } from "../../src/index.ts";
 import type { Atom, Expression } from "../../src/index.ts";
 import { parse } from "../../src/index.ts";
 import { run } from "./core.ts";
-import type { Claim, Term, Value } from "./core.ts";
+import type { Claim, Relation, Term, Value } from "./core.ts";
 import { bind, scopeOf, without } from "./meaning.ts";
 import type { Definition, Scope } from "./meaning.ts";
 import { mainName } from "./translate.ts";
@@ -159,7 +159,24 @@ function evaluate(term: Term, places: readonly Value[]): Value {
       throw new Error("A promise cannot speak of a call.");
   }
 }
-export function holds(claim: Claim, places: readonly Value[]): boolean {
+type Accepted = (by: string, args: readonly Value[]) => boolean;
+/** What the program's own types accept, by running them on the Machine. */
+export function acceptedIn(source: string, { lambda }: Definition): Accepted {
+  const known = new Map<string, boolean>();
+  return (by, args) => {
+    const call = `${by}[${args.map(valueText).join(", ")}]`;
+    const before = known.get(call);
+    if (before !== undefined) return before;
+    const type = scopeOf(lambda).get(by);
+    if (typeof type !== "object" || type.kind !== "definition")
+      throw new Error(`${by} is not a type here.`);
+    const run = machineRun(source, type, args);
+    const accepts = "answers" in run && run.answers.length > 0;
+    known.set(call, accepts);
+    return accepts;
+  };
+}
+export function holds(claim: Claim, places: readonly Value[], accepted: Accepted): boolean {
   switch (claim.kind) {
     case "integer":
       return (typeof evaluate(claim.of, places) === "bigint") === claim.truth;
@@ -176,15 +193,22 @@ export function holds(claim: Claim, places: readonly Value[]): boolean {
     case "each": {
       const of = evaluate(claim.of, places);
       const items = typeof of === "bigint" ? [] : of;
-      return items.every((item) => holds(claim.item, [item, ...places])) === claim.truth;
+      return items.every((item) => holds(claim.item, [item, ...places], accepted)) === claim.truth;
     }
+    case "accepted":
+      return (
+        accepted(
+          claim.by,
+          claim.args.map((arg) => evaluate(arg, places)),
+        ) === claim.truth
+      );
     case "answers":
       throw new Error("A promise cannot speak of a call.");
   }
 }
 
 /** Small values, integers first. */
-export const samples: readonly Value[] = [
+const samples: readonly Value[] = [
   0n,
   1n,
   -1n,
@@ -201,18 +225,76 @@ export const samples: readonly Value[] = [
   [1n, 2n, 3n],
   [5n, 0n, 2n],
 ];
-/** Every row of samples, those made of early samples first. */
-export function* argumentsOf(count: number): Generator<readonly Value[]> {
-  /** Rows of samples whose positions add up to `total`. */
-  function* rows(length: number, total: number): Generator<readonly Value[]> {
-    if (length === 0) {
+const few: readonly Value[] = [0n, 1n, 2n, 3n];
+/** What a type accepts is known for its relation, whatever is added to it. */
+const accepted = new WeakMap<Relation, readonly Value[]>();
+const mostAccepted = 12;
+/**
+ * Values that a type of the program accepts. They are grown from small ones,
+ * since the parts of such a value are often accepted too.
+ */
+function acceptedBy(code: readonly Relation[]): readonly Value[] {
+  const [type] = code;
+  const promise = type?.promises[0];
+  if (type === undefined || promise === undefined) return [];
+  const before = accepted.get(type);
+  if (before !== undefined) return before;
+  const arity = promise.inputs.length - 1;
+  /** With any small integers before it, as in `sorted_from[low, xs]`. */
+  const isAccepted = (value: Value): boolean => {
+    const others = [...rowsOf(few, arity - 1)];
+    return others.some((row) => {
+      const result = run(100, code, [...row, value, null]);
+      return "rows" in result && result.rows.length > 0;
+    });
+  };
+  const found: Value[] = [];
+  let parts: readonly Value[] = [0n, 1n, 2n, [], [0n, 1n], [1n, 0n]];
+  const tried = new Set<string>();
+  for (let round = 0; round < 3 && found.length < mostAccepted; round++) {
+    const candidates = [...parts, ...[1, 2, 3].flatMap((length) => [...rowsOf(parts, length)])];
+    const next: Value[] = [];
+    for (const value of candidates) {
+      if (found.length + next.length >= mostAccepted) break;
+      const text = valueText(value);
+      if (tried.has(text)) continue;
+      tried.add(text);
+      if (arity <= 3 && isAccepted(value)) next.push(value);
+    }
+    found.push(...next);
+    parts = [...parts, ...next.slice(-4)];
+  }
+  accepted.set(type, found);
+  return found;
+}
+/** Small values, and some that each of the program's own types accepts. */
+export function samplesFor(code: readonly Relation[]): readonly Value[] {
+  const typed = code.flatMap((relation, at) =>
+    relation.isType === true ? [acceptedBy(code.slice(at))] : [],
+  );
+  // One of each in turn, so that no type has to wait for another.
+  const mixed = Array.from({ length: mostAccepted }, (_, at) => [
+    ...typed.flatMap((values) => [...values].reverse().slice(at, at + 1)),
+    ...samples.slice(at, at + 1),
+  ]).flat();
+  const seen = new Set<string>();
+  return [...mixed, ...samples].filter((value) => {
+    const text = valueText(value);
+    return !seen.has(text) && seen.add(text);
+  });
+}
+/** Every row of values, those made of early values first. */
+export function* rowsOf(values: readonly Value[], length: number): Generator<readonly Value[]> {
+  /** Rows whose positions add up to `total`. */
+  function* rows(left: number, total: number): Generator<readonly Value[]> {
+    if (left === 0) {
       if (total === 0) yield [];
       return;
     }
-    for (const [at, first] of samples.entries())
-      if (at <= total) for (const rest of rows(length - 1, total - at)) yield [first, ...rest];
+    for (const [at, first] of values.entries())
+      if (at <= total) for (const rest of rows(left - 1, total - at)) yield [first, ...rest];
   }
-  for (let total = 0; total <= count * (samples.length - 1); total++) yield* rows(count, total);
+  for (let total = 0; total <= length * (values.length - 1); total++) yield* rows(length, total);
 }
 
 /** What came out of running a proved function. */
@@ -233,9 +315,12 @@ export function compare(source: string, proof: Proof, most = 200): Comparison {
   if (definition.assumed.length > 0 || definition.special !== undefined)
     return { runs, problems, unfinished };
   const { count } = definition;
-  for (const args of argumentsOf(definition.arity)) {
+  const accepted = acceptedIn(source, definition);
+  for (const args of rowsOf(samplesFor(proof.code), definition.arity)) {
     if (runs >= (name === mainName ? 1 : most)) break;
-    const fitting = outcome.cases.filter(({ needs }) => needs.every((claim) => holds(claim, args)));
+    const fitting = outcome.cases.filter(({ needs }) =>
+      needs.every((claim) => holds(claim, args, accepted)),
+    );
     const fits = fitting.length > 0;
     if (!fits && !outcome.rejectsOthers) continue;
     runs++;
@@ -268,7 +353,7 @@ export function compare(source: string, proof: Proof, most = 200): Comparison {
     for (const each of results) {
       const places = [...args, each];
       const all = fitting.flatMap(({ gives, found }) => [...gives, ...found]);
-      if (!all.every((claim) => holds(claim, places)))
+      if (!all.every((claim) => holds(claim, places, accepted)))
         problems.push(`${call}: a promised fact fails for ${valueText(each)}`);
     }
   }

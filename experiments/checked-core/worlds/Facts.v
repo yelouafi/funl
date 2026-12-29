@@ -15,8 +15,10 @@ Definition nowhere := Int 0.
 Definition at_index vs z := if (0 <=? z)%Z then nth (Z.to_nat z) vs nowhere else nowhere.
 
 (* The unknowns of a run: the inputs, the answers of every call, and which
-   answer is followed at each call whose answers are not counted. *)
-Record env := Env { inputs_of:list val; answers:target -> row val -> list (row val); followed:nat -> nat }.
+   answer is followed at each call whose answers are not counted. [kinds] is
+   what the program's own types accept. *)
+Definition acceptance := nat -> list val -> bool.
+Record env := Env { inputs_of:list val; answers:target -> row val -> list (row val); followed:nat -> nat; kinds:acceptance }.
 Definition position en j := match j with First => 0 | Any d => followed en d end.
 Definition place (r:option (row val)) k :=
   match r with Some r => match nth k r None with Some v => v | None => nowhere end | None => nowhere end.
@@ -38,9 +40,10 @@ Fixpoint holds en q : bool :=
   | IsInt e => is_int (eval en e)
   | Le a b => (num (eval en a) <=? num (eval en b))%Z
   | Eq a b => val_eqb (eval en a) (eval en b)
-  | Each e q t => forallb (fun v => Bool.eqb (holds (Env (v::inputs_of en) (answers en) (followed en)) q) t) (items (eval en e))
+  | Each e q t => forallb (fun v => Bool.eqb (holds (Env (v::inputs_of en) (answers en) (followed en) (kinds en)) q) t) (items (eval en e))
   | Has who args j => match nth_error (answers en who (map (option_map (eval en)) args)) (position en j) with
                       | Some _ => true | None => false end
+  | Is t es => kinds en t (map (eval en) es)
   end.
 Definition claim := (query * bool)%type.
 Definition world := list claim.
@@ -73,6 +76,7 @@ Fixpoint subst_query f q :=
   | Eq a b => Eq (subst f a) (subst f b)
   | Each e q t => Each (subst f e) (subst_query (under f) q) t
   | Has who args j => Has who (map (option_map (subst f)) args) j
+  | Is t es => Is t (map (subst f) es)
   end.
 Definition at_places (row:list exp) k := nth k row (Const 0).
 (* What q says of the item x. *)
@@ -107,6 +111,7 @@ Fixpoint query_eqb p q :=
   | Le a b,Le c d | Eq a b,Eq c d => exp_eqb a c && exp_eqb b d
   | Each a c s,Each b d t => exp_eqb a b && query_eqb c d && Bool.eqb s t
   | Has f xs i,Has g ys j => target_eqb f g && args_eqb xs ys && index_eqb i j
+  | Is t es,Is u fs => (t =? u) && exp_eqb (Tuple es) (Tuple fs)
   | _,_ => false
   end.
 Fixpoint recall (w:world) q : option bool :=
@@ -359,6 +364,19 @@ Definition contradicts w extra :=
   (existsb (fun f => match f with (Eq _ _,false) => true | _ => false end) w &&
    let once := fold_left (apart w) w ps in
    refute effort (fold_left (apart w) w once)).
+(* Whether two expressions are equal by their form: [n + 2 - 2] is [n]. *)
+Definition same_form w a b :=
+  exp_eqb a b || both_int w a b && match combine (linear a) (-1) (linear b) with (0%Z,[]) => true | _ => false end.
+Fixpoint all_same w es fs :=
+  match es,fs with
+  | [],[] => true | e::es,f::fs => same_form w e f && all_same w es fs | _,_ => false
+  end.
+Fixpoint recall_type (among w:world) t es : option bool :=
+  match among with
+  | [] => None
+  | (Is u fs,b)::rest => if (t =? u) && all_same w es fs then Some b else recall_type rest w t es
+  | _::rest => recall_type rest w t es
+  end.
 Definition decide_plain w q : option bool :=
   match recall w q with
   | Some b => Some b
@@ -376,6 +394,7 @@ Definition decide_plain w q : option bool :=
               else if contradicts w [less a b] && contradicts w [less b a] then Some true else None
           | _,_ => recall w (Eq b a)
           end
+      | Is t es => recall_type w w t es
       | Has _ _ _ | Each _ _ _ => None
       end
   end.
@@ -395,6 +414,7 @@ Definition query_parts q :=
   | IsInt a | Each a _ _ => parts a
   | Le a b | Eq a b => parts a ++ parts b
   | Has _ args _ => flat_map (fun a => match a with Some e => parts e | None => [] end) args
+  | Is _ es => flat_map parts es
   end.
 Fixpoint unique_parts (ps:list (exp * exp)) :=
   match ps with
@@ -412,11 +432,13 @@ Definition about_item w (p:exp * exp) : world :=
   | _,_ => []
   end.
 (* What is known of one side of an equation holds for the other. *)
+Definition swap a b e := if exp_eqb a e then b else e.
 Definition copies w a b : world :=
   match surely_int w a with Some t => [(IsInt b,t)] | None => [] end ++
   (Le (Len a) (Len b),true) ::
   flat_map (fun f => match f with
     | (Each u q t,true) => if exp_eqb a u then [(Each b q t,true)] else []
+    | (Is k es,t) => if existsb (exp_eqb a) es then [(Is k (map (swap a b) es),t)] else []
     | _ => [] end) w.
 Definition across w : world :=
   flat_map (fun f => match f with

@@ -4,10 +4,10 @@
 // fail to see that it is right. So a refused function is run on small
 // arguments, and a call that goes wrong is shown if there is one.
 import { integer, moveClaim, place, same } from "./claims.ts";
-import { argumentsOf, holds, machineRun, valueText } from "./compare.ts";
+import { acceptedIn, holds, machineRun, rowsOf, samplesFor, valueText } from "./compare.ts";
 import type { Run } from "./compare.ts";
 import { approveAll } from "./core.ts";
-import type { Claim, Count, Reason, Term, Value } from "./core.ts";
+import type { Claim, Count, Reason, Relation, Term, Value } from "./core.ts";
 import { fromLayout } from "./groups.ts";
 import { callsIn } from "./loops.ts";
 import type { Definition } from "./meaning.ts";
@@ -72,6 +72,10 @@ export function claimText(claim: Claim, names: Names): string {
       const of = text(claim.of);
       return truth ? `for each item of ${of}, ${item}` : `not for each item of ${of}, ${item}`;
     }
+    case "accepted": {
+      const args = claim.args.map(text).join(", ");
+      return `${claim.by} ${truth ? "accepts" : "does not accept"} ${args}`;
+    }
     case "answers":
       return `${claim.call.callee} ${truth ? "gives an answer" : "gives no answer"}`;
   }
@@ -112,6 +116,13 @@ export interface Finding {
   readonly wrong: boolean;
   readonly text: string;
 }
+interface Search {
+  /** Relations whose types the arguments may have to be accepted by. */
+  readonly code?: readonly Relation[];
+  readonly most?: number;
+  readonly steps?: number;
+  readonly total?: number;
+}
 /**
  * Look for a call that goes wrong although its arguments are accepted. If
  * there is none, one that does not end may be the reason. `steps` is for each
@@ -120,7 +131,7 @@ export interface Finding {
 export function findCall(
   source: string,
   definition: Definition,
-  { most = 200, steps = 10_000, total = 200_000 } = {},
+  { code = [], most = 200, steps = 10_000, total = 200_000 }: Search = {},
 ): Finding | null {
   const { name, count, accepts, arity, assumed, backwards, special } = definition;
   if (assumed.length > 0 || special !== undefined) return null;
@@ -135,9 +146,10 @@ export function findCall(
   let endlessRuns = 0;
   let runs = 0;
   let left = total;
-  for (const args of argumentsOf(name === mainName ? 0 : arity)) {
+  const accepted = acceptedIn(source, definition);
+  for (const args of rowsOf(samplesFor(code), name === mainName ? 0 : arity)) {
     if (runs >= most || left <= 0 || endlessRuns >= 3) break;
-    if (!accepts.some((needs) => needs.every((claim) => holds(claim, args)))) continue;
+    if (!accepts.some((needs) => needs.every((claim) => holds(claim, args, accepted)))) continue;
     runs++;
     const run = machineRun(source, definition, args, steps);
     left -= run.steps;
@@ -268,7 +280,7 @@ export function explain(source: string, proof: Proof, proofs: readonly Proof[]):
     callee === undefined
       ? `${reasons[complaint.reason]}${where}${caseText(outcome, definition)}`
       : `it calls ${titleOf(callee)}, which is not proved`;
-  const finding = findCall(source, definition);
+  const finding = findCall(source, definition, { code: proof.code });
   if (finding === null) return `${title}: not proved, and no small call goes wrong\n  ${why}`;
   return `${title}: ${finding.wrong ? "WRONG" : "not proved"}: ${finding.text}\n  ${why}`;
 }

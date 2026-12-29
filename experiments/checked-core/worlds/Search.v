@@ -6,7 +6,8 @@
 Require Import Check.
 
 Section Search.
-Variables (library:list (list promise)) (r:relation) (p:promise).
+Variables (rest:list relation) (r:relation) (p:promise).
+Notation library := (library_of rest).
 Notation own := (promises r).
 Definition run_in w := invoke (enact_sym w) (call_sym w library own (measure p)) Tuple (set_sym w)
   (body r) (counting p) (arguments 0 (inputs p)).
@@ -14,11 +15,19 @@ Definition run_in w := invoke (enact_sym w) (call_sym w library own (measure p))
 (* What happens in a run: it ends, or comes to a call. The facts of a world
    and what was learnt from them are kept apart, as in [explore]. *)
 Inductive event := Ended (learnt w:world) (rows:list (row exp)) | Called (learnt w:world) (who:target) (args:row exp).
+(* What to ask next where a run stops, if unfolding a type may help. *)
+Definition asked w := match run_in w with
+  | Good _ => None
+  | Halt (Ask q) => Some q
+  | Halt (Refuse why) =>
+      match unfold_types rest own (measure p) w (of_types (depth r) w) (stop why) with
+      | Halt (Ask q) => Some q | _ => None end
+  end.
 Fixpoint events fuel splits learnt w : list event :=
   match run_in (learnt ++ w) with
   | Good rows => [Ended learnt w rows]
-  | Halt (Refuse _) => []
-  | Halt (Ask q) =>
+  | Halt _ =>
+      match asked (learnt ++ w) with None => [] | Some q =>
       match fuel,splits with
       | S k,S n =>
           let called := match q with Has who args _ => [Called learnt w who args] | _ => [] end in
@@ -31,13 +40,13 @@ Fixpoint events fuel splits learnt w : list event :=
               if impossible all library own (measure p) q then [] else enter ((q,false)::w)
           end
       | _,_ => []
-      end
+      end end
   end.
 Definition found := if absurd (needs p) then [] else events 1000 mostSplits [] (needs p).
 Definition follows learnt w args (f:claim) :=
-  match explore library own (measure p) (fun u =>
+  match explore library own (measure p) (with_types rest own (measure p) (depth r) (fun u =>
     let* ok := holds_here u (subst_query (at_places (filled args)) (fst f),snd f) in
-    if ok then Good tt else stop BrokenRange) 200 12 learnt w with None => true | Some _ => false end.
+    if ok then Good tt else stop BrokenRange)) 200 12 learnt w with None => true | Some _ => false end.
 
 (* Which claims are true of every answer. *)
 Definition true_after (claims:world) : list bool :=

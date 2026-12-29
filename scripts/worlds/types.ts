@@ -7,7 +7,7 @@ import type { Atom, Expression } from "../../src/index.ts";
 import type { Claim, Term } from "./core.ts";
 import { closureOf, parameterName, staticOf } from "./meaning.ts";
 import type { Conditions, Lambda, Scope, Static } from "./meaning.ts";
-import { constant, each, integer, outside, place } from "./claims.ts";
+import { constant, each, integer, moveClaim, outside, place } from "./claims.ts";
 import { Unsupported } from "./unsupported.ts";
 
 export interface Reading {
@@ -15,16 +15,22 @@ export interface Reading {
   readonly claims: Conditions;
   /** What the names stand for, apart from those that are functions. */
   readonly known: ReadonlyMap<string, Term>;
+  /**
+   * Whether only one reading will do. A function that has several, for an `if`
+   * or a choice in it, is then taken as a type of its own.
+   */
+  readonly single?: boolean;
 }
 type Known = Omit<Reading, "value">;
 
 /** A name that a later match gives a value to. */
 class Later extends Unsupported {}
 
-const and = (known: Known, ...claims: readonly Claim[]): Known => ({
-  ...known,
-  claims: [...known.claims, ...claims],
-});
+function and(known: Known, ...claims: readonly Claim[]): Known {
+  if (claims.some((claim) => moveClaim(claim, place) === null))
+    throw new Unsupported("the result of a type that does not return its argument");
+  return { ...known, claims: [...known.claims, ...claims] };
+}
 const name = (known: Known, variable: string, term: Term): Known => ({
   ...known,
   known: new Map(known.known).set(variable, term),
@@ -180,20 +186,88 @@ function accept(
       }
     }
     const closure = closureOf(type);
-    if (closure === null) throw new Unsupported("this type");
+    if (closure === null) return [ownType(type, given)];
     const { lambda } = closure;
     // A type written in place, like `(r: int) => { r > n; r }`, sees the names here.
     const seen = closure.scope === scope ? given.known : [];
-    const inside = {
-      claims: given.claims,
+    const inside: Known = {
+      ...given,
       known: new Map([...seen, [parameterName(lambda), value] as const]),
     };
-    return read(lambda.body, closure.scope, inside).map((reading) => ({
-      claims: reading.claims,
-      known: given.known,
-      value: reading.value,
-    }));
+    try {
+      const readings = read(lambda.body, closure.scope, inside);
+      if (given.single === true && readings.length > 1 && type.kind === "definition")
+        return [ownType(type, given)];
+      return readings.map(({ claims, value: result }) => ({ ...given, claims, value: result }));
+    } catch (error) {
+      if (!(error instanceof Unsupported) || type.kind !== "definition") throw error;
+      return [ownType(type, given)];
+    }
   });
+}
+/**
+ * A function of the program as a type, when it does not come down to other
+ * claims: it calls itself, for example. All that is said then is that it
+ * accepts the value. The core looks into its body where that matters.
+ */
+function ownType(type: Static, given: Reading): Reading {
+  if (type.kind === "self") throw new Unsupported("a type that is used to define itself");
+  if (type.kind !== "definition" || type.assumed.length > 0 || type.count === "iterates")
+    throw new Unsupported("this type");
+  const { name: by, arity, lambda } = type;
+  const { value } = given;
+  const args = arity === 1 ? [value] : value.kind === "tuple" ? value.items : [];
+  if (args.length !== arity) throw new Unsupported("a type of several arguments, given one value");
+  const result: Term = {
+    kind: "result",
+    call: { callee: by, args: [...args, null], answer: "first" },
+    place: arity,
+  };
+  return {
+    ...and(given, { kind: "accepted", by, args, truth: true }),
+    value: returnsArgument(lambda) ? value : result,
+  };
+}
+/**
+ * Whether every way through a function ends with its argument or, if any will
+ * do, with one of its arguments.
+ */
+export function returnsArgument(lambda: Lambda, anyOne = false): boolean {
+  const parameter = parameterName(lambda);
+  const ends = (body: Expression, names: ReadonlySet<string>): boolean => {
+    switch (body.kind) {
+      case "variable":
+        return names.has(body.name);
+      case "exists":
+        return ends(body.body, new Set([...names].filter((each) => each !== body.name)));
+      case "sequence": {
+        const { first, second } = body;
+        if (first.kind !== "equal" || first.left.kind !== "variable") return ends(second, names);
+        const { left, right } = first;
+        const known = [...names];
+        if (ends(right, names)) known.push(left.name);
+        // `(a, b)` as the pattern of the parameter names each argument.
+        if (anyOne && left.name === parameter && right.kind === "tuple")
+          known.push(...right.items.flatMap((item) => (item.kind === "variable" ? item.name : [])));
+        return ends(second, new Set(known));
+      }
+      case "apply":
+        return (
+          body.callee.kind === "builtin" &&
+          body.callee.name !== "type" &&
+          ends(body.argument, names)
+        );
+      case "if":
+        return ends(body.thenBody, names) && ends(body.elseBody, names);
+      case "choice":
+        return ends(body.left, names) && ends(body.right, names);
+      case "fail":
+        return true;
+      default:
+        return false;
+    }
+  };
+  return ends(lambda.body, new Set([parameter]));
 }
 
 function equal(left: Atom, right: Expression, scope: Scope, known: Known): readonly Reading[] {
@@ -304,5 +378,6 @@ export function rangeOf(
 ): readonly Conditions[] {
   if (range === undefined) return [[]];
   const names = new Map(known).set(range.input, result);
-  return read(range.check, scope, { claims: [], known: names }).map(({ claims }) => claims);
+  const readings = read(range.check, scope, { claims: [], known: names, single: true });
+  return readings.map(({ claims }) => claims);
 }

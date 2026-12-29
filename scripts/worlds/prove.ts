@@ -8,6 +8,7 @@ import {
   atMost,
   constant,
   distinct,
+  equal,
   integer,
   moveAll,
   moveClaim,
@@ -47,7 +48,7 @@ import { callsIn } from "./loops.ts";
 import type { Assumed, Conditions } from "./meaning.ts";
 import { isDefinition, translate } from "./translate.ts";
 import type { Definition } from "./translate.ts";
-import { failures } from "./types.ts";
+import { failures, returnsArgument } from "./types.ts";
 
 /** What is said of a function, about its own places: arguments, then result. */
 export interface Case {
@@ -140,7 +141,7 @@ interface Proposal {
  * those that then fail, and repeat until the rest support each other:
  * induction, with the hypothesis found by trying.
  */
-function check(library: Library, proposals: readonly Proposal[]): Checked {
+function check(library: Library, proposals: readonly Proposal[], depth: number): Checked {
   const members = proposals.map(({ member }) => member);
   const [first] = members;
   if (first === undefined) throw new Error("A group without members.");
@@ -176,7 +177,7 @@ function check(library: Library, proposals: readonly Proposal[]): Checked {
       [...cases, ...never].map((each) => promiseOf(layout, measure, each)),
     );
   const attempt = (promise: CorePromise, promises: readonly CorePromise[]) =>
-    complaint(library.code, { name, promises, body }, promise);
+    complaint(library.code, { name, promises, body, depth }, promise);
 
   /** The members that go wrong, whatever becomes of the guesses. */
   const refusalsNow = (withGuesses: boolean): readonly Refusal[] => {
@@ -203,7 +204,7 @@ function check(library: Library, proposals: readonly Proposal[]): Checked {
         // Guesses are claims about the member's own places.
         const moved = moveAll(each.found, toLayout(layout));
         const bare = promiseOf(layout, measure, { ...each, gives: [], found: [] });
-        const kept = new Set(plausible(library.code, { name, promises, body }, bare, moved));
+        const kept = new Set(plausible(library.code, { name, promises, body, depth }, bare, moved));
         const found = each.found.filter((_, index) => kept.has(moved[index] ?? impossible));
         if (found.length < each.found.length) stable = false;
         return { ...each, found };
@@ -217,7 +218,7 @@ function check(library: Library, proposals: readonly Proposal[]): Checked {
     refusals = refusalsNow(stable);
   }
   return {
-    relation: { name, promises: promisesNow(), body },
+    relation: { name, promises: promisesNow(), body, depth },
     results: current.map(({ member, layout, cases, measure, never }, at) => ({
       member,
       layout,
@@ -366,8 +367,10 @@ interface Split {
   readonly loops: 0 | 1 | null;
   /** Prove functions apart for empty and other tuples. */
   readonly functions: boolean;
+  /** How deep inside a value to look into claims about the program's types. */
+  readonly depth: number;
 }
-const whole: Split = { loops: null, functions: false };
+const whole: Split = { loops: null, functions: false, depth: 1 };
 /** Find counts, facts and a measure for members that call each other. */
 function proveGroup(
   library: Library,
@@ -383,7 +386,8 @@ function proveGroup(
     members.map((member, at): Proposal => {
       const { definition, helper, name } = member;
       if (helper === undefined) {
-        const { accepts, arity, count } = definition;
+        const { arity, count, takesAnything = false } = definition;
+        const accepts = takesAnything ? [[]] : definition.accepts;
         const gives = onlyOne(definition.gives);
         const cases = (
           split.functions ? accepts.flatMap((each) => byEmptiness(arity, each)) : accepts
@@ -429,7 +433,7 @@ function proveGroup(
     members.some((member) => member.name === name && member.helper !== undefined);
   const settle = (measure: readonly (readonly Term[])[], withGuesses: boolean): Checked => {
     for (;;) {
-      const checked = check(library, proposalsFor(measure, withGuesses));
+      const checked = check(library, proposalsFor(measure, withGuesses), split.depth);
       if (!weaken(checked)) return checked;
     }
   };
@@ -515,6 +519,15 @@ function proveTogether(
 ): Proved {
   const first = proveWith(definitions, before, whole);
   if (!failed(first)) return first;
+  const called = new Set(membersOf(definitions).flatMap(({ body }) => [...callsIn(body)]));
+  const mentioned = typesIn(definitions);
+  const hasTypes = before.code.some(
+    ({ name, isType }) => isType === true && (called.has(name) || mentioned.has(name)),
+  );
+  if (hasTypes) {
+    const next = proveWith(definitions, before, { ...whole, depth: 2 });
+    if (!failed(next)) return next;
+  }
   if (definitions.some(({ helpers }) => helpers.length > 0))
     for (const loops of [0, 1] as const) {
       const next = proveWith(definitions, before, { ...whole, loops });
@@ -527,10 +540,10 @@ function proveTogether(
   );
   if (!isNotSmaller) return first;
   let library = before;
-  for (const name of new Set(membersOf(definitions).flatMap(({ body }) => [...callsIn(body)]))) {
+  for (const name of called) {
     const callee = proved.get(name);
     if (callee === undefined) continue;
-    const better = proveWith([callee], library, { loops: 0, functions: true });
+    const better = proveWith([callee], library, { ...whole, loops: 0, functions: true });
     if (!failed(better)) ({ library } = better);
   }
   if (library === before) return first;
@@ -587,21 +600,65 @@ function proveWith(definitions: readonly Definition[], before: Library, split: S
   }
 }
 
+/** The functions that claims about these definitions use as types. */
+function typesIn(definitions: readonly Definition[]): ReadonlySet<string> {
+  const names = new Set<string>();
+  const visit = (claim: Claim): void => {
+    if (claim.kind === "accepted") names.add(claim.by);
+    if (claim.kind === "each") visit(claim.item);
+  };
+  for (const { accepts, gives, assumed } of definitions)
+    for (const each of [{ accepts, gives }, ...assumed])
+      [...each.accepts, ...each.gives].flat().forEach(visit);
+  return names;
+}
+/**
+ * A type has to end for every value, so that what it accepts is well defined.
+ * Its body checks its own parameters, so it can be given anything.
+ */
+function proveType(definition: Definition, before: Library): Proved | null {
+  const { arity, lambda, helpers } = definition;
+  if (helpers.length > 0) return null;
+  const proved = proveWith([{ ...definition, takesAnything: true }], before, whole);
+  const [proof] = proved.proofs;
+  const [relation, ...rest] = proved.library.code;
+  if (proof?.outcome.kind !== "proved" || relation === undefined) return null;
+  const returned = equal(place(arity), place(0));
+  const [only] = proof.outcome.cases;
+  const isReturned = only?.found.some((claim) => same(claim, returned)) ?? false;
+  if (arity === 1 && returnsArgument(lambda) && !isReturned) return null;
+  const code = [{ ...relation, isType: true }, ...rest];
+  return { proofs: [{ ...proof, code }], library: { ...proved.library, code } };
+}
+
 /** The largest program that was proved so far asked about 600. */
 const mostQuestions = 3_000;
 /** Every top-level function of a program, those it uses first, then the program. */
 export function proveProgram(source: string): readonly Proof[] {
   let library: Library = { code: [], links: new Map() };
   const known = new Map<string, Definition>();
-  return translate(source).flatMap((group): readonly Proof[] => {
+  const groups = translate(source);
+  const all = groups.flat().filter(isDefinition);
+  // A function that returns what it is given is a test. What a call of it says
+  // is kept too: `even[n]` in a body.
+  const tests = all.filter(
+    ({ recursive, count, lambda }) =>
+      recursive && count === "decides" && returnsArgument(lambda, true),
+  );
+  const wanted = new Set([...typesIn(all), ...tests.map(({ name }) => name)]);
+  const types = new Set<string>();
+  return groups.flatMap((group): readonly Proof[] => {
     const definitions = group.filter(isDefinition);
+    const notCovered = (each: Definition): string | null => {
+      if (each.gives.length !== 1) return "a declared range with alternatives";
+      const missing = [...typesIn([each])].find((name) => !types.has(name));
+      return missing === undefined
+        ? null
+        : `the type ${missing}, which is not proved to end for every value`;
+    };
     const unable = group.flatMap((each): readonly Proof[] => {
       const { name } = each;
-      const what = isDefinition(each)
-        ? each.gives.length === 1
-          ? null
-          : "a declared range with alternatives"
-        : each.unsupported;
+      const what = isDefinition(each) ? notCovered(each) : each.unsupported;
       return what === null ? [] : [{ name, code: [], outcome: { kind: "unsupported", what } }];
     });
     const giveUp = (): void => {
@@ -620,9 +677,17 @@ export function proveProgram(source: string): readonly Proof[] {
     // What has to end without its comparisons goes first: if it is refused,
     // so is everything that is proved together with it.
     const rests = definitions.flatMap(({ unguarded }) => unguarded ?? []);
-    const proved = within(mostQuestions, () =>
-      proveAny([...rests, ...definitions], library, known),
-    );
+    const proved = within(mostQuestions, () => {
+      const [only] = definitions;
+      if (only !== undefined && definitions.length === 1 && wanted.has(only.name)) {
+        const type = proveType(only, library);
+        if (type !== null) {
+          types.add(only.name);
+          return type;
+        }
+      }
+      return proveAny([...rests, ...definitions], library, known);
+    });
     if (proved === null) {
       giveUp();
       return definitions.map(({ name }) => ({

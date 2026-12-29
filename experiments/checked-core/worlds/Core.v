@@ -29,7 +29,10 @@ Inductive query :=
 (* Every item of e makes q true, or false. In q the item is [Arg 0], and
    what is [Arg k] outside is [Arg (S k)]. *)
 | Each (e:exp) (q:query) (truth:bool)
-| Has (who:target) (args:list (option exp)) (j:index).
+| Has (who:target) (args:list (option exp)) (j:index)
+(* A function used as a type accepts these arguments. Its number is how many
+   relations come before it in the program. *)
+| Is (kind:nat) (es:list exp).
 
 (* Why a run on symbols stops, or a run on values gets stuck. *)
 Inductive reason :=

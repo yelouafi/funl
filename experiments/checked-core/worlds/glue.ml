@@ -91,6 +91,7 @@ let rec query = function
   | Node [Word "le"; a; b] -> Le (exp a, exp b)
   | Node [Word "eq"; a; b] -> Eq0 (exp a, exp b)
   | Node [Word "each"; e; q; truth] -> Each (exp e, query q, bool truth)
+  | Node [Word "is"; t; es] -> Is (nat t, list exp es)
   | _ -> raise (Bad "a fact")
 let claim = function Node [q; truth] -> (query q, bool truth) | _ -> raise (Bad "a fact")
 let rec show_query = function
@@ -99,6 +100,7 @@ let rec show_query = function
   | Eq0 (a, b) -> "(eq " ^ show_exp a ^ " " ^ show_exp b ^ ")"
   | Each (e, q, truth) -> "(each " ^ show_exp e ^ " " ^ show_query q ^ " " ^ show_bool truth ^ ")"
   | Has (who, args, j) -> "(has " ^ show_call who args j ^ ")"
+  | Is (t, es) -> "(is " ^ show_nat t ^ " " ^ show_list show_exp es ^ ")"
 let show_claim (q, truth) = "(" ^ show_query q ^ " " ^ show_bool truth ^ ")"
 
 let equation = function
@@ -131,7 +133,8 @@ let promise = function
       gives = list claim gives; measure = list exp measure }
   | _ -> raise (Bad "a promise")
 let relation = function
-  | Node [ps; g] -> { promises = list promise ps; body = goal g }
+  | Node [ps; g; is_type; depth] ->
+    { promises = list promise ps; body = goal g; is_type = bool is_type; depth = nat depth }
   | _ -> raise (Bad "a relation")
 
 let show_reason = function
@@ -145,13 +148,13 @@ let answer text =
   (* Which claims hold after a run, or at the calls of a relation. *)
   | Node [Word "after"; library; r; p; claims] ->
     show_list show_bool
-      (true_after (list (list promise) library) (relation r) (promise p) (list claim claims))
+      (true_after (list relation library) (relation r) (promise p) (list claim claims))
   | Node [Word "at"; library; r; p; who; claims] ->
     show_list show_bool
-      (true_at (list (list promise) library) (relation r) (promise p) (target who) (list claim claims))
+      (true_at (list relation library) (relation r) (promise p) (target who) (list claim claims))
   (* Does the relation keep this promise, given what the others promise? *)
   | Node [Word "check"; library; r; p] ->
-    (match complaint (list (list promise) library) (relation r) (promise p) with
+    (match complaint (list relation library) (relation r) (promise p) with
      | None -> "ok"
      | Some (world, why) -> "(" ^ show_reason why ^ " " ^ show_list show_claim world ^ ")")
   | Node [Word "approve"; code] -> show_bool (approve_all (list relation code))
