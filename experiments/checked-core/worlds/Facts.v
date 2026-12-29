@@ -28,15 +28,17 @@ Fixpoint eval en (e:exp) : val :=
   | Part e i => at_index (items (eval en e)) (num (eval en i))
   | Len e => Int (Z.of_nat (length (items (eval en e))))
   | Size e => Int (weight (eval en e))
+  | Join a b => Tup (items (eval en a) ++ items (eval en b))
   | Op o a b => Int (compute o (num (eval en a)) (num (eval en b)))
   | Res who args j k => place (nth_error (answers en who (map (option_map (eval en)) args)) (position en j)) k
   end.
 Definition is_int v := match v with Int _ => true | Tup _ => false end.
-Definition holds en q : bool :=
+Fixpoint holds en q : bool :=
   match q with
   | IsInt e => is_int (eval en e)
   | Le a b => (num (eval en a) <=? num (eval en b))%Z
   | Eq a b => val_eqb (eval en a) (eval en b)
+  | Each e q t => forallb (fun v => Bool.eqb (holds (Env [v] (answers en) (followed en)) q) t) (items (eval en e))
   | Has who args j => match nth_error (answers en who (map (option_map (eval en)) args)) (position en j) with
                       | Some _ => true | None => false end
   end.
@@ -44,6 +46,26 @@ Definition claim := (query * bool)%type.
 Definition world := list claim.
 Definition fact_holds en (f:claim) := Bool.eqb (holds en (fst f)) (snd f).
 Definition sat en (w:world) := forallb (fact_holds en) w = true.
+
+Fixpoint subst (row:list exp) e : exp :=
+  match e with
+  | Arg k => nth k row (Const 0)
+  | Const z => Const z
+  | Tuple es => Tuple (map (subst row) es)
+  | Part e i => Part (subst row e) (subst row i)
+  | Len e => Len (subst row e) | Size e => Size (subst row e)
+  | Join a b => Join (subst row a) (subst row b)
+  | Op o a b => Op o (subst row a) (subst row b)
+  | Res f args j k => Res f (map (option_map (subst row)) args) j k
+  end.
+Definition subst_query row q :=
+  match q with
+  | IsInt e => IsInt (subst row e)
+  | Le a b => Le (subst row a) (subst row b)
+  | Eq a b => Eq (subst row a) (subst row b)
+  | Each e q t => Each (subst row e) q t
+  | Has f args j => Has f (map (option_map (subst row)) args) j
+  end.
 
 Definition op_eqb a b := match a,b with Add,Add | Sub,Sub | Mul,Mul => true | _,_ => false end.
 Definition target_eqb a b := match a,b with Self,Self => true | Earlier i,Earlier j => i =? j | _,_ => false end.
@@ -54,7 +76,7 @@ Fixpoint exp_eqb (a b:exp) : bool :=
   | Const x,Const y => (x =? y)%Z
   | Tuple xs,Tuple ys => (fix go xs ys := match xs,ys with
       | [],[] => true | x::xs,y::ys => exp_eqb x y && go xs ys | _,_ => false end) xs ys
-  | Part x i,Part y j => exp_eqb x y && exp_eqb i j
+  | Part x i,Part y j | Join x i,Join y j => exp_eqb x y && exp_eqb i j
   | Len x,Len y | Size x,Size y => exp_eqb x y
   | Op o x y,Op p u v => op_eqb o p && exp_eqb x u && exp_eqb y v
   | Res f xs i k,Res g ys j l => target_eqb f g && index_eqb i j && (k =? l) &&
@@ -64,10 +86,11 @@ Fixpoint exp_eqb (a b:exp) : bool :=
   | _,_ => false
   end.
 Definition args_eqb xs ys := exp_eqb (Res Self xs First 0) (Res Self ys First 0).
-Definition query_eqb p q :=
+Fixpoint query_eqb p q :=
   match p,q with
   | IsInt a,IsInt b => exp_eqb a b
   | Le a b,Le c d | Eq a b,Eq c d => exp_eqb a c && exp_eqb b d
+  | Each a c s,Each b d t => exp_eqb a b && query_eqb c d && Bool.eqb s t
   | Has f xs i,Has g ys j => target_eqb f g && args_eqb xs ys && index_eqb i j
   | _,_ => false
   end.
@@ -110,7 +133,14 @@ Fixpoint weigh e : poly :=
   match e with
   | Tuple es => fold_right (fun e p => combine (weigh e) 1 p) (constant 1) es
   | Const _ | Op _ _ _ | Len _ | Size _ => constant 1
+  | Join a b => combine (combine (weigh a) 1 (weigh b)) 1 (constant (-1))
   | _ => (0%Z,[(1%Z,[Size e])])
+  end.
+Fixpoint count_items e : poly :=
+  match e with
+  | Tuple es => constant (Z.of_nat (length es))
+  | Join a b => combine (count_items a) 1 (count_items b)
+  | _ => (0%Z,[(1%Z,[Len e])])
   end.
 Fixpoint linear e : poly :=
   match e with
@@ -118,9 +148,9 @@ Fixpoint linear e : poly :=
   | Op Add a b => combine (linear a) 1 (linear b)
   | Op Sub a b => combine (linear a) (-1) (linear b)
   | Op Mul a b => times (linear a) (linear b)
-  | Tuple _ => constant 0
+  | Tuple _ | Join _ _ => constant 0
   | Size e => weigh e
-  | Len (Tuple es) => constant (Z.of_nat (length es))
+  | Len e => count_items e
   | _ => (0%Z,[(1%Z,[e])])
   end.
 Definition at_most a b := combine (linear b) (-1) (linear a).            (* 0 <= b - a *)
@@ -129,7 +159,7 @@ Definition less a b := combine (at_most a b) 1 (constant (-1)).
 Definition surely_int w e :=
   match e with
   | Const _ | Op _ _ _ | Len _ | Size _ => Some true
-  | Tuple _ => Some false
+  | Tuple _ | Join _ _ => Some false
   | _ => recall w (IsInt e)
   end.
 Definition both_int w a b :=
@@ -228,7 +258,7 @@ Definition contradicts w extra :=
   (existsb (fun f => match f with (Eq _ _,false) => true | _ => false end) w &&
    let once := fold_left (apart w) w ps in
    refute effort (fold_left (apart w) w once)).
-Definition decide w q : option bool :=
+Definition decide_plain w q : option bool :=
   match recall w q with
   | Some b => Some b
   | None =>
@@ -245,6 +275,43 @@ Definition decide w q : option bool :=
               else if contradicts w [less a b] && contradicts w [less b a] then Some true else None
           | _,_ => recall w (Eq b a)
           end
-      | Has _ _ _ => None
+      | Has _ _ _ | Each _ _ _ => None
       end
   end.
+
+(* What is known of the items t[j] that are mentioned: an item inside its
+   tuple is smaller than it, and is what every item is said to be. *)
+Fixpoint parts e : list (exp * exp) :=
+  match e with
+  | Part t j => parts t ++ parts j ++ [(t,j)]
+  | Join a b | Op _ a b => parts a ++ parts b
+  | Len a | Size a => parts a
+  | Tuple es => flat_map parts es
+  | Arg _ | Const _ | Res _ _ _ _ => []
+  end.
+Definition query_parts q :=
+  match q with
+  | IsInt a | Each a _ _ => parts a
+  | Le a b | Eq a b => parts a ++ parts b
+  | Has _ args _ => flat_map (fun a => match a with Some e => parts e | None => [] end) args
+  end.
+Fixpoint unique_parts (ps:list (exp * exp)) :=
+  match ps with
+  | [] => []
+  | (t,j)::rest => (t,j)::filter (fun p => negb (exp_eqb t (fst p) && exp_eqb j (snd p))) (unique_parts rest)
+  end.
+Definition about_item w (p:exp * exp) : world :=
+  let (t,j) := p in
+  match decide_plain w (Le (Const 0) j),decide_plain w (Le (Len t) j) with
+  | Some true,Some false =>
+      (Le (Size (Part t j)) (Op Sub (Size t) (Const 1)),true) ::
+      flat_map (fun f => match f with
+        | (Each u q b,true) => if exp_eqb t u then [(subst_query [Part t j] q,b)] else []
+        | _ => [] end) w
+  | _,_ => []
+  end.
+Definition informed w q : world :=
+  fold_left (fun known p => about_item known p ++ known)
+    (unique_parts (flat_map (fun f => query_parts (fst f)) w ++ query_parts q)) w.
+Definition decide w q : option bool :=
+  match decide_plain w q with Some b => Some b | None => decide_plain (informed w q) q end.

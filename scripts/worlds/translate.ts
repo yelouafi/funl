@@ -7,8 +7,10 @@ import type { Atom, Expression } from "../../src/index.ts";
 import { parse } from "../../src/index.ts";
 import { bodySpine } from "../../src/ast.ts";
 import type { Claim, Count, Goal, Term } from "./core.ts";
+import { all, lower } from "./loops.ts";
+import type { Helper } from "./loops.ts";
+import { Unsupported } from "./unsupported.ts";
 
-export class Unsupported extends Error {}
 export type Lambda = Extract<Atom, { readonly kind: "lambda" }>;
 
 export interface Definition {
@@ -24,6 +26,8 @@ export interface Definition {
    */
   readonly opaque: boolean;
   readonly body: Goal;
+  /** The loops of the body, each after those it calls. */
+  readonly helpers: readonly Helper[];
   /** What the parameters' types accept. */
   readonly needs: readonly Claim[];
   readonly count: Count;
@@ -42,26 +46,12 @@ type Meaning = number | Translated;
 type Scope = ReadonlyMap<string, Meaning>;
 const bind = (scope: Scope, name: string, meaning: Meaning): Scope =>
   new Map(scope).set(name, meaning);
-const all = (goals: readonly Goal[]): Goal => {
-  const flat = goals.flatMap((goal) => (goal.kind === "and" ? goal.goals : [goal]));
-  const [only] = flat;
-  return flat.length === 1 && only !== undefined ? only : { kind: "and", goals: flat };
-};
-
 class Translator {
   private next: number;
   /** The function being translated, for its calls to itself. */
   private readonly self: { readonly name: string; readonly arity: number };
-  /** Opaque definitions before this one, oldest first. */
-  private readonly earlier: readonly Definition[];
-  /** Functions whose bodies are being run at a call, to stop a cycle. */
-  constructor(
-    self: { readonly name: string; readonly arity: number },
-    earlier: readonly Definition[],
-    firstFree: number,
-  ) {
+  constructor(self: { readonly name: string; readonly arity: number }, firstFree: number) {
     this.self = self;
-    this.earlier = earlier;
     this.next = firstFree;
   }
 
@@ -252,12 +242,10 @@ class Translator {
     if (!isDefinition(meaning)) {
       if (meaning.name !== this.self.name || meaning.unsupported !== "")
         throw new Unsupported(`${meaning.name}, which uses ${meaning.unsupported}`);
-      return this.call("self", this.self.arity, argument, target, scope);
+      return this.call(this.self.name, this.self.arity, argument, target, scope);
     }
     if (meaning.opaque) {
-      const index = this.earlier.indexOf(meaning);
-      const back = this.earlier.length - 1 - index;
-      return this.call(back, meaning.arity, argument, target, scope);
+      return this.call(meaning.name, meaning.arity, argument, target, scope);
     }
     const [args, goals] = this.arguments(meaning.arity, argument, scope);
     const offset = this.next;
@@ -266,13 +254,7 @@ class Translator {
     return all([...goals, goal]);
   }
 
-  private call(
-    callee: "self" | number,
-    arity: number,
-    argument: Atom,
-    target: number,
-    scope: Scope,
-  ): Goal {
+  private call(callee: string, arity: number, argument: Atom, target: number, scope: Scope): Goal {
     const [args, goals] = this.arguments(arity, argument, scope);
     // As the Machine does, compare a known result after the call.
     const result = this.fresh();
@@ -304,7 +286,7 @@ class Translator {
   ): { goal: Goal; places: number } {
     const scope = scopes.get(lambda);
     if (scope === undefined) throw new Error(`No scope for ${name}`);
-    const inner = new Translator({ name, arity }, this.earlier, firstFree);
+    const inner = new Translator({ name, arity }, firstFree);
     const value = inner.fresh();
     const goal = inner.body(lambda, args, value, scope);
     return {
@@ -482,21 +464,21 @@ function countOf(lambda: Lambda): Count {
 }
 
 /** Whether a goal calls the function itself. */
-function callsItself(goal: Goal): boolean {
+function callsItself(goal: Goal, name: string): boolean {
   switch (goal.kind) {
     case "call":
-      return goal.callee === "self";
+      return goal.callee === name;
     case "or":
-      return callsItself(goal.left) || callsItself(goal.right);
+      return callsItself(goal.left, name) || callsItself(goal.right, name);
     case "and":
-      return goal.goals.some(callsItself);
+      return goal.goals.some((each) => callsItself(each, name));
     case "if":
-      return [goal.condition, goal.thenGoal, goal.elseGoal].some(callsItself);
+      return [goal.condition, goal.thenGoal, goal.elseGoal].some((each) => callsItself(each, name));
     case "once":
     case "all":
-      return callsItself(goal.goal);
+      return callsItself(goal.goal, name);
     case "for":
-      return callsItself(goal.condition) || callsItself(goal.goal);
+      return callsItself(goal.condition, name) || callsItself(goal.goal, name);
     default:
       return false;
   }
@@ -533,11 +515,11 @@ function one(
     const itself: Refused = { name, unsupported: "" };
     const scope = bind(outer, name, itself);
     scopes.set(lambda, scope);
-    const earlier = before.filter(({ opaque }) => opaque);
     const args = Array.from({ length: arity }, (_, place) => place);
-    const translator = new Translator({ name, arity }, earlier, arity + 1);
+    const translator = new Translator({ name, arity }, arity + 1);
     const body = translator.body(lambda, args, arity, scope);
-    const recursive = callsItself(body);
+    const recursive = callsItself(body, name);
+    const several = before.filter(({ count }) => count === "iterates").map((each) => each.name);
 
     if (lambda.parameter.kind !== "name") throw new Unsupported("a pattern as parameter");
     const places = args.map((place): Term => ({ kind: "place", place }));
@@ -556,7 +538,17 @@ function one(
       gives = range.claims;
     }
     const opaque = recursive || lambda.range !== undefined;
-    return { name, lambda, arity, recursive, opaque, body, needs, count: countOf(lambda), gives };
+    return {
+      name,
+      lambda,
+      arity,
+      recursive,
+      opaque,
+      ...lower(name, body, arity, new Set(several)),
+      needs,
+      count: countOf(lambda),
+      gives,
+    };
   } catch (error) {
     if (error instanceof Unsupported) return { name, unsupported: error.message };
     throw error;

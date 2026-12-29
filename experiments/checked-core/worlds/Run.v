@@ -40,7 +40,9 @@ Definition enact_val e (s:frame val) : out (list (frame val)) :=
       end
   | Arith o x y z =>
       match s x,s y with
-      | Some (Int a),Some (Int b) => set_val s z (Int (compute o a b)) | _,_ => stop NotAnInteger end
+      | Some (Int a),Some (Int b) => set_val s z (Int (compute o a b))
+      | Some (Tup vs),Some (Tup us) => match o with Add => set_val s z (Tup (vs ++ us)) | _ => stop NotAnInteger end
+      | _,_ => stop NotAnInteger end
   | AtMost x y =>
       match s x,s y with
       | Some (Int a),Some (Int b) => Good (if (a <=? b)%Z then [s] else []) | _,_ => stop NotAnInteger end

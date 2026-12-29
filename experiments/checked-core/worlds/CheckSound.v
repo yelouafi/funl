@@ -24,27 +24,6 @@ Notation den := (fun e v => eval en e = v).
 Notation RO := (outs (fun _ => True)).
 Notation SYM := (frames den).
 
-Lemma subst_eval row e : eval en (subst row e) = eval (Env (map (eval en) row) (answers en) (followed en)) e.
-Proof.
-  induction e using exp_all; cbn [subst eval inputs_of answers followed]; auto.
-  - change nowhere with (eval en (Const 0)). now rewrite map_nth.
-  - f_equal. rewrite map_map. induction H; simpl; congruence.
-  - now rewrite IHe1,IHe2.
-  - now rewrite IHe.
-  - now rewrite IHe.
-  - now rewrite IHe1,IHe2.
-  - f_equal. replace (map (option_map (eval en)) (map (option_map (subst row)) args)) with
-      (map (option_map (eval (Env (map (eval en) row) (answers en) (followed en)))) args).
-    + destruct j; reflexivity.
-    + rewrite map_map. induction H; simpl; auto. f_equal; auto. destruct x; simpl; congruence.
-Qed.
-Lemma subst_args row (args:list (option exp)) : map (option_map (eval en)) (map (option_map (subst row)) args) =
-  map (option_map (eval (Env (map (eval en) row) (answers en) (followed en)))) args.
-Proof. rewrite map_map. apply map_ext. intros [e|]; simpl; [now rewrite subst_eval|reflexivity]. Qed.
-Lemma subst_holds row q : holds en (subst_query row q) = holds (Env (map (eval en) row) (answers en) (followed en)) q.
-Proof.
-  destruct q; cbn [subst_query holds]; rewrite ?subst_eval; auto. rewrite subst_args. destruct j; reflexivity.
-Qed.
 Lemma filled_fill args xs : Forall2 (maybe den) args xs -> map (eval en) (filled args) = fill xs.
 Proof.
   intros H; induction H; simpl; auto. f_equal; auto. destruct x,y; simpl in *; try tauto; auto.
@@ -118,10 +97,24 @@ Qed.
 Lemma equal_sound a b t : equal w a b = Good t -> val_eqb (eval en a) (eval en b) = t.
 Proof. unfold equal. apply same_sound. Qed.
 Opaque equal.
+Lemma truth_of_sound k : forall q t, truth_of w k q = Good t -> holds en q = t.
+Proof.
+  induction k; intros q t H; destruct q; cbn [truth_of] in H; try discriminate;
+    try (exact (find_out_sound _ _ H)); try (exact (equal_sound _ _ _ H)).
+  rename q into c. set (item x := let* b := truth_of w k (subst_query [x] c) in Good (Bool.eqb b truth)) in H.
+  assert (I: forall x r, item x = Good r -> Bool.eqb (holds (Env [eval en x] (answers en) (followed en)) c) truth = r).
+  { intros x r X. unfold item in X. apply bind_good in X as (b&B&X). injection X as <-. apply IHk in B. rewrite subst_holds in B.
+    cbn [map] in B. now rewrite B. }
+  revert t H. induction e; intros t H; try (exact (find_out_sound _ _ H)).
+  - cbn [holds eval items]. clear - H I. revert t H. induction es as [|x es IH]; intros t H; [injection H as <-; reflexivity|].
+    cbn [every] in H. apply bind_good in H as (b&B&H). cbn [map forallb]. rewrite (I _ _ B). destruct b; [exact (IH _ H)|now injection H].
+  - apply bind_good in H as (b&B&H). apply IHe1 in B. cbn [holds] in *. cbn [eval items]. rewrite forallb_app,B.
+    destruct b; [exact (IHe2 _ H)|now injection H].
+Qed.
 Lemma holds_here_sound f b : holds_here w f = Good b -> fact_holds en f = b.
 Proof.
   unfold holds_here,fact_holds. intros H. apply bind_good in H as (c&C&H). injection H as <-. f_equal.
-  destruct (fst f); try (exact (find_out_sound _ _ C)). exact (equal_sound _ _ _ C).
+  exact (truth_of_sound _ _ _ C).
 Qed.
 
 (* Equations. *)
@@ -187,7 +180,16 @@ Proof.
     + pose proof (present_related _ _ (load_related _ _ _ items H)) as P.
       destruct (present (load s items)) as [es|],(present (load t items)) as [vs|]; try tauto; [|left; exact I].
       apply set_related'; auto. simpl. f_equal. clear - P. induction P; simpl; congruence.
-  - apply integers_related; auto. intros a b m n A B. apply set_related'; auto. now apply operate_eval.
+  - pose proof (H x) as X. pose proof (H y) as Y.
+    destruct (s x) as [a|]; [|left; exact I]. destruct (s y) as [b|]; [|left; exact I].
+    destruct (t x) as [v|]; simpl in X; [|tauto]. destruct (t y) as [u|]; simpl in Y; [|tauto].
+    destruct (find_out w (IsInt a)) as [i|] eqn:A; [|left; exact I]. apply find_out_sound in A.
+    destruct (find_out w (IsInt b)) as [j|] eqn:B; [|left; exact I]. apply find_out_sound in B. cbn [holds] in A,B. rewrite X in A. rewrite Y in B. cbn [bind].
+    destruct v as [m|vs],u as [n|us]; cbn [is_int] in A,B; subst i j; try (left; exact I).
+    + apply set_related'; auto. now apply operate_eval.
+    + destruct o; try (left; exact I). apply set_related'; auto. unfold join.
+      assert (G: eval en (Join a b) = Tup (vs ++ us)) by (cbn [eval]; now rewrite X,Y).
+      destruct a; auto. destruct b; auto. cbn [eval items] in *. now rewrite map_app.
   - apply (integers_related s t x y _ (fun a b => Good (if (a <=? b)%Z then [t] else []))); auto. intros a b m n A B.
     destruct (find_out w (Le a b)) as [c|] eqn:C; [|left; exact I]. apply find_out_sound in C. simpl in C. rewrite A,B in C.
     simpl in C. rewrite C. apply outs_good. destruct c; auto.

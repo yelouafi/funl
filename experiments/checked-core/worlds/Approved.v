@@ -20,14 +20,19 @@ Proof.
   - now rewrite (IHe O a b E).
   - now rewrite (IHe O a b E).
   - apply andb_true_iff in O as [O1 O2]. now rewrite (IHe1 O1 a b E),(IHe2 O2 a b E).
+  - apply andb_true_iff in O as [O1 O2]. now rewrite (IHe1 O1 a b E),(IHe2 O2 a b E).
+Qed.
+Lemma query_eval q : forall ok, query_over ok q = true -> forall a b, inputs_of a = inputs_of b -> holds a q = holds b q.
+Proof.
+  induction q; intros ok O a' b' E; cbn [query_over holds] in *; try discriminate; try (apply andb_true_iff in O as [P Q]);
+    repeat match goal with H: over_places _ ?e = true |- _ => rewrite (places_eval _ _ H a' b' E); clear H end; try reflexivity.
+  induction (items (eval b' e)) as [|v vs IH]; auto. cbn [forallb]. rewrite IH. f_equal. f_equal. now apply (IHq (Nat.eqb 0)).
 Qed.
 Lemma facts_eval ok fs : forallb (fact_over ok) fs = true -> forall a b, inputs_of a = inputs_of b ->
   forallb (fact_holds a) fs = forallb (fact_holds b) fs.
 Proof.
   intros O a b E; induction fs as [|[q t] fs IH]; simpl in *; auto. apply andb_true_iff in O as [O1 O2].
-  rewrite (IH O2). f_equal. unfold fact_holds,fact_over in *; simpl in *. f_equal.
-  destruct q; simpl in *; try discriminate; try (apply andb_true_iff in O1 as [P Q]);
-    repeat match goal with H: over_places _ ?e = true |- _ => rewrite (places_eval _ _ H a b E); clear H end; reflexivity.
+  rewrite (IH O2). f_equal. unfold fact_holds,fact_over in *; cbn [fst snd] in *. f_equal. now apply (query_eval q ok).
 Qed.
 Lemma well_formed_parts p : well_formed p = true ->
   (forall en xs, matches en p xs <-> fits_promise p xs) /\

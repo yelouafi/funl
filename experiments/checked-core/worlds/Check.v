@@ -11,23 +11,6 @@ Inductive effect := Succeeds | Decides | Iterates | Never.
 Record promise := Promise { inputs:list bool; needs:world; eff:effect; gives:world; measure:exp }.
 Record relation := Relation { promises:list promise; body:goal }.
 
-Fixpoint subst (row:list exp) e : exp :=
-  match e with
-  | Arg k => nth k row (Const 0)
-  | Const z => Const z
-  | Tuple es => Tuple (map (subst row) es)
-  | Part e i => Part (subst row e) (subst row i)
-  | Len e => Len (subst row e) | Size e => Size (subst row e)
-  | Op o a b => Op o (subst row a) (subst row b)
-  | Res f args j k => Res f (map (option_map (subst row)) args) j k
-  end.
-Definition subst_query row q :=
-  match q with
-  | IsInt e => IsInt (subst row e)
-  | Le a b => Le (subst row a) (subst row b)
-  | Eq a b => Eq (subst row a) (subst row b)
-  | Has f args j => Has f (map (option_map (subst row)) args) j
-  end.
 Definition filled (xs:row exp) := map (fun x => match x with Some e => e | None => Const 0 end) xs.
 
 Section World.
@@ -63,8 +46,25 @@ Fixpoint same fuel a b : out bool :=
       end
   end.
 Definition equal := same 20.
+(* For every item of a tuple that is written out, ask about the item. *)
+Fixpoint truth_of fuel q : out bool :=
+  match q with
+  | Eq a c => equal a c
+  | Each e c t =>
+      match fuel with
+      | 0 => stop TooDeep
+      | S k =>
+          let item x := let* b := truth_of k (subst_query [x] c) in Good (Bool.eqb b t) in
+          (fix go e := match e with
+             | Tuple es => every item es
+             | Join a b => let* x := go a in if x then go b else Good false
+             | _ => find_out (Each e c t)
+             end) e
+      end
+  | _ => find_out q
+  end.
 Definition holds_here (f:claim) : out bool :=
-  let* b := match fst f with Eq a c => equal a c | q => find_out q end in Good (Bool.eqb b (snd f)).
+  let* b := truth_of 20 (fst f) in Good (Bool.eqb b (snd f)).
 
 Definition set_sym (s:frame exp) i e : out (list (frame exp)) :=
   match s i with
@@ -80,6 +80,7 @@ Definition integers (s:frame exp) x y (k:exp -> exp -> out (list (frame exp))) :
   end.
 Definition operate o a b :=
   match a,b with Const x,Const y => Const (compute o x y) | _,_ => Op o a b end.
+Definition join a b := match a,b with Tuple xs,Tuple ys => Tuple (xs ++ ys) | _,_ => Join a b end.
 Definition enact_sym e (s:frame exp) : out (list (frame exp)) :=
   match e with
   | Same x y => match s x,s y with
@@ -93,7 +94,17 @@ Definition enact_sym e (s:frame exp) : out (list (frame exp)) :=
       | None => match present (load s ids) with
                 | Some es => set_sym s x (Tuple es) | None => stop Waiting end
       end
-  | Arith o x y z => integers s x y (fun a b => set_sym s z (operate o a b))
+  | Arith o x y z =>
+      match s x,s y with
+      | Some a,Some b =>
+          let* i := find_out (IsInt a) in let* j := find_out (IsInt b) in
+          match i,j,o with
+          | true,true,_ => set_sym s z (operate o a b)
+          | false,false,Add => set_sym s z (join a b)
+          | _,_,_ => stop NotAnInteger
+          end
+      | _,_ => stop NotAnInteger
+      end
   | AtMost x y => integers s x y (fun a b => let* t := find_out (Le a b) in Good (if t then [s] else []))
   | Below x y => integers s x y (fun a b => let* t := find_out (Le b a) in Good (if t then [] else [s]))
   | Number x => match s x with
@@ -214,16 +225,18 @@ Fixpoint over_places (ok:nat -> bool) e : bool :=
   match e with
   | Arg k => ok k | Const _ => true
   | Tuple es => forallb (over_places ok) es
-  | Part a b | Op _ a b => over_places ok a && over_places ok b
+  | Part a b | Join a b | Op _ a b => over_places ok a && over_places ok b
   | Len a | Size a => over_places ok a
   | Res _ _ _ _ => false
   end.
-Definition fact_over ok (f:claim) :=
-  match fst f with
+Fixpoint query_over ok q : bool :=
+  match q with
   | IsInt a => over_places ok a
   | Le a b | Eq a b => over_places ok a && over_places ok b
+  | Each e q _ => over_places ok e && query_over (Nat.eqb 0) q
   | Has _ _ _ => false
   end.
+Definition fact_over ok (f:claim) := query_over ok (fst f).
 Definition well_formed p :=
   let input k := nth k (inputs p) false in
   forallb (fact_over input) (needs p) && over_places input (measure p) &&

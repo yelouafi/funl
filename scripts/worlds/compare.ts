@@ -4,7 +4,7 @@ import { Machine } from "../../src/index.ts";
 import type { Atom, Expression } from "../../src/index.ts";
 import { parse } from "../../src/index.ts";
 import { run } from "./core.ts";
-import type { Claim, Goal, Term, Value } from "./core.ts";
+import type { Claim, Relation, Term, Value } from "./core.ts";
 import type { Proof } from "./prove.ts";
 
 const atom = (value: Value): Atom =>
@@ -45,7 +45,7 @@ export function machineRun(
     : { stopped: result.status };
 }
 /** What the core evaluator gives for the same call. */
-export function coreRun(code: readonly Goal[], args: readonly Value[], budget = 200): Run {
+export function coreRun(code: readonly Relation[], args: readonly Value[], budget = 200): Run {
   const result = run(budget, code, [...args, null]);
   if ("stopped" in result) return result;
   return {
@@ -77,6 +77,10 @@ function evaluate(term: Term, places: readonly Value[]): Value {
       const of = evaluate(term.of, places);
       return typeof of === "bigint" ? 0n : BigInt(of.length);
     }
+    case "join": {
+      const sides = [evaluate(term.left, places), evaluate(term.right, places)];
+      return sides.flatMap((side) => (typeof side === "bigint" ? [] : side));
+    }
     case "size":
       return sizeOf(evaluate(term.of, places));
     case "arithmetic": {
@@ -103,6 +107,11 @@ export function holds(claim: Claim, places: readonly Value[]): boolean {
         (valueText(evaluate(claim.left, places)) === valueText(evaluate(claim.right, places))) ===
         claim.truth
       );
+    case "each": {
+      const of = evaluate(claim.of, places);
+      const items = typeof of === "bigint" ? [] : of;
+      return items.every((item) => holds(claim.item, [item])) === claim.truth;
+    }
     case "answers":
       throw new Error("A promise cannot speak of a call.");
   }
@@ -135,7 +144,7 @@ function* choices(count: number): Generator<readonly Value[]> {
 
 /** Run a proved function on small arguments, and say what differs. */
 export function compare(source: string, proof: Proof, most = 200) {
-  const code = proof.code.map(({ body }) => body);
+  const { code } = proof;
   const problems: string[] = [];
   let runs = 0;
   const { outcome, name, definition } = proof;

@@ -62,6 +62,7 @@ let rec exp = function
   | Node [Word "part"; e; i] -> Part (exp e, exp i)
   | Node [Word "len"; e] -> Len (exp e)
   | Node [Word "size"; e] -> Size (exp e)
+  | Node [Word "join"; a; b] -> Join (exp a, exp b)
   | Node [Word "op"; o; a; b] -> Op (operator o, exp a, exp b)
   | Items es -> Tuple (List.map exp es)
   | _ -> raise (Bad "an expression")
@@ -72,27 +73,26 @@ let rec show_exp = function
   | Part (e, i) -> "(part " ^ show_exp e ^ " " ^ show_exp i ^ ")"
   | Len e -> "(len " ^ show_exp e ^ ")"
   | Size e -> "(size " ^ show_exp e ^ ")"
+  | Join (a, b) -> "(join " ^ show_exp a ^ " " ^ show_exp b ^ ")"
   | Op (o, a, b) -> "(op " ^ show_operator o ^ " " ^ show_exp a ^ " " ^ show_exp b ^ ")"
   | Res (who, args, j, k) -> "(res " ^ show_call who args j ^ " " ^ show_nat k ^ ")"
 and show_call who args j =
   show_target who ^ " " ^ show_list (show_option show_exp) args ^ " "
   ^ (match j with First -> "first" | Any d -> show_nat d)
-let claim = function
-  | Node [q; truth] ->
-    let query = match q with
-      | Node [Word "int"; e] -> IsInt (exp e)
-      | Node [Word "le"; a; b] -> Le (exp a, exp b)
-      | Node [Word "eq"; a; b] -> Eq0 (exp a, exp b)
-      | _ -> raise (Bad "a fact") in
-    (query, bool truth)
+let rec query = function
+  | Node [Word "int"; e] -> IsInt (exp e)
+  | Node [Word "le"; a; b] -> Le (exp a, exp b)
+  | Node [Word "eq"; a; b] -> Eq0 (exp a, exp b)
+  | Node [Word "each"; e; q; truth] -> Each (exp e, query q, bool truth)
   | _ -> raise (Bad "a fact")
-let show_claim (q, truth) =
-  let text = match q with
-    | IsInt e -> "(int " ^ show_exp e ^ ")"
-    | Le (a, b) -> "(le " ^ show_exp a ^ " " ^ show_exp b ^ ")"
-    | Eq0 (a, b) -> "(eq " ^ show_exp a ^ " " ^ show_exp b ^ ")"
-    | Has (who, args, j) -> "(has " ^ show_call who args j ^ ")" in
-  "(" ^ text ^ " " ^ show_bool truth ^ ")"
+let claim = function Node [q; truth] -> (query q, bool truth) | _ -> raise (Bad "a fact")
+let rec show_query = function
+  | IsInt e -> "(int " ^ show_exp e ^ ")"
+  | Le (a, b) -> "(le " ^ show_exp a ^ " " ^ show_exp b ^ ")"
+  | Eq0 (a, b) -> "(eq " ^ show_exp a ^ " " ^ show_exp b ^ ")"
+  | Each (e, q, truth) -> "(each " ^ show_exp e ^ " " ^ show_query q ^ " " ^ show_bool truth ^ ")"
+  | Has (who, args, j) -> "(has " ^ show_call who args j ^ ")"
+let show_claim (q, truth) = "(" ^ show_query q ^ " " ^ show_bool truth ^ ")"
 
 let equation = function
   | Node [Word "same"; x; y] -> Same (nat x, nat y)

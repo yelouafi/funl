@@ -13,6 +13,7 @@ Hypothesis tuple : forall es, Forall P es -> P (Tuple es).
 Hypothesis part : forall e i, P e -> P i -> P (Part e i).
 Hypothesis len : forall e, P e -> P (Len e).
 Hypothesis size : forall e, P e -> P (Size e).
+Hypothesis joined : forall a b, P a -> P b -> P (Join a b).
 Hypothesis op : forall o a b, P a -> P b -> P (Op o a b).
 Hypothesis res : forall f args j k, Forall (fun a => match a with Some e => P e | None => True end) args -> P (Res f args j k).
 Fixpoint exp_all e : P e :=
@@ -22,6 +23,7 @@ Fixpoint exp_all e : P e :=
       | [] => Forall_nil _ | x::rest => Forall_cons x (exp_all x) (go rest) end) es)
   | Part e i => part e i (exp_all e) (exp_all i)
   | Len e => len e (exp_all e) | Size e => size e (exp_all e)
+  | Join a b => joined a b (exp_all a) (exp_all b)
   | Op o a b => op o a b (exp_all a) (exp_all b)
   | Res f args j k => res f args j k ((fix go xs : Forall _ xs := match xs with
       | [] => Forall_nil _
@@ -74,14 +76,15 @@ Lemma args_eqb_true xs ys : args_eqb xs ys = true -> xs = ys.
 Proof. unfold args_eqb; intros H; apply exp_eqb_true in H; congruence. Qed.
 Lemma query_eqb_true p q : query_eqb p q = true -> p = q.
 Proof.
-  destruct p,q; simpl; intros E; try discriminate; repeat (apply andb_true_iff in E as [E ?]);
-    f_equal; auto using exp_eqb_true,target_eqb_true,index_eqb_true,args_eqb_true.
+  revert q; induction p; intros [] E; simpl in E; try discriminate; repeat (apply andb_true_iff in E as [E ?]);
+    f_equal; auto using eqb_prop, exp_eqb_true,target_eqb_true,index_eqb_true,args_eqb_true.
 Qed.
 
 Local Arguments refute : simpl never.
 Local Arguments effort : simpl never.
 Local Arguments contradicts : simpl never.
 Local Opaque effort contradicts.
+Fixpoint items_weight vs := match vs with [] => 0 | v::rest => weight v + items_weight rest end.
 Section Env.
 Variable en : env.
 Lemma recall_sound w q b : sat en w -> recall w q = Some b -> holds en q = b.
@@ -150,16 +153,27 @@ Proof.
 Qed.
 Lemma atom_val e : poly_val (0,[(1,[e])]) = num (eval en e).
 Proof. unfold poly_val, terms_val, mono_val. cbn [fst snd fold_right]. ring. Qed.
+Lemma weight_items v : weight v = 1 + items_weight (items v).
+Proof. destruct v; reflexivity. Qed.
+Lemma items_weight_app us vs : items_weight (us ++ vs) = items_weight us + items_weight vs.
+Proof. induction us; cbn [app items_weight]; [ring|]. rewrite IHus. ring. Qed.
 Lemma weigh_val e : poly_val (weigh e) = weight (eval en e).
 Proof.
   induction e using exp_all; cbn [weigh]; try (exact (atom_val (Size _))); try (rewrite constant_val; reflexivity).
-  induction H; [reflexivity|]. cbn [fold_right]. rewrite combine_val,IHForall,H.
-  cbn [eval map weight]. ring.
+  - induction H; [reflexivity|]. cbn [fold_right]. rewrite combine_val,IHForall,H.
+    cbn [eval map weight]. ring.
+  - rewrite !combine_val,constant_val,IHe1,IHe2. cbn [eval]. rewrite !weight_items. cbn [items]. rewrite items_weight_app. ring.
+Qed.
+Lemma count_items_val e : poly_val (count_items e) = num (eval en (Len e)).
+Proof.
+  induction e; try (exact (atom_val (Len _))); cbn [count_items].
+  - rewrite constant_val. cbn. now rewrite map_length.
+  - rewrite combine_val,IHe1,IHe2. cbn. rewrite app_length,Nat2Z.inj_add. ring.
 Qed.
 Lemma linear_val e : poly_val (linear e) = num (eval en e).
 Proof.
   induction e; cbn [linear]; try (exact (atom_val _)); try (rewrite constant_val; reflexivity).
-  - destruct e; try (exact (atom_val _)). rewrite constant_val. cbn. now rewrite map_length.
+  - apply count_items_val.
   - apply weigh_val.
   - destruct o; rewrite ?combine_val,?times_val,IHe1,IHe2; cbn [eval num compute]; ring.
 Qed.
@@ -274,7 +288,7 @@ Proof.
 Qed.
 Lemma apart_valid w ps f : sat en w -> In f w -> valid ps -> valid (apart w ps f).
 Proof.
-  intros S I V. destruct f as [[e|l m|a b|? ? ?] truth]; try exact V. destruct truth; try exact V. cbn [apart].
+  intros S I V. destruct f as [[e|l m|a b|? ? ?|? ? ?] truth]; try exact V. destruct truth; try exact V. cbn [apart].
   destruct (both_int w a b) eqn:B; [|exact V]. unfold both_int in B.
   destruct (surely_int w a) as [[]|] eqn:A1; try discriminate.
   destruct (surely_int w b) as [[]|] eqn:A2; try discriminate.
@@ -311,10 +325,10 @@ Proof.
 Qed.
 Local Opaque contradicts.
 Lemma one_valid p : 0 <= poly_val p -> valid [p]. Proof. repeat constructor; auto. Qed.
-Theorem decide_sound w q b : sat en w -> decide w q = Some b -> holds en q = b.
+Theorem decide_plain_sound w q b : sat en w -> decide_plain w q = Some b -> holds en q = b.
 Proof.
-  intros S. unfold decide. destruct (recall w q) eqn:R; [intros [= <-]; exact (recall_sound _ _ _ S R)|].
-  destruct q; [|destruct (contradicts w [less b0 a]) eqn:C1; [|destruct (contradicts w [at_most a b0]) eqn:C2; [|discriminate]]| |discriminate].
+  intros S. unfold decide_plain. destruct (recall w q) eqn:R; [intros [= <-]; exact (recall_sound _ _ _ S R)|].
+  destruct q; [|destruct (contradicts w [less b0 a]) eqn:C1; [|destruct (contradicts w [at_most a b0]) eqn:C2; [|discriminate]]| |discriminate|discriminate].
   - intros H. exact (surely_int_sound _ _ _ S H).
   - intros [= <-]. simpl. destruct (Z.leb_spec (num (eval en a)) (num (eval en b0))); auto.
     exfalso. eapply contradicts_sound; [exact S| |exact C1]. apply one_valid. rewrite less_val. lia.
@@ -342,5 +356,64 @@ Proof.
         -- eapply contradicts_sound; [exact S| |exact C3]. apply one_valid. rewrite less_val,EA,EB. simpl. lia.
     + intros [= <-]. simpl. destruct (eval en a),(eval en b0); try discriminate; reflexivity.
     + intros [= <-]. simpl. destruct (eval en a),(eval en b0); try discriminate; reflexivity.
+Qed.
+Lemma subst_eval row e : eval en (subst row e) = eval (Env (map (eval en) row) (answers en) (followed en)) e.
+Proof.
+  induction e using exp_all; cbn [subst eval inputs_of answers followed]; auto.
+  - change nowhere with (eval en (Const 0)). now rewrite map_nth.
+  - f_equal. rewrite map_map. induction H; simpl; congruence.
+  - now rewrite IHe1,IHe2.
+  - now rewrite IHe.
+  - now rewrite IHe.
+  - now rewrite IHe1,IHe2.
+  - now rewrite IHe1,IHe2.
+  - f_equal. replace (map (option_map (eval en)) (map (option_map (subst row)) args)) with
+      (map (option_map (eval (Env (map (eval en) row) (answers en) (followed en)))) args).
+    + destruct j; reflexivity.
+    + rewrite map_map. induction H; simpl; auto. f_equal; auto. destruct x; simpl; congruence.
+Qed.
+Lemma subst_args row (args:list (option exp)) : map (option_map (eval en)) (map (option_map (subst row)) args) =
+  map (option_map (eval (Env (map (eval en) row) (answers en) (followed en)))) args.
+Proof. rewrite map_map. apply map_ext. intros [e|]; simpl; [now rewrite subst_eval|reflexivity]. Qed.
+Lemma subst_holds row q : holds en (subst_query row q) = holds (Env (map (eval en) row) (answers en) (followed en)) q.
+Proof.
+  destruct q; cbn [subst_query holds]; rewrite ?subst_eval; auto. rewrite subst_args. destruct j; reflexivity.
+Qed.
+
+Lemma items_weight_pos vs : 0 <= items_weight vs.
+Proof. induction vs as [|v vs IH]; cbn [items_weight]; [lia|]. pose proof (weight_pos v). lia. Qed.
+Lemma item_weight u vs : In u vs -> weight u <= items_weight vs.
+Proof.
+  induction vs as [|v vs IH]; intros []; cbn [items_weight].
+  - subst. pose proof (items_weight_pos vs). lia.
+  - specialize (IH H). pose proof (weight_pos v). lia.
+Qed.
+Lemma about_item_sat w p : sat en w -> sat en (about_item w p).
+Proof.
+  intros S. destruct p as [t j]. unfold about_item.
+  destruct (decide_plain w (Le (Const 0) j)) as [[]|] eqn:A; try reflexivity.
+  destruct (decide_plain w (Le (Len t) j)) as [[]|] eqn:B; try reflexivity.
+  apply (decide_plain_sound _ _ _ S) in A. apply (decide_plain_sound _ _ _ S) in B. cbn [holds eval num] in A,B.
+  assert (I: In (eval en (Part t j)) (items (eval en t))).
+  { cbn [eval]. unfold at_index. rewrite A. apply nth_In. apply Z.leb_le in A. apply Z.leb_gt in B. lia. }
+  unfold sat. cbn [forallb]. apply andb_true_iff; split.
+  - unfold fact_holds. cbn [fst snd holds]. apply eqb_true_iff,Z.leb_le. cbn [eval num compute].
+    change (at_index _ _) with (eval en (Part t j)). rewrite (weight_items (eval en t)).
+    pose proof (item_weight _ _ I). lia.
+  - apply forallb_forall. intros f F. apply in_flat_map in F as ([q b]&Hq&F). destruct q; try destruct F. destruct b; try destruct F.
+    destruct (exp_eqb t e) eqn:E; [|destruct F]. destruct F as [<-|[]]. apply exp_eqb_true in E as <-.
+    unfold sat in S. rewrite forallb_forall in S. specialize (S _ Hq). unfold fact_holds in S. cbn [fst snd holds] in S.
+    apply eqb_prop in S. rewrite forallb_forall in S. specialize (S _ I). unfold fact_holds. cbn [fst snd]. rewrite subst_holds. exact S.
+Qed.
+Lemma informed_sat w q : sat en w -> sat en (informed w q).
+Proof.
+  intros S. unfold informed. generalize (unique_parts (flat_map (fun f => query_parts (fst f)) w ++ query_parts q)).
+  intros ps. revert w S. induction ps as [|p ps IH]; intros w S; [exact S|]. cbn [fold_left]. apply IH.
+  unfold sat. rewrite forallb_app. apply andb_true_iff; split; [now apply about_item_sat|exact S].
+Qed.
+Theorem decide_sound w q b : sat en w -> decide w q = Some b -> holds en q = b.
+Proof.
+  intros S. unfold decide. destruct (decide_plain w q) eqn:D; [intros [= <-]; now apply (decide_plain_sound w)|].
+  intros H. exact (decide_plain_sound _ _ _ (informed_sat w q S) H).
 Qed.
 End Env.

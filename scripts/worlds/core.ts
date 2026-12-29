@@ -4,7 +4,6 @@
 import checker from "./worlds.cjs";
 
 export type Operator = "+" | "-" | "*";
-export type Target = "self" | number;
 export type Goal =
   | { readonly kind: "yes" | "no" }
   | { readonly kind: "same"; readonly left: number; readonly right: number }
@@ -31,7 +30,7 @@ export type Goal =
     }
   | { readonly kind: "or"; readonly left: Goal; readonly right: Goal }
   | { readonly kind: "and"; readonly goals: readonly Goal[] }
-  | { readonly kind: "call"; readonly callee: Target; readonly args: readonly number[] }
+  | { readonly kind: "call"; readonly callee: string; readonly args: readonly number[] }
   /** `own` is the first place that belongs to the construct itself. */
   | {
       readonly kind: "if";
@@ -75,16 +74,19 @@ export type Term =
       readonly left: Term;
       readonly right: Term;
     }
+  | { readonly kind: "join"; readonly left: Term; readonly right: Term }
   | { readonly kind: "result"; readonly call: Call; readonly place: number };
 /** An answer of a call; `answer` tells apart calls that may have many. */
 export interface Call {
-  readonly callee: Target;
+  readonly callee: string;
   readonly args: readonly (Term | null)[];
   readonly answer: "first" | number;
 }
 export type Claim = { readonly truth: boolean } & (
   | { readonly kind: "integer"; readonly of: Term }
   | { readonly kind: "at most" | "equal"; readonly left: Term; readonly right: Term }
+  /** Every item of a tuple satisfies a claim, in which place 0 is the item. */
+  | { readonly kind: "each"; readonly of: Term; readonly item: Claim }
   | { readonly kind: "answers"; readonly call: Call }
 );
 export type Count = "succeeds" | "decides" | "iterates" | "never";
@@ -95,7 +97,9 @@ export interface CorePromise {
   readonly gives: readonly Claim[];
   readonly measure: Term;
 }
+/** Relations call each other by name; a program lists the newest first. */
 export interface Relation {
+  readonly name: string;
   readonly promises: readonly CorePromise[];
   readonly body: Goal;
 }
@@ -123,7 +127,10 @@ function integerText(value: bigint): string {
   if (value === 0n) return "0";
   return value > 0n ? `+${value.toString(2)}` : `-${(-value).toString(2)}`;
 }
-function goalText(goal: Goal): string {
+/** The target that a relation's calls to a name have. */
+type Targets = (callee: string) => string;
+function goalText(goal: Goal, targets: Targets): string {
+  const text = (inner: Goal) => goalText(inner, targets);
   switch (goal.kind) {
     case "yes":
     case "no":
@@ -145,23 +152,23 @@ function goalText(goal: Goal): string {
     case "item":
       return `(item ${goal.tuple} ${goal.index} ${goal.result})`;
     case "or":
-      return `(or ${goalText(goal.left)} ${goalText(goal.right)})`;
+      return `(or ${text(goal.left)} ${text(goal.right)})`;
     case "and": {
       const [first, ...rest] = goal.goals;
       if (first === undefined) return "yes";
-      if (rest.length === 0) return goalText(first);
-      return `(and ${goalText(first)} ${goalText({ kind: "and", goals: rest })})`;
+      if (rest.length === 0) return text(first);
+      return `(and ${text(first)} ${text({ kind: "and", goals: rest })})`;
     }
     case "call":
-      return `(use ${goal.callee} ${list(goal.args.map(String))})`;
+      return `(use ${targets(goal.callee)} ${list(goal.args.map(String))})`;
     case "if":
-      return `(if ${goal.own} ${goalText(goal.condition)} ${goalText(goal.thenGoal)} ${goalText(goal.elseGoal)})`;
+      return `(if ${goal.own} ${text(goal.condition)} ${text(goal.thenGoal)} ${text(goal.elseGoal)})`;
     case "once":
-      return `(once ${goal.mayFail} ${goal.own} ${goalText(goal.goal)})`;
+      return `(once ${goal.mayFail} ${goal.own} ${text(goal.goal)})`;
     case "all":
-      return `(all ${goal.own} ${goalText(goal.goal)} ${goal.item} ${goal.whole})`;
+      return `(all ${goal.own} ${text(goal.goal)} ${goal.item} ${goal.whole})`;
     case "for":
-      return `(for ${goal.own} ${goalText(goal.condition)} ${goalText(goal.goal)} ${goal.item} ${goal.whole})`;
+      return `(for ${goal.own} ${text(goal.condition)} ${text(goal.goal)} ${goal.item} ${goal.whole})`;
   }
 }
 function termText(term: Term): string {
@@ -178,30 +185,43 @@ function termText(term: Term): string {
       return `(len ${termText(term.of)})`;
     case "size":
       return `(size ${termText(term.of)})`;
+    case "join":
+      return `(join ${termText(term.left)} ${termText(term.right)})`;
     case "arithmetic":
       return `(op ${term.operator} ${termText(term.left)} ${termText(term.right)})`;
     case "result":
       throw new Error("A promise cannot speak of a call.");
   }
 }
-function claimText(claim: Claim): string {
+function queryText(claim: Claim): string {
   switch (claim.kind) {
     case "integer":
-      return `((int ${termText(claim.of)}) ${claim.truth})`;
+      return `(int ${termText(claim.of)})`;
     case "at most":
-      return `((le ${termText(claim.left)} ${termText(claim.right)}) ${claim.truth})`;
+      return `(le ${termText(claim.left)} ${termText(claim.right)})`;
     case "equal":
-      return `((eq ${termText(claim.left)} ${termText(claim.right)}) ${claim.truth})`;
+      return `(eq ${termText(claim.left)} ${termText(claim.right)})`;
+    case "each":
+      return `(each ${termText(claim.of)} ${queryText(claim.item)} ${claim.item.truth})`;
     case "answers":
       throw new Error("A promise cannot speak of a call.");
   }
 }
+const claimText = (claim: Claim): string => `(${queryText(claim)} ${claim.truth})`;
 function promiseText(promise: CorePromise): string {
   const { inputs, needs, count, gives, measure } = promise;
   return `(${list(inputs.map(String))} ${list(needs.map(claimText))} ${count} ${list(gives.map(claimText))} ${termText(measure)})`;
 }
-const relationText = ({ promises, body }: Relation) =>
-  `(${list(promises.map(promiseText))} ${goalText(body)})`;
+/** The names that the relation at `index` can call, as the core's targets. */
+function targetsAt(names: readonly string[], index: number): Targets {
+  return (callee) => {
+    const at = names.indexOf(callee, index);
+    if (at < 0) throw new Error(`${names[index]} cannot call ${callee}`);
+    return at === index ? "self" : String(at - index - 1);
+  };
+}
+const relationText = ({ promises, body }: Relation, targets: Targets) =>
+  `(${list(promises.map(promiseText))} ${goalText(body, targets)})`;
 
 type Tree = string | { readonly list: boolean; readonly items: readonly Tree[] };
 function parseTree(text: string): Tree {
@@ -235,59 +255,86 @@ function integerOf(text: string): bigint {
 function valueOf(tree: Tree): Value {
   return typeof tree === "string" ? integerOf(tree) : tree.items.map(valueOf);
 }
-function targetOf(tree: Tree | undefined): Target {
-  const text = word(tree);
-  return text === "self" ? "self" : Number(text);
-}
-function callOf(parts: readonly Tree[]): Call {
-  const [callee, args, which] = parts;
-  return {
-    callee: targetOf(callee),
-    args: items(args).map((arg) => (arg === "none" ? null : termOf(arg))),
-    answer: which === "first" ? "first" : Number(word(which)),
-  };
-}
-function termOf(tree: Tree | undefined): Term {
-  const parts = items(tree);
-  if (typeof tree === "object" && tree.list) return { kind: "tuple", items: parts.map(termOf) };
-  const [head, first, second, third] = parts;
-  switch (head) {
-    case "arg":
-      return { kind: "place", place: Number(word(first)) };
-    case "const":
-      return { kind: "constant", value: integerOf(word(first)) };
-    case "part":
-      return { kind: "part", tuple: termOf(first), index: termOf(second) };
-    case "len":
-      return { kind: "length", of: termOf(first) };
-    case "size":
-      return { kind: "size", of: termOf(first) };
-    case "op": {
-      const operator = word(first);
-      if (operator !== "+" && operator !== "-" && operator !== "*") throw unexpected(operator);
-      return { kind: "arithmetic", operator, left: termOf(second), right: termOf(third) };
-    }
-    case "res":
-      return { kind: "result", call: callOf(parts.slice(1, 4)), place: Number(word(parts[4])) };
-    default:
-      throw unexpected(tree ?? "nothing");
+/** Reads what the checker says of the calls of the first of these relations. */
+class Answers {
+  private readonly names: readonly string[];
+  constructor(names: readonly string[]) {
+    this.names = names;
   }
-}
-function claimOf(tree: Tree): Claim {
-  const [query, truthText] = items(tree);
-  const truth = truthText === "true";
-  const [head, ...rest] = items(query);
-  switch (head) {
-    case "int":
-      return { kind: "integer", of: termOf(rest[0]), truth };
-    case "le":
-      return { kind: "at most", left: termOf(rest[0]), right: termOf(rest[1]), truth };
-    case "eq":
-      return { kind: "equal", left: termOf(rest[0]), right: termOf(rest[1]), truth };
-    case "has":
-      return { kind: "answers", call: callOf(rest), truth };
-    default:
-      throw unexpected(tree);
+  private callOf(parts: readonly Tree[]): Call {
+    const target = word(parts[0]);
+    const callee = this.names[target === "self" ? 0 : Number(target) + 1];
+    if (callee === undefined) throw unexpected(target);
+    const [, args, which] = parts;
+    return {
+      callee,
+      args: items(args).map((arg) => (arg === "none" ? null : this.termOf(arg))),
+      answer: which === "first" ? "first" : Number(word(which)),
+    };
+  }
+  private termOf(tree: Tree | undefined): Term {
+    const parts = items(tree);
+    if (typeof tree === "object" && tree.list)
+      return { kind: "tuple", items: parts.map((part) => this.termOf(part)) };
+    const [head, first, second, third] = parts;
+    switch (head) {
+      case "arg":
+        return { kind: "place", place: Number(word(first)) };
+      case "const":
+        return { kind: "constant", value: integerOf(word(first)) };
+      case "part":
+        return { kind: "part", tuple: this.termOf(first), index: this.termOf(second) };
+      case "len":
+        return { kind: "length", of: this.termOf(first) };
+      case "size":
+        return { kind: "size", of: this.termOf(first) };
+      case "join":
+        return { kind: "join", left: this.termOf(first), right: this.termOf(second) };
+      case "op": {
+        const operator = word(first);
+        if (operator !== "+" && operator !== "-" && operator !== "*") throw unexpected(operator);
+        return {
+          kind: "arithmetic",
+          operator,
+          left: this.termOf(second),
+          right: this.termOf(third),
+        };
+      }
+      case "res":
+        return {
+          kind: "result",
+          call: this.callOf(parts.slice(1, 4)),
+          place: Number(word(parts[4])),
+        };
+      default:
+        throw unexpected(tree ?? "nothing");
+    }
+  }
+  claimOf(tree: Tree): Claim {
+    const [query, truthText] = items(tree);
+    return this.queryOf(query, truthText === "true");
+  }
+  private queryOf(query: Tree | undefined, truth: boolean): Claim {
+    const [head, ...rest] = items(query);
+    switch (head) {
+      case "int":
+        return { kind: "integer", of: this.termOf(rest[0]), truth };
+      case "le":
+        return { kind: "at most", left: this.termOf(rest[0]), right: this.termOf(rest[1]), truth };
+      case "eq":
+        return { kind: "equal", left: this.termOf(rest[0]), right: this.termOf(rest[1]), truth };
+      case "each":
+        return {
+          kind: "each",
+          of: this.termOf(rest[0]),
+          item: this.queryOf(rest[1], rest[2] === "true"),
+          truth,
+        };
+      case "has":
+        return { kind: "answers", call: this.callOf(rest), truth };
+      default:
+        throw unexpected(query ?? "nothing");
+    }
   }
 }
 function reasonOf(text: string): Reason {
@@ -309,34 +356,43 @@ export interface Complaint {
 }
 /**
  * Ask the proved checker whether a relation keeps a promise, if the calls in
- * its body keep theirs. `library` has the promises of the definitions before
- * it, newest first.
+ * its body keep theirs. `library` is what it can call, newest first.
  */
 export function complaint(
-  library: readonly (readonly CorePromise[])[],
+  library: readonly Relation[],
   relation: Relation,
   promise: CorePromise,
 ): Complaint | null {
-  const promises = list(library.map((each) => list(each.map(promiseText))));
-  const said = ask(`(check ${promises} ${relationText(relation)} ${promiseText(promise)})`);
+  const names = [relation.name, ...library.map(({ name }) => name)];
+  const promises = list(library.map((each) => list(each.promises.map(promiseText))));
+  const own = relationText(relation, targetsAt(names, 0));
+  const said = ask(`(check ${promises} ${own} ${promiseText(promise)})`);
   if (said === "ok") return null;
   const [reason, world] = items(said);
-  return { reason: reasonOf(word(reason)), world: items(world).map(claimOf) };
+  const answers = new Answers(names);
+  return {
+    reason: reasonOf(word(reason)),
+    world: items(world).map((claim) => answers.claimOf(claim)),
+  };
 }
 /** The check that the theorem is about, on a whole program, newest first. */
 export function approveAll(code: readonly Relation[]): boolean {
-  return ask(`(approve ${list(code.map(relationText))})`) === "true";
+  const names = code.map(({ name }) => name);
+  const texts = code.map((relation, at) => relationText(relation, targetsAt(names, at)));
+  return ask(`(approve ${list(texts)})`) === "true";
 }
 /** Run the first relation; a string says why the run stops. */
 export function run(
   budget: number,
-  code: readonly Goal[],
+  code: readonly Relation[],
   args: Row,
 ): { readonly rows: readonly Row[] } | { readonly stopped: Reason } {
   const value = (each: Value): string =>
     typeof each === "bigint" ? integerText(each) : list(each.map(value));
   const row = list(args.map((arg) => (arg === null ? "none" : value(arg))));
-  const said = ask(`(run ${budget} ${list(code.map(goalText))} ${row})`);
+  const names = code.map(({ name }) => name);
+  const goals = code.map(({ body }, at) => goalText(body, targetsAt(names, at)));
+  const said = ask(`(run ${budget} ${list(goals)} ${row})`);
   if (typeof said === "string") return { stopped: reasonOf(said) };
   return {
     rows: said.items.map((each) =>
