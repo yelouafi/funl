@@ -35,6 +35,14 @@ export interface Definition {
   readonly assumed: readonly Assumed[];
   /** For a function run backwards: which one, and which of its places are known. */
   readonly backwards?: { readonly of: string; readonly known: readonly boolean[] };
+  /** For a recursive function that is given functions: which one. */
+  readonly special?: Special;
+}
+/** A recursive function apart for the functions that one call gives to it. */
+export interface Special {
+  readonly of: string;
+  /** How many inputs at the end are values that the given functions mention. */
+  readonly captured: number;
 }
 /** A parameter that is a function, known by what its type says. */
 export interface Assumed {

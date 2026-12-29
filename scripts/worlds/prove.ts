@@ -473,6 +473,40 @@ interface Proved {
 }
 const failed = ({ proofs }: Proved): boolean =>
   proofs.some(({ outcome }) => outcome.kind === "refused");
+/**
+ * What a specialised function is given besides its arguments has no type. Try
+ * integers, then tuples, then anything, for each such value.
+ */
+function kinds(definitions: readonly Definition[]): readonly (readonly Definition[])[] {
+  const total = definitions.reduce((sum, { special }) => sum + (special?.captured ?? 0), 0);
+  const each = [(at: number) => [integer(place(at))], (at: number) => [integer(place(at), false)]];
+  const values = Array.from({ length: total }, () => [...each, () => []]);
+  return choices<(at: number) => Conditions>(values, 27).map((chosen) => {
+    let next = 0;
+    return definitions.map((definition) => {
+      const { special, arity, accepts } = definition;
+      if (special === undefined || special.captured === 0) return definition;
+      const claims = upTo(special.captured).flatMap(
+        (at) => chosen[next++]?.(arity - special.captured + at) ?? [],
+      );
+      return { ...definition, accepts: accepts.map((known) => [...known, ...claims]) };
+    });
+  });
+}
+function proveAny(
+  definitions: readonly Definition[],
+  before: Library,
+  proved: ReadonlyMap<string, Definition>,
+): Proved {
+  let first: Proved | undefined;
+  for (const each of kinds(definitions)) {
+    const next = proveTogether(each, before, proved);
+    if (!failed(next)) return next;
+    first ??= next;
+  }
+  if (first === undefined) throw new Error("No kinds were tried.");
+  return first;
+}
 /** Prove functions that are defined together, with their helpers. */
 function proveTogether(
   definitions: readonly Definition[],
@@ -569,7 +603,7 @@ export function proveProgram(source: string): readonly Proof[] {
       return what === null ? [] : [{ name, code: [], outcome: { kind: "unsupported", what } }];
     });
     if (unable.length > 0) return unable;
-    const proved = proveTogether(definitions, library, known);
+    const proved = proveAny(definitions, library, known);
     // One that takes functions is never called as a relation.
     if (definitions.every(({ opaque, assumed }) => opaque && assumed.length === 0))
       library = proved.library;

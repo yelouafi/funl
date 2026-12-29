@@ -16,14 +16,15 @@ import { argumentNames, mainName } from "./translate.ts";
 
 type Names = readonly string[];
 /** The source name of each argument, then the result. */
-function namesOf({ lambda, backwards }: Definition): Names {
+function namesOf({ lambda, backwards, special }: Definition): Names {
   const args = argumentNames(lambda);
   const names = args.map((name, at) => {
     const written = name?.replace(/'+$/, "") ?? "";
     if (written !== "" && !written.startsWith("'")) return written;
     return args.length === 1 ? "the argument" : `argument ${at + 1}`;
   });
-  if (backwards === undefined) return [...names, "the result"];
+  const extra = Array.from({ length: special?.captured ?? 0 }, (_, at) => `outer value ${at + 1}`);
+  if (backwards === undefined) return [...names, ...extra, "the result"];
   const all = [...names, "the result"];
   const side = (known: boolean) => all.filter((_, at) => backwards.known[at] === known);
   const [only, ...more] = side(false);
@@ -111,8 +112,8 @@ export function failingCall(
   most = 200,
   steps = 10_000,
 ): string | null {
-  const { name, count, accepts, arity, assumed, backwards } = definition;
-  if (assumed.length > 0) return null;
+  const { name, count, accepts, arity, assumed, backwards, special } = definition;
+  if (assumed.length > 0 || special !== undefined) return null;
   let runs = 0;
   for (const args of argumentsOf(name === mainName ? 0 : arity)) {
     if (runs >= most) return null;
@@ -178,6 +179,8 @@ function provedText(
 
 function titleOf({ name, definition }: Proof): string {
   if (name === mainName) return "the program";
+  if (definition?.special !== undefined)
+    return `${definition.special.of}, for a function that it is given (${name})`;
   if (definition?.backwards === undefined) return name;
   const given = namesOf(definition).slice(0, -1).join(" and ");
   return `${definition.backwards.of}, run backwards from ${given}`;

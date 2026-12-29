@@ -202,7 +202,7 @@ export function compare(source: string, proof: Proof, most = 200) {
   const { outcome, name, definition } = proof;
   if (outcome.kind !== "proved" || definition === undefined) return { runs, problems };
   // A function argument cannot be sampled as data.
-  if (definition.assumed.length > 0) return { runs, problems };
+  if (definition.assumed.length > 0 || definition.special !== undefined) return { runs, problems };
   const { count } = definition;
   for (const args of argumentsOf(definition.arity)) {
     if (runs >= (name === mainName ? 1 : most)) break;
