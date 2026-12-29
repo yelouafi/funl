@@ -283,13 +283,32 @@ Fixpoint sides i (rows:list row_of_numbers) :=
       | Zpos c => ((Zpos c,r)::up,down,without) | Zneg c => (up,(Zpos c,r)::down,without)
       | Z0 => (up,down,r::without) end
   end.
+(* 0 <= 5 + 2x + 4y says that 0 <= 2 + x + 2y, between integers. *)
+Definition common_factor (r:list (positive * Z)) := fold_right (fun t g => Z.gcd (snd t) g) 0%Z r.
+Definition tighten (r:row_of_numbers) : row_of_numbers :=
+  let g := common_factor (snd r) in
+  if (1 <? g)%Z then ((fst r / g)%Z,map (fun t => (fst t,snd t / g)%Z) (snd r)) else r.
+Fixpoint same_entries (r s:list (positive * Z)) :=
+  match r,s with
+  | [],[] => true
+  | (i,c)::r,(j,d)::s => Pos.eqb i j && Z.eqb c d && same_entries r s
+  | _,_ => false
+  end.
+(* Of two rows that differ in the constant only, the smaller says more. *)
+Fixpoint add_row (r:row_of_numbers) rows :=
+  match rows with
+  | [] => [r]
+  | s::rest => if same_entries (snd r) (snd s) then (if (fst r <? fst s)%Z then r else s)::rest
+               else s::add_row r rest
+  end.
+Definition tidy (more rows:list row_of_numbers) := fold_left (fun rows r => add_row (tighten r) rows) more rows.
 Definition eliminate i rows : list row_of_numbers :=
   let '(up,down,without) := sides i rows in
   if 300 <? length up * length down then without else
-  flat_map (fun p:Z * row_of_numbers => flat_map (fun q:Z * row_of_numbers =>
+  tidy (flat_map (fun p:Z * row_of_numbers => flat_map (fun q:Z * row_of_numbers =>
     let r := ((fst q * fst (snd p) + fst p * fst (snd q))%Z,blend (fst q) (snd (snd p)) (fst p) (snd (snd q))) in
     (* A constant that is not negative says nothing. *)
-    match snd r with [] => if (fst r <? 0)%Z then [r] else [] | _ => [r] end) down) up ++ without.
+    match snd r with [] => if (fst r <? 0)%Z then [r] else [] | _ => [r] end) down) up) without.
 (* How often each number occurs with either sign. The one whose removal
    leaves the fewest rows goes first. *)
 Fixpoint tally i (c:Z) (ts:list (positive * (nat * nat))) :=
@@ -318,7 +337,7 @@ Fixpoint search fuel (rows:list row_of_numbers) : bool :=
   end.
 Definition refute fuel (ps:list poly) : bool :=
   let ms := monomials ps in
-  search fuel (flat_map (fun p:poly => match numbered ms (snd p) with Some r => [(fst p,r)] | None => [] end) ps).
+  search fuel (tidy (flat_map (fun p:poly => match numbered ms (snd p) with Some r => [(fst p,r)] | None => [] end) ps) []).
 Definition effort := 60.
 (* x <> y between integers: once one side is impossible, use the other. *)
 Definition apart w (ps:list poly) (f:claim) : list poly :=

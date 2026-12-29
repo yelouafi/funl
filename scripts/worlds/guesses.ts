@@ -15,6 +15,7 @@ import {
   plus,
   same,
   size,
+  times,
   upTo,
 } from "./claims.ts";
 import type { Claim, Term } from "./core.ts";
@@ -72,11 +73,16 @@ export function guesses(inputs: number, needs: Conditions, result: Term): readon
       atMost(size(result), size(other)),
       atMost(size(other), size(result), false),
       atMost(length(result), length(other)),
+      atMost(length(other), length(result), false),
       equal(length(result), length(other)),
       atMost(result, length(other)),
       atMost(length(other), result, false),
     ]),
     ...(others.length > 1 ? [atMost(size(result), total)] : []),
+    // Division: result * right <= left.
+    ...integers.flatMap((left) =>
+      integers.flatMap((right) => (left === right ? [] : [atMost(times(result, right), left)])),
+    ),
     ...asItem,
     ...aboutItems(result, needs, integers),
   ]);
@@ -165,6 +171,24 @@ export const splits = ({ captured, tuple }: Helper, needs: Conditions): readonly
           .filter((of) => needs.some((claim) => same(claim, integer(of)))),
       ];
 
+/**
+ * What is accepted, apart for empty and other tuples: the rest of a tuple is
+ * shorter than it, but only if there was an item.
+ */
+export const byEmptiness = (arity: number, accepts: Conditions): readonly Conditions[] =>
+  upTo(arity)
+    .map(place)
+    .filter((of) => accepts.some((claim) => same(claim, integer(of, false))))
+    .slice(0, 2)
+    .reduce<readonly Conditions[]>(
+      (cases, of) =>
+        cases.flatMap((claims) => [
+          [...claims, atMost(length(of), zero, false)],
+          [...claims, atMost(length(of), zero)],
+        ]),
+      [accepts],
+    );
+
 /** What may get smaller at each recursive call of a function. Simple first. */
 export function measures(arity: number, needs: Conditions): readonly (readonly Term[])[] {
   const [integers, others] = split(arity, needs);
@@ -173,12 +197,15 @@ export function measures(arity: number, needs: Conditions): readonly (readonly T
     among.flatMap((left) =>
       among.filter((right) => right !== left).map((right) => make(left, right)),
     );
+  const sums = (among: readonly Term[]): (readonly Term[])[] =>
+    among.flatMap((left, at) => among.slice(at + 1).map((right) => [plus(left, right)]));
   return [
     ...single.map((term) => [term]),
     ...others.map((other) => [length(other)]),
     ...pairs((left, right) => [minus(left, right)], integers),
     ...others.flatMap((left) => integers.map((right) => [minus(length(left), right)])),
-    ...pairs((left, right) => [plus(left, right)], single),
+    ...sums(others.map(length)),
+    ...sums(single),
     ...pairs((left, right) => [left, right], single),
   ];
 }

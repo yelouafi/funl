@@ -343,10 +343,38 @@ Proof.
   intros H; induction H as [|r rows R H IH]; cbn [sides]; [repeat split; constructor|]. destruct (sides i rows) as [[up down] without].
   destruct IH as (A&B&C). destruct (coefficient i (snd r)); repeat split; auto; constructor; auto; split; auto; discriminate.
 Qed.
+Lemma factor_divides r t : In t r -> (common_factor r | snd t).
+Proof.
+  induction r as [|u r IH]; [intros []|]. cbn [common_factor fold_right]. intros [->|H]; [apply Z.gcd_divide_l|].
+  eapply Z.divide_trans; [apply Z.gcd_divide_r|exact (IH H)].
+Qed.
+Lemma divided_val g r : g <> 0 -> (forall t, In t r -> (g | snd t)) -> entries r = g * entries (map (fun t => (fst t,snd t / g)) r).
+Proof.
+  intros N; induction r as [|[i c] r IH]; intros H; cbn [map entries fst snd]; [ring|].
+  rewrite IH by (intros t T; apply H; now right). destruct (H (i,c) (or_introl eq_refl)) as [k K]. cbn [snd] in K. subst c.
+  rewrite Z.div_mul by exact N. ring.
+Qed.
+Lemma tighten_holds r : 0 <= row_val r -> 0 <= row_val (tighten r).
+Proof.
+  unfold tighten. destruct (Z.ltb_spec 1 (common_factor (snd r))) as [G|]; [|auto]. unfold row_val. cbn [fst snd].
+  set (g := common_factor (snd r)) in *.
+  assert (D: entries (snd r) = g * entries (map (fun t => (fst t,snd t / g)) (snd r))).
+  { apply divided_val; [lia|exact (factor_divides (snd r))]. }
+  intros H. rewrite D,Z.mul_comm in H. rewrite <-Z.div_add by lia. apply Z.div_pos; [exact H|lia].
+Qed.
+Lemma add_row_holds r rows : 0 <= row_val r -> rows_hold rows -> rows_hold (add_row r rows).
+Proof.
+  intros R H; induction H as [|s rows S H IH]; cbn [add_row]; [now repeat constructor|].
+  destruct (same_entries _ _); [destruct (_ <? _)|]; constructor; auto.
+Qed.
+Lemma tidy_holds more rows : rows_hold more -> rows_hold rows -> rows_hold (tidy more rows).
+Proof.
+  intros M; revert rows; induction M as [|r more R M IH]; intros rows H; [exact H|]. apply IH. apply add_row_holds; [now apply tighten_holds|exact H].
+Qed.
 Lemma eliminate_holds i rows : rows_hold rows -> rows_hold (eliminate i rows).
 Proof.
   intros H. pose proof (sides_hold i rows H) as S. unfold eliminate. destruct (sides i rows) as [[up down] without]. destruct S as (A&B&C).
-  destruct (300 <? _)%nat; [exact C|]. apply Forall_app; split; [|exact C]. apply Forall_flat_map. eapply Forall_impl; [|exact A]. intros [a p] [P1 P2].
+  destruct (300 <? _)%nat; [exact C|]. apply tidy_holds; [|exact C]. apply Forall_flat_map. eapply Forall_impl; [|exact A]. intros [a p] [P1 P2].
   apply Forall_flat_map. eapply Forall_impl; [|exact B]. intros [b q] [Q1 Q2]. cbn [fst snd] in *.
   assert (V: 0 <= row_val (b * fst p + a * fst q,blend b (snd p) a (snd q))).
   { unfold row_val in *. cbn [fst snd]. rewrite blend_val. pose proof (Z.mul_nonneg_nonneg _ _ Q1 P2). pose proof (Z.mul_nonneg_nonneg _ _ P1 Q2). lia. }
@@ -370,7 +398,7 @@ Lemma refute_sound fuel ps : valid ps -> refute fuel ps = true -> False.
 Proof.
   intros V H. unfold refute in H. set (ms := monomials ps) in *. clearbody ms.
   apply (search_sound (fun i => mono_val (nth (pred (Pos.to_nat i)) ms [])) _ _) in H; [exact H|].
-  apply Forall_flat_map. eapply Forall_impl; [|exact V]. intros [c ts] P. cbn [fst snd].
+  apply tidy_holds; [|constructor]. apply Forall_flat_map. eapply Forall_impl; [|exact V]. intros [c ts] P. cbn [fst snd].
   destruct (numbered ms ts) as [r|] eqn:E; constructor; [|constructor]. unfold row_val, poly_val in *. cbn [fst snd] in *.
   replace (entries _ r) with (terms_val ts); [exact P|]. clear P. revert r E. induction ts as [|[d m] ts IH]; cbn [numbered].
   - intros r [= <-]. reflexivity.

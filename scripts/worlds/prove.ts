@@ -32,6 +32,7 @@ import {
 } from "./groups.ts";
 import type { Body, Layout, Links } from "./groups.ts";
 import {
+  byEmptiness,
   guesses,
   helperGuesses,
   indexNeeds,
@@ -359,8 +360,14 @@ function groupMeasures(members: readonly Member[]): readonly (readonly (readonly
   );
 }
 
-/** Whether to prove loops in two parts, and which of the possible places. */
-type Split = 0 | 1 | null;
+/** How to divide what is proved into cases. */
+interface Split {
+  /** Prove loops in two parts, around one of the possible places. */
+  readonly loops: 0 | 1 | null;
+  /** Prove functions apart for empty and other tuples. */
+  readonly functions: boolean;
+}
+const whole: Split = { loops: null, functions: false };
 /** Find counts, facts and a measure for members that call each other. */
 function proveGroup(
   library: Library,
@@ -378,7 +385,9 @@ function proveGroup(
       if (helper === undefined) {
         const { accepts, arity, count } = definition;
         const gives = onlyOne(definition.gives);
-        const cases = accepts.map((each) => {
+        const cases = (
+          split.functions ? accepts.flatMap((each) => byEmptiness(arity, each)) : accepts
+        ).map((each) => {
           const guessed = withGuesses ? guesses(arity, each, place(arity)) : [];
           const found = guessed.filter((guess) => !gives.some((claim) => same(claim, guess)));
           return { needs: each, count, gives, found };
@@ -389,10 +398,10 @@ function proveGroup(
       }
       const relied = needs.get(name) ?? [];
       const apart =
-        split === null
+        split.loops === null
           ? undefined
           : splits(helper, relied)
-              .slice(0, split + 1)
+              .slice(0, split.loops + 1)
               .at(-1);
       const count = helperCounts[counts.get(name) ?? 0] ?? "iterates";
       const found = withGuesses ? helperGuesses(helper, relied) : [];
@@ -462,16 +471,37 @@ interface Proved {
   readonly proofs: readonly Proof[];
   readonly library: Library;
 }
+const failed = ({ proofs }: Proved): boolean =>
+  proofs.some(({ outcome }) => outcome.kind === "refused");
 /** Prove functions that are defined together, with their helpers. */
-function proveTogether(definitions: readonly Definition[], before: Library): Proved {
-  const first = proveWith(definitions, before, null);
-  const failed = ({ proofs }: Proved) => proofs.some(({ outcome }) => outcome.kind === "refused");
-  if (!failed(first) || definitions.every(({ helpers }) => helpers.length === 0)) return first;
-  for (const split of [0, 1] as const) {
-    const next = proveWith(definitions, before, split);
-    if (!failed(next)) return next;
+function proveTogether(
+  definitions: readonly Definition[],
+  before: Library,
+  proved: ReadonlyMap<string, Definition>,
+): Proved {
+  const first = proveWith(definitions, before, whole);
+  if (!failed(first)) return first;
+  if (definitions.some(({ helpers }) => helpers.length > 0))
+    for (const loops of [0, 1] as const) {
+      const next = proveWith(definitions, before, { ...whole, loops });
+      if (!failed(next)) return next;
+    }
+  // Say more of the functions that it calls: a second relation with the same
+  // name and body takes the place of the first in what comes after it.
+  const isNotSmaller = first.proofs.some(
+    ({ outcome }) => outcome.kind === "refused" && outcome.complaint.reason === "NotSmaller",
+  );
+  if (!isNotSmaller) return first;
+  let library = before;
+  for (const name of new Set(membersOf(definitions).flatMap(({ body }) => [...callsIn(body)]))) {
+    const callee = proved.get(name);
+    if (callee === undefined) continue;
+    const better = proveWith([callee], library, { loops: 0, functions: true });
+    if (!failed(better)) ({ library } = better);
   }
-  return first;
+  if (library === before) return first;
+  const next = proveWith(definitions, library, whole);
+  return failed(next) ? first : next;
 }
 function proveWith(definitions: readonly Definition[], before: Library, split: Split): Proved {
   const known: Library = {
@@ -526,6 +556,7 @@ function proveWith(definitions: readonly Definition[], before: Library, split: S
 /** Every top-level function of a program, those it uses first, then the program. */
 export function proveProgram(source: string): readonly Proof[] {
   let library: Library = { code: [], links: new Map() };
+  const known = new Map<string, Definition>();
   return translate(source).flatMap((group): readonly Proof[] => {
     const definitions = group.filter(isDefinition);
     const unable = group.flatMap((each): readonly Proof[] => {
@@ -538,10 +569,13 @@ export function proveProgram(source: string): readonly Proof[] {
       return what === null ? [] : [{ name, code: [], outcome: { kind: "unsupported", what } }];
     });
     if (unable.length > 0) return unable;
-    const proved = proveTogether(definitions, library);
+    const proved = proveTogether(definitions, library, known);
     // One that takes functions is never called as a relation.
     if (definitions.every(({ opaque, assumed }) => opaque && assumed.length === 0))
       library = proved.library;
+    for (const { name, definition, outcome } of proved.proofs)
+      if (outcome.kind === "proved" && definition?.assumed.length === 0)
+        known.set(name, definition);
     return proved.proofs;
   });
 }
