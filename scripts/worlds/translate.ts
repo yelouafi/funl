@@ -81,9 +81,16 @@ class Translator {
   /** Every place that was a function, or had one in it, at some time. */
   private readonly functions = new Set<number>();
   private fix(place: number, value: Fixed): Goal {
+    if (value.kind === "tuple" && value.places.some((item) => this.contains(item, place)))
+      throw new Unsupported("a tuple that contains itself");
     this.fixed = new Map(this.fixed).set(place, value);
     if (this.hasFunction(place)) this.functions.add(place);
     return yes;
+  }
+  private contains(place: number, wanted: number): boolean {
+    if (place === wanted) return true;
+    const known = this.fixed.get(place);
+    return known?.kind === "tuple" && known.places.some((item) => this.contains(item, wanted));
   }
   /** Whether the place holds a function, or a tuple with one inside. */
   hasFunction(place: number): boolean {
@@ -800,7 +807,7 @@ function together(
       return name;
     },
     backwards: (of, known, ahead) => {
-      const name = `${of}${ahead ? "<=" : "<-"}${known.map((is) => (is ? "+" : "-")).join("")}`;
+      const name = `${of}${ahead ? aheadMark : "<-"}${known.map((is) => (is ? "+" : "-")).join("")}`;
       if (directions.has(name)) return name;
       const source = [...functions, ...before].find((each) => each.name === of);
       if (source === undefined || special.some((each) => each.name === of))
@@ -942,6 +949,8 @@ function oneSpecial({ name, of, given, captured }: Wanted, context: Context): Tr
     return refusal(error, name, lambda);
   }
 }
+/** In the names of relations that use what equations after their calls say. */
+const aheadMark = "<=";
 const withoutGuards = (name: string): string => `${name}~`;
 /**
  * A function from other places than its arguments. Its places are the known
@@ -987,7 +996,9 @@ function oneBackwards(
       backwards: direction,
     };
     if (!ahead) return relation;
-    const rest = unguarded(relation.body, withoutGuards);
+    const rest = unguarded(relation.body, (callee) =>
+      callee.includes(aheadMark) ? withoutGuards(callee) : null,
+    );
     if (rest === null || relation.helpers.length > 0)
       throw new Unsupported("a call that later equations have to stop by more than their shape");
     return {

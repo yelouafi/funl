@@ -125,7 +125,10 @@ function backwards(scope: Scope, item: string): readonly string[] {
       ...(chance(0.3) ? [`${number} <= ${simple("int", scope)}`] : []),
     ]);
     const names = [item, `${item}b`, result, middle].join(", ");
-    return [`(exists ${names} { ${statements.join("; ")}; ${item} })`];
+    // Mostly inside all{}, as a function with several answers is often refused
+    // for that, and then never compared.
+    const body = `exists ${names} { ${statements.join("; ")}; ${item} }`;
+    return [chance(0.8) ? `all { ${body} }` : `(${body})`];
   }
   if (chance(0.2)) {
     const known = simple("tuple", scope);

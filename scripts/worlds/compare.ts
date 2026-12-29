@@ -73,7 +73,9 @@ function callOf({ name, backwards }: Called, args: readonly Value[]): Expression
   );
 }
 type Called = Pick<Definition, "name" | "lambda" | "backwards">;
-/** What the Machine gives for a call on these values. */
+const slice = 100;
+const mostTime = 2_000;
+/** What the Machine gives for a call on these values, if it ends in time. */
 export function machineRun(
   source: string,
   definition: Called,
@@ -85,11 +87,17 @@ export function machineRun(
     definition.name === mainName
       ? program
       : withMain(program, callOf(definition, args), scopeWith(definition));
-  const result = new Machine(main).run(steps);
-  const counted = { steps: result.events.length };
-  return result.status === "complete"
-    ? { answers: result.answers.map((answer) => answer.text), ...counted }
-    : { stopped: result.status, ...counted };
+  const machine = new Machine(main);
+  const began = performance.now();
+  for (let done = 0; ;) {
+    const { status, answers, events } = machine.run(Math.min(slice, steps - done));
+    done += events.length;
+    if (status === "complete")
+      return { answers: answers.map((answer) => answer.text), steps: done };
+    // A few steps can take very long: values may double in size at each call.
+    const isOver = done >= steps || performance.now() - began > mostTime;
+    if (status !== "limited" || isOver) return { stopped: status, steps: done };
+  }
 }
 /** The definitions that a call needs: the function's own, and itself. */
 const scopeWith = ({ lambda, backwards }: Called): Scope => {

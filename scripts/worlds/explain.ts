@@ -143,7 +143,7 @@ export function findCall(
     left -= run.steps;
     if ("stopped" in run && run.stopped === "limited") {
       endlessRuns++;
-      const what = `does not end within ${steps.toLocaleString("en")} steps`;
+      const what = `does not end within ${run.steps.toLocaleString("en")} steps`;
       endless ??= { wrong: false, text: callText(args, what) };
       continue;
     }

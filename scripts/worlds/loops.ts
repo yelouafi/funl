@@ -303,9 +303,10 @@ function mustBeClear(ready: readonly Goal[], rest: readonly Goal[], inside: Know
  * it ends, a run ends in which those comparisons come too late. Null if the
  * rest depends on them, or on a function whose body runs here, as the Machine
  * does not look into calls. Null too if it could call itself without making a
- * choice, which is when the Machine looks ahead.
+ * choice, which is when the Machine looks ahead. `nameOf` gives the relation
+ * for a call, or null if there is none that ends in this way.
  */
-export function unguarded(goal: Goal, nameOf: (callee: string) => string): Goal | null {
+export function unguarded(goal: Goal, nameOf: (callee: string) => string | null): Goal | null {
   let forked = false;
   const visit = (each: Goal): Goal | null => {
     switch (each.kind) {
@@ -328,8 +329,11 @@ export function unguarded(goal: Goal, nameOf: (callee: string) => string): Goal 
         const [left, right] = [visit(each.left), visit(each.right)];
         return left === null || right === null ? null : { kind: "or", left, right };
       }
-      case "call":
-        return forked && each.take === undefined ? { ...each, callee: nameOf(each.callee) } : null;
+      case "call": {
+        const callee = nameOf(each.callee);
+        const isFine = forked && each.take === undefined && callee !== null;
+        return isFine ? { ...each, callee } : null;
+      }
       default:
         return null;
     }

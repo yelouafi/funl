@@ -120,6 +120,17 @@ describe("the proved checker", () => {
     expect(compared.flatMap(({ unfinished }) => unfinished)).toEqual([]);
   });
 
+  it("does not prove a tuple that contains itself", () => {
+    for (const body of ["q = (q,); 1", "q = (p, 1); p = (q, 1); 1", "q = (q,); p = (p,); p = q; 1"])
+      expect(outcomeOf(`f(w: any)<decides> := { exists p, q { ${body} } }; 0`)).not.toBe("proved");
+  });
+  it("does not cover a backwards call that has nothing to start from", () => {
+    const source = `rb(xs: any)<iterates> :=
+        ((xs = (); ()) | (exists h, t, u { xs = (h, t); u = rb[t]; (1 | 2); (h, u) }));
+      f(w: any): tuple := all { exists l { r := rb[l]; r = w; l } }; 0`;
+    expect(outcomeOf(source)).toBe("unsupported");
+  });
+
   it("does not call a long run wrong", () => {
     const source = `up(n: int)<decides>: int :=
       { n >= 0; n <= 400; if (n = 400) then { 0 } else { up[n + 1] } }; 0`;
