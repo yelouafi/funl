@@ -11,7 +11,7 @@ export default defineConfig(({ mode }) => ({
     options: { typeAware: true, typeCheck: true },
   },
   test: {
-    include: ["src/**/*.test.ts"],
+    include: ["src/**/*.test.ts", "scripts/**/*.test.ts"],
   },
   build: {
     target: "es2022",

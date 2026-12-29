@@ -13,6 +13,7 @@
     "fmt": "vp fmt",
     "test": "vp test run",
     "test:checked-core": "node scripts/checked-core.ts",
+    "prove": "node scripts/worlds.ts",
     "build": "vp build && vp build --mode library",
     "build:lib": "vp build --mode library",
     "demo": "node scripts/demo.ts"

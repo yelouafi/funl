@@ -48,6 +48,8 @@ function termText(term: Term, names: Names): string {
     case "size":
       return `size of ${text(term.of)}`;
     case "arithmetic":
+      if (term.operator === "+" && term.left.kind === "constant" && term.left.value === 0n)
+        return text(term.right);
       return `(${text(term.left)} ${term.operator} ${text(term.right)})`;
     case "join":
       return `(${text(term.left)} + ${text(term.right)})`;
@@ -152,6 +154,12 @@ const isTrivial = (claim: Claim): boolean =>
   claim.kind === "equal" && same(claim.left, claim.right);
 const isAboutSize = (claim: Claim): boolean =>
   claim.kind === "at most" && [claim.left, claim.right].some(({ kind }) => kind === "size");
+/** A tuple counts as 0 in a comparison, so comparing one says nothing. */
+const comparesTuple = (claim: Claim, among: readonly Claim[]): boolean =>
+  claim.kind === "at most" &&
+  [claim.left, claim.right].some((term) =>
+    among.some((known) => same(known, integer(term, false))),
+  );
 function provedText(
   cases: readonly Case[],
   names: Names,
@@ -163,7 +171,7 @@ function provedText(
     // The size of an integer is 1, which is no news.
     const isInteger = all.some((claim) => same(claim, integer(place(arity))));
     const about = sentence(
-      all.filter((claim) => !(isInteger && isAboutSize(claim))),
+      all.filter((claim) => !(isInteger && isAboutSize(claim)) && !comparesTuple(claim, all)),
       names,
     );
     const asked = [
