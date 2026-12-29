@@ -6,8 +6,13 @@ defines a small language, its evaluator, a decidable checker and proofs in Coq.
 It has no dependency on the browser demo. The proofs apply to this language
 alone. In particular there is no translation theorem about funl or Verse.
 
-**[Rules whose equations wait](RULES.md)** is the newest layer, and the
-only one that starts from funl source. Equations run when their values
+**[Checking whole programs](WORLDS.md)** is the newest layer and the one to
+try. It takes funl source with nothing added, and proves that each function
+ends, never gets stuck and has as many answers as it declares, or looks for a
+call that goes wrong. `npm run prove -- FILE`.
+
+**[Rules whose equations wait](RULES.md)** was the first layer to start
+from funl source. Equations run when their values
 are known, so append, reverse and permutations pass with their equations
 in the usual order. A direction declares how many answers it gives, and one theorem
 covers termination, faults, counts, kinds and sizes.

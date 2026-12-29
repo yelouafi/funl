@@ -302,6 +302,26 @@ read for its value. A relation must also end on every input. Verse
 verifies a function by running it. These rules are checked statically.
 The Funl parser, verifier and runtime are unchanged.
 
+#### Whole programs, checked by promises
+
+[The worlds layer](../experiments/checked-core/WORLDS.md) checks funl
+source with nothing added by the author. The owner gave the experiment a
+free hand. These choices were made under it, on the exploratory branch,
+and have not been approved one by one:
+
+- A declared range hides nothing. With `inc(x: int): int := x + 1` the
+  checker also knows `inc(x) > x`. In Verse a range is opaque, so
+  `f(x: int)<succeeds> := inc(x) > x` is rejected there and accepted here.
+- A function has to end on every argument it accepts. Verse has no such
+  requirement.
+- Recursive calls are taken by promises that the checker guesses and
+  then proves. Verse verifies a function by running it.
+- A call with unknown arguments, such as `(1, 2) = app[a, b]`, is proved to end
+  given the Machine's [check ahead](feature-map.md), which looks at
+  later equations before it takes a choice. Verse may run forever on it.
+
+The Funl parser, verifier and runtime are unchanged.
+
 ## Approved departures
 
 ### Syntax and parsing
