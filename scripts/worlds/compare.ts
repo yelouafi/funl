@@ -1,6 +1,7 @@
 // Compare a proved function with the Machine. The theorem speaks of the core
 // program, so the translation into it has to be tested.
 import { Machine } from "../../src/index.ts";
+import { DEPTH_LIMIT_MESSAGE } from "../../src/machine.ts";
 import type { Atom, Expression } from "../../src/index.ts";
 import { parse } from "../../src/index.ts";
 import { equal, integer, length, moveClaim, part, place, same, upTo } from "./claims.ts";
@@ -97,14 +98,21 @@ export function machineRun(
       : withMain(program, callOf(definition, args), scopeWith(definition));
   return runInTime(main, steps, definition.name === mainName ? timeOfProgram : mostTime);
 }
+/** The Machine can't go deeper, which says nothing about the program. */
+export const nestedTooDeep = "nested too deep";
+/** Whether a run was given up, so that it doesn't show how the call comes out. */
+export const isGivenUp = (run: Run): boolean =>
+  "stopped" in run && (run.stopped === "limited" || run.stopped === nestedTooDeep);
 function runInTime(main: Expression, steps: number, time = mostTime): Run & Counted {
   const machine = new Machine(main);
   const began = performance.now();
   for (let done = 0; ;) {
-    const { status, answers, events } = machine.run(Math.min(slice, steps - done));
+    const { status, answers, events, snapshot } = machine.run(Math.min(slice, steps - done));
     done += events.length;
     if (status === "complete")
       return { answers: answers.map((answer) => answer.text), steps: done };
+    if (snapshot.branches.some(({ diagnostic }) => diagnostic === DEPTH_LIMIT_MESSAGE))
+      return { stopped: nestedTooDeep, steps: done };
     // A few steps can take very long: values may double in size at each call.
     const isOver = done >= steps || performance.now() - began > time;
     if (status !== "limited" || isOver) return { stopped: status, steps: done };
@@ -533,7 +541,7 @@ export function compare(source: string, proof: Proof, most = 200): Comparison {
       problems.push(`${call}: accepted, though its types were not read so`);
     runs++;
     const { steps: _, ...machine } = machineRun(source, definition, args);
-    if ("stopped" in machine && machine.stopped === "limited") {
+    if (isGivenUp(machine)) {
       // It may just be slow, so this is not a difference yet.
       unfinished.push(call);
       if (unfinished.length === 3) break;

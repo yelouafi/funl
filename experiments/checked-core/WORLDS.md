@@ -699,14 +699,14 @@ checker do.
 Two of the eight programs gave no answer in ten minutes. The newcomer made each failure as small as possible, which gave ten
 programs of three to six lines. All ten are proved now:
 
-| What the programs do                                                             | Why it failed                                                                               | Now                                                |
-| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| eight people, `(1 \| 2 \| … \| 8)`, and `all { c: person; parentOf[c] = p; c }`  | each person may be in the list or not, and all 512 ways through three choices were followed | above four, only what is so of each answer is said |
-| `if (xs[i]) then { 1 + size(xs, i + 1) } else { 0 }`                             | that it counts what is left of xs is only so for an i that is not past the end              | such a function has two promises, one for these i  |
-| `ws := all { gen[n] }; for (w: ws) { w[0] }`                                     | the loop wasn't told what `gen` gives                                                       | it is                                              |
-| `t: table; t[0]`, with a table of pairs                                          | the loop wasn't told what is in the table                                                   | it is                                              |
-| a list of items, for a type with a declared range, `item(k: int, n: int): tuple` | that the test gives back the item wasn't seen through the range                             | it is                                              |
-| two functions on two numbers that call each other                                | each was tried with another measure                                                         | the same one is tried for both first               |
+| What the programs do                                                             | Why it failed                                                                               | Now                                               |
+| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| eight people, `(1 \| 2 \| … \| 8)`, and `all { c: person; parentOf[c] = p; c }`  | each person may be in the list or not, and all 512 ways through three choices were followed | with many, only what is so of each answer is said |
+| `if (xs[i]) then { 1 + size(xs, i + 1) } else { 0 }`                             | that it counts what is left of xs is only so for an i that is not past the end              | such a function has two promises, one for these i |
+| `ws := all { gen[n] }; for (w: ws) { w[0] }`                                     | the loop wasn't told what `gen` gives                                                       | it is                                             |
+| `t: table; t[0]`, with a table of pairs                                          | the loop wasn't told what is in the table                                                   | it is                                             |
+| a list of items, for a type with a declared range, `item(k: int, n: int): tuple` | that the test gives back the item wasn't seen through the range                             | it is                                             |
+| two functions on two numbers that call each other                                | each was tried with another measure                                                         | the same one is tried for both first              |
 
 The two silent programs had two more causes, and neither had to do with what can be proved. One was a loop in the translation that took
 exponential time. The other was the check at the end, which approved everything that a function calls once more for each of its cases. Now a

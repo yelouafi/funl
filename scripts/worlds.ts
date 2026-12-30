@@ -6,6 +6,7 @@ import { isSearchStopped, limitSearch } from "./worlds/core.ts";
 import { explain, neverAnswers } from "./worlds/explain.ts";
 import { isFine, proveProgram } from "./worlds/prove.ts";
 import type { Proof } from "./worlds/prove.ts";
+import { mainName } from "./worlds/translate.ts";
 
 /** One slow function should not take the results of the others with it. */
 const [file, limit = "300"] = process.argv.slice(2);
@@ -69,7 +70,16 @@ const checked = proofs.filter(
 const provedCount = checked.filter(({ outcome }) => outcome.kind === "proved").length;
 const empty = checked.filter(neverAnswers).map(({ name }) => name);
 if (empty.length > 0) console.log(`Never has an answer: ${empty.join(", ")}.`);
+const makers = proofs.filter(
+  (proof) => isWritten(proof) && proof.outcome.kind !== "proved" && isFine(proof),
+);
+if (makers.length > 0)
+  console.log(
+    `Not counted, as each gives a function: ${makers.map(({ name }) => name).join(", ")}.`,
+  );
+const main = proofs.find(({ name }) => name === mainName);
+const isMainProved = main === undefined || main.outcome.kind === "proved";
 console.log(
-  `${provedCount} of ${checked.length} functions and types proved. What is proved is what is listed, and says nothing of what was meant.`,
+  `${provedCount} of ${checked.length} functions and types proved${isMainProved ? "" : ", but not the program itself"}. What is proved is what is listed, and says nothing of what was meant.`,
 );
 if (!proofs.every(isFine)) process.exitCode = 1;

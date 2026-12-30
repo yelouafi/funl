@@ -8,7 +8,9 @@ import {
   acceptedIn,
   coreRun,
   holds,
+  isGivenUp,
   machineRun,
+  nestedTooDeep,
   rejectedByTypes,
   rowsFrom,
   samplesForEach,
@@ -181,9 +183,12 @@ export function findCall(
   const wrongCall = (args: readonly Value[]): Finding | null => {
     const run = machineRun(source, definition, args, steps);
     left -= run.steps;
-    if ("stopped" in run && run.stopped === "limited") {
+    if ("stopped" in run && isGivenUp(run)) {
       endlessRuns++;
-      const what = "did not end in the time that it was given";
+      const what =
+        run.stopped === nestedTooDeep
+          ? "nests deeper than the Machine can go"
+          : "did not end in the time that it was given";
       endless ??= { args, wrong: false, isMiscounted: false, text: callText(args, what) };
       return null;
     }
@@ -567,9 +572,6 @@ function emptyText(source: string, proof: Proof, definition: Definition): string
 }
 /** The program is run once, so it may take its time. */
 const stepsOfProgram = 200_000;
-/** Whether a run stopped at a step that got something of the wrong kind. */
-const isAtStep = (stopped: string): boolean =>
-  stopped === "NotAnInteger" || stopped === "NotATuple";
 /** So few calls without an answer say nothing. */
 const fewTried = 10;
 const mostTried = 200;
@@ -635,7 +637,7 @@ export function explain(source: string, proof: Proof, proofs: readonly Proof[]):
     // Where the call gets stuck in the core language, that is for the same reason.
     const ran = finding.isMiscounted ? undefined : coreRun(proof, finding.args);
     const isOther =
-      ran !== undefined && "stopped" in ran && reached !== undefined && isAtStep(ran.stopped)
+      ran !== undefined && "stopped" in ran && reached !== undefined && !isTooDeep(ran)
         ? ran.stopped !== reached
         : false;
     const isReason =

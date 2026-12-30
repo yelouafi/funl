@@ -862,6 +862,14 @@ describe("the proved checker", () => {
     const text = proofs.map((proof) => explain(source, proof, proofs)).join("\n");
     expect(text).toMatch(/WRONG: add\[.*\n {2}line 6: `add\[s\[0\], x, s\[1\]\]`/);
   });
+  it("doesn't blame a program for what is too deep for the Machine", () => {
+    const source = `down(n: int where n >= 0): int := if (n = 0) then { 0 } else { down(n - 1) };
+      if (down(210) = 0) then { 1 } else { 0[0] }`;
+    const proofs = proveProgram(source);
+    const text = proofs.map((proof) => explain(source, proof, proofs)).join("\n");
+    expect(text).toContain("down: proved to end");
+    expect(text).not.toContain("WRONG");
+  }, 60_000);
   it("doesn't give a reason of another kind than what stopped the call", () => {
     // It gets stuck at `x > 0`, for x = (), and not at `0[0]`.
     const source = `k(t: tuple): int := {
