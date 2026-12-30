@@ -312,10 +312,14 @@ Lemma firstn_valid n ps : valid ps -> valid (firstn n ps).
 Proof. unfold valid; intros H. rewrite <-(firstn_skipn n ps) in H. now apply Forall_app in H. Qed.
 Lemma products_valid ps : valid ps -> valid (products ps).
 Proof.
-  intros V. unfold products. apply firstn_valid. unfold valid in *. rewrite Forall_forall in *.
-  intros r H. apply in_flat_map in H as (ab&_&H). apply in_flat_map in H as (p&Hp&H).
-  apply in_map_iff in H as (q&<-&Hq). apply filter_In in Hp as [Hp _]. apply filter_In in Hq as [Hq _].
-  rewrite times_val. pose proof (V _ Hp). pose proof (V _ Hq). nia.
+  intros V. unfold products. cbv zeta.
+  assert (F: forall m, valid (fold_right (fun a qs => flat_map (fun p => map (times p) qs) (filter (mentions a) ps)) [constant 1] m)).
+  { induction m as [|a m IH]; cbn [fold_right]; unfold valid in *; rewrite Forall_forall in *.
+    - intros r [<-|[]]. rewrite constant_val. lia.
+    - intros r H. apply in_flat_map in H as (p&Hp&H). apply in_map_iff in H as (q&<-&Hq). apply filter_In in Hp as [Hp _].
+      rewrite times_val. pose proof (V _ Hp). pose proof (IH _ Hq). nia. }
+  unfold valid in *. apply Forall_forall. intros r H. apply in_flat_map in H as (m&_&H).
+  pose proof (firstn_valid 40 _ (F m)) as G. unfold valid in G. rewrite Forall_forall in G. exact (G _ H).
 Qed.
 (* Rows of numbers. *)
 Section Rows.
@@ -645,7 +649,7 @@ Proof.
       - destruct (exp_eqb j a) eqn:E; [|destruct F]. apply exp_eqb_true in E as <-.
         apply (K _) in F; [exact F|]. rewrite item_of_eval; cbn [eval] in *; now rewrite Q.
       - destruct (exp_eqb t a) eqn:E; [|destruct F]. apply exp_eqb_true in E as <-.
-        apply (K _) in F; [exact F|]. rewrite item_of_eval; cbn [eval] in *; now rewrite Q. }
+        apply (K _) in F; [exact F|]. rewrite item_of_eval,(known_value_eval _ _ S); cbn [eval] in *; now rewrite Q. }
     destruct b; try destruct F.
     destruct (exp_eqb t e) eqn:E; [|destruct F]. destruct F as [<-|[]]. apply exp_eqb_true in E as <-.
     unfold sat in S. rewrite forallb_forall in S. specialize (S _ Hq). unfold fact_holds in S. cbn [fst snd holds] in S.
@@ -675,10 +679,22 @@ Proof.
     by (apply sat_app; [now apply at_known_place_sat|apply sat_app; now apply copies_sat]).
   unfold sat in C. rewrite forallb_forall in C. exact (C _ F).
 Qed.
+Lemma named_item_sat w news p : sat en w -> sat en news -> sat en (named_item w news p).
+Proof.
+  intros S N. unfold named_item. apply forallb_forall. intros f F.
+  apply in_flat_map in F as ([q t]&Hq&F). destruct q; try destruct F. destruct t; [|destruct F].
+  unfold sat in S. rewrite forallb_forall in S. specialize (S _ Hq). unfold fact_holds in S. cbn [fst snd holds] in S.
+  apply eqb_prop in S. apply val_eqb_true in S.
+  assert (K: forall a b, eval en a = eval en b -> In f (copies news a b) -> fact_holds en f = true).
+  { intros x y E I. pose proof (copies_sat _ _ _ N E) as C. unfold sat in C. rewrite forallb_forall in C. exact (C _ I). }
+  destruct (exp_eqb _ b) eqn:E; [apply exp_eqb_true in E as <-; exact (K _ _ (eq_sym S) F)|].
+  destruct (exp_eqb _ a) eqn:E'; [apply exp_eqb_true in E' as <-; exact (K _ _ S F)|destruct F].
+Qed.
 Lemma with_items_sat ps : forall w, sat en w -> sat en (with_items ps w).
 Proof.
   unfold with_items. induction ps as [|p ps IH]; intros w S; [exact S|]. cbn [fold_left]. apply IH.
-  unfold sat. rewrite forallb_app. apply andb_true_iff; split; [now apply about_item_sat|exact S].
+  pose proof (about_item_sat w p S) as N. destruct (about_item w p) as [|f fs]; [exact S|].
+  apply sat_app; [now apply named_item_sat|]. now apply sat_app.
 Qed.
 Lemma informed_sat w q : sat en w -> sat en (informed w q).
 Proof. intros S. now apply with_items_sat,across_sat,across_sat. Qed.
@@ -701,15 +717,21 @@ Proof.
     specialize (S _ G). unfold fact_holds in *. cbn [fst snd]. rewrite (subst_holds _ (with_item en v) _ en); [exact S|].
     repeat split.
 Qed.
+Lemma said_length_sound en w e n : sat en w -> said_length w e = Some n -> Z.of_nat (length (items (eval en e))) = n.
+Proof.
+  induction w as [|[q t] w IH]; intros S H; [discriminate|].
+  unfold sat in S. cbn [forallb] in S. apply andb_true_iff in S as [F S]. specialize (IH S).
+  destruct q; try exact (IH H). destruct t; [|exact (IH H)].
+  unfold fact_holds in F. cbn [fst snd holds] in F. apply eqb_prop in F. apply val_eqb_true in F.
+  destruct b; try exact (IH H); cbn [said_length] in H.
+  - destruct (exp_eqb a (Len e)) eqn:E; [|exact (IH H)]. apply exp_eqb_true in E as ->.
+    cbn [eval] in F. congruence.
+  - destruct (exp_eqb a e) eqn:E; [|exact (IH H)]. apply exp_eqb_true in E as ->.
+    injection H as <-. rewrite F. cbn [eval items]. now rewrite map_length.
+Qed.
 Lemma known_length_sound en w e n : sat en w -> known_length w e = Some n -> Z.of_nat (length (items (eval en e))) = n.
 Proof.
-  intros S. assert (G: match find (fun f => match f with (Eq (Len a) (Const _),true) => exp_eqb a e | _ => false end) w with
-    | Some (Eq _ (Const n),_) => Some n | _ => None end = Some n -> Z.of_nat (length (items (eval en e))) = n).
-  { match goal with |- context[find ?f w] => destruct (find f w) as [[q t]|] eqn:F end; [|discriminate]. apply find_some in F as [I F].
-    destruct q; try discriminate. destruct a; try discriminate. destruct b; try discriminate. destruct t; [|discriminate].
-    intros [= <-]. apply exp_eqb_true in F as ->. unfold sat in S. rewrite forallb_forall in S. specialize (S _ I).
-    unfold fact_holds in S. cbn [fst snd holds eval] in S. apply eqb_prop in S. apply val_eqb_true in S. now injection S. }
-  destruct e; try exact G. intros [= <-]. cbn [eval items]. now rewrite map_length.
+  destruct e; try exact (said_length_sound en w _ n). intros _ [= <-]. cbn [eval items]. now rewrite map_length.
 Qed.
 Lemma each_item_sound en w e c t b : sat en w -> each_item w e c t = Some b -> holds en (Each e c t) = b.
 Proof.

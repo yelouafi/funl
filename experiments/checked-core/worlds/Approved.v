@@ -639,7 +639,7 @@ Proof.
 Qed.
 Lemma by_cases_sound w why : sat en w -> by_cases w why <> Good tt.
 Proof.
-  intros S. unfold by_cases. set (items := unique_parts _). destruct (filter _ _); [discriminate|]. destruct (first_some _ _); [discriminate|].
+  intros S. unfold by_cases. set (items := items_of w []). destruct (filter _ _); [discriminate|]. destruct (first_some _ _); [discriminate|].
   destruct (absurd _) eqn:A; [|discriminate]. intros _. refine (absurd_sound en _ (with_items_sat en _ _ _) A). now apply across_sat,across_sat.
 Qed.
 Lemma with_types_sound n f w : sat en w -> with_types rest (promises r) (measure p) n f w = Good tt -> f w = Good tt.

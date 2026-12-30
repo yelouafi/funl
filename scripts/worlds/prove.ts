@@ -8,6 +8,7 @@ import {
   atMost,
   constant,
   distinct,
+  each,
   equal,
   integer,
   moveAll,
@@ -24,7 +25,16 @@ import {
 import { parse } from "../../src/index.ts";
 import type { Expression } from "../../src/index.ts";
 import type { SourceRange } from "../../src/source.ts";
-import { approveAll, complaint, isTimeOver, plausible, within, withinShare } from "./core.ts";
+import {
+  approveAll,
+  complaint,
+  isTimeOver,
+  lookAtMost,
+  plausible,
+  wasAnyCut,
+  within,
+  withinShare,
+} from "./core.ts";
 import type { Claim, Complaint, CorePromise, Count, Goal, Relation, Term } from "./core.ts";
 import {
   alone,
@@ -41,6 +51,7 @@ import type { Body, Layout, Links } from "./groups.ts";
 import {
   aboutItem,
   aboutParts,
+  betweenNumbers,
   byEmptiness,
   guesses,
   helperGuesses,
@@ -388,6 +399,7 @@ function helperNeeds(
       const candidates = distinct([
         ...inherited,
         ...takenApart(calling?.body ?? body, helper, { code, links }),
+        ...constantsFor(calling?.body ?? body, helper, { code, links }),
         ...possibleNeeds(
           helper,
           propertiesIn([...known, ...onlyOne(gives)]),
@@ -447,6 +459,17 @@ const stepsWith = (body: Goal, library: Library): readonly Goal[] =>
     const isWhole = given.length > 1 && isBack(allOf(given.length));
     return isWhole ? [goal, { kind: "pack", place: result, items: given }] : [goal];
   });
+/**
+ * The steps of all alternatives together, and as if a test of each item always gave back the
+ * tuple. What is found in them is only a guess.
+ */
+const everyStep = (body: Goal, library: Library): readonly Goal[] =>
+  stepsWith({ kind: "and", goals: goalsIn(body) }, library).flatMap((goal) => {
+    if (goal.kind !== "call" || typeof goal.take !== "object") return [goal];
+    const [tuple, result] = [goal.args[goal.take.each], goal.args.at(-1)];
+    if (tuple === undefined || result === undefined) return [goal];
+    return [goal, { kind: "same", left: tuple, right: result }];
+  });
 const isIn =
   (claims: Conditions) =>
   (claim: Claim): boolean =>
@@ -496,6 +519,25 @@ function takenApart(body: Goal, helper: Helper, library: Library): Conditions {
     return [equal(place(result), { kind: "part", tuple: place(tuple), index: constant(index) })];
   });
 }
+/** The constants that a loop has from outside, such as the table in `x: ((1, 2), (3, 4)); x[0]`. */
+function constantsFor(body: Goal, helper: Helper, library: Library): Conditions {
+  const goals = around(body, helper.name, library);
+  const valueOf = (at: number): Term | null => {
+    const alike = equalPlaces(at, goals);
+    for (const goal of goals) {
+      if (goal.kind === "literal" && alike.has(goal.place)) return constant(goal.value);
+      if (goal.kind !== "pack" || !alike.has(goal.place)) continue;
+      const items = goal.items.flatMap((item) => valueOf(item) ?? []);
+      return items.length === goal.items.length ? { kind: "tuple", items } : null;
+    }
+    return null;
+  };
+  const before = helper.inputs - helper.captured.length;
+  return helper.captured.flatMap((given, at) => {
+    const value = valueOf(given);
+    return value === null ? [] : [equal(place(before + at), value)];
+  });
+}
 /** Claims about the items of `r[1]` as claims about the items of the place where the body has it. */
 function ofPlaces(claims: Conditions, goals: readonly Goal[]): Conditions {
   const literals = new Map(
@@ -528,7 +570,7 @@ function ofPlaces(claims: Conditions, goals: readonly Goal[]): Conditions {
  */
 function inherited({ helper, definition, body, inputs }: Member, library: Library): Conditions {
   if (helper === undefined || helper.parts !== null || helper.item !== undefined) return [];
-  const goals = stepsWith({ kind: "and", goals: goalsIn(body) }, library);
+  const goals = everyStep(body, library);
   const isResult = equalPlaces(inputs, goals);
   const declared =
     helper.caller === definition.name
@@ -539,23 +581,41 @@ function inherited({ helper, definition, body, inputs }: Member, library: Librar
           }),
         )
       : [];
-  const given = goals.flatMap((goal) => {
-    const callee = calleeOf(goal, library);
-    if (goal.kind !== "call" || goal.take !== undefined || callee === null) return [];
-    const { layout, relation } = callee;
-    const result = goal.args.at(-1);
-    if (result === undefined || !isResult.has(result)) return [];
-    return relation.promises.flatMap(({ gives }) =>
-      gives.map((claim) =>
-        moveClaim(claim, (at) => {
-          const own = fromLayout(layout, at);
-          const input = own === layout.inputs ? inputs : goal.args[own ?? -1];
-          return input === undefined || input > inputs ? null : place(input);
+  /** What calls give that have their result at one of these places, which is `value` here. */
+  const givenAt = (places: ReadonlySet<number>, value: Term, inputAt: (at: number) => Term) =>
+    goals.flatMap((goal) => {
+      const callee = calleeOf(goal, library);
+      if (goal.kind !== "call" || goal.take !== undefined || callee === null) return [];
+      const { layout, relation } = callee;
+      const result = goal.args.at(-1);
+      if (result === undefined || !places.has(result)) return [];
+      return relation.promises.flatMap(({ gives }) =>
+        gives.flatMap((claim) => {
+          const moved = moveClaim(claim, (at) => {
+            const own = fromLayout(layout, at);
+            if (own === layout.inputs) return value;
+            const input = goal.args[own ?? -1];
+            return input === undefined || input >= inputs ? null : inputAt(input);
+          });
+          return moved === null ? [] : [moved];
         }),
-      ),
-    );
+      );
+    });
+  // In `for (y: ys) { same(x, y) }` the call gives an item of the result, for which the places
+  // of the loop are one further away.
+  const ofItems = goals.flatMap((goal) => {
+    if (goal.kind !== "for") return [];
+    const isItem = equalPlaces(goal.item, goals);
+    return [
+      ...givenAt(isItem, place(0), (at) => place(at + 1)),
+      ...betweenNumbers(place(0), numbersIn(body)),
+    ].map((claim) => each(place(inputs), claim));
   });
-  return distinct([...declared, ...given].flatMap((claim) => claim ?? []));
+  return distinct([
+    ...declared.flatMap((claim) => claim ?? []),
+    ...givenAt(isResult, place(inputs), place),
+    ...ofItems,
+  ]);
 }
 const helperCounts: readonly Count[] = ["succeeds", "decides", "iterates"];
 /** Every choice of one item from each list, but no more than `most`. */
@@ -567,9 +627,12 @@ function choices<T>(lists: readonly (readonly T[])[], most: number): readonly (r
 }
 /** With more numbers in a program there would be too much to try. */
 const mostNumbers = 5;
-const measuresOf = ({ arity, accepts, body }: Definition): ReturnType<typeof measures> => {
+const measuresOf = (
+  { arity, accepts, body }: Definition,
+  library: Library,
+): ReturnType<typeof measures> => {
   const numbers = [...new Set(numbersIn(body))];
-  const looked = lookups(body, arity).map(([{ place: of, path }, index]) => {
+  const looked = lookups(everyStep(body, library), arity).map(([{ place: of, path }, index]) => {
     const tuple = path.reduce<Term>((term, at) => part(term, Number(at)), place(of));
     return [tuple, place(index)] as const;
   });
@@ -589,7 +652,7 @@ function groupMeasures(
     const { helper, definition } = only;
     if (!callsIn(only.body).has(only.name)) return [[[]]];
     if (helper !== undefined) return [[[remaining(helper)]]];
-    return measuresOf(definition).map((measure) => [measure]);
+    return measuresOf(definition, library).map((measure) => [measure]);
   }
   const functions = members.filter(({ helper }) => helper === undefined);
   const depthOf = (helper: Helper): number => helper.name.split(".").length;
@@ -598,7 +661,7 @@ function groupMeasures(
     ...members.map(({ helper }) => (helper === undefined ? 0 : depthOf(helper))),
   );
   const lists = functions.map(({ definition }) =>
-    measuresOf(definition).filter(({ length }) => length === 1),
+    measuresOf(definition, library).filter(({ length }) => length === 1),
   );
   // Functions that call each other mostly take the same kind of thing, and make it smaller.
   const [measuresOfFirst = []] = lists;
@@ -674,6 +737,7 @@ function proveGroup(
                 ...guesses(arity, each, result, isIn(gives)(integer(result, false))),
                 ...ofTypes(result, called),
                 ...aboutParts(arity, each, gives),
+                ...betweenNumbers(result, numbersIn(member.body)),
               ]
             : [];
           const found = guessed.filter((guess) => !gives.some((claim) => same(claim, guess)));
@@ -1133,13 +1197,31 @@ function learnFrom(proofs: readonly Proof[]): boolean {
 const mostLevels = 3;
 /** What is learnt is of a finite number of functions, but may not be told apart from before. */
 const mostRounds = 12;
-/** Search until nothing more is learnt. The round that proves most counts. */
+/** So many cases are enough for nearly all checks. */
+const fewCases = 300;
+/** Search with little patience first, and again with all that it takes if that wasn't enough. */
 function searchRounds(
   program: Expression,
   misread: Misread | undefined,
   searched: (proof: Proof) => void,
 ): readonly Proof[] {
-  const unprovedOf = (all: readonly Proof[]): number => all.filter((each) => !isFine(each)).length;
+  lookAtMost(fewCases);
+  const quickly = searchDeeper(program, misread, searched);
+  const isDone = !wasAnyCut() || isTimeOver();
+  lookAtMost(Infinity);
+  if (isDone || unprovedOf(quickly) === 0) return quickly;
+  for (const { definition } of quickly)
+    if (definition !== undefined) callsRun.delete(definition.lambda);
+  const patiently = searchDeeper(program, misread, searched);
+  return unprovedOf(patiently) < unprovedOf(quickly) ? patiently : quickly;
+}
+const unprovedOf = (all: readonly Proof[]): number => all.filter((each) => !isFine(each)).length;
+/** Search until nothing more is learnt. The round that proves most counts. */
+function searchDeeper(
+  program: Expression,
+  misread: Misread | undefined,
+  searched: (proof: Proof) => void,
+): readonly Proof[] {
   let last = searchProofs(program, misread, searched);
   let best = last;
   for (let round = 1; round < mostRounds && unprovedOf(best) > 0 && learnFrom(last); round++) {

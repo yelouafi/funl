@@ -177,12 +177,25 @@ export interface PartOf {
   readonly place: number;
   readonly path: readonly bigint[];
 }
+/** The tuple that these are the parts of, in order. */
+function wholeOf(parts: readonly (PartOf | undefined)[]): PartOf | undefined {
+  const [first] = parts;
+  if (first === undefined) return undefined;
+  const whole = { place: first.place, path: first.path.slice(0, -1) };
+  const isPart = (part: PartOf | undefined, at: number): boolean =>
+    part?.place === whole.place &&
+    part.path.length === whole.path.length + 1 &&
+    part.path.every((index, depth) => index === (whole.path[depth] ?? BigInt(at)));
+  return parts.every(isPart) ? whole : undefined;
+}
 /**
  * Where a function looks for an item at an index that it is given: `r[1]` and i in `r[1][i]`.
  * A guess, as it doesn't matter here which alternative the goals are in.
  */
-export function lookups(body: Goal, arity: number): readonly (readonly [PartOf, number])[] {
-  const goals = goalsIn(body);
+export function lookups(
+  goals: readonly Goal[],
+  arity: number,
+): readonly (readonly [PartOf, number])[] {
   const literals = new Map(
     goals.flatMap((goal) => (goal.kind === "literal" ? [[goal.place, goal.value] as const] : [])),
   );
@@ -203,6 +216,13 @@ export function lookups(body: Goal, arity: number): readonly (readonly [PartOf, 
         const [tuple, index] = [found.get(goal.tuple), literals.get(goal.index)];
         if (tuple !== undefined && index !== undefined)
           isNew = learn(goal.result, { ...tuple, path: [...tuple.path, index] }) || isNew;
+      } else if (goal.kind === "pack") {
+        // `r = (a, b)` takes r apart, or puts its parts together again.
+        const whole = found.get(goal.place) ?? wholeOf(goal.items.map((item) => found.get(item)));
+        isNew = learn(goal.place, whole) || isNew;
+        if (whole !== undefined)
+          for (const [at, item] of goal.items.entries())
+            isNew = learn(item, { ...whole, path: [...whole.path, BigInt(at)] }) || isNew;
       }
     }
   }

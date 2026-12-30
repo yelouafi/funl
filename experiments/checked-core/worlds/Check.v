@@ -451,12 +451,12 @@ Fixpoint deep e :=
    What is said of every item of a tuple is said of the items in this world. *)
 Definition mostUnfolded := 12.
 Definition of_types depth (w:world) : world :=
-  let all := with_items (unique_parts (flat_map (fun f => query_parts (fst f)) w)) (across w) in
+  let all := with_items (items_of w []) (across w) in
   let about b := filter (fun f => match fst f with
     | Is _ es => forallb (fun e => deep e <=? depth) es && Bool.eqb (clear_shape w es) b | _ => false end) (rev all) in
   firstn mostUnfolded (about true ++ about false).
 Definition by_cases (w:world) why : out unit :=
-  let items := unique_parts (flat_map (fun f => query_parts (fst f)) w) in
+  let items := items_of w [] in
   let cases := filter (fun c => match c with [] => false | _ => true end) (map (which_item w) items) in
   match cases with
   | [] => stop why

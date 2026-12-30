@@ -460,7 +460,21 @@ let wasStopped = false;
 export const isSearchStopped = (): boolean => wasStopped;
 /** Whether the time for all of the search is over. */
 export const isTimeOver = (): boolean => Date.now() > searchEnds;
-quick.stopWhen(isTimeOver);
+/** How many cases one check may look at, and how many are left of these. */
+let mostCases = Infinity;
+let casesLeft = Infinity;
+let wasCut = false;
+/**
+ * First search with little patience: a check with more cases than this is refused, so that
+ * another way is tried, which may need far fewer. With all of them it may take minutes.
+ */
+export function lookAtMost(cases: number): void {
+  mostCases = cases;
+  wasCut = false;
+}
+/** Whether a check was refused only because of that limit since it was set. */
+export const wasAnyCut = (): boolean => wasCut;
+quick.stopWhen(() => casesLeft-- <= 0 || isTimeOver());
 /** Search with a part of the time that is left, so that one slow function leaves some for others. */
 export function withinShare<Result>(share: number, search: () => Result): Result {
   const before = searchEnds;
@@ -491,12 +505,17 @@ export function within<Result>(questions: number, search: () => Result): Result 
  * Ask the fast version of the checker, which counts with machine integers. What
  * it proves is only taken as proved after `approveAll`, which asks the other.
  */
-function ask(request: string): Tree {
+function ask(request: string, mayBeCut = false): Tree {
   if (questionsLeft-- <= 0) throw new GaveUp();
   const before = known.get(request);
   if (before !== undefined) return before;
+  casesLeft = mayBeCut ? mostCases : Infinity;
   const text = isTimeOver() ? outOfTime : quick.answer(request);
   if (text === outOfTime) {
+    if (casesLeft < 0 && !isTimeOver()) {
+      wasCut = true;
+      return "cut";
+    }
     wasStopped = true;
     throw new GaveUp();
   }
@@ -531,8 +550,9 @@ export function complaint(
   promise: CorePromise,
 ): Complaint | null {
   const code = [relation, ...library];
-  const said = ask(`(check ${questionText(code)} ${promiseText(promise, typesIn(code))})`);
+  const said = ask(`(check ${questionText(code)} ${promiseText(promise, typesIn(code))})`, true);
   if (said === "ok") return null;
+  if (said === "cut") return { reason: "TooDeep", world: [], text: "" };
   const [reason, world] = items(said);
   const answers = new Answers(code);
   return {

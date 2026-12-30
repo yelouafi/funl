@@ -145,6 +145,17 @@ export function aboutParts(inputs: number, needs: Conditions, gives: Conditions)
   ];
 }
 
+/** That a number is among those that the function is written with, as in `if … { 1 } else { 0 }`. */
+export function betweenNumbers(of: Term, numbers: readonly bigint[]): Conditions {
+  const [first, ...others] = numbers;
+  if (first === undefined) return [];
+  const [least, most] = [
+    others.reduce((a, b) => (b < a ? b : a), first),
+    others.reduce((a, b) => (b > a ? b : a), first),
+  ];
+  return [atMost(constant(least), of), atMost(of, constant(most))];
+}
+
 /** The single values in the result of a helper. */
 const partsOf = ({ parts, inputs }: Helper): readonly Term[] =>
   parts === null ? [place(inputs)] : upTo(parts).map((at) => part(place(inputs), at));

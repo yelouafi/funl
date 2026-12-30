@@ -719,9 +719,11 @@ function everyItem(
   if (whole === undefined || others.length > 0) throw new Unsupported("this type");
   const outer = [...known.known].map(([name, term]) => [name, outside(term)] as const);
   const names = new Map([...outer, [item.name, place(0)] as const]);
-  // A for that is matched against a value names each item of it.
+  // A for that is matched against a value names each item of it. Items may each have
+  // another alternative, so what is said of all of them has to be one thing.
   const readings = read(body, scope, {
     ...known,
+    single: true,
     claims: [],
     known: names,
     depth: known.depth + 1,

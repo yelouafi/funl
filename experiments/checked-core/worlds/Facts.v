@@ -233,13 +233,13 @@ Definition squares (ps:list poly) : list poly :=
                else map (fun k => (0%Z,[(1%Z,[a;a]);(k,[a;b]);(1%Z,[b;b])])) [2%Z;(-2)%Z]
     | _ => [] end) (snd p)) ps.
 
-(* From 0 <= p and 0 <= q follows 0 <= p*q. This is tried for the products
-   of two expressions that are mentioned. *)
+(* From 0 <= p and 0 <= q follows 0 <= p*q. This is tried for two products of
+   two expressions that are mentioned, and for one of three. *)
 Definition mentions a (p:poly) := existsb (fun t => match snd t with [b] => exp_eqb a b | _ => false end) (snd p).
 Definition products (ps:list poly) : list poly :=
-  let pairs := flat_map (fun p:poly => flat_map (fun t => match snd t with [a;b] => [(a,b)] | _ => [] end) (snd p)) ps in
-  firstn 40 (flat_map (fun ab => flat_map (fun p => map (times p) (filter (mentions (snd ab)) ps))
-                                  (filter (mentions (fst ab)) ps)) (firstn 2 pairs)).
+  let of_length n := filter (fun m => length m =? n) (flat_map (fun p:poly => map snd (snd p)) ps) in
+  let of_factors m := fold_right (fun a qs => flat_map (fun p => map (times p) qs) (filter (mentions a) ps)) [constant 1] m in
+  flat_map (fun m => firstn 40 (of_factors m)) (firstn 2 (of_length 2) ++ firstn 1 (of_length 3)).
 
 (* Every polynomial in the list is at least 0. Look for a contradiction by
    removing one monomial at a time. Expressions are slow to compare, so each
@@ -533,9 +533,9 @@ Definition about_item w (p:exp * exp) : world :=
         | (Each u q b,true) => if exp_eqb t u then [(subst_query (for_item (Part t j)) q,b)] else []
         | (Eq a (Const k),true) =>
             if exp_eqb j a then same_as w (item_of t (Const k)) (Part t j) else []
-        (* If t is a tuple (a, b), t[1] is b. *)
+        (* If t is a tuple (a, b), t[1] is b, and so is t[i] where i is known to be 1. *)
         | (Eq a (Tuple es),true) =>
-            if exp_eqb t a then same_as w (item_of (Tuple es) j) (Part t j) else []
+            if exp_eqb t a then same_as w (item_of (Tuple es) (known_value w j)) (Part t j) else []
         (* Tuples that are the same have the same items. *)
         | (Eq a b,true) =>
             if exp_eqb t a then same_as w (Part b j) (Part t j)
@@ -552,9 +552,21 @@ Definition across w : world :=
     (* What is so of every item of (a, b) is so of a and of b. *)
     | (Each (Tuple es) q t,true) => map (fun e => (subst_query (for_item e) q,t)) es
     | _ => [] end) w ++ w.
-Definition with_items ps w : world := fold_left (fun known p => about_item known p ++ known) ps w.
-Definition informed w q : world :=
-  with_items (unique_parts (flat_map (fun f => query_parts (fst f)) w ++ query_parts q)) (across (across w)).
+(* A search gives an index i and x, with x = t[i]: what is known of t[i] is so of x. *)
+Definition named_item w news (p:exp * exp) : world :=
+  let item := Part (fst p) (snd p) in
+  flat_map (fun f => match f with
+    | (Eq a b,true) => if exp_eqb item b then copies news item a else if exp_eqb item a then copies news item b else []
+    | _ => [] end) w.
+Definition with_items ps w : world :=
+  fold_left (fun known p => let news := about_item known p in
+    match news with [] => known | _ => named_item known news p ++ news ++ known end) ps w.
+(* The items that facts speak of. With x = t[i], t[i] comes before the items of x. *)
+Definition items_of (w:world) (more:list (exp * exp)) : list (exp * exp) :=
+  let equal (f:claim) := match f with (Eq _ _,true) => true | _ => false end in
+  let spoken := flat_map (fun f => query_parts (fst f)) in
+  unique_parts (spoken (filter equal w) ++ spoken w ++ more).
+Definition informed w q : world := with_items (items_of w (query_parts q)) (across (across w)).
 Definition decide_here w q : option bool :=
   match decide_plain w q with Some b => Some b | None => decide_plain (informed w q) q end.
 (* To show something of every item of e, show it of one of which nothing is
@@ -567,12 +579,19 @@ Definition any_item w e : world :=
 Definition of_any w e c t := match decide_here (any_item w e) c with Some b => Bool.eqb b t | None => false end.
 (* A tuple of known length that is at most this is looked at item by item. *)
 Definition short := 10.
-Definition known_length (w:world) e : option Z :=
-  match e with
-  | Tuple es => Some (Z.of_nat (length es))
-  | _ => match find (fun f => match f with (Eq (Len a) (Const _),true) => exp_eqb a e | _ => false end) w with
-         | Some (Eq _ (Const n),_) => Some n | _ => None end
+Fixpoint said_length (w:world) e : option Z :=
+  match w with
+  | [] => None
+  | (Eq a b,true)::rest =>
+      match b with
+      | Const n => if exp_eqb a (Len e) then Some n else said_length rest e
+      | Tuple es => if exp_eqb a e then Some (Z.of_nat (length es)) else said_length rest e
+      | _ => said_length rest e
+      end
+  | _::rest => said_length rest e
   end.
+Definition known_length (w:world) e : option Z :=
+  match e with Tuple es => Some (Z.of_nat (length es)) | _ => said_length w e end.
 (* Where the length is known, something is so of every item if it is so of each. *)
 Definition each_item w e c t : option bool :=
   match known_length w e with
