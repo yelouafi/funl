@@ -640,6 +640,53 @@ wouldn't take "proved" for evidence that a program is right.
 A search now stops after 300 seconds, or as many as one says, and reports what it has. Before, one slow function
 took the results of all others with it.
 
+### A sixth newcomer, and a control
+
+Two first runs of 56% and 60% raised a doubt: did each repair only fit the programs that had asked for it? A
+first run can't tell, as newcomers' programs differ in difficulty. So this time I wrote down before the start what
+would count as an answer. The older versions of the checker would run on the same unseen programs, and if the last
+version were at most 3 points better than the one before it, the changes had only fitted what I had seen.
+
+The eight programs are tennis scores, rectangles, Huffman codes, the towers of Hanoi, recipes, a merge sort, a playlist
+and dice. Every version had 900 seconds or more for each:
+
+| Version of the checker from before | newcomer 1 | 2 and 3  | 4        | 5        | 6            |
+| ---------------------------------- | ---------- | -------- | -------- | -------- | ------------ |
+| functions and types proved, of 112 | 25 (22%)   | 36 (32%) | 37 (33%) | 43 (38%) | **67 (60%)** |
+
+So the changes do help programs that nobody had seen, and what the fifth newcomer showed helped most. These programs are
+also harder: the version that proved 60% of the fifth newcomer's functions proves 38% of these.
+
+The other predictions fared badly. The newcomer's own first run, stopped after 300 seconds each, gave **69 of 112 (62%)**, just below
+the 62 to 78% that I had expected. And I had said that fewer than half of the failures would be gaps in the checker, but
+most were. One of the 43 hid a real mistake: `decode` never ends for a tree that is one leaf.
+
+| What the programs do                                                      | Why it failed                                                                  | Now                                             |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------ | ----------------------------------------------- |
+| a record with a list of records, `recipe(serves: nat, items: list(item))` | nothing was guessed about the items of `r[1]`, only about those of a parameter | it is (13 functions)                            |
+| five dice, each `(1 \| 2 \| 3 \| 4 \| 5 \| 6)`                            | a value was looked at once for each side, 6 \* 6 \* 6 \* 6 \* 6 times          | "`die` accepts it" is used first (11 functions) |
+| `for (j: xs) { j[1] <= i[1] }`, where i is an item too                    | what is said of every item wasn't tried for a single one                       | it is                                           |
+| a list of lists, or of records, as a result                               | what a loop may need was only guessed from the parameters                      | also from the declared range                    |
+| a type that rejects a pair of equal pegs                                  | a vague promise, "it may answer", hid the exact one, "it never does for these" | the exact ones come first                       |
+| the tail of a sorted tuple is sorted                                      | it needs an induction over how the places of two tuples correspond             | **not proved** (9 functions)                    |
+
+With these repairs 96 of the 112 are proved as they were first written. What is left are the nine about order, two for
+which there isn't enough time, `readOne`, which has too many cases for the checker, with `decode` after it, and three that need a
+fact that the program doesn't state.
+
+What the newcomer found out by using it:
+
+- Two crashes, one of them with a program of three lines. Each lost the report about every other function. Both are fixed, and a proof that
+  the check at the end doesn't confirm is now reported like any other gap, not as a crash.
+- 3,205 random calls went as promised, and none of 16,873 printed facts was false. All WRONG reports about functions were right.
+- 12 mistakes were put in. 6 were shown with a call that goes wrong, 1 was not proved, and **5 were still proved**: no type mentions that a
+  merge sort may lose items.
+- Most of the time went into bending programs into shapes that the checker likes, not into mistakes.
+
+A stopped search isn't reproducible: what is found in 300 seconds depends on the machine. Each function now gets at most a third of
+the time that is left, so that a slow one leaves some for the others. The final check has no such limit, and what it approves is proved
+anywhere.
+
 All these estimates are small, and all those programs are short.
 
 The guide and the catalogue contain many functions that are wrong on purpose.
