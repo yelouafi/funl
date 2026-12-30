@@ -1259,26 +1259,39 @@ function learnFrom(proofs: readonly Proof[]): boolean {
 const mostLevels = 3;
 /** What is learnt is of a finite number of functions, but may not be told apart from before. */
 const mostRounds = 12;
-/** So many cases are enough for nearly all checks. */
-const fewCases = 300;
-/** Search with little patience first, and again with all that it takes if that wasn't enough. */
+/** So many cases are enough for nearly all checks, and then for nearly all of the others. */
+const patience = [300, 3_000, Infinity];
+/** Search with little patience first, and again with more if that wasn't enough. */
 function searchRounds(
   program: Expression,
   misread: Misread | undefined,
   searched: (proof: Proof) => void,
 ): readonly Proof[] {
-  lookAtMost(fewCases);
-  const quickly = searchDeeper(program, misread, searched);
-  const isDone = !wasAnyCut() || isTimeOver();
+  let best: readonly Proof[] = [];
+  for (const mostCases of patience) {
+    lookAtMost(mostCases);
+    for (const { definition } of best)
+      if (definition !== undefined) callsRun.delete(definition.lambda);
+    best = bestOf(best, searchDeeper(program, misread, searched));
+    if (unprovedOf(best) === 0 || !wasAnyCut() || isTimeOver()) break;
+  }
   lookAtMost(Infinity);
-  if (isDone || unprovedOf(quickly) === 0) return quickly;
-  for (const { definition } of quickly)
-    if (definition !== undefined) callsRun.delete(definition.lambda);
-  const patiently = searchDeeper(program, misread, searched);
-  return unprovedOf(patiently) < unprovedOf(quickly) ? patiently : quickly;
+  return best;
+}
+/**
+ * What either round has proved. A proof has all the code that it needs with it, so it doesn't
+ * matter what else its round has proved.
+ */
+function bestOf(before: readonly Proof[], now: readonly Proof[]): readonly Proof[] {
+  const [more, less] =
+    unprovedOf(now) < unprovedOf(before) || before.length === 0 ? [now, before] : [before, now];
+  return more.map((proof) => {
+    const other = isFine(proof) ? undefined : less.find(({ name }) => name === proof.name);
+    return other !== undefined && isFine(other) ? other : proof;
+  });
 }
 const unprovedOf = (all: readonly Proof[]): number => all.filter((each) => !isFine(each)).length;
-/** Search until nothing more is learnt. The round that proves most counts. */
+/** Search until nothing more is learnt. */
 function searchDeeper(
   program: Expression,
   misread: Misread | undefined,
@@ -1289,7 +1302,7 @@ function searchDeeper(
   for (let round = 1; round < mostRounds && unprovedOf(best) > 0 && learnFrom(last); round++) {
     if (isTimeOver()) break;
     last = searchProofs(program, misread, searched);
-    if (unprovedOf(last) < unprovedOf(best)) best = last;
+    best = bestOf(best, last);
   }
   return best;
 }

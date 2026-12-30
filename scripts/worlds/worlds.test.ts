@@ -397,6 +397,110 @@ const accepting: Readonly<Record<string, string>> = {
     natural(x: any)<decides> := { tuple[x]; for (k: x) { if (int[k] > 0) then { k } else { k = 0; k } }; x };
     f(x: natural)<decides> := x; f[(5, 0, 2)]`,
 };
+/** What newcomers wrote, or what random programs needed, made as small as possible. */
+const ordinaryNeeds: Readonly<Record<string, string>> = {
+  "a search in a table of rows": `
+    table := ((1, 2), (3, 4));
+    f(s: int)<iterates>: int := { t: table; t[0] = s; t[1] };
+    0`,
+  "an item of a table that a test chose": `
+    nat(n: int)<decides> := { n >= 0; n };
+    k(a0: nat)<decides>: nat := one { x2: ((10, 1, 0), (0, 1, 0), (2, 1, 3)); x2[2] >= x2[1]; x2[0] };
+    0`,
+  "a named value from an item as an index": `
+    nat(n: int)<decides> := { 0 <= n; n };
+    colour(c: int)<decides> := { (c = 0) | (c = 1); c };
+    item(p0: colour, p1: nat, p2: int) := (p0, p1, p2);
+    items(xs: tuple)<decides> := for (x: xs) { item[x] };
+    g(a0: items) := if (x0 := a0[0]) then { (1, 0)[x0[0]] } else { 0 };
+    0`,
+  "two lists of rows with named values": `
+    colour(c: int)<decides> := { (c = 0) | (c = 1); c };
+    item(r: any)<decides> := exists p0, p1, p2 { r = (p0, p1, p2); int[p0]; colour[p1]; int[p2]; r };
+    items(xs: tuple)<decides> := for (x: xs) { item[x] };
+    g(a0: items, a1: items): items := a0;
+    0`,
+  "a loop with an index into a part": `
+    nat(n: int)<decides> := { 0 <= n; n };
+    colour(c: int)<decides> := { (c = 1) | (c = 2) | (c = 3); c };
+    nats(xs: tuple)<decides> := for (x: xs) { nat[x] };
+    shop(p0: colour, p1: nats) := (p0, p1);
+    h(a0: shop, i: nat): nat := if (x := a0[1][i]) then { h(a0, i + 1) } else { 0 };
+    0`,
+  "products of three numbers": `
+    nat(n: int)<decides> := { 0 <= n; n };
+    f(a: nat, b: nat, c: nat): nat := a * (b * c);
+    f2(a: nat): nat := a * (a * a);
+    g(a: nat): nat := (a * a) * (if (a >= 2) then { a - 2 } else { 0 });
+    h(a: nat): nat := (if (a = 1) then { a } else { a }) * (a * a);
+    0`,
+  "a bound for a sum over a list of three": `
+    colour(c := (1 | 2 | 3)) := c;
+    same(a: int, b: int): int := if (a = b) then { 1 } else { 0 };
+    sum3(a: int, b: int, c: int): int := a + b + c;
+    score(n: int)<decides> := { 0 <= n; n <= 3; n };
+    count(x: int, a: int, b: int, c: int): score := sum3(same(x, a), same(x, b), same(x, c));
+    count2(x: int, a: int, b: int, c: int): score := sum3(for (y: (a, b, c)) { same(x, y) });
+    0`,
+  "a game of two players and two heaps": `
+    nat(n: int)<decides> := { n >= 0; n };
+    heaps(a: nat, b: nat) := (a, b);
+    upTo(lo: int, hi: int)<iterates>: int := { lo <= hi; lo | upTo[lo + 1, hi] };
+    moves(h: heaps)<iterates>: heaps := exists a, b {
+      (a, b) = h;
+      { n := upTo[1, a]; (a - n, b) } |
+      { n := upTo[1, b]; (a, b - n) }
+    };
+    winning(h: heaps)<decides>: heaps := one { next := moves[h]; lost[next]; next };
+    lost(h: heaps)<decides>: heaps := if (winning[h]) then { fail } else { h };
+    0`,
+  "two functions that call each other with two numbers": `
+    nat(n: int)<decides> := { n >= 0; n };
+    moves(a: nat, b: nat)<iterates> := { a > 0; (a - 1, b) } | { b > 0; (a, b - 1) };
+    win(a: nat, b: nat)<decides>: tuple := one { exists c, d { (c, d) = moves[a, b]; lost[c, d]; (c, d) } };
+    lost(a: nat, b: nat)<decides>: tuple := if (win[a, b]) then { fail } else { (a, b) };
+    all { win[2, 1] }`,
+  "three parameters of named values": `
+    bit(b := (0 | 1)) := b;
+    and(a: bit, b: bit): bit := a * b;
+    f(a: bit, b: bit, c: bit) := and(and(a, b), c);
+    f(1, 0, 1)`,
+  "a length that is counted by hand": `
+    nat(n: int)<decides> := { n >= 0; n };
+    full(xs: tuple)<decides> := { xs[0]; xs };
+    size(xs: tuple, i: nat): nat := if (xs[i]) then { 1 + size(xs, i + 1) } else { 0 };
+    f(xs: full) := xs[size(xs, 1)];
+    f((4, 5))`,
+  "the first answer of two calls": `
+    nat(n: int)<decides> := { n >= 0; n };
+    less(r: any, n: int)<decides> := exists a, b { r = (a, b); nat[a]; nat[b]; a + b < n; r };
+    moves(a: nat, b: nat)<iterates>: type{ r: any where less[r, a + b] } := { a > 0; (a - 1, b) } | { b > 0; (a, b - 1) };
+    f(a: nat, b: nat)<decides>: type{ r: any where less[r, a + b] } := one { moves[a, b] | moves[a, b] };
+    f(1, 1)`,
+  "a loop over all answers of a call": `
+    item(a: int, b: int)<decides> := { a < b; (a, b) };
+    list(ts: tuple)<decides> := { ts[0]; for (t: ts) { item[t] } };
+    gen(n: int)<iterates>: list := ((n, n + 1),) | ((n, n + 2), (n, n + 3));
+    end(j: list): int := j[0][1];
+    best(n: int): tuple := { o := all { gen[n] }; for (k: o) { end(k) } };
+    best(1)`,
+  "a list of rows with a declared range": `
+    item(k: int, n: int): tuple := (k, n);
+    items(ts: tuple)<decides> := for (t: ts) { item[t] };
+    cost(t: item): int := t[1];
+    sum(ts: items, i: int): int := if (t := ts[i]) then { cost(t) } else { 0 };
+    sum(((1, 5),), 0)`,
+  "all values with a test, of eight": `
+    // A family as relations. People are numbers from 1 to 8.
+    person(p := (1 | 2 | 3 | 4 | 5 | 6 | 7 | 8)) := p;
+    // one result per known parent; the pairs are (parent, child)
+    parentOf(c: person)<iterates>: person := exists p {
+      (p, c) = ((1, 3) | (2, 3) | (1, 5) | (2, 5) | (3, 6) | (4, 6) | (5, 7) | (6, 8));
+      p
+    };
+    childrenOf(p: person) := all { c: person; parentOf[c] = p; c };
+    0`,
+};
 const untrueMade: Readonly<Record<string, string>> = {
   "gives a value to a name outside its loop": `
     f(xs: tuple)<decides> := { exists y { r := for (x: xs) { y = x; x }; y = 1; r } }; 0`,
@@ -438,6 +542,20 @@ const untrueMade: Readonly<Record<string, string>> = {
       xs[0] = (a, b); r := for (k: xs) { t[k] }; r[0][0] } }; 0`,
   "uses a type that makes ever more types": `bad(t: any) := ((x: any)<decides> => { bad[bad[t]][x]; x });
     f(x: bad[int]): int := 1; 0`,
+  "counts one more than what is left of a tuple": `
+    nat(n: int)<decides> := { n >= 0; n };
+    size(xs: tuple, i: nat): nat := if (xs[i]) then { 1 + size(xs, i + 1) } else { 0 };
+    g(xs: tuple): any := { xs[0]; xs[size(xs, 1)] }; 0`,
+  "takes a row of a table for a number": `
+    table := ((1, 2), (3, 4));
+    f(s: int)<iterates>: int := { t: table; t[0] = s; t }; 0`,
+  "takes the item after the last of a row": `
+    item(k: int, n: int): tuple := (k, n);
+    items(ts: tuple)<decides> := for (t: ts) { item[t] };
+    f(ts: items, i: int): int := if (t := ts[i]) then { t[2] } else { 0 }; 0`,
+  "expects more of all answers than each one gives": `
+    gen(n: int)<iterates>: tuple := (n,) | ();
+    best(n: int): tuple := { o := all { gen[n] }; for (k: o) { k[0] } }; 0`,
 };
 /** Programs with a function that goes wrong, and the call that shows it. */
 const wrong: Readonly<Record<string, readonly [string, string]>> = {
@@ -574,22 +692,20 @@ describe("the proved checker", () => {
       expect(outcomeOf(source)).not.toBe("proved");
     },
   );
-  it.each(Object.entries({ ...proved, ...typed, ...made, ...dependent, ...accepting }))(
-    "proves %s",
-    { timeout: 120_000 },
-    (_, source) => {
-      // Functions that give one, as `list` does, are checked where they are used.
-      const proofs = proveProgram(source).filter(
-        ({ outcome }) =>
-          outcome.kind !== "unsupported" || !outcome.what.startsWith("it gives a function"),
-      );
-      expect(proofs.map(({ name, outcome }) => [name, outcome.kind])).toEqual(
-        proofs.map(({ name }) => [name, "proved"]),
-      );
-      // The proof is about a translation, so the Machine has to agree.
-      expect(proofs.flatMap((proof) => compare(source, proof, 30).problems)).toEqual([]);
-    },
-  );
+  it.each(
+    Object.entries({ ...proved, ...typed, ...made, ...dependent, ...accepting, ...ordinaryNeeds }),
+  )("proves %s", { timeout: 120_000 }, (_, source) => {
+    // Functions that give one, as `list` does, are checked where they are used.
+    const proofs = proveProgram(source).filter(
+      ({ outcome }) =>
+        outcome.kind !== "unsupported" || !outcome.what.startsWith("it gives a function"),
+    );
+    expect(proofs.map(({ name, outcome }) => [name, outcome.kind])).toEqual(
+      proofs.map(({ name }) => [name, "proved"]),
+    );
+    // The proof is about a translation, so the Machine has to agree.
+    expect(proofs.flatMap((proof) => compare(source, proof, 30).problems)).toEqual([]);
+  });
 
   const slow = { timeout: 60_000 };
   it("does not read a function that is given as a tuple", () => {
@@ -606,6 +722,23 @@ describe("the proved checker", () => {
     expect(f).toContain("gives: no answer");
     expect(g).not.toMatch(/no answer/i);
     expect(h).toContain("BUT NO ANSWER was found");
+  });
+  it("says loudly that a proved program has no answer", () => {
+    const source = `f(x: int)<iterates> := { x > x; x }; f[1]`;
+    const proofs = proveProgram(source);
+    const [f, program] = proofs.map((proof) => explain(source, proof, proofs));
+    expect(f).toContain("BUT IT NEVER HAS AN ANSWER");
+    expect(program).toContain("BUT IT HAS NO ANSWER");
+  });
+  it("approves a relation only after those that it can call", () => {
+    const [proof] = proveProgram("f(x: int): int := x; f[1]").slice(-1);
+    const code = proof?.code ?? [];
+    expect(code.length).toBeGreaterThan(1);
+    expect(approveAll(code)).toBe(true);
+    const lying = code.map((each, at) =>
+      at < code.length - 1 ? each : { ...each, body: { kind: "no" } as const },
+    );
+    expect(approveAll(lying)).toBe(false);
   });
   it("shows only the step, not another case, with a call that goes wrong", () => {
     const source = `cell(c: int)<decides> := { 0 <= c; c <= 2; c };

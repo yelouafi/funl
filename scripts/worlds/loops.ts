@@ -376,8 +376,25 @@ type Plan =
   | { readonly kind: "plain" }
   | { readonly kind: "search"; readonly at: number; readonly item: Item }
   | { readonly kind: "split"; readonly at: number; readonly either: Either };
+/**
+ * Whether each item is looked for at an index that is known, whatever is chosen before it. Then
+ * there is no need to go through the choices, of which three with eight ways make 512.
+ */
+const isPlain = (goals: readonly Goal[], known: Known, from = 0): boolean =>
+  goals.every((goal, at) => {
+    if (at < from) return true;
+    const before = goals.slice(0, at);
+    if (goal.kind === "item") return flow(before, known).known.has(goal.index);
+    if (goal.kind !== "or") return true;
+    return [goal.left, goal.right].every((branch) =>
+      isPlain([...before, ...steps(branch)], known, at),
+    );
+  });
 /** Where the first search through a tuple is, or a choice that leads to one. */
 function planFor(goals: readonly Goal[], known: Known): Plan {
+  return isPlain(goals, known) ? { kind: "plain" } : planOf(goals, known);
+}
+function planOf(goals: readonly Goal[], known: Known): Plan {
   for (const [at, goal] of goals.entries()) {
     if (goal.kind === "item") {
       const before = flow(goals.slice(0, at), known).known;
@@ -386,7 +403,7 @@ function planFor(goals: readonly Goal[], known: Known): Plan {
     }
     if (goal.kind === "or") {
       const branches = [goal.left, goal.right].map((branch) =>
-        planFor([...goals.slice(0, at), ...steps(branch), ...goals.slice(at + 1)], known),
+        planOf([...goals.slice(0, at), ...steps(branch), ...goals.slice(at + 1)], known),
       );
       if (branches.some(({ kind }) => kind !== "plain")) return { kind: "split", at, either: goal };
     }
@@ -435,6 +452,10 @@ function waysThrough(goal: Goal): number {
  * which makes 256 results. Of more persons than this only what is so of every answer is said.
  */
 const mostListed = 4;
+/** Whether goals choose among so many values and then test what they chose. */
+const isSearchOfMany = (goals: readonly Goal[]): boolean =>
+  goals.some((goal) => !isEquation(goal) && waysThrough(goal) === 1) &&
+  waysThrough(all(goals)) > mostListed;
 /** Goals before a search, apart from equations that wait for what it finds. */
 function divide(before: readonly Goal[], known: Known) {
   const { known: inside, waiting } = flow(before, known);
@@ -698,8 +719,7 @@ class Lowering {
     if (every !== null) return every;
     const plan = planFor(goals, known);
     if (this.givesSeveral(goals)) return this.collectAnswers(goals, use, whole, own, known);
-    const mayFail = goals.some((goal) => !isEquation(goal) && waysThrough(goal) === 1);
-    if (plan.kind === "plain" && mayFail && waysThrough(all(goals)) > mostListed)
+    if (plan.kind === "plain" && isSearchOfMany(goals))
       return this.collectAnswers(goals, use, whole, own, known);
     switch (plan.kind) {
       case "plain": {
