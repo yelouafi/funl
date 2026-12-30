@@ -727,7 +727,21 @@ function inherited({ helper, definition, body, inputs }: Member, library: Librar
       ...betweenNumbers(place(0), numbersIn(body)),
     ].map((claim) => each(place(inputs), claim));
   });
-  return distinct([...declared, ...givenAt(isResult, place(inputs), place), ...ofItems]);
+  const rows = rowLengths(body, library).map((claim) => each(place(inputs), claim));
+  return distinct([...declared, ...givenAt(isResult, place(inputs), place), ...ofItems, ...rows]);
+}
+/** What a loop such as `for (x: xs) { (x[0], x[1]) }` makes: here the length of an item is 2. */
+function rowLengths(body: Goal, library: Library): Conditions {
+  const goals = everyStep(body, library);
+  return goals.flatMap((goal) => {
+    if (goal.kind !== "for") return [];
+    const isItem = equalPlaces(goal.item, goals);
+    return goals.flatMap((step) =>
+      step.kind === "pack" && isItem.has(step.place)
+        ? [equal(length(place(0)), constant(BigInt(step.items.length)))]
+        : [],
+    );
+  });
 }
 const helperCounts: readonly Count[] = ["succeeds", "decides", "iterates"];
 /** Every choice of one item from each list, but no more than `most`. */
@@ -859,23 +873,26 @@ function proveGroup(
         const isDeclared = !takesAnything || count === "succeeds";
         const accepts = isDeclared ? definition.accepts : [[]];
         const gives = onlyOne(definition.gives);
-        const caseOf = (each: Conditions, given: Count): Case => {
+        const caseOf = (accepted: Conditions, given: Count): Case => {
           // A type that it calls may be its declared range, which callers may ask for.
           const calls = callsIn(member.body);
           const called = types.filter((type) => calls.has(type.name));
           const result = place(arity);
           const guessed = withGuesses
             ? [
-                ...guesses(arity, each, result, isIn(gives)(integer(result, false))),
+                ...guesses(arity, accepted, result, isIn(gives)(integer(result, false))),
                 // It is allowed to have no answer, but that is seldom meant.
                 ...(given === "succeeds" ? [] : [impossible]),
                 ...ofTypes(result, called),
-                ...aboutParts(arity, each, gives),
+                ...aboutParts(arity, accepted, gives),
                 ...betweenNumbers(result, numbersIn(member.body)),
+                ...definition.helpers
+                  .flatMap((loop) => rowLengths(loop.body, library))
+                  .map((claim) => each(result, claim)),
               ]
             : [];
           const found = guessed.filter((guess) => !gives.some((claim) => same(claim, guess)));
-          return { needs: each, count: given, gives, found };
+          return { needs: accepted, count: given, gives, found };
         };
         const declared = (
           split.functions ? accepts.flatMap((each) => byEmptiness(arity, each)) : accepts

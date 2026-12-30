@@ -325,8 +325,11 @@ Fixpoint first_some {A B} (f:A -> option B) xs : option B :=
 Definition which_row (w:world) : option query :=
   first_some (first_open w) (filter (fun c => match c with [] => false | _ => true end)
     (flat_map (fun f => match f with (Eq _ (Part (Tuple es) j),true) => [which_item w (Tuple es,j)] | _ => [] end) w)).
-(* The same for a question about a row, such as whether [plan[i][1]] is an integer. *)
+(* The same for a question about what is in a row, such as whether [plan[i][1]] is an integer.
+   A number in a row is mostly compared with something unknown, and then the row settles nothing. *)
+Definition asks_kind q := match q with IsInt _ | Each _ _ _ | Is _ _ => true | _ => false end.
 Definition row_asked (w:world) q : option query :=
+  if negb (asks_kind q) then None else
   first_some (first_open w) (filter (fun c => match c with [] => false | _ => true end)
     (flat_map (fun p => match written_out w (fst p) with Tuple _ => [which_item w p] | _ => [] end) (items_of [(q,true)] []))).
 Definition first_to_know w q :=

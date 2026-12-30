@@ -17,6 +17,13 @@ const flat = `nat(n: int)<decides> := { n >= 0; n };
   list(t: type) := ((xs: tuple)<decides> => for (x: xs) { t[x] });`;
 /** Programs of which every function is proved. */
 const proved: Readonly<Record<string, string>> = {
+  "a search in a table by the numbers in its rows": `
+    mark(m: int)<decides> := { (m = 1) | (m = 2); m };
+    cell(c: int)<decides> := { 0 <= c; c <= 2; c };
+    board(b: any)<decides> := exists c0, c1, c2, c3 { b = (c0, c1, c2, c3); for (c: b) { cell[c] } };
+    lines := ((0, 1), (2, 3), (0, 2), (1, 3), (0, 3), (1, 2));
+    wins(b: board, m: mark)<decides> := one { line: lines; b[line[0]] = m; b[line[1]] = m; m };
+    wins[(1, 0, 1, 2), 1]`,
   "a search in a table of rows that have a tuple in them": `${flat}
     task(name: nat, length: nat, needs: list[nat]) := (name, length, needs);
     plan := ((1, 3, ()), (2, 5, (1,)), (3, 2, (1,)), (4, 1, (2, 3)));
@@ -1008,6 +1015,8 @@ describe("the proved checker", () => {
     const text = pairs === undefined ? "" : explain(source, pairs, proofs);
     expect(text).toContain("pairs: proved");
     expect(text.split("gives:")[1]).not.toContain("the item[2]");
+    expect(text).toContain("length of the item = 2");
+    expect(text).toContain("for each item of the result, the item[1] is an integer");
   });
   it("gives a call that goes wrong in the core more time", { timeout: 60_000 }, () => {
     const source = `ten := (1, 2, 3, 4, 5, 6, 7, 8, 9, 10);
