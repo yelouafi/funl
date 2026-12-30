@@ -725,6 +725,32 @@ What the newcomer found out by using it:
 - **A program was proved, and had no answer.** A wrong equation made everything fail, and what always fails goes never wrong. That is true and
   misleading, so such a function is now reported as "proved …, BUT IT NEVER HAS AN ANSWER", and the program likewise.
 
+### An eighth newcomer
+
+The same test and the same rule again, for programs about a knight's moves, dominoes, a thermostat, a football league, a library, a roster, pixel images and
+regular expressions. The newcomer's first run with the new version proved **86 of 97** functions and types, 89%. I had written down that I expected 60 to 80%, so
+I was wrong again, in the other direction this time. The version from before the repairs proved 81 of the same 97. So
+these programs were easier for the checker than those of the seventh, and only 5 points are due to the repairs: just more than the 3 that would have meant that this has
+levelled off. Those 5 points are +7 in the roster and −2 in the images.
+
+**The −2 is something that I had broken.** `count` adds 1 to a number that isn't negative, and the checker failed to see that the sum isn't negative either. Better rules had
+given it so many facts about products that it gave up before it came to the two that matter. In a program of the fifth newcomer
+something else was lost in the same way. Both are proved again, not with a higher limit, but by looking first at the facts that are only about what is asked, and
+by not repeating for `x` what is said of `t[0]` if they are equal. My own tests had not noticed either.
+
+Of the 11 that weren't proved none was wrong. 2 causes were types that say too little, such as `reverse(xs: tuple): tuple` for a list of
+greys. The others were gaps, and are closed: loops within loops over numbers in a range, a function type with a name of its own, and a loop in rounds,
+each of which moves on through a text. So a matcher for regular expressions that backtracks is proved now, with a type that says only that a match ends
+between its start and the end of the text.
+
+The random calls (4,192, and 23,541 printed facts) showed nothing false. Of 12 mistakes that were put in, 3 were shown with a call and 3 were only
+"not proved". For two of those three a failing call exists, which the newcomer found by hand. Their wish was that _not proved_ would tell whether the program or the
+checker is at fault. So the search for a failing call now starts from what the types say, with numbers at the limits and rows of the
+declared form, and goes on from the calls that come closest to the case where the checker gave up. It finds `step[(59, 60), 58]`, the only corner where
+`t + 3` leaves a range that ends at 60. Of the same 12 mistakes 5 are shown with a call now, 1 (a list that never gets shorter) with the endless call, and 1 is
+"never has an answer", which the checker proves. **The other 5 are mistakes that no type mentions**, such as heating where it should cool. No checker of this
+kind can find them.
+
 ### Right programs, made at random
 
 Newcomers are few, and each takes hours. So a [generator](../../scripts/worlds/randomOrdinary.ts) writes programs in their style that are
@@ -736,7 +762,7 @@ repaired their causes. For four other seeds I only ever looked at the totals:
 | -------------------------------------- | -------------- | ---------- |
 | before the generator was used          | 999 of 1,080   | 81         |
 | after the repairs for other seeds      | 1,067 of 1,080 | 13         |
-| HELDOUT                                |                |            |
+| after the seventh newcomer             | 1,071 of 1,080 | 9          |
 
 This says that the repairs are general within that style. It doesn't say that newcomers write in that style, and
 the generator knows only what I thought of.
@@ -773,7 +799,10 @@ Not proved, though right:
   the checker goes through all lists that can come out. Up to four colours that comes first, up to eight only if nothing else
   helps, and with more it only knows what is so of every item,
 - a function that ends for a reason that isn't a size, a length, a
-  number, a sum of two of those, or how far a number is from another one or from a number in the program,
+  number, a sum of two of those, how far a number is from another one or from a number in the program, or a number of rounds with
+  such a distance in each,
+- what neighbours in a list have to do with each other, such as `xs[i] < xs[i + 1]` for all i, if the list is made with `+`. With a
+  list of pairs, `(1, (2, (3, ())))`, a recursive type can say that, and it is proved,
 - most facts about products. That `x * x`, `(x - y) * (x - y)` and `(x + 1) * (y + 1) - x * y` (for
   natural x and y) aren't negative is found, and that of `x * y * z`, but not that of `(x + 2 * y) * (x + 2 * y)`,
 - what calls a function that is reported WRONG or not proved, also where
