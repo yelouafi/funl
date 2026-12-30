@@ -612,6 +612,11 @@ Proof.
       unfold sat in S. rewrite forallb_forall in S. specialize (S _ Hq). unfold fact_holds in *.
       cbn [fst snd holds] in *. rewrite <- E. exact S.
 Qed.
+Lemma same_as_sat w a b : sat en w -> eval en a = eval en b -> sat en (same_as w a b).
+Proof.
+  intros S E. unfold same_as, sat. cbn [forallb]. apply andb_true_iff; split; [|now apply copies_sat].
+  unfold fact_holds. cbn [fst snd holds]. rewrite E. now rewrite (proj2 (val_eqb_true _ _) eq_refl).
+Qed.
 Lemma about_item_sat w p : sat en w -> sat en (about_item w p).
 Proof.
   intros S. destruct p as [t j]. unfold about_item.
@@ -628,22 +633,30 @@ Proof.
     { assert (Q: b = true -> eval en a = eval en b0).
       { intros ->. unfold sat in S. rewrite forallb_forall in S. specialize (S _ Hq). unfold fact_holds in S. cbn [fst snd holds] in S.
         apply eqb_prop in S. now apply val_eqb_true in S. }
-      destruct b0; try destruct F; destruct b; try destruct F; specialize (Q eq_refl).
-      2:{ destruct (exp_eqb t a) eqn:E; [|destruct F]. apply exp_eqb_true in E as <-.
-        assert (R: eval en (item_of (Tuple es) j) = eval en (Part t j)) by (rewrite item_of_eval; cbn [eval] in *; now rewrite Q).
-        destruct F as [<-|F].
-        - unfold fact_holds. cbn [fst snd holds]. rewrite R. now rewrite (proj2 (val_eqb_true _ _) eq_refl).
-        - pose proof (copies_sat _ _ _ S R) as C. unfold sat in C. rewrite forallb_forall in C. exact (C _ F). }
-      destruct (exp_eqb j a) eqn:E; [|destruct F]. apply exp_eqb_true in E as <-. rename Q into S'.
-      assert (Q: eval en (item_of t (Const z)) = eval en (Part t j)) by (rewrite item_of_eval; cbn [eval] in *; now rewrite S').
-      destruct F as [<-|F].
-      - unfold fact_holds. cbn [fst snd holds]. rewrite Q. now rewrite (proj2 (val_eqb_true _ _) eq_refl).
-      - pose proof (copies_sat _ _ _ S Q) as C. unfold sat in C. rewrite forallb_forall in C. exact (C _ F). }
+      assert (K: forall known, eval en known = eval en (Part t j) -> In f (same_as w known (Part t j)) -> fact_holds en f = true).
+      { intros known R I'. pose proof (same_as_sat _ _ _ S R) as C. unfold sat in C. rewrite forallb_forall in C. exact (C _ I'). }
+      assert (L: b = true -> In f (if exp_eqb t a then same_as w (Part b0 j) (Part t j)
+                  else if exp_eqb t b0 then same_as w (Part a j) (Part t j) else []) -> fact_holds en f = true).
+      { intros B' F'. specialize (Q B'). destruct (exp_eqb t a) eqn:E.
+        - apply exp_eqb_true in E as <-. apply (K _) in F'; [exact F'|]. cbn [eval]. now rewrite Q.
+        - destruct (exp_eqb t b0) eqn:E'; [|destruct F']. apply exp_eqb_true in E' as <-.
+          apply (K _) in F'; [exact F'|]. cbn [eval]. now rewrite Q. }
+      destruct b0; destruct b; try (now destruct F); try (exact (L eq_refl F)); specialize (Q eq_refl); clear L.
+      - destruct (exp_eqb j a) eqn:E; [|destruct F]. apply exp_eqb_true in E as <-.
+        apply (K _) in F; [exact F|]. rewrite item_of_eval; cbn [eval] in *; now rewrite Q.
+      - destruct (exp_eqb t a) eqn:E; [|destruct F]. apply exp_eqb_true in E as <-.
+        apply (K _) in F; [exact F|]. rewrite item_of_eval; cbn [eval] in *; now rewrite Q. }
     destruct b; try destruct F.
     destruct (exp_eqb t e) eqn:E; [|destruct F]. destruct F as [<-|[]]. apply exp_eqb_true in E as <-.
     unfold sat in S. rewrite forallb_forall in S. specialize (S _ Hq). unfold fact_holds in S. cbn [fst snd holds] in S.
     apply eqb_prop in S. rewrite forallb_forall in S. specialize (S _ I). unfold fact_holds. cbn [fst snd].
     rewrite (subst_holds _ _ _ _ (placed_item en (Part t j))). exact S.
+Qed.
+Lemma at_known_place_sat w a b : sat en w -> eval en a = eval en b -> sat en (at_known_place w a b).
+Proof.
+  intros S E. unfold at_known_place. destruct b; try reflexivity. destruct b1; try reflexivity.
+  unfold sat. cbn [forallb]. rewrite andb_true_r. unfold fact_holds. cbn [fst snd holds].
+  rewrite item_of_eval,(known_value_eval _ _ S),E. cbn [eval]. now rewrite (proj2 (val_eqb_true _ _) eq_refl).
 Qed.
 Lemma across_sat w : sat en w -> sat en (across w).
 Proof.
@@ -658,7 +671,8 @@ Proof.
   assert (E: eval en a = eval en b).
   { unfold sat in S. rewrite forallb_forall in S. specialize (S _ Hq). unfold fact_holds in S.
     cbn [fst snd holds] in S. apply eqb_prop in S. now apply val_eqb_true. }
-  assert (C: sat en (copies w a b ++ copies w b a)) by (apply sat_app; now apply copies_sat).
+  assert (C: sat en (at_known_place w a b ++ copies w a b ++ copies w b a))
+    by (apply sat_app; [now apply at_known_place_sat|apply sat_app; now apply copies_sat]).
   unfold sat in C. rewrite forallb_forall in C. exact (C _ F).
 Qed.
 Lemma with_items_sat ps : forall w, sat en w -> sat en (with_items ps w).

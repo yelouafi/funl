@@ -96,7 +96,8 @@ Fixpoint exp_eqb (a b:exp) : bool :=
   | Const x,Const y => (x =? y)%Z
   | Tuple xs,Tuple ys => (fix go xs ys := match xs,ys with
       | [],[] => true | x::xs,y::ys => exp_eqb x y && go xs ys | _,_ => false end) xs ys
-  | Part x i,Part y j | Join x i,Join y j => exp_eqb x y && exp_eqb i j
+  | Part x i,Part y j => exp_eqb i j && exp_eqb x y
+  | Join x i,Join y j => exp_eqb x y && exp_eqb i j
   | Len x,Len y | Size x,Size y => exp_eqb x y
   | Op o x y,Op p u v => op_eqb o p && exp_eqb x u && exp_eqb y v
   | Res f xs i k,Res g ys j l => target_eqb f g && index_eqb i j && (k =? l) &&
@@ -521,6 +522,8 @@ Definition copies w a b : world :=
     | (Each u q t,true) => if exp_eqb a u then [(Each b q t,true)] else []
     | (Is k es,t) => if existsb (exp_eqb a) es then [(Is k (map (swap a b) es),t)] else []
     | _ => [] end) w.
+(* `known` and `other` are the same, and so is what is known of them. *)
+Definition same_as w known other : world := (Eq other known,true)::copies w known other.
 Definition about_item w (p:exp * exp) : world :=
   let (t,j) := p in
   match decide_plain w (Le (Const 0) j),decide_plain w (Le (Len t) j) with
@@ -529,16 +532,23 @@ Definition about_item w (p:exp * exp) : world :=
       flat_map (fun f => match f with
         | (Each u q b,true) => if exp_eqb t u then [(subst_query (for_item (Part t j)) q,b)] else []
         | (Eq a (Const k),true) =>
-            if exp_eqb j a then (Eq (Part t j) (item_of t (Const k)),true)::copies w (item_of t (Const k)) (Part t j) else []
+            if exp_eqb j a then same_as w (item_of t (Const k)) (Part t j) else []
         (* If t is a tuple (a, b), t[1] is b. *)
         | (Eq a (Tuple es),true) =>
-            if exp_eqb t a then (Eq (Part t j) (item_of (Tuple es) j),true)::copies w (item_of (Tuple es) j) (Part t j) else []
+            if exp_eqb t a then same_as w (item_of (Tuple es) j) (Part t j) else []
+        (* Tuples that are the same have the same items. *)
+        | (Eq a b,true) =>
+            if exp_eqb t a then same_as w (Part b j) (Part t j)
+            else if exp_eqb t b then same_as w (Part a j) (Part t j) else []
         | _ => [] end) w
   | _,_ => []
   end.
+(* With i = 0, an equation with ((1, 2), (3, 4))[i] is one with (1, 2). *)
+Definition at_known_place w a b : world :=
+  match b with Part (Tuple es) i => [(Eq a (item_of (Tuple es) (known_value w i)),true)] | _ => [] end.
 Definition across w : world :=
   flat_map (fun f => match f with
-    | (Eq a b,true) => copies w a b ++ copies w b a
+    | (Eq a b,true) => at_known_place w a b ++ copies w a b ++ copies w b a
     (* What is so of every item of (a, b) is so of a and of b. *)
     | (Each (Tuple es) q t,true) => map (fun e => (subst_query (for_item e) q,t)) es
     | _ => [] end) w ++ w.

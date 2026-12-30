@@ -223,4 +223,7 @@ let answer text =
 let () = Js_of_ocaml.Js.export "answer" (Js_of_ocaml.Js.wrap_callback (fun text ->
   Js_of_ocaml.Js.string (try answer (Js_of_ocaml.Js.to_string text) with
     | Bad what -> "error: expected " ^ what
-    | Stack_overflow -> "error: stack overflow")))
+    | Clock.Over -> "error: out of time"
+    | Stack_overflow -> "error: stack overflow")));
+  Js_of_ocaml.Js.export "stopWhen" (Js_of_ocaml.Js.wrap_callback (fun is_over ->
+    Clock.is_over := fun () -> Js_of_ocaml.Js.to_bool (Js_of_ocaml.Js.Unsafe.fun_call is_over [||])))

@@ -18,8 +18,20 @@ version() {
   mkdir -p "$1" && cp glue.ml "$1"
   coqc -R . Worlds "$2.v" && mv worlds.ml "$1" && rm -f worlds.mli
   printf '%s\n' "$3" > "$1/numbers.ml"
+  # Terms share most of their parts, so the version for searching looks first
+  # whether two are the same object. Nothing relies on that version.
+  if [ "$1" = quick ]; then
+    sed -i 's/^let rec exp_eqb a b =$/& a == b ||/' "$1/worlds.ml"
+    grep -q 'exp_eqb a b = a == b' "$1/worlds.ml"
+  fi
+  # Only that version stops when time is over.
+  cat > "$1/clock.ml" <<'END'
+exception Over
+let is_over = ref (fun () -> false)
+let next_world world = if !is_over () then raise Over else world
+END
   (cd "$1" && ocamlfind ocamlc -w -a -package js_of_ocaml -linkpkg \
-    worlds.ml numbers.ml glue.ml -o worlds.byte)
+    clock.ml worlds.ml numbers.ml glue.ml -o worlds.byte)
   js_of_ocaml --opt 3 "$1/worlds.byte" -o "$1.cjs"
 }
 version worlds Extract 'open Worlds

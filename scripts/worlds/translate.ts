@@ -718,11 +718,10 @@ function acceptedBy(
   };
   const readWhole = () => readAll(matches, inside, { ...start, single: true });
   const apart = readApart();
-  // A type with alternatives is taken as a whole in the declared range, so
-  // it is here too: then the one says of a value just what the other does.
-  // Two parameters with four alternatives each would have sixteen together.
-  const mostApart = lambda.range === undefined ? mostReadings : 1;
-  const whole = apart === null || apart.length > mostApart ? readWhole() : apart;
+  // A type with alternatives is taken as a whole, as in a declared range: then
+  // the one says of a value just what the other does. Two parameters with four
+  // alternatives each would have sixteen together, and what they reject far more.
+  const whole = apart === null || apart.length > 1 ? readWhole() : apart;
   const readings = apart === null || whole.length < apart.length ? whole : apart;
   if (readings.length > mostReadings)
     throw new Unsupported("this many alternatives in a parameter");

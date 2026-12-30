@@ -448,6 +448,7 @@ const known = new Map<string, Tree>();
 const mostKnown = 5_000;
 class GaveUp extends Error {}
 const tooDeep = "the checker ran out of stack";
+const outOfTime = "error: out of time";
 let questionsLeft = Infinity;
 let searchEnds = Infinity;
 /** Ask nothing new after so many seconds. What is found by then can still be approved. */
@@ -459,6 +460,7 @@ let wasStopped = false;
 export const isSearchStopped = (): boolean => wasStopped;
 /** Whether the time for all of the search is over. */
 export const isTimeOver = (): boolean => Date.now() > searchEnds;
+quick.stopWhen(isTimeOver);
 /** Search with a part of the time that is left, so that one slow function leaves some for others. */
 export function withinShare<Result>(share: number, search: () => Result): Result {
   const before = searchEnds;
@@ -493,11 +495,11 @@ function ask(request: string): Tree {
   if (questionsLeft-- <= 0) throw new GaveUp();
   const before = known.get(request);
   if (before !== undefined) return before;
-  if (isTimeOver()) {
+  const text = isTimeOver() ? outOfTime : quick.answer(request);
+  if (text === outOfTime) {
     wasStopped = true;
     throw new GaveUp();
   }
-  const text = quick.answer(request);
   // A search that goes too deep has no answer, like one that takes too long.
   if (text === "error: stack overflow") throw new GaveUp(tooDeep);
   if (text.startsWith("error:")) throw new Error(`The checker said: ${text}`);

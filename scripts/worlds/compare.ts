@@ -299,9 +299,15 @@ const mostTries = 3_000;
 const mostInRound = 5;
 /**
  * Values that a type of the program accepts. They are grown from small ones,
- * since the parts of such a value are often accepted too.
+ * since the parts of such a value are often accepted too. `inner` are values of
+ * the types before it, as a record may hold a list of other records.
  */
-function acceptedBy(code: readonly Relation[], layout: Layout, isMade: boolean): readonly Value[] {
+function acceptedBy(
+  code: readonly Relation[],
+  layout: Layout,
+  isMade: boolean,
+  inner: readonly Value[],
+): readonly Value[] {
   let triesLeft = mostTries;
   /**
    * With any small integers before it, as in `sorted_from[low, xs]`, or after
@@ -317,7 +323,7 @@ function acceptedBy(code: readonly Relation[], layout: Layout, isMade: boolean):
     return false;
   };
   const found: Value[] = [];
-  let parts: readonly Value[] = [0n, 1n, 2n, [], [0n, 1n], [1n, 0n]];
+  let parts: readonly Value[] = [0n, ...inner, 1n, 2n, [], [0n, 1n], [1n, 0n]];
   let lengths: readonly number[] = [1, 2, 3];
   const tried = new Set<string>();
   for (let round = 0; round < 3 && found.length < mostAccepted; round++) {
@@ -341,6 +347,13 @@ function acceptedBy(code: readonly Relation[], layout: Layout, isMade: boolean):
   }
   return found;
 }
+/** How many of the types before it a type may have inside. */
+const mostInner = 3;
+/** The first and the last tuple that was found and isn't empty. */
+function shortAndLong(values: readonly Value[]): readonly Value[] {
+  const tuples = values.filter((value) => typeof value !== "bigint" && value.length > 0);
+  return [...new Set([...tuples.slice(0, 1), ...tuples.slice(-1)])];
+}
 /** Small values, and some that each of the program's own types accepts. */
 export function samplesFor(code: readonly Relation[]): readonly Value[] {
   const typesOf = (relation: Relation): readonly (readonly [string, Layout])[] => {
@@ -348,15 +361,20 @@ export function samplesFor(code: readonly Relation[]): readonly Value[] {
     const layout = typeLayout(relation);
     return layout === null ? [] : [[relation.name, layout]];
   };
-  const typed = code.flatMap((relation, at) =>
-    typesOf(relation)
+  const typed: (readonly Value[])[] = [];
+  // The newest type comes first here, but is looked at last.
+  for (const [at, relation] of [...code.entries()].reverse()) {
+    const inner = typed.slice(0, mostInner).flatMap(shortAndLong);
+    const found = typesOf(relation)
       .filter(([name]) => !name.includes("."))
       .map(([name, layout]) => {
-        const values = accepted.get(layout) ?? acceptedBy(code.slice(at), layout, isMadeType(name));
+        const values =
+          accepted.get(layout) ?? acceptedBy(code.slice(at), layout, isMadeType(name), inner);
         accepted.set(layout, values);
         return values;
-      }),
-  );
+      });
+    typed.unshift(...found);
+  }
   // One of each in turn, so that no type has to wait for another.
   const mixed = Array.from({ length: mostAccepted }, (_, at) => [
     ...typed.flatMap((values) => {

@@ -365,7 +365,9 @@ Proof.
   { assert (T: forall u, sat en u -> sat en ((q,b)::u)).
     { intros u U. unfold sat. cbn [forallb]. unfold fact_holds at 1. cbn [fst snd]. rewrite (decide_sound _ _ _ _ S D),eqb_reflx. exact U. }
     destruct (tells_length (q,b)); [exact (IHfuel _ _ _ L (T _ S) E)|exact (IHfuel _ _ _ (T _ L) S E)]. }
-  cbv zeta in E. destruct (holds en q) eqn:Q.
+  (* It doesn't matter what the world is split on. *)
+  cbv zeta in E. remember (first_to_know (learnt ++ w) q) as other eqn:O. clear O F D q. rename other into q.
+  destruct (holds en q) eqn:Q.
   - assert (S': sat en ((q,true)::consequences (learnt ++ w) library own cur q ++ w)).
     { unfold sat. cbn [app forallb]. rewrite forallb_app. unfold fact_holds at 1. cbn [fst snd].
       rewrite Q. cbn [Bool.eqb andb]. apply andb_true_iff; split; [|exact S]. eapply consequences_sat; eauto. }
@@ -638,11 +640,12 @@ Qed.
 Lemma by_cases_sound w why : sat en w -> by_cases w why <> Good tt.
 Proof.
   intros S. unfold by_cases. set (items := unique_parts _). destruct (filter _ _); [discriminate|]. destruct (first_some _ _); [discriminate|].
-  destruct (absurd _) eqn:A; [|discriminate]. intros _. exact (absurd_sound en _ (with_items_sat en _ _ S) A).
+  destruct (absurd _) eqn:A; [|discriminate]. intros _. refine (absurd_sound en _ (with_items_sat en _ _ _) A). now apply across_sat,across_sat.
 Qed.
 Lemma with_types_sound n f w : sat en w -> with_types rest (promises r) (measure p) n f w = Good tt -> f w = Good tt.
 Proof.
-  intros Sw H. unfold with_types in H. destruct (f w) as [[]|[]]; auto; try discriminate. exfalso.
+  intros Sw H. unfold with_types, next_world in H. destruct (f w) as [[]|[]]; auto; try discriminate.
+  unfold look_closer in H. destruct (which_row w); [discriminate|]. exfalso.
   apply unfold_sound in H; [exact (by_cases_sound _ _ Sw H)|exact Sw|]. unfold of_types. set (all := with_items _ (across w)) in *.
   assert (Sa: sat en all) by now apply with_items_sat,across_sat.
   unfold sat in *. rewrite forallb_forall in *. intros x X. apply Sa. set (l := _ ++ _) in X.

@@ -449,7 +449,7 @@ const wrong: Readonly<Record<string, readonly [string, string]>> = {
      f(s: stock, key: nat, wanted: nat)<decides>: stock := {
        (if (exists r { r = one { x: s; x[0] = key; x } }) then { r[1] } else { 0 }) >= wanted;
        for (r: s) { if (r[0] = key) then { (key, r[1] - wanted) } else { r } } }; 0`,
-    "f[((1, 1), (1, 0)), 1, 1] gets stuck",
+    "f[((0, 1), (0, 0)), 0, 1] gets stuck",
   ],
   "forgets the last month": [
     `nat(x: int)<decides> := { x >= 0; x };
@@ -617,7 +617,7 @@ describe("the proved checker", () => {
       /WRONG: f\[.*\n {2}line 3: `: cell`, at `c <= 2` in line 1\n.*\nthe program/,
     );
   }, 60_000);
-  it("doesn't name a reason that it can't know", () => {
+  it("names the step in a type of a type, and says when no call was found", () => {
     const source = `cell(c: int)<decides> := { 0 <= c; c <= 2; c };
       row(b: any)<decides> := exists x, y { b = (x, y); cell[x]; cell[y]; b };
       grid(g: any)<decides> := exists r, s { g = (r, s); row[r]; row[s]; g };
@@ -625,8 +625,9 @@ describe("the proved checker", () => {
       h(a: int, b: int where exists c { if (c = b) then { 1 } else { 1 = 2 } }): int := 1; 0`;
     const proofs = proveProgram(source);
     const text = proofs.map((proof) => explain(source, proof, proofs)).join("\n");
+    // f[((1, 0), (2, 2))] would be (1, 4).
     expect(text).toMatch(
-      /WRONG: f\[.*\n.*\n {2}the checker gave up here, which may not be the reason/,
+      /WRONG: f\[.*\n {2}line 4: `: row`, at `c <= 2` in line 1\n {2}this may fail/,
     );
     expect(text).toMatch(/h's conditions: not proved[^]*no call that its types accept was found/);
   }, 60_000);

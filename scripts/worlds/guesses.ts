@@ -116,19 +116,33 @@ function guessesOfAny(inputs: number, needs: Conditions, result: Term): readonly
   ]);
 }
 
+/** The numbers inside of tuples that claims speak of, such as those of a position (x, y). */
+const integerParts = (claims: Conditions): readonly Term[] =>
+  distinct(
+    claims.flatMap((claim) =>
+      claim.kind === "integer" && claim.truth && claim.of.kind === "part" ? [claim.of] : [],
+    ),
+  );
+const sumOf = (terms: readonly Term[]): Term | null =>
+  terms.length < 2 || terms.length > mostParts ? null : terms.reduce(plus);
 /**
  * How the numbers in a result such as `(n / 10, n % 10)` compare with the arguments, for
  * a result that is declared to have such parts.
  */
 export function aboutParts(inputs: number, needs: Conditions, gives: Conditions): Conditions {
   const [integers] = split(inputs, needs);
-  const parts = gives.flatMap((claim) =>
-    claim.kind === "integer" && claim.truth && claim.of.kind === "part" ? [claim.of] : [],
-  );
+  const parts = integerParts(gives);
   if (parts.length > mostParts) return [];
-  return parts.flatMap((of) =>
-    integers.flatMap((other) => [atMost(of, other), atMost(other, of, false)]),
-  );
+  // A move takes something from one part or the other, so their sum gets smaller.
+  const [before, after] = [sumOf(integerParts(needs)), sumOf(parts)];
+  return [
+    ...parts.flatMap((of) =>
+      integers.flatMap((other) => [atMost(of, other), atMost(other, of, false)]),
+    ),
+    ...(before === null || after === null
+      ? []
+      : [atMost(after, before), atMost(before, after, false)]),
+  ];
 }
 
 /** The single values in the result of a helper. */
@@ -172,6 +186,16 @@ export function helperGuesses(
   }
   const whole = place(inputs);
   const left = remaining(helper);
+  const parts = partsOf(helper);
+  // A search gives an index and what it found there.
+  const found =
+    tuple === null
+      ? []
+      : parts.flatMap((at) =>
+          parts.flatMap((value) =>
+            same(at, value) ? [] : [equal(value, { kind: "part", tuple: place(tuple), index: at })],
+          ),
+        );
   return distinct([
     ...(result === "tuple"
       ? [
@@ -180,7 +204,8 @@ export function helperGuesses(
           equal(length(whole), left),
         ]
       : []),
-    ...partsOf(helper).flatMap((value) => [
+    ...found,
+    ...parts.flatMap((value) => [
       ...guesses(inputs, needs, value, isTuple),
       ...like(value),
       ...ofTypes(value, types),
@@ -321,11 +346,15 @@ export const byEmptiness = (arity: number, accepts: Conditions): readonly Condit
 
 /** With more numbers than this in tuples there are too many pairs to try. */
 const mostParts = 3;
-/** What may get smaller at each recursive call of a function. Simple first. */
+/**
+ * What may get smaller at each recursive call of a function. Simple first. `looked` are the
+ * tuples in which it looks for an item, and at which index.
+ */
 export function measures(
   arity: number,
   needs: Conditions,
   numbers: readonly bigint[] = [],
+  looked: readonly (readonly [Term, Term])[] = [],
 ): readonly (readonly Term[])[] {
   const [integers, others] = split(arity, needs);
   const single = [...integers, ...others.map(size)];
@@ -342,14 +371,13 @@ export function measures(
   /** The square of the distance, which says how far they are apart, whichever is larger. */
   const apart = (left: Term, right: Term): Term => times(minus(left, right), minus(left, right));
   // The same with numbers inside of a tuple, such as a position (x, y).
-  const parts = distinct(
-    needs.filter((claim) => claim.kind === "integer" && claim.truth && claim.of.kind === "part"),
-  ).flatMap((claim) => (claim.kind === "integer" ? [claim.of] : []));
+  const parts = integerParts(needs);
   const ofParts =
     parts.length > mostParts
       ? []
       : [
           ...parts.map((item) => [item]),
+          ...sums(parts),
           ...[
             ...among(parts),
             ...parts.flatMap((part) => integers.map((to) => [part, to] as const)),
@@ -359,11 +387,15 @@ export function measures(
             [apart(left, right)],
           ]),
         ];
+  const isPart = ([tuple]: readonly [Term, Term]): boolean => tuple.kind === "part";
   return [
     ...single.map((term) => [term]),
     ...others.map((other) => [length(other)]),
     ...pairs((left, right) => [minus(left, right)], integers),
     ...others.flatMap((left) => integers.map((right) => [minus(length(left), right)])),
+    ...distinct(looked.filter(isPart).map(([of, index]) => minus(length(of), index))).map(
+      (term) => [term],
+    ),
     ...sums(others.map(length)),
     ...sums(single),
     ...pairs((left, right) => [left, right], single),

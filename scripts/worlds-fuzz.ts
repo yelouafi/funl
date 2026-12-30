@@ -1,6 +1,6 @@
 // Random funl programs. Whatever is proved of them has to be true on the
 // Machine: that a call ends, how many answers it has and which.
-// node scripts/worlds-fuzz.ts [seed] [programs] [--types | --values | --tests | --misread]
+// node scripts/worlds-fuzz.ts [seed] [programs] [--types | --values | --tests | --ordinary | --misread]
 import { parse } from "../src/index.ts";
 import { compare } from "./worlds/compare.ts";
 import {
@@ -15,6 +15,7 @@ import {
 import { randomMisread } from "./worlds/misread.ts";
 import { findCall } from "./worlds/explain.ts";
 import { proveProgram, unprovedCallee } from "./worlds/prove.ts";
+import { ordinaryProgram } from "./worlds/randomOrdinary.ts";
 import { testProgram } from "./worlds/randomTests.ts";
 import { typedProgram } from "./worlds/randomTypes.ts";
 import { valueProgram } from "./worlds/randomValues.ts";
@@ -27,6 +28,8 @@ const withTypes = process.argv.includes("--types");
 const withValues = process.argv.includes("--values");
 /** Only types that are tests, and functions that take them. */
 const withTests = process.argv.includes("--tests");
+/** Only programs as people write them, which are right: what isn't proved is a gap. */
+const thatAreRight = process.argv.includes("--ordinary");
 /** Programs from the examples too, with types that are read wrongly on purpose. */
 const withMisreading = process.argv.includes("--misread");
 
@@ -326,13 +329,15 @@ for (let at = 0; at < wanted; at++) {
         () => testProgram({ chance, one }),
         () => valueProgram({ chance, one }),
       ])()
-    : withTests
-      ? testProgram({ chance, one })
-      : withValues
-        ? valueProgram({ chance, one })
-        : withTypes
-          ? typedProgram({ chance, one })
-          : program();
+    : thatAreRight
+      ? ordinaryProgram({ chance, one })
+      : withTests
+        ? testProgram({ chance, one })
+        : withValues
+          ? valueProgram({ chance, one })
+          : withTypes
+            ? typedProgram({ chance, one })
+            : program();
   try {
     parse(source);
   } catch (error) {

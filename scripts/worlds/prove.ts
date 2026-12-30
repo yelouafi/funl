@@ -13,6 +13,7 @@ import {
   moveAll,
   moveClaim,
   moveTerm,
+  part,
   place,
   same,
   size,
@@ -54,7 +55,7 @@ import {
 } from "./guesses.ts";
 import type { KnownType } from "./guesses.ts";
 import type { Helper } from "./loops.ts";
-import { callsIn, equalPlaces, numbersIn, returningIn, steps } from "./loops.ts";
+import { callsIn, equalPlaces, goalsIn, lookups, numbersIn, returningIn, steps } from "./loops.ts";
 import { typesIn } from "./meaning.ts";
 import type { Assumed, Conditions } from "./meaning.ts";
 import { callsRun, givesFunction, isDefinition, runsNoDeeper, translate } from "./translate.ts";
@@ -522,11 +523,12 @@ function ofPlaces(claims: Conditions, goals: readonly Goal[]): Conditions {
 }
 /**
  * What a loop such as the one in `one { moves[s] }` may give: what is declared for the function
- * that it is in, and what the call gives that its result comes from.
+ * that it is in, and what the call gives that its result comes from. In
+ * `one { best[s] | moves[s] }` there are two such calls, and what only one gives is refused.
  */
 function inherited({ helper, definition, body, inputs }: Member, library: Library): Conditions {
   if (helper === undefined || helper.parts !== null || helper.item !== undefined) return [];
-  const goals = stepsWith(body, library);
+  const goals = stepsWith({ kind: "and", goals: goalsIn(body) }, library);
   const isResult = equalPlaces(inputs, goals);
   const declared =
     helper.caller === definition.name
@@ -567,7 +569,11 @@ function choices<T>(lists: readonly (readonly T[])[], most: number): readonly (r
 const mostNumbers = 5;
 const measuresOf = ({ arity, accepts, body }: Definition): ReturnType<typeof measures> => {
   const numbers = [...new Set(numbersIn(body))];
-  return measures(arity, common(accepts), numbers.length > mostNumbers ? [] : numbers);
+  const looked = lookups(body, arity).map(([{ place: of, path }, index]) => {
+    const tuple = path.reduce<Term>((term, at) => part(term, Number(at)), place(of));
+    return [tuple, place(index)] as const;
+  });
+  return measures(arity, common(accepts), numbers.length > mostNumbers ? [] : numbers, looked);
 };
 /**
  * Measures for a group. A function and the loops in it get smaller together
@@ -594,7 +600,13 @@ function groupMeasures(
   const lists = functions.map(({ definition }) =>
     measuresOf(definition).filter(({ length }) => length === 1),
   );
-  const shared = choices(lists, 40);
+  // Functions that call each other mostly take the same kind of thing, and make it smaller.
+  const [measuresOfFirst = []] = lists;
+  const alike = measuresOfFirst.flatMap((_, at) => {
+    const chosen = lists.flatMap((list) => list.slice(at, at + 1));
+    return chosen.length === lists.length ? [chosen] : [];
+  });
+  const shared = distinct([...alike, ...choices(lists, 40)]);
   const orders = functions.length > 1 ? [functions, [...functions].reverse()] : [functions];
   return orders.flatMap((order) =>
     shared.map((chosen) =>
@@ -1137,7 +1149,7 @@ function searchRounds(
   }
   return best;
 }
-/** What one function, or a few that call each other, may take of the time that is left. */
+/** What a function, or a few that call each other, may take of the time that is left if more follow. */
 const mostOfTime = 1 / 3;
 /** One round. What `learnFrom` has set decides what is tried. */
 function searchProofs(
@@ -1224,8 +1236,9 @@ function searchProofs(
     return proofs.filter(({ name }) => !rests.some((rest) => rest.name === name));
   };
   const done: Proof[] = [];
-  for (const group of groups) {
-    const proofs = withinShare(mostOfTime, () => proofsOf(group));
+  for (const [at, group] of groups.entries()) {
+    const share = Math.max(mostOfTime, 1 / (groups.length - at));
+    const proofs = withinShare(share, () => proofsOf(group));
     // Start again. What is the same as before is not proved again.
     if (proofs.filter(learnsReturn).length > 0) return searchProofs(program, misread, searched);
     proofs.forEach(searched);

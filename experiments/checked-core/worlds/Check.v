@@ -299,6 +299,33 @@ Definition absurd (w:world) :=
     | (Each e c t,false) => of_any w e c t
     | (Is _ _,false) => existsb (fun g => query_eqb (fst f) (fst g) && snd g) (with_items (unique_parts (query_parts (fst f))) w)
     | _ => false end) w || contradicts w [].
+(* Any item of a short tuple is one of a few. So t[j] is looked at for each j,
+   if the length of t is known and j is not. *)
+Definition which_item (w:world) (p:exp * exp) : list query :=
+  let (t,j) := p in
+  match j,known_length w t with
+  | Const _,_ | _,None => []
+  | _,Some n =>
+      if (n <=? Z.of_nat short)%Z then
+        match decide_plain w (Le (Const 0) j),decide_plain w (Le (Len t) j) with
+        | Some true,Some false => map (fun k => Eq j (Const (Z.of_nat k))) (seq 0 (Z.to_nat n))
+        | _,_ => []
+        end
+      else []
+  end.
+Fixpoint first_open (w:world) (cases:list query) : option query :=
+  match cases with
+  | [] => None
+  | q::rest => match recall w q with Some true => None | Some false => first_open w rest | None => Some q end
+  end.
+Fixpoint first_some {A B} (f:A -> option B) xs : option B :=
+  match xs with [] => None | x::rest => match f x with Some y => Some y | None => first_some f rest end end.
+(* What is an item of a table, a tuple that is written out, is one of its rows.
+   In a row all is known, so this is asked before anything else. *)
+Definition which_row (w:world) : option query :=
+  first_some (first_open w) (filter (fun c => match c with [] => false | _ => true end)
+    (flat_map (fun f => match f with (Eq _ (Part (Tuple es) j),true) => [which_item w (Tuple es,j)] | _ => [] end) w)).
+Definition first_to_know w q := match which_row w with Some row => row | None => q end.
 (* The first world in which the run goes wrong, if there is one. [learnt] are
    the answers that follow from the facts w: they are kept apart, because more
    facts make arithmetic slower. Only a length is a fact at once, as the size of
@@ -317,6 +344,7 @@ Fixpoint explore library own cur (f:world -> out unit) fuel splits learnt w : op
           | Some b => if tells_length (q,b) then explore library own cur f k splits learnt ((q,b)::w)
                       else explore library own cur f k splits ((q,b)::learnt) w
           | None =>
+              let q := first_to_know (learnt ++ w) q in
               let enter u := if absurd u then None else explore library own cur f k n learnt u in
               let all := learnt ++ w in
               match enter ((q,true)::consequences all library own cur q ++ w) with
@@ -406,7 +434,7 @@ Definition length_known (w:world) e :=
 Definition shape_known w e :=
   match e with
   | Tuple _ | Const _ => true
-  | _ => length_known w e || match known_value w e with Const _ => true | _ => false end
+  | _ => length_known w e
   end.
 Definition clear_shape w es :=
   existsb (shape_known w) es &&
@@ -427,27 +455,6 @@ Definition of_types depth (w:world) : world :=
   let about b := filter (fun f => match fst f with
     | Is _ es => forallb (fun e => deep e <=? depth) es && Bool.eqb (clear_shape w es) b | _ => false end) (rev all) in
   firstn mostUnfolded (about true ++ about false).
-(* Any item of a short tuple is one of a few. So t[j] is looked at for each j,
-   if the length of t is known and j is not. *)
-Definition which_item (w:world) (p:exp * exp) : list query :=
-  let (t,j) := p in
-  match j,known_length w t with
-  | Const _,_ | _,None => []
-  | _,Some n =>
-      if (n <=? Z.of_nat short)%Z then
-        match decide_plain w (Le (Const 0) j),decide_plain w (Le (Len t) j) with
-        | Some true,Some false => map (fun k => Eq j (Const (Z.of_nat k))) (seq 0 (Z.to_nat n))
-        | _,_ => []
-        end
-      else []
-  end.
-Fixpoint first_open (w:world) (cases:list query) : option query :=
-  match cases with
-  | [] => None
-  | q::rest => match recall w q with Some true => None | Some false => first_open w rest | None => Some q end
-  end.
-Fixpoint first_some {A B} (f:A -> option B) xs : option B :=
-  match xs with [] => None | x::rest => match f x with Some y => Some y | None => first_some f rest end end.
 Definition by_cases (w:world) why : out unit :=
   let items := unique_parts (flat_map (fun f => query_parts (fst f)) w) in
   let cases := filter (fun c => match c with [] => false | _ => true end) (map (which_item w) items) in
@@ -455,13 +462,21 @@ Definition by_cases (w:world) why : out unit :=
   | [] => stop why
   | _ => match first_some (first_open w) cases with
          | Some q => Halt (Ask q)
-         | None => if absurd (with_items items w) then Good tt else stop why
+         | None => if absurd (with_items items (across (across w))) then Good tt else stop why
          end
   end.
-(* Only where a run would be refused. *)
+(* One question can lead to many thousands of worlds. In ExtractQuick.v this
+   function looks at the time, and stops the search when that is over. *)
+Definition next_world (w:world) := w.
+(* What to ask where a run would be refused, before it is. *)
+Definition look_closer rest own cur depth w why : out unit :=
+  match which_row w with
+  | Some q => Halt (Ask q)
+  | None => unfold_types rest own cur w (of_types depth w) (by_cases w why)
+  end.
 Definition with_types rest own cur depth (f:world -> out unit) w : out unit :=
-  match f w with
-  | Halt (Refuse why) => unfold_types rest own cur w (of_types depth w) (by_cases w why)
+  match f (next_world w) with
+  | Halt (Refuse why) => look_closer rest own cur depth w why
   | m => m
   end.
 

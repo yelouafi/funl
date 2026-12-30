@@ -16,11 +16,10 @@ Definition run_in w := invoke (enact_sym w) (call_sym w library own (measure p))
    and what was learnt from them are kept apart, as in [explore]. *)
 Inductive event := Ended (learnt w:world) (rows:list (row exp)) | Called (learnt w:world) (who:target) (args:row exp).
 (* What to ask next where a run stops, if unfolding a type may help. *)
-Definition asked w := match run_in w with
-  | Good _ => None
-  | Halt (Ask q) => Some q
-  | Halt (Refuse why) =>
-      match unfold_types rest own (measure p) w (of_types (depth r) w) (by_cases w why) with
+Definition asked w why := match why with
+  | Ask q => Some q
+  | Refuse why =>
+      match look_closer rest own (measure p) (depth r) w why with
       | Halt (Ask q) => Some q | _ => None end
   end.
 (* So many worlds are looked at. The most that any example needs is 154, and
@@ -29,10 +28,10 @@ Definition mostWorlds := 1000.
 (* What happens, and how many more worlds may be looked at. *)
 Fixpoint events fuel splits learnt w more : list event * nat :=
   match more with 0 => ([],0) | S more =>
-  match run_in (learnt ++ w) with
+  match run_in (next_world (learnt ++ w)) with
   | Good rows => ([Ended learnt w rows],more)
-  | Halt _ =>
-      match asked (learnt ++ w) with None => ([],more) | Some q =>
+  | Halt why =>
+      match asked (learnt ++ w) why with None => ([],more) | Some q =>
       match fuel,splits with
       | S k,S n =>
           let called := match q with Has who args _ => [Called learnt w who args] | _ => [] end in
@@ -40,6 +39,7 @@ Fixpoint events fuel splits learnt w more : list event * nat :=
           | Some b => if tells_length (q,b) then events k splits learnt ((q,b)::w) more
                       else events k splits ((q,b)::learnt) w more
           | None =>
+              let q := first_to_know (learnt ++ w) q in
               let enter u more := if absurd u then ([],more) else events k n learnt u more in
               let all := learnt ++ w in
               let '(yes,more) := enter ((q,true)::consequences all library own (measure p) q ++ w) more in

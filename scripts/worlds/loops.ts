@@ -151,25 +151,68 @@ export function sizeOf(goal: Goal): number {
       return 1;
   }
 }
-/** The numbers that are written in a goal. */
-export function numbersIn(goal: Goal): readonly bigint[] {
+/** A goal and all goals inside of it. */
+export function goalsIn(goal: Goal): readonly Goal[] {
   switch (goal.kind) {
-    case "literal":
-      return [goal.value];
     case "and":
-      return goal.goals.flatMap(numbersIn);
+      return goal.goals.flatMap(goalsIn);
     case "or":
-      return [goal.left, goal.right].flatMap(numbersIn);
+      return [goal, ...[goal.left, goal.right].flatMap(goalsIn)];
     case "if":
-      return [goal.condition, goal.thenGoal, goal.elseGoal].flatMap(numbersIn);
+      return [goal, ...[goal.condition, goal.thenGoal, goal.elseGoal].flatMap(goalsIn)];
     case "for":
-      return [goal.condition, goal.goal].flatMap(numbersIn);
+      return [goal, ...[goal.condition, goal.goal].flatMap(goalsIn)];
     case "once":
     case "all":
-      return numbersIn(goal.goal);
+      return [goal, ...goalsIn(goal.goal)];
     default:
-      return [];
+      return [goal];
   }
+}
+/** The numbers that are written in a goal. */
+export const numbersIn = (goal: Goal): readonly bigint[] =>
+  goalsIn(goal).flatMap((each) => (each.kind === "literal" ? [each.value] : []));
+/** A place outside of the goal, or a part of one: `r[1]`, and which. */
+export interface PartOf {
+  readonly place: number;
+  readonly path: readonly bigint[];
+}
+/**
+ * Where a function looks for an item at an index that it is given: `r[1]` and i in `r[1][i]`.
+ * A guess, as it doesn't matter here which alternative the goals are in.
+ */
+export function lookups(body: Goal, arity: number): readonly (readonly [PartOf, number])[] {
+  const goals = goalsIn(body);
+  const literals = new Map(
+    goals.flatMap((goal) => (goal.kind === "literal" ? [[goal.place, goal.value] as const] : [])),
+  );
+  const found = new Map<number, PartOf>();
+  for (let at = 0; at < arity; at++) found.set(at, { place: at, path: [] });
+  const learn = (at: number, part: PartOf | undefined): boolean => {
+    if (part === undefined || found.has(at)) return false;
+    found.set(at, part);
+    return true;
+  };
+  for (let isNew = true; isNew;) {
+    isNew = false;
+    for (const goal of goals) {
+      if (goal.kind === "same") {
+        const { left, right } = goal;
+        isNew = learn(left, found.get(right)) || learn(right, found.get(left)) || isNew;
+      } else if (goal.kind === "item") {
+        const [tuple, index] = [found.get(goal.tuple), literals.get(goal.index)];
+        if (tuple !== undefined && index !== undefined)
+          isNew = learn(goal.result, { ...tuple, path: [...tuple.path, index] }) || isNew;
+      }
+    }
+  }
+  return goals.flatMap((goal) => {
+    if (goal.kind !== "item") return [];
+    const [tuple, index] = [found.get(goal.tuple), found.get(goal.index)];
+    return tuple === undefined || index === undefined || index.path.length > 0
+      ? []
+      : [[tuple, index.place] as const];
+  });
 }
 /** Every place that a goal mentions. */
 export function placesIn(goal: Goal): Known {
