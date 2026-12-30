@@ -404,7 +404,9 @@ function helperNeeds(
         ...takenApart(calling?.body ?? body, helper, { code, links }),
         ...constantsFor(calling?.body ?? body, helper, { code, links }),
         // Where types give limits, those are tried anyway, and more only take time.
-        ...(known.some(hasLimit) ? [] : limitsFor(helper, definitions, code)),
+        ...(known.some(hasLimit)
+          ? []
+          : [...limitsFor(helper, definitions, code), ...shapesFor(helper, { code, links })]),
         ...givenBefore(calling?.body ?? body, helper, { code, links }, earlier),
         ...possibleNeeds(
           helper,
@@ -542,6 +544,31 @@ function constantsFor(body: Goal, helper: Helper, library: Library): Conditions 
   return helper.captured.flatMap((given, at) => {
     const value = valueOf(given);
     return value === null ? [] : [equal(place(before + at), value)];
+  });
+}
+/** What a loop needs to take an input apart: a pair in `for (x: xs) { entry[x] }`, if entry has two parameters. */
+function shapesFor({ inputs, body, item }: Helper, library: Library): Conditions {
+  const goals = everyStep(body, library);
+  return upTo(inputs).flatMap((input) => {
+    const alike = equalPlaces(input, goals);
+    // The caller has a tuple where a test has an item, so there it is about each item.
+    const isItem = input === item;
+    const tuple = place(isItem ? 0 : input);
+    return goals.flatMap((goal) => {
+      if (goal.kind !== "pack" || !alike.has(goal.place)) return [];
+      const numbers = goal.items.flatMap((value, at) => {
+        const places = equalPlaces(value, goals);
+        const index = constant(BigInt(at));
+        const isNumber = goals.some((step) => step.kind === "number" && places.has(step.place));
+        return isNumber ? [integer({ kind: "part", tuple, index })] : [];
+      });
+      const shape = [
+        integer(tuple, false),
+        equal(length(tuple), constant(BigInt(goal.items.length))),
+        ...numbers,
+      ];
+      return isItem ? shape.map((claim) => each(place(input), claim)) : shape;
+    });
   });
 }
 /**

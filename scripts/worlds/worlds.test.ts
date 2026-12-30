@@ -17,6 +17,17 @@ const flat = `nat(n: int)<decides> := { n >= 0; n };
   list(t: type) := ((xs: tuple)<decides> => for (x: xs) { t[x] });`;
 /** Programs of which every function is proved. */
 const proved: Readonly<Record<string, string>> = {
+  "a search in a table of rows that have a tuple in them": `${flat}
+    task(name: nat, length: nat, needs: list[nat]) := (name, length, needs);
+    plan := ((1, 3, ()), (2, 5, (1,)), (3, 2, (1,)), (4, 1, (2, 3)));
+    find(name: nat)<decides>: task := one { t: plan; t[0] = name; t };
+    row(i: nat)<decides>: task := plan[i];
+    (find[2], row[0])`,
+  "what a function that is given another one makes a row of": `${flat}
+    entry(key: nat, value: int) := (key, value);
+    put(es: list[entry], load: type{(:nat) => :int}, key: nat): list[entry] :=
+      es + ((key, load(key)),);
+    put((), ((n: nat) => n * n), 5)`,
   "an item of a short tuple, whichever it is": `
     cell(c: int)<decides> := { 0 <= c; c <= 2; c };
     board(b: any)<decides> := exists x, y, z { b = (x, y, z); cell[x]; cell[y]; cell[z]; b };
@@ -986,6 +997,25 @@ describe("the proved checker", () => {
       kind: "unsupported",
       what: "it takes too long to find a proof",
     });
+  });
+
+  it("says nothing of items that a tuple may not have", () => {
+    const source = `${flat}
+      triple(a: nat, b: nat, c: nat) := (a, b, c);
+      pairs(xs: list[triple]) := for (x: xs) { (x[0], x[1]) }; 0`;
+    const proofs = proveProgram(source);
+    const pairs = proofs.find(({ name }) => name === "pairs");
+    const text = pairs === undefined ? "" : explain(source, pairs, proofs);
+    expect(text).toContain("pairs: proved");
+    expect(text.split("gives:")[1]).not.toContain("the item[2]");
+  });
+  it("gives a call that goes wrong in the core more time", { timeout: 60_000 }, () => {
+    const source = `ten := (1, 2, 3, 4, 5, 6, 7, 8, 9, 10);
+      f(n: int): int := {
+        for (x: ten) { for (y: ten) { for (z: (1, 2, 3, 4, 5, 6, 7)) { x + y * z } } }; 0[n] }; 0`;
+    const proofs = proveProgram(source);
+    const f = proofs.find(({ name }) => name === "f");
+    expect(f === undefined ? "" : explain(source, f, proofs)).toContain("f: WRONG");
   });
 
   it("says that it does not cover a program with references", () => {
