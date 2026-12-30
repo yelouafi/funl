@@ -468,6 +468,27 @@ function shaped(of: Term, needs: Conditions): readonly Value[] | null {
   const items = ofItems.length === 0 ? null : shaped(place(0), ofItems);
   return items === null ? null : [[], ...firstRows([items]), ...firstRows([items, items])];
 }
+/** The value of a term, if the claims say all of it: `t[0] = 1`, `length of t = 1`. */
+function spelledOut(of: Term, claims: Conditions): Value | null {
+  const constantFor = (term: Term): bigint | null => {
+    for (const claim of claims) {
+      if (claim.kind !== "equal" || !claim.truth) continue;
+      const { left, right } = claim;
+      if (right.kind === "constant" && same(left, term)) return right.value;
+      if (left.kind === "constant" && same(right, term)) return left.value;
+    }
+    return null;
+  };
+  const number = constantFor(of);
+  if (number !== null) return number;
+  const size = constantFor(length(of));
+  if (size === null || size > longestShaped) return null;
+  const items = upTo(Number(size)).flatMap((at) => {
+    const item = spelledOut(part(of, at), claims);
+    return item === null ? [] : [item];
+  });
+  return items.length === Number(size) ? items : null;
+}
 /** One of each list in turn, and each value once. */
 function inTurn(some: readonly Value[], others: readonly Value[]): readonly Value[] {
   const seen = new Set<string>();
@@ -477,12 +498,13 @@ function inTurn(some: readonly Value[], others: readonly Value[]): readonly Valu
 }
 /**
  * Values for each argument. One that its type rejects, whatever the others are,
- * would only be in the way.
+ * would only be in the way. First comes one that `near` spells out.
  */
 export function samplesForEach(
   { arity, accepts }: Definition,
   code: readonly Relation[],
   accepted: Accepted,
+  near: Conditions = [],
 ): readonly (readonly Value[])[] {
   const values = samplesFor(code);
   return Array.from({ length: arity }, (_, at) => {
@@ -492,7 +514,9 @@ export function samplesForEach(
     const made = own.flatMap((needs) => shaped(place(0), needs) ?? []);
     const isAccepted = (value: Value) =>
       own.some((needs) => needs.every((claim) => holds(claim, [value], accepted)));
-    return inTurn(values.filter(isAccepted), made.filter(isAccepted));
+    const likely = spelledOut(place(at), near);
+    const others = inTurn(values.filter(isAccepted), made.filter(isAccepted));
+    return likely === null || !isAccepted(likely) ? others : inTurn([likely], others);
   });
 }
 

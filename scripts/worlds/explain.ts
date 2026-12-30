@@ -227,7 +227,7 @@ export function findCall(
   };
   const tried: (readonly Value[])[] = [];
   const result = (finding: Finding | null) => ({ finding, tried: tried.length });
-  for (const args of rowsFrom(samplesForEach(definition, code, quickly))) {
+  for (const args of rowsFrom(samplesForEach(definition, code, quickly, near))) {
     if (tried.length >= most) break;
     if (isAccepted(args)) tried.push(args);
   }

@@ -1018,6 +1018,15 @@ describe("the proved checker", () => {
     expect(f === undefined ? "" : explain(source, f, proofs)).toContain("f: WRONG");
   });
 
+  it("tries the tuple that the case spells out", { timeout: 60_000 }, () => {
+    const source = `f(t: tuple, i: int): int := if (t = ((1, 2), (3,)); x := t[i][0]) then {
+      if (x = 1; i = 0) then { 1 } else { 0[0] } } else { 2 }; 0`;
+    const proofs = proveProgram(source);
+    const f = proofs.find(({ name }) => name === "f");
+    const text = f === undefined ? "" : explain(source, f, proofs);
+    expect(text).toContain("f: WRONG: f[((1, 2), (3,)), 1] gets stuck");
+  });
+
   it("says that it does not cover a program with references", () => {
     const source = "r := ref[1]; r";
     const proofs = proveProgram(source);

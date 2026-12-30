@@ -1369,10 +1369,13 @@ function bestOf(before: readonly Proof[], now: readonly Proof[]): readonly Proof
   const [more, less] =
     unprovedOf(now) < unprovedOf(before) || before.length === 0 ? [now, before] : [before, now];
   return more.map((proof) => {
-    const other = isFine(proof) ? undefined : less.find(({ name }) => name === proof.name);
-    return other !== undefined && isFine(other) ? other : proof;
+    const other = less.find(({ name }) => name === proof.name);
+    return other !== undefined && worth(other) > worth(proof) ? other : proof;
   });
 }
+/** A reason why something isn't proved says more than that there was no time. */
+const worth = (proof: Proof): number =>
+  isFine(proof) ? 2 : proof.outcome.kind === "refused" ? 1 : 0;
 const unprovedOf = (all: readonly Proof[]): number => all.filter((each) => !isFine(each)).length;
 /** Search until nothing more is learnt. */
 function searchDeeper(
