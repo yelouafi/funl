@@ -642,6 +642,11 @@ Proof.
   intros S. unfold by_cases. set (items := items_of w []). destruct (filter _ _); [discriminate|]. destruct (first_some _ _); [discriminate|].
   destruct (absurd _) eqn:A; [|discriminate]. intros _. refine (absurd_sound en _ (with_items_sat en _ _ _) A). now apply across_sat,across_sat.
 Qed.
+Lemma said_once_in w facts : forall seen x, In x (said_once w seen facts) -> In x facts.
+Proof.
+  induction facts as [|f facts IH]; intros seen x X; cbn [said_once] in X; [exact X|].
+  match type of X with In _ (if ?b then _ else _) => destruct b end; [right; exact (IH _ _ X)|]. destruct X as [->|X]; [now left|right; exact (IH _ _ X)].
+Qed.
 Lemma with_types_sound n f w : sat en w -> with_types rest (promises r) (measure p) n f w = Good tt -> f w = Good tt.
 Proof.
   intros Sw H. unfold with_types, next_world in H. destruct (f w) as [[]|[]]; auto; try discriminate.
@@ -649,7 +654,7 @@ Proof.
   apply unfold_sound in H; [exact (by_cases_sound _ _ Sw H)|exact Sw|]. unfold of_types. set (all := with_items _ (across w)) in *.
   assert (Sa: sat en all) by now apply with_items_sat,across_sat.
   unfold sat in *. rewrite forallb_forall in *. intros x X. apply Sa. set (l := _ ++ _) in X.
-  assert (I: In x l) by (rewrite <-(firstn_skipn mostUnfolded); apply in_or_app; now left).
+  assert (I: In x l) by (apply (said_once_in all l []); rewrite <-(firstn_skipn mostUnfolded); apply in_or_app; now left).
   subst l. apply in_app_or in I. destruct I as [I|I]; apply filter_In in I; now apply in_rev.
 Qed.
 End Unfold.

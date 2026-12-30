@@ -450,11 +450,24 @@ Fixpoint deep e :=
 (* The facts to unfold: those of a clear shape first, and the oldest first.
    What is said of every item of a tuple is said of the items in this world. *)
 Definition mostUnfolded := 12.
+Definition known_equal w a b :=
+  exp_eqb a b || match recall w (Eq a b) with Some t => t | None => match recall w (Eq b a) with Some t => t | None => false end end.
+(* If x = t[0], what is said of t[0] is said of x as well. It is needed once. *)
+Fixpoint said_once (w:world) (seen facts:world) : world :=
+  match facts with
+  | [] => []
+  | f::rest =>
+      let again g := match fst f,fst g with
+        | Is k es,Is l gs => Nat.eqb k l && Bool.eqb (snd f) (snd g) && Nat.eqb (List.length es) (List.length gs) &&
+            forallb (fun p => known_equal w (fst p) (snd p)) (List.combine es gs)
+        | _,_ => false end in
+      if existsb again seen then said_once w seen rest else f::said_once w (f::seen) rest
+  end.
 Definition of_types depth (w:world) : world :=
   let all := with_items (items_of w []) (across w) in
   let about b := filter (fun f => match fst f with
     | Is _ es => forallb (fun e => deep e <=? depth) es && Bool.eqb (clear_shape w es) b | _ => false end) (rev all) in
-  firstn mostUnfolded (about true ++ about false).
+  firstn mostUnfolded (said_once all [] (about true ++ about false)).
 Definition by_cases (w:world) why : out unit :=
   let items := items_of w [] in
   let cases := filter (fun c => match c with [] => false | _ => true end) (map (which_item w) items) in
