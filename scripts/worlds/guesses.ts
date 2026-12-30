@@ -398,6 +398,10 @@ export function measures(
             [apart(left, right)],
           ]),
         ];
+  const distances = [
+    ...pairs((to, from) => ({ from, to }), integers),
+    ...others.flatMap((of) => integers.map((from) => ({ from, to: length(of) }))),
+  ];
   const isPart = ([tuple]: readonly [Term, Term]): boolean => tuple.kind === "part";
   return [
     ...single.map((term) => [term]),
@@ -417,5 +421,16 @@ export function measures(
       numbers.flatMap((limit) => [[minus(constant(limit), term)], [minus(term, constant(limit))]]),
     ),
     ...ofParts,
+    // First how many rounds are left, then how far there is to go, as when each of `d` rounds
+    // moves on through a text: a call has a smaller d, or the same d and is further on.
+    ...(single.length > mostOfRounds
+      ? []
+      : single.flatMap((rounds) =>
+          distances
+            .filter(({ from, to }) => !same(from, rounds) && !same(to, rounds))
+            .map(({ from, to }) => [rounds, minus(to, from)]),
+        )),
   ];
 }
+/** With more arguments than these, there would be too many pairs of rounds and a distance. */
+const mostOfRounds = 4;
