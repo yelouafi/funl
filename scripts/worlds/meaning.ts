@@ -24,7 +24,7 @@ export interface Definition {
    * Taken by its promises where it is called: a function that calls itself, or
    * one with a declared range that calls others or has a loop. The body of any
    * other function is run at the call. What `min(a: int, b: int): int` gives is
-   * best said by its body.
+   * best said by its body. See also `callsRun`.
    */
   readonly opaque: boolean;
   readonly body: Goal;
@@ -267,6 +267,11 @@ function staticIn(
         else inside = bind(inside, name, value);
       return staticIn(expression.second, inside, inner);
     }
+    // `array(nat)` checks that there is one answer. What is found here has just one.
+    case "check":
+      return expression.effect === "succeeds" || expression.effect === "decides"
+        ? staticIn(expression.body, scope, tuples)
+        : null;
     case "apply": {
       const callee = staticIn(expression.callee, scope, tuples);
       const argument = staticIn(expression.argument, scope, tuples);

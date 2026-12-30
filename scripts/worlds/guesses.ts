@@ -1,5 +1,8 @@
 // Facts and measures that nobody wrote down, for the checker to try.
 import {
+  has,
+  isOfNumber,
+  propertiesIn,
   atMost,
   constant,
   distinct,
@@ -32,6 +35,10 @@ function split(inputs: number, needs: Conditions): readonly [readonly Term[], re
   return [integers, others];
 }
 
+/** The tuple of a function's arguments, which is the one value that it is called with. */
+export const allOf = (arity: number): Term =>
+  arity === 1 ? place(0) : { kind: "tuple", items: upTo(arity).map((at) => place(at)) };
+
 /** What may be true of a value on its own. */
 export const aboutValue = (value: Term): readonly Claim[] => [
   integer(value),
@@ -53,11 +60,19 @@ export function aboutItems(
 ): readonly Claim[] {
   const others = known.flatMap((claim) => (claim.kind === "each" ? [claim.item] : []));
   const compared = integers.flatMap((other) => ordered(place(0), outside(other)));
-  return distinct([...aboutValue(place(0)), ...compared, ...others]).map((item) => each(of, item));
+  const items = [...aboutValue(place(0)), ...propertiesIn(known), ...compared, ...others];
+  return distinct(items).map((item) => each(of, item));
 }
 
 /** Facts about a result that are often true and useful to callers. */
-export function guesses(inputs: number, needs: Conditions, result: Term): readonly Claim[] {
+export const guesses = (
+  inputs: number,
+  needs: Conditions,
+  result: Term,
+  isTuple = false,
+): readonly Claim[] =>
+  guessesOfAny(inputs, needs, result).filter((claim) => !isTuple || !isOfNumber(claim, result));
+function guessesOfAny(inputs: number, needs: Conditions, result: Term): readonly Claim[] {
   const [integers, others] = split(inputs, needs);
   const total = others.map(size).reduce<Term>(plus, zero);
   // An answer that is an item of a tuple is what every item of it is.
@@ -68,7 +83,10 @@ export function guesses(inputs: number, needs: Conditions, result: Term): readon
   });
   return distinct([
     ...aboutValue(result),
+    ...propertiesIn(needs).map((property) => has(result, property)),
     ...upTo(inputs).map((at) => equal(result, place(at))),
+    // `person(name: string, age: nat) := (name, age)` gives back all that it is given.
+    ...(inputs > 1 ? [equal(result, allOf(inputs))] : []),
     ...integers.flatMap((other) => ordered(result, other)),
     ...others.flatMap((other) => [
       atMost(size(result), size(other)),
@@ -80,15 +98,37 @@ export function guesses(inputs: number, needs: Conditions, result: Term): readon
       atMost(length(other), result, false),
     ]),
     ...(others.length > 1 ? [atMost(size(result), total)] : []),
-    // Division: result * right <= left.
+    // Division: result * right <= left < (result + 1) * right.
     ...integers.flatMap((left) =>
-      integers.flatMap((right) => (left === right ? [] : [atMost(times(result, right), left)])),
+      integers.flatMap((right) =>
+        left === right
+          ? []
+          : [
+              atMost(times(result, right), left),
+              atMost(plus(times(result, right), right), left, false),
+            ],
+      ),
     ),
     ...asItem,
     ...aboutItems(result, needs, integers),
     // Indices that were collected are places in the tuple.
     ...others.map((other) => each(result, atMost(length(outside(other)), place(0), false))),
   ]);
+}
+
+/**
+ * How the numbers in a result such as `(n / 10, n % 10)` compare with the arguments, for
+ * a result that is declared to have such parts.
+ */
+export function aboutParts(inputs: number, needs: Conditions, gives: Conditions): Conditions {
+  const [integers] = split(inputs, needs);
+  const parts = gives.flatMap((claim) =>
+    claim.kind === "integer" && claim.truth && claim.of.kind === "part" ? [claim.of] : [],
+  );
+  if (parts.length > mostParts) return [];
+  return parts.flatMap((of) =>
+    integers.flatMap((other) => [atMost(of, other), atMost(other, of, false)]),
+  );
 }
 
 /** The single values in the result of a helper. */
@@ -106,14 +146,26 @@ export const remaining = ({ tuple }: Helper): Term =>
 export function helperGuesses(
   helper: Helper,
   needs: Conditions,
-  types: readonly string[],
+  types: readonly KnownType[],
   hoped: Conditions,
+  properties: Conditions,
 ): readonly Claim[] {
   const { inputs, result, tuple, item } = helper;
+  const isTuple = result === "tuple";
+  const like = (of: Term): readonly Claim[] =>
+    properties.flatMap((property) => [
+      ...(isTuple && isOfNumber(property, place(0)) ? [] : [has(of, property)]),
+      each(of, property),
+    ]);
   // What is said of the item is said of every item where the test is called.
   if (item !== undefined) {
     const { [item]: of = place(item) } = upTo(inputs).map(place);
-    return distinct([...guesses(inputs, needs, of), ...ofTypes(of, types), ...hoped]).filter(
+    return distinct([
+      ...guesses(inputs, needs, of),
+      ...like(of),
+      ...ofTypes(of, types),
+      ...hoped,
+    ]).filter(
       (claim) =>
         !((claim.kind === "equal" || claim.kind === "at most") && same(claim.left, claim.right)),
     );
@@ -129,7 +181,8 @@ export function helperGuesses(
         ]
       : []),
     ...partsOf(helper).flatMap((value) => [
-      ...guesses(inputs, needs, value),
+      ...guesses(inputs, needs, value, isTuple),
+      ...like(value),
       ...ofTypes(value, types),
       ...(tuple === null ? [] : [atMost(size(place(tuple)), size(value), false)]),
     ]),
@@ -165,7 +218,7 @@ export const indexNeeds = ({ tuple }: Helper): Conditions =>
 export function possibleNeeds(
   { captured, tuple }: Helper,
   known: Conditions,
-  types: readonly string[],
+  types: readonly KnownType[],
   holding: (claims: readonly Claim[]) => readonly Claim[],
 ): readonly Claim[] {
   const before = tuple === null ? 0 : 1;
@@ -177,7 +230,13 @@ export function possibleNeeds(
     among.flatMap((left) =>
       among.flatMap((right) => (left === right ? [] : [equal(left, right), ...make(left, right)])),
     );
+  const properties = propertiesIn(known);
   return distinct([
+    ...places.flatMap((of) =>
+      properties
+        .filter((property) => isOfNumber(property, place(0)) === integers.includes(of))
+        .map((property) => has(of, property)),
+    ),
     ...integers.flatMap((of) => [...aboutValue(of), ...ofTypes(of, types)]),
     ...pairs(integers, (left, right) => [atMost(left, right), atMost(left, right, false)]),
     ...others.flatMap((of) => integers.map((index) => atMost(length(of), index, false))),
@@ -194,12 +253,24 @@ export function possibleNeeds(
     ]),
   ]);
 }
+/** A type of the program, and how many arguments it takes. */
+export interface KnownType {
+  readonly name: string;
+  readonly arity: number;
+}
 /** That the program's own types accept a value, or each item of it. */
-export const ofTypes = (value: Term, types: readonly string[]): readonly Claim[] =>
-  types.flatMap((by): readonly Claim[] => [
-    { kind: "accepted", by, args: [value], truth: true },
-    each(value, { kind: "accepted", by, args: [place(0)], truth: true }),
-  ]);
+export const ofTypes = (value: Term, types: readonly KnownType[]): readonly Claim[] =>
+  types.flatMap(({ name, arity }) =>
+    [value, null].flatMap((whole) => {
+      const of = whole ?? place(0);
+      const args = arity === 1 ? [of] : upTo(arity).map((at) => part(of, at));
+      const claims: readonly Claim[] = [
+        ...(arity === 1 ? [] : [equal(length(of), constant(BigInt(arity)))]),
+        { kind: "accepted", by: name, args, truth: true },
+      ];
+      return whole === null ? claims.map((claim) => each(value, claim)) : claims;
+    }),
+  );
 /**
  * Values that divide a loop in two: rounds up to there, and those after.
  * `for (x = xs[i]; i > 0) { x }` is shorter than xs because of round 0.
@@ -236,8 +307,14 @@ export const byEmptiness = (arity: number, accepts: Conditions): readonly Condit
       [accepts],
     );
 
+/** With more numbers than this in tuples there are too many pairs to try. */
+const mostParts = 3;
 /** What may get smaller at each recursive call of a function. Simple first. */
-export function measures(arity: number, needs: Conditions): readonly (readonly Term[])[] {
+export function measures(
+  arity: number,
+  needs: Conditions,
+  numbers: readonly bigint[] = [],
+): readonly (readonly Term[])[] {
   const [integers, others] = split(arity, needs);
   const single = [...integers, ...others.map(size)];
   // `n: any` or `n: even` may be a number all the same.
@@ -248,6 +325,28 @@ export function measures(arity: number, needs: Conditions): readonly (readonly T
     );
   const sums = (among: readonly Term[]): (readonly Term[])[] =>
     among.flatMap((left, at) => among.slice(at + 1).map((right) => [plus(left, right)]));
+  const among = (terms: readonly Term[]): (readonly [Term, Term])[] =>
+    terms.flatMap((left, at) => terms.slice(at + 1).map((right) => [left, right] as const));
+  /** The square of the distance, which says how far they are apart, whichever is larger. */
+  const apart = (left: Term, right: Term): Term => times(minus(left, right), minus(left, right));
+  // The same with numbers inside of a tuple, such as a position (x, y).
+  const parts = distinct(
+    needs.filter((claim) => claim.kind === "integer" && claim.truth && claim.of.kind === "part"),
+  ).flatMap((claim) => (claim.kind === "integer" ? [claim.of] : []));
+  const ofParts =
+    parts.length > mostParts
+      ? []
+      : [
+          ...parts.map((item) => [item]),
+          ...[
+            ...among(parts),
+            ...parts.flatMap((part) => integers.map((to) => [part, to] as const)),
+          ].flatMap(([left, right]) => [
+            [minus(left, right)],
+            [minus(right, left)],
+            [apart(left, right)],
+          ]),
+        ];
   return [
     ...single.map((term) => [term]),
     ...others.map((other) => [length(other)]),
@@ -256,6 +355,12 @@ export function measures(arity: number, needs: Conditions): readonly (readonly T
     ...sums(others.map(length)),
     ...sums(single),
     ...pairs((left, right) => [left, right], single),
+    ...among(integers).map(([left, right]) => [apart(left, right)]),
     ...unsure.map((term) => [term]),
+    // Up or down to a number in the program, as in `if (i > 9) then …`.
+    ...integers.flatMap((term) =>
+      numbers.flatMap((limit) => [[minus(constant(limit), term)], [minus(term, constant(limit))]]),
+    ),
+    ...ofParts,
   ];
 }

@@ -20,7 +20,7 @@ fact: not proved
   line 1: `fact[n - 1]`
   nothing was found that gets smaller at every recursive call
   when n is not 0 and 0 > n
-  fact[-1] is still running after 10,000 steps, but no call that was tried goes wrong
+  fact[-1] did not end in the time that it was given, but no call that was tried goes wrong
 ```
 
 With `nat(x: int)<decides> := { x >= 0; x }` and `fact(n: nat)` it is proved.
@@ -52,14 +52,19 @@ known. It doesn't know what a value is:
   "is `n` equal to 0?", and explores both answers when what it knows doesn't
   settle them. Each combination of answers is a **world**.
 
-A call of a recursive function, or of one with a declared range that has loops or
-calls in it, isn't entered. It is taken by its **promise**: what it needs, how many
-answers it gives, what is true of them, and what gets smaller. Other
-functions run at their calls, so of `min(a: int, b: int): int := if (a < b) then { a } else { b }`
-a caller knows all that its body says. This depends on how the function is written, which its
-types don't show. Entering every function that isn't recursive would be simpler to explain, but
-a program with a queue then took 126 seconds instead of 13, and nothing more was proved. So recursion ends the exploration instead of making it infinite. To check
-`fact`:
+A call isn't entered if the function calls itself or has a declared range. It is taken by its
+**promise**: what it needs, how many answers it gives, what is true of them, and what gets smaller. So
+recursion ends the exploration instead of making it infinite, and a program is checked one function
+at a time. A promise says more than what is declared: for
+`min(a: int, b: int): int := if (a < b) then { a } else { b }` the checker also finds that the result
+is at most a and at most b.
+
+That can still be too little. So the search goes in **rounds**. What wasn't proved is tried again, now with
+the calls in it run instead, then with the calls in those, at most three deep and only while the body
+stays small, up to 800 steps. The largest proof that needed this so far had 682. A recursive call is never run
+like that. What a type calls is always run, as a promise is too little to show that a type rejects something. Starting from the promises matters: with a function
+of six alternatives run inside a recursive one, a program about water jugs had no answer after
+8 minutes. Now it takes 8 seconds, and no call has to be run. To check `fact`:
 
 | World   | What happens                        | To show                      |
 | ------- | ----------------------------------- | ---------------------------- |
@@ -74,7 +79,7 @@ the promised number of answers with the promised facts. It uses no axioms, and
 is extracted from that same Coq code.
 
 There is a second version, `quick.cjs`, in which places and counts are machine integers.
-It is about four times as fast and does all the searching. Nothing relies on it:
+It is up to twice as fast and does all the searching. Nothing relies on it:
 a function is only said to be proved after the first version has approved it. The one
 exception is a function with a function parameter, as `f: type{(:int) => :int}`. It is
 checked for a stand-in that is taken at its word, so there is no whole program to approve.
@@ -385,6 +390,9 @@ Limits:
 - A declared range hides nothing. With `inc(x: int): int := x + 1`, Verse knows
   only that `inc(x)` is an integer. Here `inc(x) > x` is known as well, so
   `f(x: int)<succeeds> := inc(x) > x` is accepted and Verse rejects it.
+- Nor does a declared effect always, unless the function is recursive. A call of
+  `half(n: int)<decides>: int := { n > 0; n }` that can't fail, as n is positive there, is accepted
+  where one answer is needed. Verse rejects it, as `half` is declared to be able to fail.
 - Ending is part of what is checked. Verse, and funl's `verify`, accept
   `fact(n: int)`. A generator that never ends on purpose, such as `from` in the
   language guide, is not proved.
@@ -492,7 +500,7 @@ The checker was changed for the first newcomer's programs, so another agent, tha
 nothing of it, wrote eight others: a bank, run lengths, intervals, tic-tac-toe, change for an
 amount, a queue, types for lambda terms, and the layout of a paragraph. **At the first run 42 of
 their 59 functions were proved (71%), and 56 after repairs (95%).** The first newcomer had
-79% at the first run, so 70 to 80% is the honest expectation for programs like these.
+79% at the first run. (I took that for the expectation at the time. The fourth newcomer showed that it isn't.)
 
 - One real mistake was found: `fill[0, (), 0, 0, 0]`, a paragraph of width 0.
 - Of 10 mistakes that they put in, 6 were shown with a call that goes wrong and 1 was not
@@ -547,7 +555,90 @@ and for generic arrays such as `array(int)` of the guide, which often fail with 
 What they missed most is the _fact_ that is missing, where the message only names the step.
 
 After that two things were changed: long runs show how far they are, and a call that takes many steps
-"is still running", as it may just be long.
+"did not end in the time that it was given", as it may just be long.
+
+### A fourth newcomer
+
+Then I wrote down a prediction before the next agent began: 70 to 80% proved, at most a quarter of the causes
+the checker's own fault, no answer later than 2 minutes. **All three were wrong.** Of 87 functions
+in eight programs (an auction, a cellular automaton, ballots, bowling, water jugs, a melody, a hanging mobile and
+traffic lights) **49 were proved at the first run (56%)**, 11 were not, 15 were not covered, and the 12 of the
+jugs had no answer in 10 minutes. No function had a mistake, and few types said too little. Nearly every cause
+was a gap in the checker, in ordinary ways to write funl:
+
+| What the programs do                                      | Why it failed                                        | Now                                            |
+| --------------------------------------------------------- | ---------------------------------------------------- | ---------------------------------------------- |
+| a type such as `for (x: xs) { pair[x] }`                  | the item is built again as `(a, b)`                  | the parts are compared                         |
+| `bit(b := (0 \| 1)) := b`                                 | it promises an answer, and as a type may have none   | it has a promise for each of the two           |
+| `one { moves[s, n] }` with a declared range               | nothing was guessed about the search                 | what it calls and what is declared are guesses |
+| a type of a type of a type, `rule`, `row`, `bit`          | a function didn't say that its result is a `row`     | it is a guess, which is proved                 |
+| `if (i > 9) then … else { up(i + 2) }`                    | only distances between arguments were tried          | also the distance to a number in the program   |
+| `((a, b), (b, a))[i]`                                     | an equation of tuples said nothing about their parts | it does, in the proved part                    |
+| a function of six alternatives, called by a recursive one | it was run inside, 500 s and more                    | it is taken by its promise first, 8 s          |
+
+These are general rules. None of them is about one program. With them 85 of the 87 are proved as they were
+first written. The two others are a type with too many alternatives, and a traffic light that turns red after
+going round its phases, which no number shows.
+
+What was learnt from it helped the older programs too. As they were first written, this many functions of all
+newcomers are proved now:
+
+| Newcomer | First run      | Now            | What is left                                                                                                                                                        |
+| -------- | -------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1        | 64 of 81 (79%) | 74 of 81 (91%) | a mistake; an argument about sums; a difference that isn't negative; an insertion that keeps the order; a search in a graph, which ends as fewer nodes are left (3) |
+| 2        | 42 of 59 (71%) | 51 of 59 (86%) | a mistake (2); strings (3); an insertion that keeps the order (2); a game that ends as the board fills up                                                           |
+| 3        | 66 of 88 (75%) | 86 of 88 (98%) | the digits of a number add up to less than it; a recursive function that is declared `<decides>` and has to give an answer, which Verse rejects as well             |
+| 4        | 49 of 87 (56%) | 85 of 87 (98%) | see above                                                                                                                                                           |
+
+The numbers under "Now" are no estimate, as the checker was changed after it had failed on these programs. But the
+last column says something about where the limit is: what is left are mistakes, what isn't covered, and
+arguments that a person would have to make as well. A tool like Dafny asks the programmer for those, and
+here there is no way yet to write them but in a type.
+
+It also showed what a measurement is worth. I had found that running every call proves nothing more, and
+wrote that down. That was so for the examples, and while something else was in the way. With these
+programs it was wrong.
+
+### A fifth newcomer
+
+Before the fifth agent began I predicted 65 to 80%, and wrote that less than 65% would mean that the changes only
+fitted the programs that I had seen. Their eight programs are a cinema, a knapsack, a map to colour, an org
+chart, a payroll, primes, rainfall and a sudoku. **At the first run 61 of 101 functions and types were proved (60%).**
+21 were not, 5 were not covered, and the 14 of the sudoku had no answer in 10 minutes. So the prediction was wrong
+again, and by my own rule the changes for the fourth newcomer didn't help a new one visibly.
+
+They looked for the cause of each failure. None was a mistake in a program. 18 of the 26 come from the first two rows,
+which are gaps in the checker:
+
+| What the programs do                                                         | Why it failed                                        | Now                                               |
+| ---------------------------------------------------------------------------- | ---------------------------------------------------- | ------------------------------------------------- |
+| a list of a type that is a choice, `list(colour)`, or a list of lists        | a type that a type calls was opaque where it was run | it is run, up to three deep                       |
+| a recursive type such as `tree(value: int, kids: tuple)`, used for one value | types with several parameters weren't taken apart    | they are                                          |
+| `c: colour` that tries each colour, and then a test                          | nothing is known of `c` when it is tried             | the type is run there                             |
+| rows of numbers that are at most 4                                           | no guess had a bound that only a type mentions       | what a type says of one value is tried for others |
+| two parameters `r: index, c: index`, each one of four                        | 16 cases, and more than 8 are refused                | "`index` accepts it" is what is known             |
+
+The other failures needed a fact that the program states nowhere, such as how a tax compares with the income.
+
+What they found out by using it:
+
+- 12 mistakes were put in. 6 were shown with a call that goes wrong, 3 were not proved and **3 were still proved**, as no
+  type mentions them: a drought that is counted wrong, a test for primes that accepts 4, and a colouring
+  that ignores the neighbours.
+- 2,280 random calls went as promised. Of about 4,800 facts that were checked one was false as it was printed:
+  "the result[0] is an integer" for a result that may be empty. Such facts are left out now.
+- All 102 functions of the repaired programs were proved, after at most 22 changed lines each. In three programs the
+  repair was a _weaker_ type. That is a danger: it is the easiest way to get "proved".
+
+A guide program that these changes broke showed one more: `for (x: xs) { even[x] }`, where `even` ends as its
+number gets smaller, was refused because that number is no bound for the whole tuple. For a function that is already
+known to end nobody needs to know. This was changed in the proved part.
+
+They would use it for integers, flat lists and recursion over an index, and for its WRONG reports. They
+wouldn't take "proved" for evidence that a program is right.
+
+A search now stops after 300 seconds, or as many as one says, and reports what it has. Before, one slow function
+took the results of all others with it.
 
 All these estimates are small, and all those programs are short.
 
@@ -578,8 +669,11 @@ Not proved, though right:
   to say more than one would like: for insertion sort, that the first item is the
   new one or the old first one,
 - a function that ends for a reason that isn't a size, a length, a
-  number or a sum of those,
-- that `(x - n) * (x - n)` isn't negative, unless the order of x and n is known,
+  number, a sum of two of those, or how far a number is from another one or from a number in the program,
+- most facts about products. That `x * x`, `(x - y) * (x - y)` and `(x + 1) * (y + 1) - x * y` (for
+  natural x and y) aren't negative is found, but not that of `x * y * z` or `(x + 2 * y) * (x + 2 * y)`,
+- what calls a function that is reported WRONG or not proved, also where
+  it only makes calls that go right, as such a function has no promise,
 - `swap(t: type, x: t, y: t)` on its own, as `t` may be any function,
 - functions whose cases are too many, or that take more than 3,000 questions to
   the checker, or 1,000 worlds for one of them (the examples need at most 154). The search is cut off. It never approves because of that.
@@ -590,7 +684,7 @@ Most small programs take a second. Programs of 30 lines with types of their own 
 ## Run it
 
 ```sh
-npm run prove -- FILE                 # a program
+npm run prove -- FILE [SECONDS]       # a program, searched for 300 seconds at most
 node scripts/worlds-corpus.ts --all   # the guide and the catalogue
 node scripts/worlds-corpus.ts --examples   # the ordinary and the unseen programs
 node scripts/worlds-fuzz.ts 1 100     # 100 random programs from seed 1

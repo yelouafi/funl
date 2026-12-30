@@ -63,7 +63,7 @@ const need = (place: number): Goal => ({
   thenGoal: { kind: "yes" },
   elseGoal: { kind: "no" },
 });
-const steps = (goal: Goal): readonly Goal[] =>
+export const steps = (goal: Goal): readonly Goal[] =>
   goal.kind === "and" ? goal.goals.flatMap(steps) : goal.kind === "yes" ? [] : [goal];
 const same = (left: number, right: number): Goal => ({ kind: "same", left, right });
 
@@ -131,6 +131,46 @@ export function move(goal: Goal, to: (place: number) => number): Goal {
       };
   }
 }
+/** How many goals there are in one, with itself. */
+export function sizeOf(goal: Goal): number {
+  const all = (goals: readonly Goal[]): number =>
+    goals.reduce((sum, each) => sum + sizeOf(each), 1);
+  switch (goal.kind) {
+    case "and":
+      return all(goal.goals);
+    case "or":
+      return all([goal.left, goal.right]);
+    case "if":
+      return all([goal.condition, goal.thenGoal, goal.elseGoal]);
+    case "for":
+      return all([goal.condition, goal.goal]);
+    case "once":
+    case "all":
+      return all([goal.goal]);
+    default:
+      return 1;
+  }
+}
+/** The numbers that are written in a goal. */
+export function numbersIn(goal: Goal): readonly bigint[] {
+  switch (goal.kind) {
+    case "literal":
+      return [goal.value];
+    case "and":
+      return goal.goals.flatMap(numbersIn);
+    case "or":
+      return [goal.left, goal.right].flatMap(numbersIn);
+    case "if":
+      return [goal.condition, goal.thenGoal, goal.elseGoal].flatMap(numbersIn);
+    case "for":
+      return [goal.condition, goal.goal].flatMap(numbersIn);
+    case "once":
+    case "all":
+      return numbersIn(goal.goal);
+    default:
+      return [];
+  }
+}
 /** Every place that a goal mentions. */
 export function placesIn(goal: Goal): Known {
   const places = new Set<number>();
@@ -192,7 +232,7 @@ export const callsIn = (goal: Goal): ReadonlySet<string> =>
  * argument the item is. The result is then taken to be the tuple, so whoever
  * proves the goal has to show that they give back that argument.
  */
-export const returningIn = (goal: Goal): Tests =>
+export const returningIn = (goal: Goal): ReadonlyMap<string, number> =>
   new Map(
     callGoals(goal).flatMap(({ callee, take }) =>
       typeof take === "object" ? [[callee, take.each] as const] : [],
@@ -374,11 +414,16 @@ export function unguarded(goal: Goal, nameOf: (callee: string) => string | null)
 /**
  * The name of the relation that runs a function from the places that are
  * known, its result last, and gives the tuple of the others. `ahead` says that
- * some of those are known from equations after the call.
+ * some of those are known from equations after the call. Null if nothing is known.
  */
-export type Backwards = (callee: string, known: readonly boolean[], ahead: boolean) => string;
+export type Backwards = (
+  callee: string,
+  known: readonly boolean[],
+  ahead: boolean,
+) => string | null;
 
-export type Tests = ReadonlyMap<string, number>;
+/** Functions that give back the argument at a place, or the tuple of all their arguments. */
+export type Tests = ReadonlyMap<string, number | "all">;
 /** What collects or uses the answers of a condition. */
 type Use =
   | { readonly kind: "all"; readonly item: number }
@@ -491,15 +536,15 @@ class Lowering {
     const { callee, args } = goal;
     const pattern = args.map((place) => known.has(place));
     if (goal.take !== undefined || (!ahead && pattern.slice(0, -1).every((is) => is))) return goal;
-    // Without anything to start from there is nothing to get smaller.
-    if (!pattern.includes(true)) return goal;
+    const relation = this.shared.backwards(callee, pattern, ahead);
+    if (relation === null) return goal;
     const found = this.fresh();
     const unknown = args.filter((place) => !known.has(place));
     const given = args.filter((place) => known.has(place));
     return all([
       {
         kind: "call",
-        callee: this.shared.backwards(callee, pattern, ahead),
+        callee: relation,
         args: [...given, found],
       },
       joined(found, unknown),
@@ -632,11 +677,11 @@ class Lowering {
   private everyItem(goals: readonly Goal[], use: Use, whole: number, known: Known): Goal | null {
     if (use.kind !== "for") return null;
     const body = steps(use.body);
-    const others = [...goals, ...body].filter(({ kind }) => kind !== "same" && kind !== "called");
+    const others = [...goals, ...body].filter((goal) => goal.kind !== "same" && !isNothing(goal));
     const [search, call, ...more] = others;
     if (search?.kind !== "item" || call?.kind !== "call" || more.length > 0) return null;
     const at = this.shared.tests.get(call.callee);
-    if (at === undefined || call.take !== undefined || !goals.includes(search)) return null;
+    if (typeof at !== "number" || call.take !== undefined || !goals.includes(search)) return null;
     // Places that are the same as the item, and as the result of the test.
     const equalTo = (place: number) => equalPlaces(place, [...goals, ...body]);
     const { args, callee } = call;
@@ -673,12 +718,15 @@ class Lowering {
     known: Known,
   ): Goal | null {
     if (use.kind !== "for") return null;
-    const search = searchGivenBack(goals, use.body, use.item, own);
+    const search = searchGivenBack(goals, use.body, use.item, own, this.shared.tests);
     if (search === null || !known.has(search.tuple)) return null;
     const names = goals.filter((goal) => goal !== search);
     const isItem = same(use.item, search.result);
     const body = all([...names, use.body, isItem]);
-    const recurs = [...callsIn(body)].some((name) => this.shared.recursive.has(name));
+    const { recursive, tests } = this.shared;
+    const recurs = [...callsIn(body)].some(
+      (name) => recursive.has(name) && tests.get(name) !== "all",
+    );
     if (recurs || this.givesSeveral([body])) return null;
     const inside = new Set(known).add(search.result);
     const { captured, inputs, rename } = this.scopeOf([body], own, inside, []);
@@ -985,6 +1033,11 @@ class Lowering {
     return this.add(name, helper, []);
   }
 }
+/** Whether a goal does nothing, such as the check of one answer in `line(xs: list[int]) := xs`. */
+function isNothing(goal: Goal): boolean {
+  if (goal.kind === "called") return true;
+  return goal.kind === "once" && steps(goal.goal).every(isNothing);
+}
 /**
  * The search of a loop that goes through a whole tuple and only gives back its
  * items, so that the loop gives back the tuple. An inner loop may do the same
@@ -995,8 +1048,9 @@ function searchGivenBack(
   body: Goal,
   result: number,
   own: number,
+  tests: Tests,
 ): Item | null {
-  const isPlain = ({ kind }: Goal) => kind === "same" || kind === "called";
+  const isPlain = (goal: Goal) => goal.kind === "same" || isNothing(goal);
   const [search, ...others] = goals.filter((goal) => !isPlain(goal));
   if (search?.kind !== "item" || others.length > 0) return null;
   const tested = [...goals.filter((goal) => goal !== search), ...steps(body)];
@@ -1004,9 +1058,17 @@ function searchGivenBack(
   if (!isLocal || placesIn(all(tested)).has(search.index)) return null;
   // `x = k` in the condition leaves items out. Only new names are allowed there.
   if (!onlyNames(goals, (place) => place < own || place === search.result)) return null;
-  const inner = tested.flatMap((goal) => {
+  const inner = tested.flatMap((goal): readonly Goal[] => {
+    if (goal.kind === "call" && goal.take === undefined) {
+      const at = tests.get(goal.callee);
+      const answer = goal.args.at(-1);
+      if (at === undefined || answer === undefined) return [];
+      if (at === "all") return [{ kind: "pack", place: answer, items: goal.args.slice(0, -1) }];
+      const given = goal.args[at];
+      return given === undefined ? [] : [same(answer, given)];
+    }
     if (goal.kind !== "for") return [];
-    const found = searchGivenBack(steps(goal.condition), goal.goal, goal.item, goal.own);
+    const found = searchGivenBack(steps(goal.condition), goal.goal, goal.item, goal.own, tests);
     return found === null ? [] : [same(goal.whole, found.tuple)];
   });
   return equalPlaces(search.result, [...tested, ...inner]).has(result) ? search : null;
@@ -1019,22 +1081,49 @@ function onlyNames(goals: readonly Goal[], hasValue: (place: number) => boolean)
     .filter(hasValue)
     .every((place) => [...equalPlaces(place, equations)].filter(hasValue).length === 1);
 }
+/** Tuples in tuples are compared this deep. */
+const mostNested = 3;
 /** The places that these goals say are the same as this one. */
-export function equalPlaces(place: number, goals: readonly Goal[]): ReadonlySet<number> {
+export function equalPlaces(
+  place: number,
+  goals: readonly Goal[],
+  nested = mostNested,
+): ReadonlySet<number> {
   const found = new Set([place]);
   const within = (goal: Goal, before: readonly Goal[] = []): ReadonlySet<number> =>
-    new Set([...found].flatMap((each) => [...equalPlaces(each, [...before, ...steps(goal)])]));
+    new Set(
+      [...found].flatMap((each) => [...equalPlaces(each, [...before, ...steps(goal)], nested)]),
+    );
+  const packs = goals.flatMap((goal) => (goal.kind === "pack" ? goal : []));
+  /** Whether two tuples have the same items: then they are the same. */
+  const isAlike = (one: readonly number[], other: readonly number[]): boolean =>
+    nested > 0 &&
+    one.length === other.length &&
+    one.every((item, at) => {
+      const paired = other[at];
+      return paired !== undefined && equalPlaces(item, goals, nested - 1).has(paired);
+    });
   for (let size = 0; size < found.size;) {
     size = found.size;
     for (const goal of goals)
       if (goal.kind === "same") {
         if (found.has(goal.left) || found.has(goal.right)) found.add(goal.left).add(goal.right);
-      } else if (goal.kind === "if") {
+      } else if (goal.kind === "call" && typeof goal.take === "object") {
+        // A test of every item of a tuple gives back that tuple.
+        const [tested, result] = [goal.args[goal.take.each], goal.args.at(-1)];
+        if (tested === undefined || result === undefined) continue;
+        if (found.has(tested) || found.has(result)) found.add(tested).add(result);
+      } else if (goal.kind === "if" || goal.kind === "or") {
         // What both branches say holds after them. One that fails says nothing.
-        const yes = within(goal.thenGoal, steps(goal.condition));
-        const no = within(goal.elseGoal);
-        const both = fails(goal.thenGoal) ? no : fails(goal.elseGoal) ? yes : common(yes, no);
+        const [one, other] =
+          goal.kind === "if" ? [goal.thenGoal, goal.elseGoal] : [goal.left, goal.right];
+        const first = within(one, goal.kind === "if" ? steps(goal.condition) : []);
+        const second = within(other);
+        const both = fails(one) ? second : fails(other) ? first : common(first, second);
         for (const each of both) found.add(each);
+      } else if (goal.kind === "pack" && !found.has(goal.place)) {
+        const same = packs.some((of) => found.has(of.place) && isAlike(of.items, goal.items));
+        if (same) found.add(goal.place);
       }
   }
   return found;

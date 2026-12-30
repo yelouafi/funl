@@ -13,8 +13,8 @@ import {
   unseen,
 } from "./worlds/examples.ts";
 import { randomMisread } from "./worlds/misread.ts";
-import { findCall, unprovedCallee } from "./worlds/explain.ts";
-import { proveProgram } from "./worlds/prove.ts";
+import { findCall } from "./worlds/explain.ts";
+import { proveProgram, unprovedCallee } from "./worlds/prove.ts";
 import { testProgram } from "./worlds/randomTests.ts";
 import { typedProgram } from "./worlds/randomTypes.ts";
 import { valueProgram } from "./worlds/randomValues.ts";

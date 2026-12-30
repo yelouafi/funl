@@ -224,9 +224,13 @@ Fixpoint unique (es:list exp) :=
   | e::rest => if existsb (exp_eqb e) rest then unique rest else e::unique rest
   end.
 Definition always w ps := flat_map (around w) (unique (atoms ps)).
+(* A square is not negative. Where a*b occurs that is also said of a+b and a-b,
+   as (a-b)*(a-b) is written out as a*a - 2*a*b + b*b. *)
 Definition squares (ps:list poly) : list poly :=
   flat_map (fun p:poly => flat_map (fun t => match snd t with
-    | [a;b] => if exp_eqb a b then [(0%Z,[(1%Z,[a;b])])] else [] | _ => [] end) (snd p)) ps.
+    | [a;b] => if exp_eqb a b then [(0%Z,[(1%Z,[a;b])])]
+               else map (fun k => (0%Z,[(1%Z,[a;a]);(k,[a;b]);(1%Z,[b;b])])) [2%Z;(-2)%Z]
+    | _ => [] end) (snd p)) ps.
 
 (* From 0 <= p and 0 <= q follows 0 <= p*q. This is tried for the products
    of two expressions that are mentioned. *)
@@ -346,13 +350,25 @@ Definition effort := 60.
    can matter to it. *)
 Definition touches (known:list positive) (r:row_of_numbers) :=
   match snd r with [] => true | ts => existsb (fun t => existsb (Pos.eqb (fst t)) known) ts end.
+Definition numbers_of (known:list positive) (r:row_of_numbers) :=
+  fold_left (fun known t => if existsb (Pos.eqb (fst t)) known then known else fst t::known) (snd r) known.
+(* All numbers that a known one is connected with by rows. *)
+Fixpoint connected fuel known (rows:list row_of_numbers) : list positive :=
+  match fuel with
+  | 0 => known
+  | S k =>
+      match partition (touches known) rows with
+      | ([],_) => known
+      | (found,rest) => connected k (fold_left numbers_of found known) rest
+      end
+  end.
 Fixpoint near fuel known (rows:list row_of_numbers) :=
   match fuel with
   | 0 => rows
   | S k =>
       match partition (touches known) rows with
       | ([],_) => []
-      | (found,rest) => found ++ near k (flat_map (fun r => map fst (snd r)) found) rest
+      | (found,rest) => found ++ near k (fold_left numbers_of found []) rest
       end
   end.
 Definition refute (asked rows:list row_of_numbers) : bool :=
@@ -375,17 +391,24 @@ Definition known_facts w (extra:list poly) :=
   let ps := extra ++ flat_map stated w in
   let more := always w ps in
   ps ++ more ++ always w more ++ squares ps ++ products ps.
+(* Nearly all that is known has nothing to do with what is asked, so that is
+   left out before anything slow is done. *)
 Definition contradicts w extra :=
   let ps := known_facts w extra in
   let pairs := flat_map (sides_apart w) w in
   let ms := monomials (ps ++ map fst pairs) in
-  let rows := tidy (flat_map (row_of ms) ps) [] in
   let asked := flat_map (row_of ms) extra in
+  let all := flat_map (row_of ms) ps in
+  let numbered := map (fun p => (row_of ms (fst p),row_of ms (snd p))) pairs in
+  let matters := match asked with
+    | [] => fun _ => true
+    | _ => touches (connected effort (fold_left numbers_of asked []) (all ++ flat_map fst numbered))
+    end in
+  let rows := tidy (filter matters all) [] in
   refute asked rows ||
-  match pairs with
+  match filter (fun sides => existsb matters (fst sides)) numbered with
   | [] => false
-  | _ =>
-      let numbered := map (fun p => (row_of ms (fst p),row_of ms (snd p))) pairs in
+  | numbered =>
       let once := fold_left apart numbered rows in
       refute asked (fold_left apart numbered once)
   end.
@@ -493,7 +516,7 @@ Fixpoint unique_parts (ps:list (exp * exp)) :=
 Definition swap a b e := if exp_eqb a e then b else e.
 Definition copies w a b : world :=
   match surely_int w a with Some t => [(IsInt b,t)] | None => [] end ++
-  (Le (Len a) (Len b),true) ::
+  (Le (Len a) (Len b),true) :: (Le (Len b) (Len a),true) ::
   flat_map (fun f => match f with
     | (Each u q t,true) => if exp_eqb a u then [(Each b q t,true)] else []
     | (Is k es,t) => if existsb (exp_eqb a) es then [(Is k (map (swap a b) es),t)] else []
@@ -507,12 +530,17 @@ Definition about_item w (p:exp * exp) : world :=
         | (Each u q b,true) => if exp_eqb t u then [(subst_query (for_item (Part t j)) q,b)] else []
         | (Eq a (Const k),true) =>
             if exp_eqb j a then (Eq (Part t j) (item_of t (Const k)),true)::copies w (item_of t (Const k)) (Part t j) else []
+        (* If t is a tuple (a, b), t[1] is b. *)
+        | (Eq a (Tuple es),true) =>
+            if exp_eqb t a then (Eq (Part t j) (item_of (Tuple es) j),true)::copies w (item_of (Tuple es) j) (Part t j) else []
         | _ => [] end) w
   | _,_ => []
   end.
 Definition across w : world :=
   flat_map (fun f => match f with
     | (Eq a b,true) => copies w a b ++ copies w b a
+    (* What is so of every item of (a, b) is so of a and of b. *)
+    | (Each (Tuple es) q t,true) => map (fun e => (subst_query (for_item e) q,t)) es
     | _ => [] end) w ++ w.
 Definition with_items ps w : world := fold_left (fun known p => about_item known p ++ known) ps w.
 Definition informed w q : world :=

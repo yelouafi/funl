@@ -13,6 +13,8 @@ const append = `app(xs: any, ys: any)<iterates> :=
 const fold = `fold(f: type{(:int, :int) => :int}, z: int, xs: tuple, i: int)<decides>: int :=
   { i >= 0; if (x := int[xs[i]]) then { fold[f, f[z, x], xs, i + 1] } else { z } };`;
 
+const flat = `nat(n: int)<decides> := { n >= 0; n };
+  list(t: type) := ((xs: tuple)<decides> => for (x: xs) { t[x] });`;
 /** Programs of which every function is proved. */
 const proved: Readonly<Record<string, string>> = {
   "an item of a short tuple, whichever it is": `
@@ -34,6 +36,123 @@ const proved: Readonly<Record<string, string>> = {
     u(x: any)<decides> := exists b { x = (k, b); int[b]; x };
     g(y: u): int := if (y[0] = 5) then { y[1] } else { 0[0] };
     f(5) + g((5, 1))`,
+  "a call that needs more than the callee's declaration says": `
+    int2(p: any)<decides> := exists a, b { p = (a, b); int[a]; int[b]; p };
+    closer(p: int2)<decides>: int2 := { for (x: p) { x } = p; p[1] = 0; (p[0] - 1, 0) };
+    walk(p: int2): int := if (p[0] <= 0) then { p[0] } else { walk(closer[(p[0], 0)]) };
+    walk((3, 1))`,
+  "the same in functions that call each other": `
+    nat(x: int)<decides> := { x >= 0; x };
+    down(n: nat): nat := if (n = 0) then { 0 } else { down[n - 1] };
+    step(n: nat, k: int): nat := if (k = 0) then { down[n] } else { n + 1 };
+    even(n: nat): nat := if (n = 0) then { 1 } else { odd[step[n, 1] - 2] };
+    odd(n: nat): nat := if (n = 0) then { 0 } else { even[step[n, 1] - 2] };
+    even(7)`,
+  "types that are made with round brackets": `
+    up(low: int) := ((n: int)<decides> => { low <= n; n });
+    vec(t: any, n: int) := ((xs: any)<decides> => { if (xs = ()) then { n = 0; xs } else {
+      n > 0; exists h, r { xs = (h, r); t[h]; vec(t, n - 1)[r]; xs } } });
+    f(a: int, b: up(a)): up(a) := b + 1;
+    zip(n: int, xs: vec(int, n), ys: vec(int, n)): vec(int, n) :=
+      if (xs = ()) then { () } else { (xs[0] + ys[0], zip(n - 1, xs[1], ys[1])) };
+    square(x: int, y: int): up(0) := (x - y) * (x - y);
+    f(1, 2)`,
+  "a distance that gets smaller, also in a tuple": `
+    to(a: int, b: int): int :=
+      if (a = b) then { a } else { if (a < b) then { to(a + 1, b) } else { to(a - 1, b) } };
+    pair(p: any)<decides> := exists a, b { p = (a, b); int[a]; int[b]; p };
+    gap(p: pair): int := if (p[0] < p[1]) then { gap((p[0] + 1, p[1])) } else { p[0] - p[1] };
+    walk(p: pair, goal: int): pair := if (p[0] = goal) then { p } else {
+      if (p[0] < goal) then { walk((p[0] + 1, p[1] + 1), goal) }
+      else { walk((p[0] - 1, p[1] + 1), goal) } };
+    (to(5, 0), gap((1, 4)), walk((3, 0), 1))`,
+  "a type with a choice between numbers, for a tuple of pairs": `
+    bit(b := (0 | 1)) := b;
+    pair(p: any)<decides> := exists a, b { p = (a, b); bit[a]; bit[b]; p };
+    pairs(xs: tuple)<decides> := for (x: xs) { pair[x] };
+    flip(xs: pairs): pairs := for (x: xs) { (1 - x[1], x[0]) };
+    flip(((0, 1), (1, 1)))`,
+  "the first answer of a search, in its declared range": `
+    small(n: int)<decides> := { 0 <= n; n <= 3; n };
+    pt(p: any)<decides> := exists a, b { p = (a, b); small[a]; small[b]; p };
+    two(i: int, n: int)<iterates>: small := (i >= 0; i <= 3; i) | (n > 0; two[i + 1, n - 1]);
+    move(s: pt, n: int)<iterates>: pt := s | (n > 0; move[(s[1], s[0]), n - 1]);
+    a(n: int)<decides>: small := one { two[0, n] };
+    b(n: int)<decides>: pt := one { pt[move[(0, 1), n]] };
+    (a[2], b[1])`,
+  "numbers that go up and down to one in the program": `
+    up(i: int): int := if (i > 9) then { i } else { up(i + 2) };
+    down(i: int): int := if (i < -3) then { i } else { down(i - 1) };
+    (up(0), down(2))`,
+  "an item of a table of pairs": `
+    small(n: int)<decides> := { 0 <= n; n <= 3; n };
+    pt(p: any)<decides> := exists a, b { p = (a, b); small[a]; small[b]; p };
+    turn(a: small, b: small, i: int)<decides>: pt := ((a, b), (b, a))[i];
+    turn[1, 2, 1]`,
+  "a type of a type of a type, and a function that says it gives one": `
+    bit(b := (0 | 1)) := b;
+    row(cells: tuple)<decides> := for (c: cells) { bit[c] };
+    rule(r: row)<decides> := { r[3]; r };
+    code(a: bit, b: bit): int := 2 * a + b;
+    step(how: rule, r: row): row := for (c: r) { how[code(c, c)] };
+    twice(how: rule, r: row): row := step(how, step(how, r));
+    twice((0, 1, 1, 0), (1, 0, 1))`,
+  "lists of a type that is written as a choice": `${flat}
+    seat(s := (0 | 1)) := s;
+    row(xs: list(seat)) := xs;
+    free(seats: row): list(nat) := for (exists i, s { s = seats[i]; s = 0 }) { i };
+    first(hall: list(row))<decides>: nat := one { exists r { free[hall[r]][0]; r } };
+    first[((1, 1), (1, 0))]`,
+  "a search over a type that is written as a choice": `
+    colour(c := (1 | 2 | 3)) := c;
+    differ(done: tuple, c: colour)<decides>: colour := { for (exists i { done[i] = c }) { i } = (); c };
+    next(done: tuple)<decides>: colour := one { c: colour; differ[done, c]; c };
+    next[(1, 3)]`,
+  "lists of lists, made by calls": `${flat}
+    more(m: list(list(nat))): list(list(nat)) := for (r: m) { for (x: r) { x + 1 } };
+    get(m: list(list(nat)), i: int, j: int): nat := if (r := m[i]; x := r[j]) then { x } else { 0 };
+    get(more(((1, 2), (3,))), 0, 1)`,
+  "a test of each item by a function where a number gets smaller": `
+    even(n: int)<decides>: int := if (n < 2) then { n = 0 } else { even[n - 2]; n };
+    allEven(xs: tuple)<decides> := for (x: xs) { even[x] }; 0`,
+  "a choice of indices and of values together": `
+    nat(n: int)<decides> := { n >= 0; n };
+    index(i := (0 | 1 | 2 | 3)) := i;
+    row(a: nat, b: nat, c: nat, d: nat) := (a, b, c, d);
+    corner(i: index): index := if (i < 2) then { 0 } else { 2 };
+    at(cells: row, r: index, c: index): nat := cells[corner(r)] + cells[corner(c) + 1]; 0`,
+  "an upper bound on items of a tuple in a tuple": `
+    low(n: int)<decides> := { n <= 4; n };
+    lows(xs: tuple)<decides> := for (x: xs) { low[x] };
+    rows(m: tuple)<decides> := for (r: m) { lows[r] };
+    first(m: rows)<decides>: lows := m[0];
+    pair(a: low, b: low) := (a, b);
+    change(old: pair, d: low): pair := for (exists i, x { x = old[i] }) { if (i = 0) then { d } else { x } };
+    (first[((3, 4), (1,))], change((1, 2), 3))`,
+  "a tree with a type of two parameters": `
+    nat(n: int)<decides> := { n >= 0; n };
+    person(salary: nat, reports: tuple)<decides>: any := { for (r: reports) { person[r] }; (salary, reports) };
+    sum(xs: tuple, i: nat): nat := if (x := nat[xs[i]]) then { x + sum(xs, i + 1) } else { 0 };
+    wages(p: person): nat := p[0] + sum(for (r: p[1]) { wages(r) }, 0);
+    wages((5, ((3, ()), (4, ()))))`,
+  "a type that tests a list and then calls a recursive function": `${flat}
+    total(b: list(nat), i: nat): nat := if (x := b[i]) then { x + total(b, i + 1) } else { 0 };
+    light(b: list(nat))<decides> := { total(b, 0) <= 10; b };
+    more(b: light, n: int): int := if (light[(n, 1)]) then { total((n, 1), 0) } else { total(b, 0) };
+    if (light[(1, 2)]) then { more((1, 2), 3) } else { 0 }`,
+  "types and conditions that call a function with a declared range": `
+    double(x: int): int := x + x;
+    same(a: int, b: int where double[a] = b): int := b;
+    from(n: int) := ((x: int)<decides> => { double[n] <= x; x });
+    big(x: from(2)): int := if (x >= 4) then { 1 } else { 0[0] };
+    (same[1, 2], big[4])`,
+  "a loop over items of a type that builds its value again": `
+    array(t: type) := ((xs: tuple)<decides> => for (x: xs) { t[x] });
+    list(xs: any)<decides> :=
+      if (xs = ()) then { () } else { exists c, r { xs = (c, r); (int[c], list[r]) } };
+    size(xs: list): int := if (xs = ()) then { 0 } else { 1 + size(xs[1]) };
+    sizes(xs: array(list)) := for (x: xs) { size(x) };
+    sizes((1, ()), ())`,
   "what a function without calls gives, by its body": `
     min(a: int, b: int): int := if (a < b) then { a } else { b };
     above(low: int) := ((n: int)<decides> => { low < n; n });
@@ -375,7 +494,7 @@ describe("the proved checker", () => {
     const source = "f(n: int): int := if (n = 0) then { 1 } else { n * f[n - 1] }";
     const proofs = proveProgram(source);
     expect(proofs.map((proof) => explain(source, proof, proofs))).toEqual([
-      expect.stringContaining("f[-1] is still running after"),
+      expect.stringContaining("f[-1] did not end in the time"),
     ]);
   });
 
@@ -398,11 +517,20 @@ describe("the proved checker", () => {
 
   it("does not call a long run wrong", { timeout: 60_000 }, () => {
     const source = `up(n: int)<decides>: int :=
-      { n >= 0; n <= 400; if (n = 400) then { 0 } else { up[n + 1] } }; 0`;
+      { n >= 0; n <= 20 * 20; if (n = 20 * 20) then { 0 } else { up[n + 1] } }; 0`;
     const proofs = proveProgram(source);
     expect(proofs.map((proof) => explain(source, proof, proofs))[0]).toContain(
-      "up[0] is still running after",
+      "up[0] did not end in the time",
     );
+  });
+
+  it("finds a call with a tuple of a declared length that goes wrong", () => {
+    const source = `nat(n: int)<decides> := { n >= 0; n };
+      light(p: nat, left: nat, button: nat) := (p, left, button);
+      tick(s: light): light := (s[0], s[1] - 2, s[2]); 0`;
+    const proofs = proveProgram(source);
+    const text = proofs.map((proof) => explain(source, proof, proofs)).join("\n");
+    expect(text).toContain("tick: WRONG: tick[(");
   });
 
   it("covers a definition at the end of a program", () => {
@@ -470,6 +598,29 @@ describe("the proved checker", () => {
       /WRONG: f\[.*\n.*\n {2}the checker gave up here, which may not be the reason/,
     );
     expect(text).toMatch(/h's conditions: not proved[^]*no call that its types accept was found/);
+  }, 60_000);
+  it("keeps what is proved where running all calls would be too much", () => {
+    // Each function calls the one before three times, so f6 would be run 729 times.
+    const levels = [1, 2, 3, 4, 5, 6].map(
+      (at) => `f${at}(n: nat, k: int): nat :=
+        if (k > 1) then { f${at - 1}[n, k] + 1 } else { f${at - 1}[n, 1] + f${at - 1}[n, 2] };`,
+    );
+    const source = `nat(x: int)<decides> := { x >= 0; x };
+      down(n: nat): nat := if (n = 0) then { 0 } else { down[n - 1] };
+      f0(n: nat, k: int): nat := if (k = 0) then { down[n] } else { n + 1 };
+      ${levels.join("\n")}
+      g(n: nat): int := if (f6[n, 100] = n + 7) then { 1 } else { 0[0] }; 0`;
+    const unproved = proveProgram(source).filter(({ outcome }) => outcome.kind !== "proved");
+    expect(unproved.map(({ name }) => name)).toEqual(["g"]);
+  }, 60_000);
+  it("doesn't take a step that would get stuck for the reason of no answer", () => {
+    const source = `same(x: int)<decides> := x + 0;
+      f(xs: tuple): tuple :=
+        { ys := for (x: xs) { same[x] }; if (ys = xs) then { ys } else { 0[0] } }; 0`;
+    const proofs = proveProgram(source);
+    expect(proofs.map((proof) => explain(source, proof, proofs)).join("\n")).toMatch(
+      /WRONG: f\[.* gives no answer\n.*\n {2}the checker gave up here/,
+    );
   }, 60_000);
   it("leaves out an alternative that accepts nothing", () => {
     const source = `f(a: int, b: int where if (a = b) then { 1 = 2 } else { 1 }): int := 1; 0`;

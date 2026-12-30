@@ -19,7 +19,7 @@ Definition less_than new old := (length new =? length old) && below new old.
 (* What a promise says of the answers to a call. *)
 Definition kept en p (xs:row val) (rows:list (row val)) :=
   count_ok (eff p) (length rows) = true /\
-  Forall (fun r => length r = length xs /\ Forall (fun x => known (fun _:nat => x) 0 = true) r /\
+  Forall (fun r => length r = length xs /\ Forall (fun x => known (enter [x]) 0 = true) r /\
                    (forall i v, nth i xs None = Some v -> nth i r None = Some v) /\ facts_at en r (gives p)) rows.
 
 Lemma one_answer {A} f (rows:list A) : count_ok f (length rows) = true -> f <> Iterates ->
@@ -301,12 +301,12 @@ Proof.
 Qed.
 Lemma results_related p who j args xs r : given xs = inputs p -> facts_at en r (gives p) ->
   Forall2 (maybe den) args xs -> nth_error (answers en who xs) (position en j) = Some r ->
-  length r = length xs -> Forall (fun x => known (fun _:nat => x) 0 = true) r ->
+  length r = length xs -> Forall (fun x => known (enter [x]) 0 = true) r ->
   (forall i v, nth i xs None = Some v -> nth i r None = Some v) ->
   Forall2 (maybe den) (results p who args j 0 args) r.
 Proof.
   intros Gi Fa H N L K E. pose proof (den_args _ _ H) as D.
-  assert (G: forall k ax xx rr, Forall2 (maybe den) ax xx -> length rr = length xx -> Forall (fun x => known (fun _:nat => x) 0 = true) rr ->
+  assert (G: forall k ax xx rr, Forall2 (maybe den) ax xx -> length rr = length xx -> Forall (fun x => known (enter [x]) 0 = true) rr ->
     (forall i v, nth i xx None = Some v -> nth i rr None = Some v) -> (forall i, i < length rr -> nth i rr None = nth (k+i) r None) ->
     Forall2 (maybe den) (results p who args j k ax) rr).
   { intros k ax xx rr Hx. revert k rr. induction Hx as [|a x ax xx AX Hx IH]; intros k rr L' K' E' N'.

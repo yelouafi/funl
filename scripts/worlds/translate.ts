@@ -4,14 +4,13 @@
 // if, for, all, count checks and calls. A function is not a value there: each
 // one has to be known while translating, and runs at its calls or becomes a
 // relation. References, characters and strings are refused.
-import { bodySpine, contractCall, freeVariables } from "../../src/ast.ts";
-import { parse } from "../../src/index.ts";
+import { bodySpine, contractCall, freeVariables, subexpressions } from "../../src/ast.ts";
 import type { Atom, Expression } from "../../src/index.ts";
 import type { SourceRange } from "../../src/source.ts";
 import type { Count, Goal, Origin, Term } from "./core.ts";
 import { outsideBy, same } from "./claims.ts";
 import { connected } from "./groups.ts";
-import { all, callsIn, joined, lower, marked, move, placesIn, unguarded } from "./loops.ts";
+import { all, callsIn, joined, lower, marked, move, placesIn, sizeOf, unguarded } from "./loops.ts";
 import type { Backwards, Tests } from "./loops.ts";
 import {
   alike,
@@ -86,6 +85,16 @@ interface Made {
   readonly captured: number;
 }
 type Wanted = WithFunctions | Made;
+/** A function is called with nothing known, where no promise says anything, so it has to be run. */
+class NothingKnown extends Error {
+  readonly callee: string;
+  constructor(callee: string) {
+    super(`${callee} is called with nothing known`);
+    this.callee = callee;
+  }
+}
+/** A list of lists of lists is as deep as types are run. */
+const mostWithin = 3;
 /** A function turned out to call itself, so it has to be a relation. */
 class CallsItself extends Error {
   readonly lambda: Lambda;
@@ -105,7 +114,9 @@ class Translator {
   private next: number;
   private fixed: ReadonlyMap<number, Fixed> = new Map();
   /** Functions whose bodies are being run at a call, to stop a cycle. */
-  private running: readonly Lambda[] = [];
+  private running: readonly Closure[] = [];
+  /** How many levels of calls are still run that would be taken by their promise. */
+  private levels: number;
   /** The function's own parameters that are functions. */
   private readonly parameters: readonly Given[];
   /** Inputs that every call of the function itself passes on. */
@@ -124,6 +135,7 @@ class Translator {
     this.parameters = parameters;
     this.captured = captured;
     this.context = context;
+    this.levels = context.callsRun;
     for (const { parameter, value } of parameters) this.fix(parameter, value);
   }
 
@@ -159,6 +171,19 @@ class Translator {
         throw new Unsupported("a function chosen while the program runs");
     this.fixed = before;
     return result;
+  }
+
+  /**
+   * After a search only its result has a value, and not the places of the result's
+   * items. Functions in a tuple are known by these places, so they stay.
+   */
+  private forgetItems(before: ReadonlyMap<number, Fixed>): void {
+    this.fixed = new Map(
+      [...this.fixed].filter(
+        ([place, value]) =>
+          value.kind !== "tuple" || before.get(place) === value || this.hasFunction(place),
+      ),
+    );
   }
 
   /** The place of an atom's value, and the goals that compute it. */
@@ -309,7 +334,9 @@ class Translator {
       }
       case "one": {
         const own = this.fresh();
+        const { fixed } = this;
         const condition = this.define(expression.body, own, scope);
+        this.forgetItems(fixed);
         return { kind: "if", own, condition, thenGoal: this.same(target, own), elseGoal: no };
       }
       case "all": {
@@ -413,7 +440,9 @@ class Translator {
       return all([...goals, this.call(known.name, arity, parameters, given, target, captured)]);
     }
     const isCalled =
-      known.kind === "definition" && (known.opaque || this.context.asTypes.has(known.name));
+      known.kind === "definition" &&
+      !this.context.runAnyway.has(known.name) &&
+      (this.isPromised(known, given) || this.context.asTypes.has(known.name));
     if (isCalled && known.assumed.length === 0)
       return all([...goals, this.call(known.name, known.arity, [], given, target)]);
     // A function that has no relation, as its group was refused, runs here.
@@ -424,20 +453,38 @@ class Translator {
     if (closure === null && known.kind === "definition")
       return all([...goals, this.callSpecial(known, given, target)]);
     if (closure === null) throw new Unsupported("a function passed to a recursive function");
-    if (this.context.callsItself.has(closure.lambda))
+    if (this.context.callsItself.has(closure.lambda) || this.isMadeType(closure))
       return all([...goals, this.callMade(closure, given, target)]);
-    const { calls } = this;
+    const { calls, levels } = this;
     this.calls = source === undefined ? calls : [...calls, source];
+    // It is run at least as deep as it had to be where it was proved.
+    if (known.kind === "definition" && known.opaque)
+      this.levels = Math.max(levels - 1, callsRun.get(known.lambda) ?? 0);
     const body = this.runBody(closure, given, target);
     this.calls = calls;
+    this.levels = levels;
     return all([...goals, body]);
   }
 
+  /**
+   * Whether a call of a function is taken by what is promised of it. Nothing is
+   * promised for a function as argument, so such a call is run if that is possible.
+   */
+  private isPromised({ opaque, recursive }: Definition, argument: number): boolean {
+    return opaque && (recursive || (this.levels <= 0 && !this.hasFunction(argument)));
+  }
+
   /** Run a function's body here, on a place that holds its argument. */
-  private runBody({ lambda, scope }: Closure, argument: number, target: number): Goal {
-    if (this.running.includes(lambda)) throw new CallsItself(lambda);
+  private runBody(closure: Closure, argument: number, target: number): Goal {
+    const { lambda, scope } = closure;
     const before = this.running;
-    this.running = [...before, lambda];
+    // `list(list(int))` runs the same text for another type, which ends.
+    const again = before.filter((each) => each.lambda === lambda);
+    const isAnother = ({ scope: other }: Closure): boolean =>
+      returnsArgument(lambda) &&
+      !alike({ kind: "closure", lambda, scope: other }, { kind: "closure", lambda, scope });
+    if (again.length >= mostWithin || !again.every(isAnother)) throw new CallsItself(lambda);
+    this.running = [...before, closure];
     const value = this.fresh();
     const goal = this.define(lambda.body, value, bind(scope, parameterName(lambda), argument));
     this.running = before;
@@ -505,6 +552,14 @@ class Translator {
     return this.call(name, known.arity, parameters, argument, target, captured);
   }
   /** Call a function that is made here and calls itself. */
+  /** Whether what is claimed speaks of this function, as `list[nat]`, by its name as a type. */
+  private isMadeType(closure: Closure): boolean {
+    if (!returnsArgument(closure.lambda)) return false;
+    const { places } = this.capturing(argumentNames(closure.lambda).length);
+    const { lambda } = closure;
+    const name = this.context.madeBefore({ lambda, scope: moveScope(closure, places) });
+    return name !== null && this.context.asTypes.has(name);
+  }
   private callMade(closure: Closure, argument: number, target: number): Goal {
     const arity = argumentNames(closure.lambda).length;
     const { captured, places } = this.capturing(arity);
@@ -619,6 +674,8 @@ const wholeOf = (arity: number): Term => {
   return arity === 1 && only !== undefined ? only : { kind: "tuple", items };
 };
 
+/** Each is proved apart. */
+const mostReadings = 8;
 /** What the matches of a parameter accept, and what they name. */
 function acceptedBy(
   lambda: Lambda,
@@ -646,12 +703,14 @@ function acceptedBy(
   const apart = readAll(matches, inside, start);
   // A type with alternatives is taken as a whole in the declared range, so
   // it is here too: then the one says of a value just what the other does.
+  // Two parameters with four alternatives each would have sixteen together.
   const whole =
-    apart.length > 1 && lambda.range !== undefined
+    apart.length > (lambda.range === undefined ? mostReadings : 1)
       ? readAll(matches, inside, { ...start, single: true })
       : apart;
   const readings = whole.length < apart.length ? whole : apart;
-  if (readings.length > 8) throw new Unsupported("this many alternatives in a parameter");
+  if (readings.length > mostReadings)
+    throw new Unsupported("this many alternatives in a parameter");
   return readings;
 }
 
@@ -771,12 +830,12 @@ export type Misread = (accepts: Conditions, arity: number) => Conditions;
  * ignores its argument.
  */
 export function translate(
-  source: string,
+  program: Expression,
   misread: Misread = (accepts) => accepts,
 ): readonly (readonly Translated[])[] {
   const names: string[] = [];
   const statements: Expression[] = [];
-  let rest: Expression = parse(source);
+  let rest: Expression = program;
   for (;;) {
     while (rest.kind === "exists") {
       names.push(rest.name);
@@ -806,7 +865,12 @@ export function translate(
   const written = [...definers.values()].flatMap(({ name, value }) =>
     value.kind === "lambda" ? [{ name, lambda: value }] : [],
   );
-  const versions: Versions = { wanted: [], written, misread };
+  const versions: Versions = {
+    wanted: [],
+    written,
+    misread,
+    usedByTypes: inTypes(program, definers),
+  };
   const defined = new Set<number>();
   let scope: Scope = new Map();
   for (const group of groupsOf(definers)) {
@@ -842,12 +906,13 @@ export function translate(
   const body = names
     .filter((name) => !scope.has(name))
     .reduceRight<Expression>((inner, name) => ({ kind: "exists", name, body: inner }), sequence);
-  const main: Lambda = {
+  const main: Lambda = mains.get(rest) ?? {
     kind: "lambda",
     parameter: { kind: "name", name: "'program" },
     body,
     declared: { effect: "iterates", domain: 0 },
   };
+  mains.set(rest, main);
   // A statement before a definition that it uses waits for it, and its
   // answers come in another order.
   for (const [at, statement] of statements.entries())
@@ -858,8 +923,8 @@ export function translate(
           return [...groups, [{ kind: "refused", name: mainName, lambda: main, unsupported }]];
         }
   const before = callable(groups);
-  const program = together([{ name: mainName, lambda: main }], scope, before, versions);
-  return [...groups, ...inOrder(program)];
+  const whole = together([{ name: mainName, lambda: main }], scope, before, versions);
+  return [...groups, ...inOrder(whole)];
 }
 
 /**
@@ -903,6 +968,20 @@ function usedBy(
   visit(expression);
   return found;
 }
+/**
+ * The definitions that the types and conditions of any function use. A type has to be known
+ * to reject what it doesn't accept, and what a function promises is too little for that.
+ */
+function inTypes(program: Expression, definers: ReadonlyMap<string, Definer>): ReadonlySet<string> {
+  const names = new Set<string>();
+  const visit = (each: Expression): void => {
+    if (each.kind === "lambda")
+      for (const { name } of usedBy(onlyTypes(each), definers)) names.add(name);
+    subexpressions(each).forEach(visit);
+  };
+  visit(program);
+  return names;
+}
 /** Definitions that use each other, each group after those that it uses. */
 function groupsOf(definers: ReadonlyMap<string, Definer>): readonly (readonly Definer[])[] {
   const uses = new Map(
@@ -943,7 +1022,7 @@ function together(
   functions: readonly Function[],
   outer: Scope,
   before: readonly Definition[],
-  { wanted: versions, written, misread }: Versions,
+  { wanted: versions, written, misread, usedByTypes }: Versions,
 ): readonly Translated[] {
   let scope = outer;
   for (const { name, lambda } of functions)
@@ -966,13 +1045,15 @@ function together(
   /** A version of this group, or one that an earlier group could prove. */
   const usable = (): readonly Wanted[] =>
     versions.filter((each) => special.includes(each) || directions.has(each.name));
-  const made = (closure: Closure, captured: number): string => {
-    const known = usable().find(
+  const madeBefore = (closure: Closure): string | null =>
+    usable().find(
       (each) =>
         each.kind === "made" &&
         alike({ kind: "closure", ...each.closure }, { kind: "closure", ...closure }),
-    );
-    if (known !== undefined) return known.name;
+    )?.name ?? null;
+  const made = (closure: Closure, captured: number): string => {
+    const known = madeBefore(closure);
+    if (known !== null) return known;
     const { of, title } = titleOf(closure, written);
     const isTaken = versions.some(({ name }) => name === title);
     const name = title === null || isTaken ? `${title ?? of}<${versions.length + 1}>` : title;
@@ -983,7 +1064,10 @@ function together(
     before,
     special,
     callsItself: new Set(),
+    runAnyway: new Set(),
     asTypes: new Set(),
+    callsRun: 0,
+    usedByTypes,
     misread,
     isRelation: (name) => functions.some((each) => each.name === name) || directions.has(name),
     withFunctions: (of, given, captured) => {
@@ -998,6 +1082,7 @@ function together(
       return add({ kind: "given", name, of, given, captured });
     },
     made,
+    madeBefore,
     typeOf: (closure, depth) => {
       const { lambda } = closure;
       if (countOf(lambda) === "iterates") return null;
@@ -1017,6 +1102,12 @@ function together(
       return { by, arity, lambda, captured, numbers };
     },
     backwards: (of, known, ahead) => {
+      // Without anything to start from there is nothing to get smaller.
+      if (!known.includes(true)) {
+        const callee = before.find(({ name }) => name === of);
+        if (callee === undefined || callee.recursive) return null;
+        throw new NothingKnown(of);
+      }
       const name = `${of}${ahead ? aheadMark : "<-"}${known.map((is) => (is ? "+" : "-")).join("")}`;
       if (directions.has(name)) return name;
       const source = [...functions, ...before].find((each) => each.name === of);
@@ -1048,6 +1139,30 @@ const callable = (groups: readonly (readonly Translated[])[]): readonly Definiti
     .flat();
 /** Specialising may go on forever, when each version needs another. */
 const mostNeeded = 20;
+/**
+ * Functions that weren't proved with what those that they call promise, and how deep
+ * to run calls in them instead: 1 is for those in the function itself. Each level may make
+ * the body many times larger.
+ */
+export const callsRun = new WeakMap<Lambda, number>();
+/** Functions whose bodies would get too large if calls were run deeper in them. */
+export const runsNoDeeper = new WeakSet<Lambda>();
+/**
+ * With more goals than this a proof takes minutes, and none was found so far that needs it.
+ * The largest that did had about 700.
+ */
+const mostGoals = 800;
+/** A body in which calls are run as deep as was learnt, or less if it is too large. */
+function bodyOf(lambda: Lambda, translated: (levels: number) => Goal): Goal {
+  const levels = callsRun.get(lambda) ?? 0;
+  const body = translated(levels);
+  if (levels === 0 || sizeOf(body) <= mostGoals) return body;
+  callsRun.set(lambda, levels - 1);
+  runsNoDeeper.add(lambda);
+  return bodyOf(lambda, translated);
+}
+/** What is left of a program without its definitions: one function in every round of a search. */
+const mains = new WeakMap<Expression, Lambda>();
 interface Context {
   readonly functions: readonly Function[];
   readonly before: readonly Definition[];
@@ -1056,8 +1171,14 @@ interface Context {
   readonly special: readonly Wanted[];
   /** Functions without a name that were found to call themselves. */
   readonly callsItself: Set<Lambda>;
+  /** Functions that are called with nothing known, as in `one { c: colour; c > 1; c }`. */
+  readonly runAnyway: Set<string>;
   /** Functions of the program that the function's claims mention as types. */
   readonly asTypes: ReadonlySet<string>;
+  /** How deep calls are run that would be taken by their promise. */
+  readonly callsRun: number;
+  /** Functions that say what a type means, so that calls of them are always run. */
+  readonly usedByTypes: ReadonlySet<string>;
   readonly misread: Misread;
   /** Whether a function of this group can be called as a relation. */
   readonly isRelation: (name: string) => boolean;
@@ -1069,6 +1190,8 @@ interface Context {
   ) => string;
   /** The relation of a function that is made while another one runs. */
   readonly made: (closure: Closure, captured: number) => string;
+  /** The name of that relation, if there is one already. */
+  readonly madeBefore: (closure: Closure) => string | null;
   readonly typeOf: TypeOf;
 }
 /** Versions of functions that some group needed, and the functions of the program. */
@@ -1076,6 +1199,7 @@ interface Versions {
   readonly wanted: Wanted[];
   readonly written: readonly Function[];
   readonly misread: Misread;
+  readonly usedByTypes: ReadonlySet<string>;
 }
 /** The name that a term gives to a function in it, if the function is there. */
 function placeOf(lambda: Lambda, term: unknown): { readonly name: string | null } | null {
@@ -1136,12 +1260,13 @@ const lambdaOf = (wanted: Wanted): Lambda =>
   wanted.kind === "given" ? wanted.of.lambda : wanted.closure.lambda;
 /** Functions that give back one of their arguments, and which. */
 function testsIn({ functions, before, special }: Context): Tests {
-  const tests = new Map<string, number>();
+  const tests = new Map<string, number | "all">();
   const made = special.map((each) => ({ name: each.name, lambda: lambdaOf(each) }));
   for (const { name, lambda } of [...before, ...functions, ...made]) {
     if (countOf(lambda) === "iterates") continue;
     for (const at of argumentNames(lambda).keys())
       if (returnsArgument(lambda, at)) tests.set(name, at);
+    if (!tests.has(name) && returnsArgument(lambda)) tests.set(name, "all");
   }
   return tests;
 }
@@ -1187,22 +1312,24 @@ function one({ name, lambda }: Function, scope: Scope, context: Context): Transl
     // value just what is claimed of it.
     const asTypes = namesIn([...accepts, ...gives].flat());
     const args = Array.from({ length: arity }, (_, at) => at);
-    const own = { ...context, asTypes };
-    const translator = new Translator(name, arity + 1, givenOf(assumed), [], own);
-    const body = translator.whole(lambda, args, arity, scope);
-    if (translator.hasFunction(arity)) throw new Unsupported(givesFunction);
+    const body = bodyOf(lambda, (levels) => {
+      const own = { ...context, asTypes, callsRun: levels };
+      const translator = new Translator(name, arity + 1, givenOf(assumed), [], own);
+      const goal = translator.whole(lambda, args, arity, scope);
+      if (translator.hasFunction(arity)) throw new Unsupported(givesFunction);
+      return goal;
+    });
     const recursive = functions.length > 1 || callsIn(body).has(name);
     const group = new Set(recursive ? functions.map((each) => each.name) : []);
     const several = severalIn(context, assumed);
     const lowered = lower(name, body, arity, several, testsIn(context), group, backwards);
-    const usesOthers = lowered.helpers.length > 0 || callsIn(lowered.body).size > 0;
     return {
       kind: "definition",
       name,
       lambda,
       arity,
       recursive,
-      opaque: recursive || (lambda.range !== undefined && usesOthers),
+      opaque: recursive || (lambda.range !== undefined && !context.usedByTypes.has(name)),
       ...lowered,
       accepts,
       count: countOf(lambda),
@@ -1224,7 +1351,7 @@ function withTypes(made: Translated, scope: Scope, context: Context): Translated
  */
 function attempt(
   { name, lambda }: Function,
-  { callsItself }: Context,
+  { callsItself, runAnyway }: Context,
   make: () => Definition,
 ): Translated {
   for (;;)
@@ -1233,6 +1360,10 @@ function attempt(
     } catch (error) {
       if (error instanceof Unsupported)
         return { kind: "refused", name, lambda, unsupported: error.message, at: error.at };
+      if (error instanceof NothingKnown && !runAnyway.has(error.callee)) {
+        runAnyway.add(error.callee);
+        continue;
+      }
       if (!(error instanceof CallsItself) || callsItself.has(error.lambda)) throw error;
       callsItself.add(error.lambda);
     }
@@ -1289,15 +1420,19 @@ function oneMade({ name, of, closure, captured }: Made, context: Context): Trans
     // The function itself calls a type that it isn't said more of, so this does too.
     const asking = askedFor.get(lambda);
     const known = asking === undefined ? [] : clearlyAskedBy(asking.lambda, scope, typeOf);
-    const own = { ...context, asTypes: namesIn(known.flatMap(({ claims }) => claims)) };
-    const translator = new Translator(name, result + 1, [], extra, own);
+    const asTypes = namesIn(known.flatMap(({ claims }) => claims));
     const numbers = numbersOf(closure).filter((at) => at >= arity);
     // As a type it has to end for any value. See `callMade` for the calls.
     const body = all([
       ...numbers.map((at): Goal => ({ kind: "number", place: at })),
-      translator.whole(lambda, args, result, scope),
+      bodyOf(lambda, (levels) => {
+        const own = { ...context, asTypes, callsRun: levels };
+        const translator = new Translator(name, result + 1, [], extra, own);
+        const goal = translator.whole(lambda, args, result, scope);
+        if (translator.hasFunction(result)) throw new Unsupported("a function as its result");
+        return goal;
+      }),
     ]);
-    if (translator.hasFunction(result)) throw new Unsupported("a function as its result");
     const readings = acceptedBy(lambda, scope, arity, new Map(), typeOf);
     const several = severalIn(context, []);
     return {

@@ -1,29 +1,47 @@
 // Check a funl program with the proved checker.
-// node scripts/worlds.ts FILE, or - to read the program from standard input
+// node scripts/worlds.ts FILE [SECONDS], or - to read the program from standard input
 import { readFileSync } from "node:fs";
 import { ParseError } from "../src/source.ts";
-import { explain, isFine } from "./worlds/explain.ts";
-import { proveProgram } from "./worlds/prove.ts";
+import { isSearchStopped, limitSearch } from "./worlds/core.ts";
+import { explain } from "./worlds/explain.ts";
+import { isFine, proveProgram } from "./worlds/prove.ts";
 import type { Proof } from "./worlds/prove.ts";
 
-const [file] = process.argv.slice(2);
-if (file === undefined) {
-  console.error("node scripts/worlds.ts FILE");
+/** One slow function should not take the results of the others with it. */
+const [file, limit = "300"] = process.argv.slice(2);
+const seconds = Number(limit);
+if (file === undefined || !(seconds > 0)) {
+  console.error("node scripts/worlds.ts FILE [SECONDS]");
   process.exit(2);
 }
-const source = readFileSync(file === "-" ? 0 : file, "utf8");
+limitSearch(seconds);
+function sourceOf(path: string): string {
+  try {
+    return readFileSync(path === "-" ? 0 : path, "utf8");
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : error);
+    process.exit(2);
+  }
+}
+const source = sourceOf(file);
 /** Programs that take longer than this show how far the search is. */
 const patience = 5_000;
 const started = Date.now();
 const said = {
   proved: "a proof is found, to be approved at the end",
-  refused: "no proof is found",
-  unsupported: "not covered",
+  refused: "no proof is found so far",
+  unsupported: "not covered so far",
 };
-function showProgress({ name, outcome }: Proof): void {
+/** The search goes round, so only what has changed is said again: the outcome last known. */
+const shown = new Map<string, string>();
+function showProgress(proof: Proof): void {
+  const { name, outcome } = proof;
   const passed = Date.now() - started;
-  if (passed > patience)
-    console.error(`(${Math.round(passed / 1_000)} s) ${name}: ${said[outcome.kind]}`);
+  const isNews = shown.get(name) !== outcome.kind && shown.get(name) !== "proved";
+  if (!isNews || (outcome.kind !== "proved" && isFine(proof))) return;
+  shown.set(name, outcome.kind);
+  if (passed <= patience) return;
+  console.error(`(${Math.round(passed / 1_000)} s) ${name}: ${said[outcome.kind]}`);
 }
 function proofsOf(program: string): readonly Proof[] {
   try {
@@ -35,5 +53,15 @@ function proofsOf(program: string): readonly Proof[] {
   }
 }
 const proofs = proofsOf(source);
+if (isSearchStopped())
+  console.log(`The search was stopped after ${seconds} seconds. More time may prove more.`);
+// To say why something isn't proved takes questions as well.
+limitSearch(30);
 for (const proof of proofs) console.log(explain(source, proof, proofs));
+// What gives a function is checked where it is used.
+const checked = proofs.filter((proof) => proof.outcome.kind === "proved" || !isFine(proof));
+const provedCount = checked.filter(({ outcome }) => outcome.kind === "proved").length;
+console.log(
+  `${provedCount} of ${checked.length} proved. What is proved is what is listed, and says nothing of what was meant.`,
+);
 if (!proofs.every(isFine)) process.exitCode = 1;

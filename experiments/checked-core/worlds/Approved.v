@@ -25,7 +25,7 @@ Definition true_of (r:row val) (fs:world) := forallb (fact_holds (reading r)) fs
 Definition fits_promise p xs := given xs = inputs p /\ true_of xs (needs p) = true.
 Definition keeps_promise p (xs:row val) (rows:list (row val)) :=
   count_ok (eff p) (length rows) = true /\
-  Forall (fun r => length r = length xs /\ Forall (fun x => known (fun _:nat => x) 0 = true) r /\
+  Forall (fun r => length r = length xs /\ Forall (fun x => known (enter [x]) 0 = true) r /\
                    (forall i v, nth i xs None = Some v -> nth i r None = Some v) /\ true_of r (gives p) = true) rows.
 
 (* Only the places that are mentioned matter. *)
@@ -270,6 +270,10 @@ Proof.
     + unfold fact_over. cbn [fst query_over over_places]. apply andb_true_iff; split; apply Nat.ltb_lt; lia.
     + apply forallb_forall. intros f F. apply in_map_iff in F as (g&<-&F). apply filter_In in F as [F _]. apply for_items_formed; [lia|]. exact (G _ F).
 Qed.
+Lemma as_called_formed who p : well_formed p = true -> well_formed (as_called who p) = true.
+Proof.
+  unfold as_called. destruct (calls_self who); auto. unfold well_formed. cbn [inputs needs measure gives]. rewrite !andb_true_iff. cbn [forallb]. tauto.
+Qed.
 (* What each call for an item needs, and what follows if all have answers. *)
 Lemma everywhere_fits n p q xs : well_formed p = true -> In q (everywhere_promise n p) -> fits_promise q xs ->
   exists vs, nth n xs None = Some (Tup vs) /\ forall v, In v vs -> fits_promise p (put n v xs) /\
@@ -442,6 +446,12 @@ Fixpoint open_b who q ys := match who with Earlier _ => true
   | Listed f | Headed f | Everywhere _ f => open_b f q ys | Self => less_than (level q ys) (level p xs) end.
 Lemma open_same who q q' ys : measure q = measure q' -> open_b who q ys = open_b who q' ys.
 Proof. intros E. induction who; cbn [open_b]; auto. unfold level, measured. now rewrite E. Qed.
+Lemma open_as_called who q ys : open_b who (as_called who q) ys = open_b who q ys.
+Proof.
+  assert (E: calls_self who = false -> forall a b, open_b who a ys = open_b who b ys).
+  { induction who; cbn [calls_self open_b]; auto. discriminate. }
+  unfold as_called. destruct (calls_self who); auto.
+Qed.
 Lemma open_lower who q q' ys ys' : Forall2 lowers (level q' ys') (level q ys) -> open_b who q ys = true -> open_b who q' ys' = true.
 Proof. intros H. induction who; cbn [open_b]; auto. now apply less_than_lower. Qed.
 Definition proper who ys := existsb (fun q => fits_b q ys && open_b who q ys) (offers library (promises r) who).
@@ -478,8 +488,15 @@ Proof.
     - apply in_map_iff in Q as (q'&<-&Q). rewrite (open_same f _ q') in O by reflexivity. destruct (IH ys (formed f) q' Q F O) as (rows&(n&N)&K). eexists. split.
       + exists n. intros m M. unfold headed. rewrite N by exact M. reflexivity.
       + now apply headed_keeps.
-    - apply in_flat_map in Q as (q'&Q&E). pose proof (formed f _ Q) as W. destruct (everywhere_fits n q' q ys W E F) as (vs&N&A).
-      destruct (all_answer_ends f n q' ys (fun v _ _ => IH (put n v ys) (formed f) q' Q) vs) as (b&(k&K)&B).
+    - apply in_flat_map in Q as (q0&Q&E). pose proof (as_called_formed f _ (formed f _ Q)) as W.
+      assert (IHc: forall v, fits_promise (as_called f q0) (put n v ys) -> open_b f (as_called f q0) (put n v ys) = true ->
+        exists rows, (exists k, forall m, k <= m -> bounded m f (put n v ys) = Good rows) /\ keeps_promise (as_called f q0) (put n v ys) rows).
+      { intros v A1 A2. destruct (IH (put n v ys) (formed f) q0 Q) as (rows&K&P).
+        - unfold as_called in A1. destruct (calls_self f); exact A1.
+        - now rewrite open_as_called in A2.
+        - exists rows. split; [exact K|]. unfold as_called. destruct (calls_self f); exact P. }
+      set (q' := as_called f q0) in *. destruct (everywhere_fits n q' q ys W E F) as (vs&N&A).
+      destruct (all_answer_ends f n q' ys (fun v _ _ => IHc v) vs) as (b&(k&K)&B).
       { intros v V. destruct (A v V) as [A1 A2]. split; [exact A1|]. eapply open_lower; [exact A2|exact O]. }
       eexists. split.
       + exists k. intros m M. unfold everywhere. rewrite N,K by exact M. reflexivity.
@@ -624,8 +641,8 @@ Qed.
 Lemma with_types_sound n f w : sat en w -> with_types rest (promises r) (measure p) n f w = Good tt -> f w = Good tt.
 Proof.
   intros Sw H. unfold with_types in H. destruct (f w) as [[]|[]]; auto; try discriminate. exfalso.
-  apply unfold_sound in H; [exact (by_cases_sound _ _ Sw H)|exact Sw|]. unfold of_types. set (all := with_items _ w) in *.
-  assert (Sa: sat en all) by now apply with_items_sat.
+  apply unfold_sound in H; [exact (by_cases_sound _ _ Sw H)|exact Sw|]. unfold of_types. set (all := with_items _ (across w)) in *.
+  assert (Sa: sat en all) by now apply with_items_sat,across_sat.
   unfold sat in *. rewrite forallb_forall in *. intros x X. apply Sa. set (l := _ ++ _) in X.
   assert (I: In x l) by (rewrite <-(firstn_skipn mostUnfolded); apply in_or_app; now left).
   subst l. apply in_app_or in I. destruct I as [I|I]; apply filter_In in I; now apply in_rev.
@@ -713,7 +730,7 @@ Proof.
   intros H. induction who as [|i|f IH|f IH|n f IH]; intros q Q; cbn [offers] in Q; [eapply approve_own; eauto| | | |].
   2:{ apply in_map_iff in Q as (q'&<-&Q). apply filter_In in Q as [Q R]. apply listed_formed; auto. }
   2:{ apply in_map_iff in Q as (q'&<-&Q). apply headed_formed; auto. }
-  2:{ apply in_flat_map in Q as (q'&Q&E). eapply everywhere_formed; [|exact E]. auto. }
+  2:{ apply in_flat_map in Q as (q'&Q&E). eapply everywhere_formed; [|exact E]. apply as_called_formed. auto. }
   rewrite nth_library in Q. destruct (nth_error code i) as [r'|] eqn:N; [|destruct Q].
   apply (approve_skip (S i)) in H. cbn [skipn] in H. rewrite (skipn_nth _ _ _ N) in H.
   eapply offered_formed; [|exact Q]. exact (approve_own _ _ H).

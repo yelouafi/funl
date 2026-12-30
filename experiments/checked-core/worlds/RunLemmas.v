@@ -48,7 +48,7 @@ Lemma set_keeps s i v ts : set_val s i v = Good ts -> forall t, In t ts -> foral
 Proof.
   unfold set_val. destruct (s i) eqn:E; intros [= <-] t I j w J.
   - destruct (val_eqb _ _); [destruct I as [<-|[]]; auto|destruct I].
-  - destruct I as [<-|[]]. unfold write. destruct (Nat.eqb_spec i j); [congruence|auto].
+  - destruct I as [<-|[]]. rewrite write_at. destruct (Nat.eqb_spec i j); [congruence|auto].
 Qed.
 Lemma set_all_keeps ids : forall s vs ts, set_all set_val s ids vs = Good ts ->
   forall t, In t ts -> forall j w, s j = Some w -> t j = Some w.
@@ -83,10 +83,10 @@ Proof.
   apply (wake_keeps _ _ Z1) in K. eapply extends_trans; [|exact K]. repeat split; auto. simpl.
   intros; eapply set_keeps; eauto.
 Qed.
-Lemma save_keeps ids : forall s r j (w:val), s j = Some w -> save s ids r j = Some w.
+Lemma save_keeps ids : forall (s:frame val) r j w, s j = Some w -> save s ids r j = Some w.
 Proof.
   induction ids as [|i ids IH]; intros s [|[v|] r] j w J; simpl; auto. apply IH.
-  unfold known. destruct (s i) eqn:E; auto. unfold write. destruct (Nat.eqb_spec i j); [congruence|auto].
+  unfold known. destruct (s i) eqn:E; auto. rewrite write_at. destruct (Nat.eqb_spec i j); [congruence|auto].
 Qed.
 
 Section Calls.
@@ -106,7 +106,7 @@ Proof.
     destruct (B _ _ U _ I) as (F&D&T). simpl in F,D,T.
     apply (IH _ _ _ Z1) in K.
     eapply extends_trans; [|exact K]. repeat split; simpl; auto.
-    intros i w W. unfold over. destruct (i <? m) eqn:L; auto. apply F. unfold over. now rewrite L.
+    intros i w W. rewrite over_at. destruct (i <? m) eqn:L; auto. apply F. rewrite over_at. now rewrite L.
 Qed.
 Lemma interp_keeps g : keeps (interp enact_val call Tup set_val g).
 Proof.
@@ -121,8 +121,7 @@ Proof.
   - eapply ask_keeps; eauto.
   - apply bind_good in H as (us&A&H). destruct us as [|u us]; [eauto|].
     destruct (settled u); [|discriminate]. destruct (IHg1 _ _ A u (or_introl eq_refl)) as (F&_&_).
-    destruct (IHg2 _ _ H _ I) as (F'&D&T). repeat split; auto.
-    intros i v J. apply F'. exact (F i v J).
+    destruct (IHg2 _ _ H _ I) as (F'&D&T). now repeat split; auto.
   - apply bind_good in H as (us&A&H). destruct us as [|u [|? ?]]; [destruct may_fail; [|discriminate]| |discriminate].
     + injection H as <-. destruct I.
     + destruct (settled u); [|discriminate]. injection H as <-. destruct I as [<-|[]].
@@ -135,7 +134,7 @@ End Calls.
 
 (* The rows of a call repeat its known arguments. *)
 Lemma invoke_rows call g d xs rows : invoke enact_val call Tup set_val g d xs = Good rows ->
-  Forall (fun r => length r = length xs /\ Forall (fun x => known (fun _:nat => x) 0 = true) r /\
+  Forall (fun r => length r = length xs /\ Forall (fun x => known (enter [x]) 0 = true) r /\
                    forall i v, nth i xs None = Some v -> nth i r None = Some v) rows.
 Proof.
   intros H. unfold invoke in H. apply bind_good in H as (us&A&H). apply Forall_forall. intros r I.

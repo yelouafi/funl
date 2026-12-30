@@ -193,12 +193,20 @@ Definition everywhere_promise n p : list promise :=
       else []
   | _,_ => []
   end.
+(* What gets smaller matters to calls of itself only, as other functions are
+   known to end. So `even`, where the number gets smaller, can test each item. *)
+Fixpoint calls_self who :=
+  match who with
+  | Self => true | Earlier _ => false
+  | Listed f | Headed f | Everywhere _ f => calls_self f
+  end.
+Definition as_called who p := if calls_self who then p else Promise (inputs p) (needs p) (eff p) (gives p) [].
 Fixpoint offers who :=
   match who with
   | Self => own | Earlier i => nth i library []
   | Listed f => map listed_promise (filter (fun p => result_only (inputs p)) (offers f))
   | Headed f => map headed_promise (offers f)
-  | Everywhere n f => flat_map (everywhere_promise n) (offers f)
+  | Everywhere n f => flat_map (fun p => everywhere_promise n (as_called f p)) (offers f)
   end.
 Definition pattern_eqb (xs:row exp) (p:promise) :=
   if list_eq_dec Bool.bool_dec (map (fun x => match x with Some _ => true | None => false end) xs) (inputs p)
@@ -411,7 +419,7 @@ Fixpoint deep e :=
    What is said of every item of a tuple is said of the items in this world. *)
 Definition mostUnfolded := 12.
 Definition of_types depth (w:world) : world :=
-  let all := with_items (unique_parts (flat_map (fun f => query_parts (fst f)) w)) w in
+  let all := with_items (unique_parts (flat_map (fun f => query_parts (fst f)) w)) (across w) in
   let about b := filter (fun f => match fst f with
     | Is _ es => forallb (fun e => deep e <=? depth) es && Bool.eqb (clear_shape w es) b | _ => false end) (rev all) in
   firstn mostUnfolded (about true ++ about false).

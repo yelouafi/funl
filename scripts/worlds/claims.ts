@@ -130,3 +130,105 @@ export const moveAll = (claims: readonly Claim[], to: Move): readonly Claim[] =>
     if (moved === null) throw new Error("A claim about a place that is lost.");
     return moved;
   });
+
+/**
+ * A term with place 0 for the value that it is about, such as an argument, `p[1]` or an item.
+ * The values that were there are added to `found`.
+ */
+function withHole(term: Term, found: Term[]): Term | null {
+  switch (term.kind) {
+    case "place":
+      found.push(term);
+      return place(0);
+    case "part":
+      if (term.index.kind !== "constant" || withHole(term.tuple, []) === null) return null;
+      found.push(term);
+      return place(0);
+    case "constant":
+      return term;
+    case "length":
+    case "size": {
+      const of = withHole(term.of, found);
+      return of === null ? null : { kind: term.kind, of };
+    }
+    case "arithmetic": {
+      const left = withHole(term.left, found);
+      const right = withHole(term.right, found);
+      return left === null || right === null ? null : { ...term, left, right };
+    }
+    case "tuple":
+    case "join":
+    case "result":
+      return null;
+  }
+}
+/** What a claim says of the one value that it is about, or null if there are more. */
+function propertyOf(claim: Claim): Claim | null {
+  const found: Term[] = [];
+  const terms = (all: readonly Term[]): readonly Term[] =>
+    all.flatMap((term) => withHole(term, found) ?? []);
+  const isOne = (): boolean => distinct(found).length === 1;
+  switch (claim.kind) {
+    case "integer": {
+      const [of] = terms([claim.of]);
+      return of !== undefined && isOne() ? { ...claim, of } : null;
+    }
+    case "at most":
+    case "equal": {
+      const [left, right] = terms([claim.left, claim.right]);
+      return left !== undefined && right !== undefined && isOne()
+        ? { ...claim, left, right }
+        : null;
+    }
+    case "accepted": {
+      const args = terms(claim.args);
+      return args.length === claim.args.length && isOne() ? { ...claim, args } : null;
+    }
+    case "each":
+      // The item may only be compared with itself and with constants.
+      return moveClaim(claim.item, (at) => (at === 0 ? place(0) : null)) === null
+        ? null
+        : { ...claim, of: place(0) };
+    case "answers":
+      return null;
+  }
+}
+/**
+ * What these claims say of any value, about place 0: what a type says of one value, as in
+ * `n <= 4`, is worth trying for others, such as each item of a tuple that is built of them.
+ */
+export const propertiesIn = (claims: readonly Claim[]): readonly Claim[] =>
+  distinct(
+    claims.flatMap((claim) => [
+      ...[propertyOf(claim)].flatMap((property) => property ?? []),
+      ...(claim.kind === "each" ? propertiesIn([claim.item]) : []),
+    ]),
+  );
+/** Whether a claim is about a value as a number. A tuple counts as 0 there, so that says nothing. */
+export function isOfNumber(claim: Claim, value: Term): boolean {
+  const isIn = (term: Term): boolean =>
+    same(term, value) || (term.kind === "arithmetic" && (isIn(term.left) || isIn(term.right)));
+  switch (claim.kind) {
+    case "integer":
+      return claim.truth && same(claim.of, value);
+    case "at most":
+      return isIn(claim.left) || isIn(claim.right);
+    case "equal":
+      // A tuple may be equal to another one.
+      return (
+        (isIn(claim.left) || isIn(claim.right)) &&
+        [claim.left, claim.right].some(({ kind }) => kind === "arithmetic" || kind === "constant")
+      );
+    case "each":
+      return isOfNumber(claim.item, outside(value));
+    case "accepted":
+    case "answers":
+      return false;
+  }
+}
+/** That a value has a property. */
+export const has = (value: Term, property: Claim): Claim => {
+  const moved = moveClaim(property, () => value);
+  if (moved === null) throw new Error("A property is about one value.");
+  return moved;
+};

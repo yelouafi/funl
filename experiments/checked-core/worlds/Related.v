@@ -69,7 +69,7 @@ Qed.
 Lemma pick_related s t fl es : frames s t -> pick s fl es = pick t fl es.
 Proof. intros H; induction es; simpl; auto. rewrite (ready_related _ _ fl a H),IHes. reflexivity. Qed.
 Lemma write_related s t i x y : frames s t -> V x y -> frames (write s i x) (write t i y).
-Proof. intros H V' j; unfold write. destruct (i =? j); [exact V'|apply H]. Qed.
+Proof. intros H V' j; rewrite !write_at. destruct (i =? j); [exact V'|apply H]. Qed.
 Lemma load_related s t ids : frames s t -> Forall2 maybe (load s ids) (load t ids).
 Proof. intros H; induction ids; constructor; [apply H|exact IHids]. Qed.
 
@@ -138,12 +138,12 @@ Proof.
   intros B H; induction H; intros done done' s t DD H'; simpl.
   - apply collect_related; auto. now apply rev_related.
   - eapply outs_bind.
-    + apply B, with_slots_related; auto. intros i; unfold over. destruct (i <? m); [apply H'|apply H].
+    + apply B, with_slots_related; auto. intros i; rewrite !over_at. destruct (i <? m); [apply H'|apply H].
     + intros. eapply outs_each; [exact H1|]. intros u v UV.
       rewrite (settled_related _ _ UV). destruct (settled v); [|apply outs_stop].
       pose proof (proj1 UV item) as M. destruct (slots u item),(slots v item); simpl in M; try tauto; [|apply outs_stop].
       apply IHForall2; auto. destruct UV as (F&P&L&DD'&T); repeat split; simpl; auto.
-      intros i; unfold over. destruct (i <? m); [apply F|apply H'].
+      intros i; rewrite !over_at. destruct (i <? m); [apply F|apply H'].
 Qed.
 Lemma forallb_settled ss ts : Forall2 states ss ts -> forallb settled ss = forallb settled ts.
 Proof. intros H; induction H; simpl; auto. now rewrite (settled_related _ _ H),IHForall2. Qed.
@@ -186,7 +186,7 @@ Theorem invoke_related g d d' xs ys : D d d' -> Forall2 maybe xs ys ->
   outs (Forall2 (Forall2 maybe)) (invoke enact1 call1 tuple1 set1 g d xs) (invoke enact2 call2 tuple2 set2 g d' ys).
 Proof.
   intros DD H; unfold invoke. eapply outs_bind.
-  - apply interp_related. repeat split; simpl; auto. intros i; unfold enter.
+  - apply interp_related. repeat split; simpl; auto. intros i; unfold enter,at_slot; cbn [held].
     clear - H. revert i. induction H; intros [|i]; simpl; auto.
   - intros. eapply outs_each; [exact H0|]. intros. eapply outs_bind.
     + rewrite <-(Forall2_length H). now apply leave_related.

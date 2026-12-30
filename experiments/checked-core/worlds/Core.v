@@ -83,11 +83,44 @@ Inductive goal :=
 | All (m:nat) (g:goal) (item whole:nat)
 | For (m:nat) (c b:goal) (item whole:nat).
 
-Definition frame X := nat -> option X.
-Definition enter {X} (xs:list (option X)) : frame X := fun i => nth i xs None.
-Definition write {X} (s:frame X) i x : frame X := fun j => if i =? j then Some x else s j.
+(* What each variable is, if it is known. The proofs only use a frame as the
+   function [at_slot]. It is a list as a chain of functions, one for each
+   [write], took most of the time that it takes to approve a program. *)
+Record frame X := Frame { held:list (option X) }.
+Arguments Frame {X}. Arguments held {X}.
+Definition at_slot {X} (s:frame X) i := nth i (held s) None.
+Coercion at_slot : frame >-> Funclass.
+Definition enter {X} (xs:list (option X)) : frame X := Frame xs.
+Fixpoint put_at {X} i (x:option X) xs :=
+  match i,xs with
+  | 0,_ => x::tl xs
+  | S i,_ => hd None xs::put_at i x (tl xs)
+  end.
+Definition write {X} (s:frame X) i x : frame X := Frame (put_at i (Some x) (held s)).
 Definition known {X} (s:frame X) i := match s i with Some _ => true | None => false end.
 Definition load {X} (s:frame X) ids := map s ids.
+(* The first m variables of s, and the others of u. *)
+Fixpoint first_of {X} m (xs ys:list (option X)) :=
+  match m with 0 => ys | S m => hd None xs::first_of m (tl xs) (tl ys) end.
+Definition over {X} m (s u:frame X) : frame X := Frame (first_of m (held s) (held u)).
+
+Lemma nth_tl {A} (d:A) i xs : nth i (tl xs) d = nth (S i) xs d.
+Proof. destruct xs; [destruct i|]; reflexivity. Qed.
+Lemma write_at {X} (s:frame X) i x j : write s i x j = if i =? j then Some x else s j.
+Proof.
+  destruct s as [xs]; unfold write,at_slot; cbn [held]. revert xs j.
+  induction i as [|i IH]; intros xs [|j]; cbn [put_at nth Nat.eqb]; auto.
+  - apply nth_tl.
+  - now destruct xs.
+  - rewrite IH. now rewrite nth_tl.
+Qed.
+Lemma over_at {X} m (s u:frame X) i : over m s u i = if i <? m then s i else u i.
+Proof.
+  destruct s as [xs], u as [ys]; unfold over,at_slot; cbn [held]. revert xs ys i.
+  induction m as [|m IH]; intros xs ys [|i]; cbn [first_of nth]; auto.
+  - now destruct xs.
+  - rewrite IH,!nth_tl. reflexivity.
+Qed.
 
 Section Interp.
 Context {X:Type}.
@@ -169,7 +202,6 @@ Fixpoint values item (sts:list state) : out (list X) :=
                | _,_ => stop Waiting
                end
   end.
-Definition over m (s u:frame X) : frame X := fun i => if i <? m then s i else u i.
 (* One round per answer of the condition. A round may bind outer variables
    and may have several answers. *)
 Fixpoint rounds (body:state -> out (list state)) m item whole (cs:list state) (done:list X) st

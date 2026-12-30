@@ -312,6 +312,10 @@ and have not been approved one by one:
 - A declared range hides nothing. With `inc(x: int): int := x + 1` the
   checker also knows `inc(x) > x`. In Verse a range is opaque, so
   `f(x: int)<succeeds> := inc(x) > x` is rejected there and accepted here.
+- Nor does a declared effect always, unless the function is recursive. With
+  `half(n: int)<decides>: int := { n > 0; n }`, Verse rejects
+  `g(n: int where n > 0): int := half[n]`, as `half` is declared to be able to
+  fail. The checker runs `half` and accepts `g`, which never fails.
 - A function has to end on every argument it accepts. Verse has no such
   requirement.
 - A function that is used as a type also has to end for every value, and to

@@ -449,6 +449,14 @@ const mostKnown = 5_000;
 class GaveUp extends Error {}
 const tooDeep = "the checker ran out of stack";
 let questionsLeft = Infinity;
+let searchEnds = Infinity;
+/** Ask nothing new after so many seconds. What is found by then can still be approved. */
+export function limitSearch(seconds: number): void {
+  searchEnds = Date.now() + seconds * 1_000;
+}
+let wasStopped = false;
+/** Whether something was left out because of that limit. */
+export const isSearchStopped = (): boolean => wasStopped;
 /**
  * Stop a search after so many questions, and give null. Questions are counted
  * rather than time, so that every machine gives up at the same point.
@@ -473,6 +481,10 @@ function ask(request: string): Tree {
   if (questionsLeft-- <= 0) throw new GaveUp();
   const before = known.get(request);
   if (before !== undefined) return before;
+  if (Date.now() > searchEnds) {
+    wasStopped = true;
+    throw new GaveUp();
+  }
   const text = quick.answer(request);
   // A search that goes too deep has no answer, like one that takes too long.
   if (text === "error: stack overflow") throw new GaveUp(tooDeep);

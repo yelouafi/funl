@@ -208,20 +208,30 @@ function isValue(atom: Atom, scope: Scope, known: Known): boolean {
   const meaning = scope.get(atom.name);
   return meaning !== undefined && valueOf(meaning) !== null;
 }
+const partOf = (tuple: Term, at: number): Term => ({
+  kind: "part",
+  tuple,
+  index: constant(BigInt(at)),
+});
+/** That a value is a tuple with this many items. */
+const isOfLength = (whole: Term, items: number): readonly [Claim, Claim] => [
+  { kind: "integer", of: whole, truth: false },
+  {
+    kind: "equal",
+    left: { kind: "length", of: whole },
+    right: constant(BigInt(items)),
+    truth: true,
+  },
+];
 /** t for `(t[0], t[1])`, if the length of t is said to be 2. */
 function wholeOfParts(items: readonly Term[], claims: Conditions): Term | null {
   const [first] = items;
   if (first?.kind !== "part") return null;
   const { tuple } = first;
-  const part = (at: number): Term => ({ kind: "part", tuple, index: constant(BigInt(at)) });
-  const length: Claim = {
-    kind: "equal",
-    left: { kind: "length", of: tuple },
-    right: constant(BigInt(items.length)),
-    truth: true,
-  };
+  const [, length] = isOfLength(tuple, items.length);
   const isWhole =
-    items.every((item, at) => same(item, part(at))) && claims.some((claim) => same(claim, length));
+    items.every((item, at) => same(item, partOf(tuple, at))) &&
+    claims.some((claim) => same(claim, length));
   return isWhole ? tuple : null;
 }
 /** The item of a tuple, and when there is one. */
@@ -298,6 +308,8 @@ function readFunction(
     const { rest, inside, readings } = enterBlock(expression, scope, known);
     return after(readings.flatMap((each) => readFunction(rest, inside, each)));
   }
+  // `vec(int, n)` checks that there is one answer, which a function that is found is.
+  if (expression.kind === "check") return readFunction(expression.body, scope, known);
   if (expression.kind !== "apply") throw new Later("a type that is computed");
   return after(
     readFunction(expression.callee, scope, known).flatMap(({ found: maker, ...made }) => {
@@ -355,6 +367,7 @@ function readArgument(argument: Expression, scope: Scope, known: Known): readonl
  */
 function givesFunction(expression: Expression, scope: Scope): boolean {
   if (staticOf(expression, scope) !== null) return true;
+  if (expression.kind === "check") return givesFunction(expression.body, scope);
   if (expression.kind !== "apply") return false;
   const maker = staticOf(expression.callee, scope);
   const closure = maker === null ? null : closureOf(maker);
@@ -530,19 +543,28 @@ function ownType(type: Static, given: Reading): Reading {
   if (!numbers.every((term) => isNumber(term, given.claims)))
     throw new Unsupported("a type that depends on a value that may be no integer");
   const { value } = given;
-  const passed = arity === 1 ? [value] : value.kind === "tuple" ? value.items : [];
-  if (passed.length !== arity)
-    throw new Unsupported("a type of several arguments, given one value");
-  const args = [...passed, ...captured];
+  const apart = arity === 1 ? { ...given, items: [value] } : asItems(given, arity);
+  const args = [...apart.items, ...captured];
   const result: Term = {
     kind: "result",
     call: { callee: by, args: [...args, null], answer: "first" },
     place: args.length,
   };
   return {
-    ...and(given, { kind: "accepted", by, args, truth: true }),
-    value: arity === 1 && returnsArgument(lambda) ? value : result,
+    ...and(apart, { kind: "accepted", by, args, truth: true }),
+    value: returnsArgument(lambda) ? value : result,
   };
+}
+/** What a type with several parameters says of the one value that it is given. */
+function asItems(given: Reading, arity: number): Reading & { readonly items: readonly Term[] } {
+  const { value } = given;
+  if (value.kind === "tuple") {
+    if (value.items.length !== arity)
+      throw new Unsupported("a type of several arguments, given another number of them");
+    return { ...given, items: value.items };
+  }
+  const items = Array.from({ length: arity }, (_, at) => partOf(value, at));
+  return { ...and(given, ...isOfLength(value, arity)), value, items };
 }
 /** Whether these claims say that a term is an integer. */
 function isNumber(term: Term, claims: Conditions): boolean {
@@ -557,11 +579,18 @@ function ownDefinition(type: Static): OwnType | null {
   return { by: type.name, arity: type.arity, lambda: type.lambda, captured: [], numbers: [] };
 }
 /**
+ * Functions for which an earlier round has proved that they give back their
+ * argument, or the tuple of all their arguments, however they are written: `(int[h], list[t])` for a list `(h, t)`.
+ */
+export const provedToReturn = new WeakSet<Lambda>();
+/**
  * Whether every way through a function seems to end with all that it is given
  * or, if `which` says so, with the argument at that place or with any argument.
  * This only says what is worth trying: `prove.ts` checks that it is so.
  */
 export function returnsArgument(lambda: Lambda, which?: number | "any"): boolean {
+  if (provedToReturn.has(lambda) && (which === undefined || argumentNames(lambda).length === 1))
+    return true;
   const parameter = parameterName(lambda);
   // Only of several arguments the parameter is a tuple with a name for each.
   const isEach = which !== undefined && argumentNames(lambda).length > 1;
@@ -641,20 +670,10 @@ function equal(left: Atom, right: Expression, scope: Scope, known: Known): reado
 function split(whole: Term, items: readonly Atom[], scope: Scope, known: Known): readonly Known[] {
   let readings: readonly Known[] = [known];
   if (whole.kind !== "tuple") {
-    const length: Term = { kind: "length", of: whole };
-    readings = [
-      and(
-        known,
-        { kind: "integer", of: whole, truth: false },
-        { kind: "equal", left: length, right: constant(BigInt(items.length)), truth: true },
-      ),
-    ];
+    readings = [and(known, ...isOfLength(whole, items.length))];
   } else if (whole.items.length !== items.length) return [];
   for (const [at, item] of items.entries()) {
-    const index = constant(BigInt(at));
-    const part: Term =
-      (whole.kind === "tuple" ? whole.items[at] : undefined) ??
-      ({ kind: "part", tuple: whole, index } as const);
+    const part = (whole.kind === "tuple" ? whole.items[at] : undefined) ?? partOf(whole, at);
     readings = readings.flatMap((reading) => {
       if (item.kind === "variable" && isOpen(item.name, scope, reading))
         return [name(reading, item.name, part)];

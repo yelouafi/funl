@@ -302,8 +302,11 @@ Lemma squares_valid ps : valid (squares ps).
 Proof.
   unfold valid; apply Forall_forall. intros q H. apply in_flat_map in H as (p&_&H).
   apply in_flat_map in H as ([c m]&_&H). simpl in H. destruct m as [|a [|b [|? ?]]]; try destruct H.
-  destruct (exp_eqb a b) eqn:E; [|destruct H]. destruct H as [<-|[]]. apply exp_eqb_true in E as ->.
-  unfold poly_val; simpl. nia.
+  destruct (exp_eqb a b) eqn:E.
+  - destruct H as [<-|[]]. apply exp_eqb_true in E as ->. unfold poly_val; simpl. nia.
+  - destruct H as [<-|[<-|[]]]; unfold poly_val; simpl.
+    + pose proof (Z.square_nonneg (num (eval en a) + num (eval en b))). nia.
+    + pose proof (Z.square_nonneg (num (eval en a) - num (eval en b))). nia.
 Qed.
 Lemma firstn_valid n ps : valid ps -> valid (firstn n ps).
 Proof. unfold valid; intros H. rewrite <-(firstn_skipn n ps) in H. now apply Forall_app in H. Qed.
@@ -455,15 +458,20 @@ Proof.
   unfold known_facts. repeat (apply valid_app; [solve [auto using always_valid,squares_valid,products_valid]|]). now apply products_valid.
 Qed.
 Local Transparent contradicts.
+Lemma Forall_filter {A} (P:A -> Prop) f l : Forall P l -> Forall P (filter f l).
+Proof. rewrite !Forall_forall. intros H x I. apply filter_In in I as [I _]. auto. Qed.
 Lemma contradicts_sound w extra : sat en w -> valid extra -> contradicts w extra = true -> False.
 Proof.
   intros S V H. pose proof (known_facts_valid w extra S V) as K. unfold contradicts in H.
-  set (pairs := flat_map (sides_apart w) w) in *. set (ms := monomials _) in *. set (rows := tidy _ []) in *.
+  set (pairs := flat_map (sides_apart w) w) in *. set (ms := monomials _) in *. set (asked := flat_map (row_of ms) extra) in *.
+  set (matters := match asked with [] => _ | _ => _ end) in *. set (rows := tidy _ []) in *.
   assert (R: rows_hold (fun i => mono_val (nth (pred (Pos.to_nat i)) ms [])) rows).
-  { apply tidy_holds; [now apply rows_of_hold|constructor]. }
+  { apply tidy_holds; [apply Forall_filter; now apply rows_of_hold|constructor]. }
   pose proof (rows_of_hold ms _ V) as Asked.
   apply orb_true_iff in H as [H|H]; [exact (refute_sound ms _ _ Asked R H)|].
-  pose proof (sides_apart_hold w ms S) as A. fold pairs in A. destruct pairs as [|p pairs']; [discriminate|].
+  pose proof (sides_apart_hold w ms S) as A. fold pairs in A.
+  apply Forall_filter with (f := fun sides => existsb matters (fst sides)) in A.
+  destruct (filter (fun sides => existsb matters (fst sides)) _) as [|p pairs']; [discriminate|].
   refine (refute_sound ms _ _ Asked _ H). apply apart_holds; [exact A|]. apply apart_holds; [exact A|exact R].
 Qed.
 Local Opaque contradicts.
@@ -593,7 +601,8 @@ Proof.
   intros S E. unfold copies. apply sat_app.
   - destruct (surely_int w a) eqn:I; [|reflexivity]. apply (surely_int_sound _ _ _ S) in I.
     unfold sat. cbn [forallb]. unfold fact_holds. cbn [fst snd holds]. rewrite <- E,I. now destruct b0.
-  - apply forallb_forall. intros f [<-|F].
+  - apply forallb_forall. intros f [<-|[<-|F]].
+    + unfold fact_holds. cbn [fst snd holds eval num]. rewrite E,Z.leb_refl. reflexivity.
     + unfold fact_holds. cbn [fst snd holds eval num]. rewrite E,Z.leb_refl. reflexivity.
     + apply in_flat_map in F as ([q t]&Hq&F). destruct q; try destruct F.
       2:{ destruct (existsb _ _); [|destruct F]. destruct F as [<-|[]]. unfold sat in S. rewrite forallb_forall in S.
@@ -616,10 +625,17 @@ Proof.
     change (at_index _ _) with (eval en (Part t j)). rewrite (weight_items (eval en t)).
     pose proof (item_weight _ _ I). lia.
   - apply forallb_forall. intros f F. apply in_flat_map in F as ([q b]&Hq&F). destruct q; try destruct F.
-    { destruct b0; try destruct F. destruct b; try destruct F. destruct (exp_eqb j a) eqn:E; [|destruct F]. apply exp_eqb_true in E as <-.
-      assert (Q: eval en (item_of t (Const z)) = eval en (Part t j)).
-      { unfold sat in S. rewrite forallb_forall in S. specialize (S _ Hq). unfold fact_holds in S. cbn [fst snd holds] in S.
-        apply eqb_prop in S. apply val_eqb_true in S. rewrite item_of_eval. cbn [eval]. now rewrite S. }
+    { assert (Q: b = true -> eval en a = eval en b0).
+      { intros ->. unfold sat in S. rewrite forallb_forall in S. specialize (S _ Hq). unfold fact_holds in S. cbn [fst snd holds] in S.
+        apply eqb_prop in S. now apply val_eqb_true in S. }
+      destruct b0; try destruct F; destruct b; try destruct F; specialize (Q eq_refl).
+      2:{ destruct (exp_eqb t a) eqn:E; [|destruct F]. apply exp_eqb_true in E as <-.
+        assert (R: eval en (item_of (Tuple es) j) = eval en (Part t j)) by (rewrite item_of_eval; cbn [eval] in *; now rewrite Q).
+        destruct F as [<-|F].
+        - unfold fact_holds. cbn [fst snd holds]. rewrite R. now rewrite (proj2 (val_eqb_true _ _) eq_refl).
+        - pose proof (copies_sat _ _ _ S R) as C. unfold sat in C. rewrite forallb_forall in C. exact (C _ F). }
+      destruct (exp_eqb j a) eqn:E; [|destruct F]. apply exp_eqb_true in E as <-. rename Q into S'.
+      assert (Q: eval en (item_of t (Const z)) = eval en (Part t j)) by (rewrite item_of_eval; cbn [eval] in *; now rewrite S').
       destruct F as [<-|F].
       - unfold fact_holds. cbn [fst snd holds]. rewrite Q. now rewrite (proj2 (val_eqb_true _ _) eq_refl).
       - pose proof (copies_sat _ _ _ S Q) as C. unfold sat in C. rewrite forallb_forall in C. exact (C _ F). }
@@ -632,7 +648,13 @@ Qed.
 Lemma across_sat w : sat en w -> sat en (across w).
 Proof.
   intros S. unfold across. apply sat_app; [|exact S]. apply forallb_forall. intros f F.
-  apply in_flat_map in F as ([q t]&Hq&F). destruct q; try destruct F. destruct t; try destruct F.
+  apply in_flat_map in F as ([q t]&Hq&F). destruct q; try destruct F.
+  2:{ destruct e; try destruct F. destruct t; [|destruct F]. apply in_map_iff in F as (e&<-&I).
+      unfold sat in S. rewrite forallb_forall in S. specialize (S _ Hq). unfold fact_holds in S.
+      cbn [fst snd holds eval items] in S. apply eqb_prop in S. rewrite forallb_forall in S.
+      specialize (S _ (in_map (eval en) _ _ I)). unfold fact_holds. cbn [fst snd].
+      rewrite (subst_holds _ _ _ _ (placed_item en e)). exact S. }
+  destruct t; try destruct F.
   assert (E: eval en a = eval en b).
   { unfold sat in S. rewrite forallb_forall in S. specialize (S _ Hq). unfold fact_holds in S.
     cbn [fst snd holds] in S. apply eqb_prop in S. now apply val_eqb_true. }

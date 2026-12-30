@@ -3,13 +3,13 @@
 import { Machine } from "../../src/index.ts";
 import type { Atom, Expression } from "../../src/index.ts";
 import { parse } from "../../src/index.ts";
-import { equal, place, same } from "./claims.ts";
+import { equal, length, moveClaim, part, place, same } from "./claims.ts";
 import { run } from "./core.ts";
-import type { Claim, Relation, Term, Value } from "./core.ts";
+import type { Claim, Count, Relation, Term, Value } from "./core.ts";
 import { alone } from "./groups.ts";
 import type { Layout } from "./groups.ts";
 import { bind, scopeOf, without } from "./meaning.ts";
-import type { Definition, Scope } from "./meaning.ts";
+import type { Conditions, Definition, Scope } from "./meaning.ts";
 import { mainName } from "./translate.ts";
 import type { Proof } from "./prove.ts";
 
@@ -370,18 +370,69 @@ export function samplesFor(code: readonly Relation[]): readonly Value[] {
     return !seen.has(text) && seen.add(text);
   });
 }
-/** Every row of values, those made of early values first. */
-export function* rowsOf(values: readonly Value[], length: number): Generator<readonly Value[]> {
+/** Every row with a value of each list, those made of early values first. */
+export function* rowsFrom(lists: readonly (readonly Value[])[]): Generator<readonly Value[]> {
   /** Rows whose positions add up to `total`. */
-  function* rows(left: number, total: number): Generator<readonly Value[]> {
-    if (left === 0) {
+  function* rows(from: number, total: number): Generator<readonly Value[]> {
+    const values = lists[from];
+    if (values === undefined) {
       if (total === 0) yield [];
       return;
     }
     for (const [at, first] of values.entries())
-      if (at <= total) for (const rest of rows(left - 1, total - at)) yield [first, ...rest];
+      if (at <= total) for (const rest of rows(from + 1, total - at)) yield [first, ...rest];
   }
-  for (let total = 0; total <= length * (values.length - 1); total++) yield* rows(length, total);
+  const most = lists.reduce((sum, values) => sum + values.length - 1, 0);
+  for (let total = 0; total <= most; total++) yield* rows(0, total);
+}
+export const rowsOf = (values: readonly Value[], length: number): Generator<readonly Value[]> =>
+  rowsFrom(Array.from({ length }, () => values));
+/** How many values are made for a tuple whose length is declared, before its types reject some. */
+const mostShaped = 300;
+/** Small tuples of the length that is claimed, with items of their own shapes; or null. */
+function shaped(of: Term, needs: Conditions): readonly Value[] | null {
+  const lengths = needs.flatMap((claim) =>
+    claim.kind === "equal" &&
+    claim.truth &&
+    same(claim.left, length(of)) &&
+    claim.right.kind === "constant"
+      ? [Number(claim.right.value)]
+      : [],
+  );
+  const [size] = lengths;
+  if (size === undefined || size === 0 || size > longestShaped) return null;
+  const items = Array.from({ length: size }, (_, at) => {
+    const item = part(of, at);
+    return shaped(item, needs) ?? samples.slice(0, 7);
+  });
+  const found: Value[] = [];
+  for (const row of rowsFrom(items)) {
+    if (found.length >= mostShaped) break;
+    found.push(row);
+  }
+  return found;
+}
+const longestShaped = 10;
+/**
+ * Values for each argument. One that its type rejects, whatever the others are,
+ * would only be in the way.
+ */
+export function samplesForEach(
+  { arity, accepts }: Definition,
+  code: readonly Relation[],
+  accepted: Accepted,
+): readonly (readonly Value[])[] {
+  const values = samplesFor(code);
+  return Array.from({ length: arity }, (_, at) => {
+    const own = accepts.map((needs) =>
+      needs.flatMap((claim) => moveClaim(claim, (to) => (to === at ? place(0) : null)) ?? []),
+    );
+    const made = own.flatMap((needs) => shaped(place(0), needs) ?? []);
+    const known = new Set(values.map(valueText));
+    return [...values, ...made.filter((value) => !known.has(valueText(value)))].filter((value) =>
+      own.some((needs) => needs.every((claim) => holds(claim, [value], accepted))),
+    );
+  });
 }
 
 /** What came out of running a proved function. */
@@ -390,6 +441,18 @@ export interface Comparison {
   readonly problems: readonly string[];
   /** Calls that the Machine did not finish, though they are proved to end. */
   readonly unfinished: readonly string[];
+}
+function isCount(answers: number, count: Count): boolean {
+  switch (count) {
+    case "never":
+      return answers === 0;
+    case "succeeds":
+      return answers === 1;
+    case "decides":
+      return answers <= 1;
+    case "iterates":
+      return true;
+  }
 }
 /** How many rows of arguments to look at for each that is wanted. */
 const rowsForEach = 20;
@@ -404,7 +467,6 @@ export function compare(source: string, proof: Proof, most = 200): Comparison {
   // A function argument cannot be sampled as data.
   if (definition.assumed.length > 0 || definition.special !== undefined)
     return { runs, problems, unfinished };
-  const { count } = definition;
   const accepted = acceptedIn(source, definition, proof.code);
   for (const args of rowsOf(samplesFor(proof.code), definition.arity)) {
     if (runs >= (name === mainName ? 1 : most) || tried++ >= most * rowsForEach) break;
@@ -437,16 +499,11 @@ export function compare(source: string, proof: Proof, most = 200): Comparison {
       continue;
     }
     const found = machine.answers.length;
-    const wanted = !fits
-      ? found === 0
-      : count === "succeeds"
-        ? found === 1
-        : count === "decides"
-          ? found <= 1
-          : count === "never"
-            ? found === 0
-            : true;
-    if (!wanted) problems.push(`${call}: ${found} answers, promised ${fits ? count : "none"}`);
+    // Each case that the call fits says something of it.
+    const wrong = (fits ? fitting.map(({ count }) => count) : (["never"] as const)).filter(
+      (count) => !isCount(found, count),
+    );
+    for (const count of wrong) problems.push(`${call}: ${found} answers, promised ${count}`);
     for (const each of results) {
       const places = [...args, each];
       const all = fitting.flatMap(({ gives, found }) => [...gives, ...found]);
