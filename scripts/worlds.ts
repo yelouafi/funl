@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { ParseError } from "../src/source.ts";
 import { isSearchStopped, limitSearch } from "./worlds/core.ts";
-import { explain } from "./worlds/explain.ts";
+import { explain, neverAnswers } from "./worlds/explain.ts";
 import { isFine, proveProgram } from "./worlds/prove.ts";
 import type { Proof } from "./worlds/prove.ts";
 
@@ -67,6 +67,8 @@ const checked = proofs.filter(
   (proof) => isWritten(proof) && (proof.outcome.kind === "proved" || !isFine(proof)),
 );
 const provedCount = checked.filter(({ outcome }) => outcome.kind === "proved").length;
+const empty = checked.filter(neverAnswers).map(({ name }) => name);
+if (empty.length > 0) console.log(`Never has an answer: ${empty.join(", ")}.`);
 console.log(
   `${provedCount} of ${checked.length} functions and types proved. What is proved is what is listed, and says nothing of what was meant.`,
 );

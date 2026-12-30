@@ -22,7 +22,7 @@ import { fromLayout, inputCount, isMeant, toLayout } from "./groups.ts";
 import type { Layout } from "./groups.ts";
 import { argumentNames } from "./meaning.ts";
 import { impossible, unprovedCallee } from "./prove.ts";
-import type { Definition } from "./meaning.ts";
+import type { Conditions, Definition } from "./meaning.ts";
 import type { Case, Proof, Refusal } from "./prove.ts";
 import { givesFunction, mainName } from "./translate.ts";
 import { changed, numbersNear, randomFrom, smaller } from "./variants.ts";
@@ -143,6 +143,8 @@ interface Search {
   readonly total?: number;
   /** How many times to change arguments that did not go wrong. */
   readonly changes?: number;
+  /** The case that the checker could not deal with. A call that goes wrong is likely to be in it. */
+  readonly near?: Conditions;
 }
 /**
  * Look for a call that goes wrong although its arguments are accepted. If
@@ -152,7 +154,15 @@ interface Search {
 export function findCall(
   source: string,
   definition: Definition,
-  { code = [], layout, most = 200, steps = 10_000, total = 200_000, changes = 4_000 }: Search = {},
+  {
+    code = [],
+    layout,
+    most = 200,
+    steps = 10_000,
+    total = 200_000,
+    changes = 4_000,
+    near = [],
+  }: Search = {},
 ): { readonly finding: Finding | null; readonly tried: number } {
   const { name, count, accepts, arity, assumed, backwards, special } = definition;
   if (assumed.length > 0 || special !== undefined) return { finding: null, tried: 0 };
@@ -215,7 +225,7 @@ export function findCall(
   const firstWrong = (calls: readonly (readonly Value[])[]): Finding | null => {
     for (const args of calls) {
       const found = isOver() ? null : wrongCall(args);
-      if (found !== null) return found;
+      if (found !== null) return simplest(args, found);
     }
     return null;
   };
@@ -227,13 +237,27 @@ export function findCall(
   const random = randomFrom(1);
   const numbers = numbersNear(source);
   const seen = new Set(tried.map((args) => args.map(valueText).join()));
+  // How much of the case holds for a call says how close it is, so half of the changes are
+  // made to the closest ones.
+  const closeness = (args: readonly Value[]): number =>
+    near.filter((claim) => holds(claim, args, quickly)).length;
+  let mostHolds = 0;
+  let closest: (readonly Value[])[] = [];
+  const keep = (args: readonly Value[]): void => {
+    const now = closeness(args);
+    if (now > mostHolds) [mostHolds, closest] = [now, []];
+    if (now === mostHolds) closest.push(args);
+  };
+  tried.forEach(keep);
   for (let change = 0; change < changes && tried.length > 0 && arity > 0 && !isOver(); change++) {
-    const args = changed(tried[random(tried.length)] ?? [], numbers, random);
+    const from = near.length > 0 && random(2) === 0 ? closest : tried;
+    const args = changed(from[random(from.length)] ?? [], numbers, random);
     const text = args.map(valueText).join();
     if (text.length > longest || seen.has(text)) continue;
     seen.add(text);
     if (!isAccepted(args, quickly)) continue;
     tried.push(args);
+    keep(args);
     const found = mayBeWrong(args) ? wrongCall(args) : null;
     if (found !== null) return result(simplest(args, found));
   }
@@ -244,12 +268,17 @@ const isTooDeep = (run: Run): boolean => "stopped" in run && run.stopped === "To
 const longest = 80;
 
 /** What is special about the case that the checker could not deal with. */
-function caseText({ complaint, member, layout }: Refusal, definition: Definition): string {
-  // The places of a loop are not names of the program, which has none itself.
-  if (member !== definition.name || member === mainName) return "";
+function caseText(refusal: Refusal, definition: Definition): string {
   const names = namesOf(definition);
+  const own = caseOf(refusal, definition).map((claim) => claimText(claim, names));
+  return own.length === 0 ? "" : `when ${[...new Set(own)].reverse().slice(0, 6).join(" and ")}`;
+}
+/** What it claims of the arguments, without what is always so. */
+function caseOf({ complaint, member, layout }: Refusal, definition: Definition): Conditions {
+  // The places of a loop are not names of the program, which has none itself.
+  if (member !== definition.name || member === mainName) return [];
   const always = definition.accepts.length === 1 ? definition.accepts.flat() : [];
-  const own = complaint.world.flatMap((claim) => {
+  return complaint.world.flatMap((claim) => {
     const moved = moveClaim(claim, (at) => {
       const found = fromLayout(layout, at);
       return found === null || found >= definition.arity ? null : place(found);
@@ -258,9 +287,8 @@ function caseText({ complaint, member, layout }: Refusal, definition: Definition
     // What is always so says nothing about the case, nor does the name of a loop.
     const isNews =
       !always.some((other) => same(other, moved)) && !mentionsLoop(moved) && !isDull(moved);
-    return isNews ? [claimText(moved, names)] : [];
+    return isNews ? [moved] : [];
   });
-  return own.length === 0 ? "" : `when ${[...new Set(own)].reverse().slice(0, 6).join(" and ")}`;
 }
 /** What only the checker needs: sizes, and claims about a value that is written out. */
 const isDull = (claim: Claim): boolean => {
@@ -461,6 +489,9 @@ function isOfMissing(claim: Claim, among: readonly Claim[]): boolean {
 /** If what can't be is proved of a result, it never comes. */
 const isNever = ({ count, found }: Pick<Case, "count" | "found">): boolean =>
   count !== "succeeds" && found.some((claim) => same(claim, impossible));
+/** Whether a function is proved never to have an answer, which is seldom meant. */
+export const neverAnswers = ({ outcome }: Proof): boolean =>
+  outcome.kind === "proved" && outcome.cases.length > 0 && outcome.cases.every(isNever);
 function provedText(
   cases: readonly Case[],
   names: Names,
@@ -519,8 +550,7 @@ function emptyText(source: string, proof: Proof, definition: Definition): string
     return "answers" in run && run.answers.length === 0 ? ", BUT IT HAS NO ANSWER" : "";
   }
   if ((count !== "decides" && count !== "iterates") || assumed.length > 0) return "";
-  if (proof.outcome.kind === "proved" && proof.outcome.cases.every(isNever))
-    return ", BUT IT NEVER HAS AN ANSWER";
+  if (neverAnswers(proof)) return ", BUT IT NEVER HAS AN ANSWER";
   const accepted = acceptedIn(source, definition, proof.code, true);
   let tried = 0;
   for (const args of rowsFrom(samplesForEach(definition, proof.code, accepted))) {
@@ -591,6 +621,7 @@ export function explain(source: string, proof: Proof, proofs: readonly Proof[]):
     isOutside ? { ...definition, accepts: [[]] } : definition,
     {
       ...proof,
+      near: caseOf(shownRefusal, definition),
       ...(name === mainName ? { steps: stepsOfProgram } : {}),
       // What goes wrong is more likely to be in the function that is called.
       ...(callee === undefined ? {} : { most: 60, changes: 0 }),

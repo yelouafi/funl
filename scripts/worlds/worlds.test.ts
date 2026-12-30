@@ -399,6 +399,41 @@ const accepting: Readonly<Record<string, string>> = {
 };
 /** What newcomers wrote, or what random programs needed, made as small as possible. */
 const ordinaryNeeds: Readonly<Record<string, string>> = {
+  "a rule for everyone below a person": `
+    nat(n: int)<decides> := { n >= 0; n };
+    positive(n: int)<decides> := { n > 0; n };
+    list(t: type) := ((xs: tuple)<decides> => for (x: xs) { t[x] });
+    person(salary: positive, reports: tuple)<decides>: any :=
+      { for (r: reports) { person[r] }; (salary, reports) };
+    fair(p: person)<decides>: person := { for (r: p[1]) { r[0] <= p[0]; fair[r] }; p };
+    0`,
+  "numbers in a range, counted one by one": `
+    nat(n: int)<decides> := { n >= 0; n };
+    grey(n: int)<decides> := { n >= 0; n <= 255; n };
+    array(t: type) := ((a: tuple)<decides> => for (x: a) { t[x] });
+    count(row: array(int), lo: grey, hi: grey, i: nat): nat :=
+      if (g := row[i]) then { (if (lo <= g; g <= hi) then { 1 } else { 0 }) + count(row, lo, hi, i + 1) } else { 0 };
+    count((1, 5, 9), 2, 6, 0)`,
+  "rounds with a distance inside them": `
+    nat(n: int)<decides> := { n >= 0; n };
+    ends(d: nat, i: nat, stop: nat where i <= stop)<iterates>: ((r: int)<decides> => { r >= i; r <= stop; r }) :=
+      if (d = 0) then { i < stop; i + 1 }
+      else { { j := ends[d - 1, i, stop]; j > i; ends[d, j, stop] } | i };
+    ends[2, 0, 3]`,
+  "a filter with a value of its own, for the rows of an image": `
+    grey(n: int)<decides> := { n >= 0; n <= 255; n };
+    filter := type{(:grey) => :grey};
+    array(t: type) := ((a: tuple)<decides> => for (x: a) { t[x] });
+    image(rows: array(array(grey))) := rows;
+    brighten(by: int): filter := ((g: grey) => if (g + by > 255) then { 255 } else { if (g + by < 0) then { 0 } else { g + by } });
+    apply(f: filter, img: image): image := for (row: img) { for (g: row) { f(g) } };
+    apply(brighten(20), ((1, 2), (3, 4)))`,
+  "two loops over a table": `
+    grey(n: int)<decides> := { n >= 0; n <= 255; n };
+    array(t: type) := ((a: tuple)<decides> => for (x: a) { t[x] });
+    inc(g: grey): grey := if (g < 255) then { g + 1 } else { g };
+    rows := ((1, 2), (3, 4));
+    for (row: rows) { for (g: row) { inc(g) } }`,
   "a search in a table of rows": `
     table := ((1, 2), (3, 4));
     f(s: int)<iterates>: int := { t: table; t[0] = s; t[1] };
@@ -578,6 +613,20 @@ const wrong: Readonly<Record<string, readonly [string, string]>> = {
   "leaves items out of a loop": [
     `f(xs: tuple, y: int): int := if (ys := for (x: xs; x = y) { x }) then { if (ys = xs) then { 1 } else { 0[0] } } else { 2 }; 0`,
     "f[(1,), 0] gets stuck",
+  ],
+  "leaves a range only at its limits": [
+    `temp(n: int)<decides> := { n >= -50; n <= 60; n };
+     band(low: temp, high: temp where low < high) := (low, high);
+     step(b: band, t: temp): temp := if (t < b[0]) then { t + 3 } else { t }; 0`,
+    "step[(59, 60), 58] gets stuck",
+  ],
+  "takes a list of rows whose fields are swapped": [
+    `nat(n: int)<decides> := { n >= 0; n };
+     team(t: int)<decides> := { t >= 1; t <= 4; t };
+     match(home: team, away: team, scored: nat, conceded: nat) := (home, away, scored, conceded);
+     list(t: type) := ((a: tuple)<decides> => for (x: a) { t[x] });
+     f(ms: list(match)): list(nat) := for (m: ms) { m[2] - m[3] }; 0`,
+    "f[((1, 1, 0, 1),)] gets stuck",
   ],
   "gets stuck": ["f(x: int): int := exists y { x + y = 3; 1 }; f[1]", "f[0] gets stuck"],
   "gives two answers": ["f(x: int): int := (x | 2); f[1]", "f[0] gives 2 answers"],

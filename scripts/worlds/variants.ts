@@ -13,14 +13,19 @@ export function randomFrom(seed: number): Random {
   };
 }
 
-/** The integers in a program's text, and their neighbours. */
+/** With more numbers than these in the text, what they are apart isn't used. */
+const mostWritten = 12;
+/** The integers in a program's text, what they are apart, and their neighbours. */
 export function numbersNear(source: string): readonly bigint[] {
   const written: bigint[] = [];
   JSON.stringify(parse(source), (_, part: unknown) => {
     if (typeof part === "bigint") written.push(part);
     return typeof part === "bigint" ? null : part;
   });
-  return [...new Set([0n, 1n, 2n, 3n, ...written.flatMap((each) => [each - 1n, each, each + 1n])])];
+  const own = [...new Set(written)];
+  const apart = own.length > mostWritten ? [] : own.flatMap((a) => own.map((b) => a - b));
+  const near = [...own, ...apart].flatMap((each) => [each - 1n, each, each + 1n]);
+  return [...new Set([0n, 1n, 2n, 3n, ...near])];
 }
 
 const integersIn = (value: Value): readonly bigint[] =>

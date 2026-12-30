@@ -402,7 +402,7 @@ function helperNeeds(
         ...inherited,
         ...takenApart(calling?.body ?? body, helper, { code, links }),
         ...constantsFor(calling?.body ?? body, helper, { code, links }),
-        ...limitsFor(helper, code),
+        ...limitsFor(helper, definitions, code),
         ...givenBefore(calling?.body ?? body, helper, { code, links }, earlier),
         ...possibleNeeds(
           helper,
@@ -543,12 +543,20 @@ function constantsFor(body: Goal, helper: Helper, library: Library): Conditions 
   });
 }
 /**
- * That a number, or each item of a tuple, is within a limit that the loop tests, itself or by a
- * type that it calls: `x <= 255` in `for (x: xs) { grey[x] }`, where xs is `(10, 20)`.
+ * That a number, or each item of a tuple or of its items, is within a limit that the loop tests, itself or by what
+ * it calls: `x <= 255` in `for (x: xs) { grey[x] }`, where xs is `(10, 20)`.
  */
-function limitsFor({ body, inputs, captured }: Helper, code: readonly Relation[]): Conditions {
-  const called = callsIn(body);
-  const limits = new Set(numbersIn(body));
+function limitsFor(
+  helper: Helper,
+  definitions: readonly Definition[],
+  code: readonly Relation[],
+): Conditions {
+  const { inputs, captured } = helper;
+  const helpers = definitions.flatMap((definition) => definition.helpers);
+  const isInside = ({ name }: Helper) => name === helper.name || name.startsWith(`${helper.name}.`);
+  const bodies = helpers.filter(isInside).map(({ body }) => body);
+  const called = new Set(bodies.flatMap((body) => [...callsIn(body)]));
+  const limits = new Set(bodies.flatMap(numbersIn));
   const addLimits = (claim: Claim): void => {
     if (claim.kind === "each") addLimits(claim.item);
     if (claim.kind !== "at most") return;
@@ -557,13 +565,20 @@ function limitsFor({ body, inputs, captured }: Helper, code: readonly Relation[]
   };
   for (const { name, promises } of code)
     if (called.has(name)) for (const { gives } of promises) gives.forEach(addLimits);
+  // One that is proved together with the loop has no promises yet.
+  for (const { name, accepts } of definitions)
+    if (called.has(name)) accepts.flat().forEach(addLimits);
   if (limits.size > mostLimits) return [];
-  const within = (of: Term): Conditions =>
-    [...limits].flatMap((limit) => [atMost(of, constant(limit)), atMost(constant(limit), of)]);
+  const within = (of: Term): Conditions => [
+    integer(of),
+    ...[...limits].flatMap((limit) => [atMost(of, constant(limit)), atMost(constant(limit), of)]),
+  ];
   const first = inputs - captured.length;
   return captured.flatMap((_, at) => {
     const of = place(first + at);
-    return [...within(of), ...within(place(0)).map((claim) => each(of, claim))];
+    const ofItems = within(place(0));
+    const ofTheirItems = ofItems.map((claim) => each(place(0), claim));
+    return [...within(of), ...[...ofItems, ...ofTheirItems].map((claim) => each(of, claim))];
   });
 }
 const mostLimits = 6;
