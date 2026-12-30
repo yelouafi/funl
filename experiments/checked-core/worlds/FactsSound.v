@@ -313,13 +313,15 @@ Proof. unfold valid; intros H. rewrite <-(firstn_skipn n ps) in H. now apply For
 Lemma products_valid ps : valid ps -> valid (products ps).
 Proof.
   intros V. unfold products. cbv zeta.
-  assert (F: forall m, valid (fold_right (fun a qs => flat_map (fun p => map (times p) qs) (filter (mentions a) ps)) [constant 1] m)).
+  match goal with |- context[fold_right ?f [constant 1]] => assert (F: forall m, valid (fold_right f [constant 1] m)) end.
   { induction m as [|a m IH]; cbn [fold_right]; unfold valid in *; rewrite Forall_forall in *.
     - intros r [<-|[]]. rewrite constant_val. lia.
-    - intros r H. apply in_flat_map in H as (p&Hp&H). apply in_map_iff in H as (q&<-&Hq). apply filter_In in Hp as [Hp _].
+    - intros r H. assert (H': forall (A:Type) n (l:list A) x, In x (firstn n l) -> In x l)
+        by (intros A n l x I; rewrite <-(firstn_skipn n l); apply in_or_app; now left).
+      apply H' in H. apply in_flat_map in H as (p&Hp&H). apply H' in Hp. apply in_map_iff in H as (q&<-&Hq). apply filter_In in Hp as [Hp _].
       rewrite times_val. pose proof (V _ Hp). pose proof (IH _ Hq). nia. }
   unfold valid in *. apply Forall_forall. intros r H. apply in_flat_map in H as (m&_&H).
-  pose proof (firstn_valid 40 _ (F m)) as G. unfold valid in G. rewrite Forall_forall in G. exact (G _ H).
+  pose proof (F m) as G. unfold valid in G. rewrite Forall_forall in G. exact (G _ H).
 Qed.
 (* Rows of numbers. *)
 Section Rows.
@@ -662,9 +664,18 @@ Proof.
   unfold sat. cbn [forallb]. rewrite andb_true_r. unfold fact_holds. cbn [fst snd holds].
   rewrite item_of_eval,(known_value_eval _ _ S),E. cbn [eval]. now rewrite (proj2 (val_eqb_true _ _) eq_refl).
 Qed.
+Lemma learn_sat news w : sat en news -> sat en w -> sat en (learn news w).
+Proof.
+  intros N S. unfold learn. induction news as [|f news IH]; [exact S|]. cbn [fold_right].
+  unfold sat in N. cbn [forallb] in N. apply andb_true_iff in N as [F N]. specialize (IH N).
+  assert (G: sat en (f :: fold_right (fun f known => match recall known (fst f) with
+    | Some b => if Bool.eqb b (snd f) then known else f::known | None => f::known end) w news))
+    by (unfold sat; cbn [forallb]; apply andb_true_iff; now split).
+  destruct (recall _ _) as [b|]; [destruct (Bool.eqb b _); [exact IH|exact G]|exact G].
+Qed.
 Lemma across_sat w : sat en w -> sat en (across w).
 Proof.
-  intros S. unfold across. apply sat_app; [|exact S]. apply forallb_forall. intros f F.
+  intros S. unfold across. apply learn_sat; [|exact S]. apply forallb_forall. intros f F.
   apply in_flat_map in F as ([q t]&Hq&F). destruct q; try destruct F.
   2:{ destruct e; try destruct F. destruct t; [|destruct F]. apply in_map_iff in F as (e&<-&I).
       unfold sat in S. rewrite forallb_forall in S. specialize (S _ Hq). unfold fact_holds in S.
@@ -694,7 +705,7 @@ Lemma with_items_sat ps : forall w, sat en w -> sat en (with_items ps w).
 Proof.
   unfold with_items. induction ps as [|p ps IH]; intros w S; [exact S|]. cbn [fold_left]. apply IH.
   pose proof (about_item_sat w p S) as N. destruct (about_item w p) as [|f fs]; [exact S|].
-  apply sat_app; [now apply named_item_sat|]. now apply sat_app.
+  apply learn_sat; [|exact S]. apply sat_app; [now apply named_item_sat|exact N].
 Qed.
 Lemma informed_sat w q : sat en w -> sat en (informed w q).
 Proof. intros S. now apply with_items_sat,across_sat,across_sat. Qed.

@@ -641,15 +641,21 @@ export function plausible(
   const truths = items(said);
   return claims.filter((_, at) => truths[at] === "true");
 }
-/** The check that the theorem is about, on a whole program, newest first. */
+/**
+ * The check that the theorem is about, on a whole program, newest first. A program is approved
+ * if each relation is approved after those that it can call: `approve_step` in Approved.v.
+ */
 export function approveAll(code: readonly Relation[]): boolean {
   const texts = code.map((_, at) => relationText(code, at, true));
-  if (approvedCode.has(list(texts))) return true;
-  const said = checker.answer(`(approve ${list(texts)})`);
-  if (said === "error: stack overflow") throw new GaveUp(tooDeep);
-  if (said !== "true") return false;
-  // What a program can call was approved with it.
-  for (const at of texts.keys()) approvedCode.add(list(texts.slice(at)));
+  for (const at of [...texts.keys()].reverse()) {
+    const rest = list(texts.slice(at + 1));
+    const whole = list(texts.slice(at));
+    if (approvedCode.has(whole)) continue;
+    const said = checker.answer(`(approve ${texts[at] ?? ""} ${rest})`);
+    if (said === "error: stack overflow") throw new GaveUp(tooDeep);
+    if (said !== "true") return false;
+    approvedCode.add(whole);
+  }
   return true;
 }
 const approvedCode = new Set<string>();

@@ -604,8 +604,8 @@ describe("the proved checker", () => {
     const proofs = proveProgram(source);
     const [f, g, h] = proofs.map((proof) => explain(source, proof, proofs));
     expect(f).toContain("gives: no answer");
-    expect(g).not.toContain("no answer");
-    expect(h).toContain("no answer");
+    expect(g).not.toMatch(/no answer/i);
+    expect(h).toContain("BUT NO ANSWER was found");
   });
   it("shows only the step, not another case, with a call that goes wrong", () => {
     const source = `cell(c: int)<decides> := { 0 <= c; c <= 2; c };

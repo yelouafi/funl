@@ -492,3 +492,7 @@ Fixpoint approve_all (code:list relation) : bool :=
   | r::rest => approve_all rest &&
       forallb (fun p => match complaint rest r p with None => true | _ => false end) (promises r)
   end.
+(* One more relation, for a program that is approved already. Many programs have most of
+   their relations in common, so [scripts/worlds] remembers which it has seen. *)
+Definition approve_next (r:relation) (rest:list relation) : bool :=
+  forallb (fun p => match complaint rest r p with None => true | _ => false end) (promises r).

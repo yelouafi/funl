@@ -451,6 +451,15 @@ function isOfMissing(claim: Claim, among: readonly Claim[]): boolean {
       return false;
   }
 }
+/** A result that is both an integer and a tuple is one that never comes. */
+const isNever = (
+  { count, gives, found }: Pick<Case, "count" | "gives" | "found">,
+  arity: number,
+): boolean =>
+  count !== "succeeds" &&
+  [true, false].every((truth) =>
+    [...gives, ...found].some((claim) => same(claim, integer(place(arity), truth))),
+  );
 function provedText(
   cases: readonly Case[],
   names: Names,
@@ -483,19 +492,13 @@ function provedText(
       ),
       names,
     );
-    // A result that is both an integer and a tuple is one that never comes.
-    const isNever =
-      count !== "succeeds" &&
-      [true, false].every((truth) =>
-        all.some((claim) => same(claim, integer(place(arity), truth))),
-      );
     const asked = [
       ...functions,
       ...needs.filter((claim) => settled(claim) !== true).map((claim) => claimText(claim, names)),
     ];
     return [
       `  accepts: ${asked.length === 0 ? "any integers and tuples" : [...new Set(asked)].join("; ")}`,
-      isNever
+      isNever({ count, gives, found }, arity)
         ? `  gives: ${counts.never}`
         : `  gives: ${counts[count]}${about === "" ? "" : `; ${about}`}${
             without?.kind === "each" ? `; ${termText(without.of, names)} has no items` : ""
@@ -506,11 +509,17 @@ function provedText(
 
 /**
  * A function that is declared to fail at times is also right if it always fails,
- * which is seldom meant.
+ * which is seldom meant. So this is said where it is said to be proved.
  */
-function emptyText(source: string, proof: Proof, definition: Definition): readonly string[] {
-  const { count, accepts, assumed } = definition;
-  if (count !== "decides" || assumed.length > 0) return [];
+function emptyText(source: string, proof: Proof, definition: Definition): string {
+  const { name, count, accepts, arity, assumed } = definition;
+  if (name === mainName) {
+    const run = machineRun(source, definition, [], stepsOfProgram);
+    return "answers" in run && run.answers.length === 0 ? ", BUT IT HAS NO ANSWER" : "";
+  }
+  if ((count !== "decides" && count !== "iterates") || assumed.length > 0) return "";
+  if (proof.outcome.kind === "proved" && proof.outcome.cases.every((each) => isNever(each, arity)))
+    return ", BUT IT NEVER HAS AN ANSWER";
   const accepted = acceptedIn(source, definition, proof.code, true);
   let tried = 0;
   for (const args of rowsFrom(samplesForEach(definition, proof.code, accepted))) {
@@ -518,11 +527,15 @@ function emptyText(source: string, proof: Proof, definition: Definition): readon
     if (!accepts.some((needs) => needs.every((claim) => holds(claim, args, accepted)))) continue;
     const run = coreRun(proof, args);
     if ("stopped" in run) continue;
-    if (run.answers.length > 0) return [];
+    if (run.answers.length > 0) return "";
     tried++;
   }
-  return tried < fewTried ? [] : [`  no answer for any of the ${tried} calls that were tried`];
+  return tried < fewTried
+    ? ""
+    : `, BUT NO ANSWER was found: ${tried} calls were tried, and none has one`;
 }
+/** The program is run once, so it may take its time. */
+const stepsOfProgram = 200_000;
 /** So few calls without an answer say nothing. */
 const fewTried = 10;
 const mostTried = 200;
@@ -549,16 +562,13 @@ export function explain(source: string, proof: Proof, proofs: readonly Proof[]):
   if (definition === undefined) return `${title}: not covered`;
   if (outcome.kind === "proved") {
     const { cases, measure } = outcome;
-    if (name === mainName) return `${title}: proved to end without getting stuck`;
+    const said = `${title}: proved to end without getting stuck${emptyText(source, proof, definition)}`;
+    if (name === mainName) return said;
     const smaller = measure.map((term) => termText(term, names)).join(", then ");
-    const lines = [
-      `${title}: proved to end without getting stuck`,
-      ...provedText(cases, names, definition),
-    ];
     return [
-      ...lines,
+      said,
+      ...provedText(cases, names, definition),
       ...(definition.recursive ? [`  gets smaller: ${smaller}`] : []),
-      ...emptyText(source, proof, definition),
     ].join("\n");
   }
   const callee = unprovedCallee(proof, proofs);
@@ -577,8 +587,7 @@ export function explain(source: string, proof: Proof, proofs: readonly Proof[]):
     isOutside ? { ...definition, accepts: [[]] } : definition,
     {
       ...proof,
-      // The program is run once, so it may take its time.
-      ...(name === mainName ? { steps: 200_000 } : {}),
+      ...(name === mainName ? { steps: stepsOfProgram } : {}),
       // What goes wrong is more likely to be in the function that is called.
       ...(callee === undefined ? {} : { most: 60, changes: 0 }),
     },
@@ -607,7 +616,7 @@ export function explain(source: string, proof: Proof, proofs: readonly Proof[]):
       `${title}: not proved`,
       "  the checker can't take the types of its parameters apart: what it read of them",
       "  is proved, but not that they accept nothing else",
-      ...(why.startsWith("line ") ? [`  ${why}`] : []),
+      ...(why.startsWith("line ") || when === "" ? [`  ${why}`] : [`  ${when}`]),
     ].join("\n");
   const none =
     tried === 0 ? "no call that its types accept was found" : "no call that was tried goes wrong";

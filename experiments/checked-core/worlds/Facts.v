@@ -238,8 +238,8 @@ Definition squares (ps:list poly) : list poly :=
 Definition mentions a (p:poly) := existsb (fun t => match snd t with [b] => exp_eqb a b | _ => false end) (snd p).
 Definition products (ps:list poly) : list poly :=
   let of_length n := filter (fun m => length m =? n) (flat_map (fun p:poly => map snd (snd p)) ps) in
-  let of_factors m := fold_right (fun a qs => flat_map (fun p => map (times p) qs) (filter (mentions a) ps)) [constant 1] m in
-  flat_map (fun m => firstn 40 (of_factors m)) (firstn 2 (of_length 2) ++ firstn 1 (of_length 3)).
+  let with_factor a qs := firstn 40 (flat_map (fun p => map (times p) qs) (firstn 40 (filter (mentions a) ps))) in
+  flat_map (fold_right with_factor [constant 1]) (firstn 2 (of_length 2) ++ firstn 1 (of_length 3)).
 
 (* Every polynomial in the list is at least 0. Look for a contradiction by
    removing one monomial at a time. Expressions are slow to compare, so each
@@ -546,12 +546,16 @@ Definition about_item w (p:exp * exp) : world :=
 (* With i = 0, an equation with ((1, 2), (3, 4))[i] is one with (1, 2). *)
 Definition at_known_place w a b : world :=
   match b with Part (Tuple es) i => [(Eq a (item_of (Tuple es) (known_value w i)),true)] | _ => [] end.
+(* Add what is new. Equations copy facts back and forth, and these would add up. *)
+Definition learn (news w:world) : world :=
+  fold_right (fun f known => match recall known (fst f) with
+    | Some b => if Bool.eqb b (snd f) then known else f::known | None => f::known end) w news.
 Definition across w : world :=
-  flat_map (fun f => match f with
+  learn (flat_map (fun f => match f with
     | (Eq a b,true) => at_known_place w a b ++ copies w a b ++ copies w b a
     (* What is so of every item of (a, b) is so of a and of b. *)
     | (Each (Tuple es) q t,true) => map (fun e => (subst_query (for_item e) q,t)) es
-    | _ => [] end) w ++ w.
+    | _ => [] end) w) w.
 (* A search gives an index i and x, with x = t[i]: what is known of t[i] is so of x. *)
 Definition named_item w news (p:exp * exp) : world :=
   let item := Part (fst p) (snd p) in
@@ -560,7 +564,7 @@ Definition named_item w news (p:exp * exp) : world :=
     | _ => [] end) w.
 Definition with_items ps w : world :=
   fold_left (fun known p => let news := about_item known p in
-    match news with [] => known | _ => named_item known news p ++ news ++ known end) ps w.
+    match news with [] => known | _ => learn (named_item known news p ++ news) known end) ps w.
 (* The items that facts speak of. With x = t[i], t[i] comes before the items of x. *)
 Definition items_of (w:world) (more:list (exp * exp)) : list (exp * exp) :=
   let equal (f:claim) := match f with (Eq _ _,true) => true | _ => false end in

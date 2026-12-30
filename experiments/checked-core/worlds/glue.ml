@@ -212,7 +212,7 @@ let answer text =
        BrokenEffect] in
     show_option (show_list string_of_int)
       (locate library (relation r) (promise p) (list claim world) why)
-  | Node [Word "approve"; code] -> show_bool (approve_all (list relation code))
+  | Node [Word "approve"; r; rest] -> show_bool (approve_next (relation r) (list relation rest))
   | Node [Word "run"; budget; code; args] ->
     (match run (nat budget) (list goal code) (list (option value) args) with
      | Good rows -> show_list (show_list (show_option show_value)) rows

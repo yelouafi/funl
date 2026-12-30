@@ -693,6 +693,8 @@ Proof.
 Qed.
 End Step.
 
+Lemma approve_step r rest : approve_all rest = true -> approve_next r rest = true -> approve_all (r::rest) = true.
+Proof. intros A N. cbn [approve_all]. apply andb_true_iff. now split. Qed.
 Lemma approve_skip i code : approve_all code = true -> approve_all (skipn i code) = true.
 Proof. revert i; induction code as [|r code IH]; intros [|i] H; auto. simpl in H. apply andb_true_iff in H as [H _]. now apply IH. Qed.
 Lemma is_formed t p b : is_test p = true -> fact_over (fun k => nth k (inputs p) false) (Is t (map Arg (seq 0 (pred (length (inputs p))))),b) = true.

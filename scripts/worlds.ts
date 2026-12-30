@@ -54,7 +54,9 @@ function proofsOf(program: string): readonly Proof[] {
 }
 const proofs = proofsOf(source);
 if (isSearchStopped())
-  console.log(`The search was stopped after ${seconds} seconds. More time may prove more.`);
+  console.log(
+    `Some proofs took more than their share of ${seconds} seconds. More time may prove more.`,
+  );
 // To say why something isn't proved takes questions as well.
 limitSearch(30);
 for (const proof of proofs) console.log(explain(source, proof, proofs));

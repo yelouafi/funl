@@ -5,6 +5,8 @@
 // declared count and range, tries termination measures, and tries facts that
 // nobody wrote down, about results and about what a loop can rely on.
 import {
+  length,
+  minus,
   atMost,
   constant,
   distinct,
@@ -400,6 +402,7 @@ function helperNeeds(
         ...inherited,
         ...takenApart(calling?.body ?? body, helper, { code, links }),
         ...constantsFor(calling?.body ?? body, helper, { code, links }),
+        ...givenBefore(calling?.body ?? body, helper, { code, links }, earlier),
         ...possibleNeeds(
           helper,
           propertiesIn([...known, ...onlyOne(gives)]),
@@ -536,6 +539,38 @@ function constantsFor(body: Goal, helper: Helper, library: Library): Conditions 
   return helper.captured.flatMap((given, at) => {
     const value = valueOf(given);
     return value === null ? [] : [equal(place(before + at), value)];
+  });
+}
+/**
+ * What is known of a value that a loop has from a call. In `ws := all { gen[n] }; for (w: ws) { … }`
+ * each item of ws is what `gen` gives.
+ */
+function givenBefore(body: Goal, helper: Helper, library: Library, earlier: Earlier): Conditions {
+  const to = inHelper(body, helper, library);
+  return around(body, helper.name, library).flatMap((goal) => {
+    if (goal.kind !== "call" || typeof goal.take === "object") return [];
+    const last = goal.args.at(-1);
+    const result = last === undefined ? null : to(last);
+    if (result === null) return [];
+    const isList = goal.take === "all";
+    const inputs = goal.args.length - 1;
+    const callee = calleeOf(goal, library);
+    const known = earlier.get(goal.callee);
+    const given =
+      callee !== null
+        ? callee.relation.promises.map(({ gives }) => gives)
+        : known === undefined
+          ? []
+          : [[...known.gives, ...known.found]];
+    return given.flat().flatMap((claim) => {
+      const moved = moveClaim(claim, (at) => {
+        const own = callee === null ? at : fromLayout(callee.layout, at);
+        if (own === inputs) return place(isList ? 0 : result);
+        const input = to(goal.args[own ?? -1] ?? -1);
+        return input === null ? null : place(isList ? input + 1 : input);
+      });
+      return moved === null ? [] : [isList ? each(place(result), moved) : moved];
+    });
   });
 }
 /** Claims about the items of `r[1]` as claims about the items of the place where the body has it. */
@@ -705,6 +740,26 @@ interface Split {
   readonly depth: number;
 }
 const whole: Split = { loops: null, functions: false, depth: 1 };
+/** The length of a tuple less an index, if that is what gets smaller. */
+const leftOver = ([term]: readonly Term[]): Left | null =>
+  term?.kind === "arithmetic" &&
+  term.operator === "-" &&
+  term.left.kind === "length" &&
+  term.right.kind === "place"
+    ? { ...term, index: term.right, end: term.left }
+    : null;
+type Left = Term & { readonly index: Term; readonly end: Term };
+/** What a function gives for an index that is in the tuple or just after it. */
+function upToTheEnd(whole: Case, { index, end }: Left, arity: number): Case {
+  const left = minus(end, index);
+  const amounts = [place(arity), length(place(arity))];
+  const found = amounts.flatMap((amount) => [atMost(amount, left), atMost(left, amount)]);
+  return {
+    ...whole,
+    needs: [...whole.needs, atMost(index, end)],
+    found: [...whole.found, ...found],
+  };
+}
 /** Find counts, facts and a measure for members that call each other. */
 function proveGroup(
   library: Library,
@@ -749,7 +804,12 @@ function proveGroup(
         const asType = takesAnything && isDeclared ? [caseOf([], "decides")] : [];
         // Callers use the first that fits. With a case for each side of a die, a hand of five
         // would be looked at in 6 * 6 * 6 * 6 * 6 ways.
-        const cases = accepts.length > 1 ? [...asType, ...declared] : [...declared, ...asType];
+        // `size(xs, i) := if (xs[i]) then { 1 + size(xs, i + 1) } else { 0 }` counts what is left
+        // of xs, `length of xs - i`, but not for an i that is further than the end.
+        const left = withGuesses && accepts.length === 1 ? leftOver(measure[at] ?? []) : null;
+        const inside = left === null ? [] : declared.map((each) => upToTheEnd(each, left, arity));
+        const cases =
+          accepts.length > 1 ? [...asType, ...declared] : [...inside, ...declared, ...asType];
         const ways = rejections(accepts);
         const isTried =
           withGuesses && count !== "never" && ways !== null && ways.length <= mostRejections;
@@ -903,10 +963,12 @@ function proveTogether(
       (called.has(name) ||
         [...tests.keys()].some((test) => called.has(test) || mentioned.has(test))),
   );
-  if (hasTypes) {
-    const next = proveWith(definitions, before, { ...whole, depth: 2 });
-    if (!failed(next)) return next;
-  }
+  // A colour in an item in a list in a shop, `s[1][0][0]`, is three deep in the shop.
+  if (hasTypes)
+    for (const depth of [2, 3]) {
+      const next = proveWith(definitions, before, { ...whole, depth });
+      if (!failed(next)) return next;
+    }
   if (definitions.some(({ helpers }) => helpers.length > 0))
     for (const loops of [0, 1] as const) {
       const next = proveWith(definitions, before, { ...whole, loops });
@@ -1259,7 +1321,7 @@ function searchProofs(
       const missing = [...typesIn([each])].find((name) => !types.has(name));
       return missing === undefined
         ? null
-        : `the type ${missing}, which is not proved to end for every value that it may be asked about`;
+        : `the type ${missing} may be asked about any value, and isn't proved to end for all of them`;
     };
     const unable = group.flatMap((each): readonly Proof[] => {
       const { name } = each;

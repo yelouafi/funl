@@ -5,4 +5,4 @@ Require Extraction.
 Require Import ExtrOcamlBasic ExtrOcamlNatInt.
 Extraction Language OCaml.
 Extract Constant next_world => "Clock.next_world".
-Extraction "worlds.ml" run complaint approve_all true_after true_at.
+Extraction "worlds.ml" run complaint approve_next true_after true_at.

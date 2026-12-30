@@ -417,6 +417,24 @@ function isSingle(goal: Goal): boolean {
       return true;
   }
 }
+/** How many ways there are through the choices of a goal: 12 for `(1 | 2 | 3), (1 | 2 | 3 | 4)`. */
+function waysThrough(goal: Goal): number {
+  switch (goal.kind) {
+    case "or":
+      return waysThrough(goal.left) + waysThrough(goal.right);
+    case "and":
+      return goal.goals.reduce((ways, each) => ways * waysThrough(each), 1);
+    case "if":
+      return Math.max(waysThrough(goal.thenGoal), waysThrough(goal.elseGoal));
+    default:
+      return 1;
+  }
+}
+/**
+ * In `all { c: person; parentOf[c] = p; c }` each of eight persons is in the result or isn't,
+ * which makes 256 results. Of more persons than this only what is so of every answer is said.
+ */
+const mostListed = 4;
 /** Goals before a search, apart from equations that wait for what it finds. */
 function divide(before: readonly Goal[], known: Known) {
   const { known: inside, waiting } = flow(before, known);
@@ -680,6 +698,9 @@ class Lowering {
     if (every !== null) return every;
     const plan = planFor(goals, known);
     if (this.givesSeveral(goals)) return this.collectAnswers(goals, use, whole, own, known);
+    const mayFail = goals.some((goal) => !isEquation(goal) && waysThrough(goal) === 1);
+    if (plan.kind === "plain" && mayFail && waysThrough(all(goals)) > mostListed)
+      return this.collectAnswers(goals, use, whole, own, known);
     switch (plan.kind) {
       case "plain": {
         const goal = this.sequence(goals, known);
@@ -1186,6 +1207,9 @@ function equalToAll(
         const [tested, result] = [goal.args[goal.take.each], goal.args.at(-1)];
         if (tested === undefined || result === undefined) continue;
         if (found.has(tested) || found.has(result)) found.add(tested).add(result);
+      } else if (goal.kind === "once") {
+        // What a range says of a result, as in `f(a: int): tuple`, holds after it.
+        for (const each of within(goal.goal)) found.add(each);
       } else if (goal.kind === "if" || goal.kind === "or") {
         // What both branches say holds after them. One that fails says nothing.
         const [one, other] =
