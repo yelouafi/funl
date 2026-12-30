@@ -813,6 +813,15 @@ describe("the proved checker", () => {
     const text = proofs.map((proof) => explain(source, proof, proofs)).join("\n");
     expect(text).toMatch(/WRONG: add\[.*\n {2}line 6: `add\[s\[0\], x, s\[1\]\]`/);
   });
+  it("doesn't give a reason of another kind than what stopped the call", () => {
+    // It gets stuck at `x > 0`, for x = (), and not at `0[0]`.
+    const source = `k(t: tuple): int := {
+      ys := for (i := (0 | 1 | 2 | 3 | 4 | 5); x := t[i]; x > 0) { x };
+      if (y := ys[0]) then { if (y > 0) then { 1 } else { 0[0] } } else { 2 } }; 0`;
+    const proofs = proveProgram(source);
+    const text = proofs.map((proof) => explain(source, proof, proofs)).join("\n");
+    expect(text).toMatch(/WRONG: k\[.* gets stuck\n.*\n {2}the checker gave up here/);
+  }, 60_000);
   it("names the step after which there is no answer", () => {
     const source = `pop(n: int)<decides>: int := { n > 0; n - 1 };
       f(n: int): int := { y := n + 1; pop[y] }; 0`;

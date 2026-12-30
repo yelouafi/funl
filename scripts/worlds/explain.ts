@@ -536,6 +536,9 @@ function emptyText(source: string, proof: Proof, definition: Definition): string
 }
 /** The program is run once, so it may take its time. */
 const stepsOfProgram = 200_000;
+/** Whether a run stopped at a step that got something of the wrong kind. */
+const isAtStep = (stopped: string): boolean =>
+  stopped === "NotAnInteger" || stopped === "NotATuple";
 /** So few calls without an answer say nothing. */
 const fewTried = 10;
 const mostTried = 200;
@@ -597,7 +600,14 @@ export function explain(source: string, proof: Proof, proofs: readonly Proof[]):
     const reached = refused?.complaint.reason;
     // This call ended, so that nothing gets smaller isn't what is wrong with it. And a step
     // that would get stuck can't be why a call has the wrong number of answers.
-    const isReason = reached !== "NotSmaller" && (!finding.isMiscounted || isAboutCount(reached));
+    // Where the call gets stuck in the core language, that is for the same reason.
+    const ran = finding.isMiscounted ? undefined : coreRun(proof, finding.args);
+    const isOther =
+      ran !== undefined && "stopped" in ran && reached !== undefined && isAtStep(ran.stopped)
+        ? ran.stopped !== reached
+        : false;
+    const isReason =
+      reached !== "NotSmaller" && !isOther && (!finding.isMiscounted || isAboutCount(reached));
     const own = isReason ? refused : null;
     // The case that the checker was at may be another one than this call.
     const reason =

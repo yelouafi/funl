@@ -1260,7 +1260,11 @@ const mostLevels = 3;
 /** What is learnt is of a finite number of functions, but may not be told apart from before. */
 const mostRounds = 12;
 /** So many cases are enough for nearly all checks, and then for nearly all of the others. */
-const patience = [300, 3_000, Infinity];
+const patience = [
+  { cases: 300, listed: 4 },
+  { cases: 3_000, listed: 8 },
+  { cases: Infinity, listed: 4 },
+];
 /** Search with little patience first, and again with more if that wasn't enough. */
 function searchRounds(
   program: Expression,
@@ -1268,8 +1272,8 @@ function searchRounds(
   searched: (proof: Proof) => void,
 ): readonly Proof[] {
   let best: readonly Proof[] = [];
-  for (const mostCases of patience) {
-    lookAtMost(mostCases);
+  for (const { cases, listed } of patience) {
+    lookAtMost(cases, listed);
     for (const { definition } of best)
       if (definition !== undefined) callsRun.delete(definition.lambda);
     best = bestOf(best, searchDeeper(program, misread, searched));

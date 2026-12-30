@@ -19,6 +19,7 @@
 // looks at later equations before it splits a choice, the equations after such
 // a call come first. It does not look again at comparisons that wait, so the
 // function also has to end without them (`unguarded`).
+import { isListed } from "./core.ts";
 import type { Goal, Origin } from "./core.ts";
 import { Unsupported } from "./unsupported.ts";
 
@@ -447,15 +448,10 @@ function waysThrough(goal: Goal): number {
       return 1;
   }
 }
-/**
- * In `all { c: person; parentOf[c] = p; c }` each of eight persons is in the result or isn't,
- * which makes 256 results. Of more persons than this only what is so of every answer is said.
- */
-const mostListed = 4;
-/** Whether goals choose among so many values and then test what they chose. */
+/** Whether goals choose among many values and then test what they chose. */
 const isSearchOfMany = (goals: readonly Goal[]): boolean =>
   goals.some((goal) => !isEquation(goal) && waysThrough(goal) === 1) &&
-  waysThrough(all(goals)) > mostListed;
+  !isListed(waysThrough(all(goals)));
 /** Goals before a search, apart from equations that wait for what it finds. */
 function divide(before: readonly Goal[], known: Known) {
   const { known: inside, waiting } = flow(before, known);

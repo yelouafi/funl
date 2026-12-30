@@ -462,15 +462,26 @@ export const isSearchStopped = (): boolean => wasStopped;
 export const isTimeOver = (): boolean => Date.now() > searchEnds;
 /** How many cases one check may look at, and how many are left of these. */
 let mostCases = Infinity;
+let mostListed = Infinity;
 let casesLeft = Infinity;
 let wasCut = false;
 /**
  * First search with little patience: a check with more cases than this is refused, so that
  * another way is tried, which may need far fewer. With all of them it may take minutes.
+ *
+ * In `all { c: person; parentOf[c] = p; c }` each of eight persons is in the result or isn't,
+ * which makes 256 results. Of more persons than `listed` only what is so of every answer is said.
  */
-export function lookAtMost(cases: number): void {
+export function lookAtMost(cases: number, listed = Infinity): void {
   mostCases = cases;
+  mostListed = listed;
   wasCut = false;
+}
+/** Whether to go through all the lists that so many choices can make. */
+export function isListed(choices: number): boolean {
+  if (choices <= mostListed) return true;
+  wasCut = true;
+  return false;
 }
 /** Whether a check was refused only because of that limit since it was set. */
 export const wasAnyCut = (): boolean => wasCut;
@@ -647,6 +658,8 @@ export function plausible(
  */
 export function approveAll(code: readonly Relation[]): boolean {
   const texts = code.map((_, at) => relationText(code, at, true));
+  // A relation speaks of others only by how far before it they are, and of types by their place
+  // from the oldest. So the same text after the same rest always means the same.
   for (const at of [...texts.keys()].reverse()) {
     const rest = list(texts.slice(at + 1));
     const whole = list(texts.slice(at));

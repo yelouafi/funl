@@ -687,6 +687,60 @@ A stopped search isn't reproducible: what is found in 300 seconds depends on the
 the time that is left, so that a slow one leaves some for the others. The final check has no such limit, and what it approves is proved
 anywhere.
 
+### A seventh newcomer
+
+I ran the same test again, with the same rule: at most 3 points more than the version before, on programs that nobody had seen, would mean
+that repairing what a newcomer hits has levelled off. The programs are about parking, a binary adder, trains, a family, mastermind, nim,
+a cipher and a hike. The version from before the sixth newcomer's repairs proved 44 of the 99 functions and types, and the version
+after them **52 of 99**. So there was still something to gain. All of the gain was in one program, and I had expected 60 to 80%, so the first
+runs were not getting better: 79, 71, 75, 56, 60, 62 and now 52%. The programs that newcomers write differ more than the versions of the
+checker do.
+
+Two of the eight programs gave no answer in ten minutes. The newcomer made each failure as small as possible, which gave ten
+programs of three to six lines. All ten are proved now:
+
+| What the programs do                                                             | Why it failed                                                                               | Now                                                |
+| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| eight people, `(1 \| 2 \| … \| 8)`, and `all { c: person; parentOf[c] = p; c }`  | each person may be in the list or not, and all 512 ways through three choices were followed | above four, only what is so of each answer is said |
+| `if (xs[i]) then { 1 + size(xs, i + 1) } else { 0 }`                             | that it counts what is left of xs is only so for an i that is not past the end              | such a function has two promises, one for these i  |
+| `ws := all { gen[n] }; for (w: ws) { w[0] }`                                     | the loop wasn't told what `gen` gives                                                       | it is                                              |
+| `t: table; t[0]`, with a table of pairs                                          | the loop wasn't told what is in the table                                                   | it is                                              |
+| a list of items, for a type with a declared range, `item(k: int, n: int): tuple` | that the test gives back the item wasn't seen through the range                             | it is                                              |
+| two functions on two numbers that call each other                                | each was tried with another measure                                                         | the same one is tried for both first               |
+
+The two silent programs had two more causes, and neither had to do with what can be proved. One was a loop in the translation that took
+exponential time. The other was the check at the end, which approved everything that a function calls once more for each of its cases. Now a
+relation is approved once, and a program that needed more than ten minutes takes three.
+
+Of the first versions **83 of 99** are proved now. That number is no estimate, as I have seen the programs. What it does show is what is left:
+8 of the other 16 are real mistakes, each shown with a call that goes wrong, such as a list that is declared as any `tuple`. The other 8 need a
+fact that nobody would expect a checker to find ("the timetable is finite, so a journey ends"), call one of those, or take too long.
+
+What the newcomer found out by using it:
+
+- 7 of the 8 programs could be repaired until all was proved, in 33 runs of the checker. Of 31 changes about 20 were made only to suit the checker, and
+  one corrected a mistake that the newcomer had missed.
+- 2,764 random calls went as promised, none of 16,447 printed facts was false, and all 21 calls that were reported WRONG went wrong.
+- 12 mistakes were put in. 7 were shown with a call, 1 was not proved, and **4 were still proved**, as no type mentions them.
+- **A program was proved, and had no answer.** A wrong equation made everything fail, and what always fails goes never wrong. That is true and
+  misleading, so such a function is now reported as "proved …, BUT IT NEVER HAS AN ANSWER", and the program likewise.
+
+### Right programs, made at random
+
+Newcomers are few, and each takes hours. So a [generator](../../scripts/worlds/randomOrdinary.ts) writes programs in their style that are
+right because of how they are made: records, lists of records, named values, tables, searches, counting loops and recursion, where each
+index is in range and each recursion ends. **Whatever the checker refuses is a gap in the checker.** I looked at the refusals for some seeds and
+repaired their causes. For four other seeds I only ever looked at the totals:
+
+| 120 programs that were never looked at | proved         | not proved |
+| -------------------------------------- | -------------- | ---------- |
+| before the generator was used          | 999 of 1,080   | 81         |
+| after the repairs for other seeds      | 1,067 of 1,080 | 13         |
+| HELDOUT                                |                |            |
+
+This says that the repairs are general within that style. It doesn't say that newcomers write in that style, and
+the generator knows only what I thought of.
+
 All these estimates are small, and all those programs are short.
 
 The guide and the catalogue contain many functions that are wrong on purpose.
@@ -715,15 +769,19 @@ Not proved, though right:
   and a few products. "The result is sorted" has to be declared, and it may have
   to say more than one would like: for insertion sort, that the first item is the
   new one or the old first one,
+- what is so of the second or a later item of a list that is made from many choices. For `for (c: colour; ok[c]) { c }`
+  the checker goes through all lists that can come out. Up to four colours that comes first, up to eight only if nothing else
+  helps, and with more it only knows what is so of every item,
 - a function that ends for a reason that isn't a size, a length, a
   number, a sum of two of those, or how far a number is from another one or from a number in the program,
 - most facts about products. That `x * x`, `(x - y) * (x - y)` and `(x + 1) * (y + 1) - x * y` (for
-  natural x and y) aren't negative is found, but not that of `x * y * z` or `(x + 2 * y) * (x + 2 * y)`,
+  natural x and y) aren't negative is found, and that of `x * y * z`, but not that of `(x + 2 * y) * (x + 2 * y)`,
 - what calls a function that is reported WRONG or not proved, also where
   it only makes calls that go right, as such a function has no promise,
 - `swap(t: type, x: t, y: t)` on its own, as `t` may be any function,
 - functions whose cases are too many, or that take more than 3,000 questions to
-  the checker, or 1,000 worlds for one of them (the examples need at most 154). The search is cut off. It never approves because of that.
+  the checker, or too much time. The search first gives up a question after 300 worlds, then after 3,000, and only then not at all, as
+  another way may need far fewer. It never approves because it was cut off.
 
 Most small programs take a second. Programs of 30 lines with types of their own take
 3 to 30 seconds, and matrices with both sizes in their types a minute and a half.
@@ -738,6 +796,7 @@ node scripts/worlds-fuzz.ts 1 100     # 100 random programs from seed 1
 node scripts/worlds-fuzz.ts 1 40 --types   # 40 with random recursive types
 node scripts/worlds-fuzz.ts 1 40 --tests   # 40 with types that are only a test
 node scripts/worlds-fuzz.ts 1 40 --values  # 40 with types that depend on a value
+node scripts/worlds-fuzz.ts 1 40 --ordinary   # 40 that are right, so all has to be proved
 npx vp test run scripts               # examples and refusals
 sh experiments/checked-core/worlds/build.sh DIR   # Coq 8.18, js_of_ocaml
 ```
