@@ -402,7 +402,8 @@ function helperNeeds(
         ...inherited,
         ...takenApart(calling?.body ?? body, helper, { code, links }),
         ...constantsFor(calling?.body ?? body, helper, { code, links }),
-        ...limitsFor(helper, definitions, code),
+        // Where types give limits, those are tried anyway, and more only take time.
+        ...(known.some(hasLimit) ? [] : limitsFor(helper, definitions, code)),
         ...givenBefore(calling?.body ?? body, helper, { code, links }, earlier),
         ...possibleNeeds(
           helper,
@@ -582,6 +583,10 @@ function limitsFor(
   });
 }
 const mostLimits = 6;
+const hasLimit = (claim: Claim): boolean =>
+  claim.kind === "each"
+    ? hasLimit(claim.item)
+    : claim.kind === "at most" && [claim.left, claim.right].some(({ kind }) => kind === "constant");
 /**
  * What is known of a value that a loop has from a call. In `ws := all { gen[n] }; for (w: ws) { … }`
  * each item of ws is what `gen` gives.
