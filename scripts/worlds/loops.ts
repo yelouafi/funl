@@ -1083,17 +1083,27 @@ function onlyNames(goals: readonly Goal[], hasValue: (place: number) => boolean)
 }
 /** Tuples in tuples are compared this deep. */
 const mostNested = 3;
+/** What was found before: a body with many loops is asked about the same places again and again. */
+const equalBefore = new WeakMap<readonly Goal[], Map<number, ReadonlySet<number>>>();
 /** The places that these goals say are the same as this one. */
-export function equalPlaces(
-  place: number,
+export function equalPlaces(place: number, goals: readonly Goal[]): ReadonlySet<number> {
+  const answers = equalBefore.get(goals) ?? new Map<number, ReadonlySet<number>>();
+  equalBefore.set(goals, answers);
+  const before = answers.get(place);
+  if (before !== undefined) return before;
+  const found = equalToAll([place], goals, mostNested);
+  answers.set(place, found);
+  return found;
+}
+/** The same for places that are known to be equal to each other. */
+function equalToAll(
+  places: Iterable<number>,
   goals: readonly Goal[],
-  nested = mostNested,
+  nested: number,
 ): ReadonlySet<number> {
-  const found = new Set([place]);
+  const found = new Set(places);
   const within = (goal: Goal, before: readonly Goal[] = []): ReadonlySet<number> =>
-    new Set(
-      [...found].flatMap((each) => [...equalPlaces(each, [...before, ...steps(goal)], nested)]),
-    );
+    equalToAll(found, [...before, ...steps(goal)], nested);
   const packs = goals.flatMap((goal) => (goal.kind === "pack" ? goal : []));
   /** Whether two tuples have the same items: then they are the same. */
   const isAlike = (one: readonly number[], other: readonly number[]): boolean =>
@@ -1101,7 +1111,7 @@ export function equalPlaces(
     one.length === other.length &&
     one.every((item, at) => {
       const paired = other[at];
-      return paired !== undefined && equalPlaces(item, goals, nested - 1).has(paired);
+      return paired !== undefined && equalToAll([item], goals, nested - 1).has(paired);
     });
   for (let size = 0; size < found.size;) {
     size = found.size;

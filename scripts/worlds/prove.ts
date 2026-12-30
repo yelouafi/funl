@@ -197,9 +197,16 @@ function check(library: Library, proposals: readonly Proposal[], depth: number):
     return { ...proposal, layout, never };
   });
   const promisesNow = () =>
-    current.flatMap(({ layout, measure, cases, never }) =>
-      [...cases, ...never].map((each) => promiseOf(layout, measure, each)),
-    );
+    current.flatMap(({ layout, measure, cases, never }) => {
+      const last = cases.length > 1 && cases.at(-1)?.needs.length === 0 ? cases.length - 1 : null;
+      // A caller uses the first that fits. One without needs always does, so it comes after
+      // those that say when there is no answer.
+      const ordered =
+        last === null
+          ? [...cases, ...never]
+          : [...cases.slice(0, last), ...never, ...cases.slice(last)];
+      return ordered.map((each) => promiseOf(layout, measure, each));
+    });
   const attempt = (promise: CorePromise, promises: readonly CorePromise[]) =>
     complaint(library.code, { name, promises, body, depth }, promise);
 

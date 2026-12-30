@@ -718,7 +718,7 @@ Lemma always_offered t ps q : In q (flat_map (type_promises t) ps ++ map (says_a
   In q (flat_map (asking_promises t) ps ++ map (says_accepted t) ps).
 Proof.
   intros Q. apply in_app_or in Q as [Q|Q]; apply in_or_app; [|now right]. apply in_flat_map in Q as (p&P&Q). unfold type_promises in Q.
-  destruct (answers_always p); [|left; apply in_flat_map; eauto]. destruct Q as [<-|[]]. right. now apply in_map.
+  destruct (may_reject p); [left; apply in_flat_map; eauto|]. destruct Q as [<-|[]]. right. now apply in_map.
 Qed.
 Lemma offered_formed t r : (forall q, In q (promises r) -> well_formed q = true) -> forall q, In q (offered t r) -> well_formed q = true.
 Proof.

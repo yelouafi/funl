@@ -359,9 +359,10 @@ Definition surely_takes w r (es:list exp) :=
 (* If a test has an answer then the type accepts these arguments. *)
 Definition says_accepted t p :=
   if is_test p then Promise (inputs p) (needs p) (eff p) (gives p ++ [(Is t (map Arg (seq 0 (pred (length (inputs p))))),true)]) (measure p) else p.
-(* Nobody has to ask whether a test accepts something if it always has an answer. *)
-Definition answers_always p := match eff p with Succeeds => true | _ => false end.
-Definition type_promises t p := if answers_always p then [says_accepted t p] else asking_promises t p.
+(* Only where a test may have no answer does anybody have to ask what it accepts.
+   A caller uses the first promise that fits, so each keeps its place. *)
+Definition may_reject p := is_test p && match eff p with Decides => true | _ => false end.
+Definition type_promises t p := if may_reject p then asking_promises t p else [says_accepted t p].
 Definition offered t r :=
   if is_type r then flat_map (type_promises t) (promises r) ++ map (says_accepted t) (promises r) else promises r.
 Fixpoint library_of code :=
@@ -405,7 +406,7 @@ Definition length_known (w:world) e :=
 Definition shape_known w e :=
   match e with
   | Tuple _ | Const _ => true
-  | _ => length_known w e
+  | _ => length_known w e || match known_value w e with Const _ => true | _ => false end
   end.
 Definition clear_shape w es :=
   existsb (shape_known w) es &&

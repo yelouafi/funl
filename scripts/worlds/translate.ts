@@ -46,7 +46,15 @@ import type {
   Translated,
   Value,
 } from "./meaning.ts";
-import { nothingSaid, rangeOf, read, readMatches, readSome, returnsArgument } from "./types.ts";
+import {
+  nothingSaid,
+  rangeOf,
+  read,
+  readMatches,
+  readSome,
+  returnsArgument,
+  TooMany,
+} from "./types.ts";
 import type { TypeOf } from "./types.ts";
 import { locating, Unsupported } from "./unsupported.ts";
 
@@ -700,15 +708,22 @@ function acceptedBy(
   );
   const inside = new Map([...scope].filter(([name]) => !declared.includes(name)));
   const start = nothingSaid(known, typeOf, [...functions.values()]);
-  const apart = readAll(matches, inside, start);
+  const readApart = () => {
+    try {
+      return readAll(matches, inside, start);
+    } catch (error) {
+      if (error instanceof TooMany) return null;
+      throw error;
+    }
+  };
+  const readWhole = () => readAll(matches, inside, { ...start, single: true });
+  const apart = readApart();
   // A type with alternatives is taken as a whole in the declared range, so
   // it is here too: then the one says of a value just what the other does.
   // Two parameters with four alternatives each would have sixteen together.
-  const whole =
-    apart.length > (lambda.range === undefined ? mostReadings : 1)
-      ? readAll(matches, inside, { ...start, single: true })
-      : apart;
-  const readings = whole.length < apart.length ? whole : apart;
+  const mostApart = lambda.range === undefined ? mostReadings : 1;
+  const whole = apart === null || apart.length > mostApart ? readWhole() : apart;
+  const readings = apart === null || whole.length < apart.length ? whole : apart;
   if (readings.length > mostReadings)
     throw new Unsupported("this many alternatives in a parameter");
   return readings;

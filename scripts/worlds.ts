@@ -58,10 +58,14 @@ if (isSearchStopped())
 // To say why something isn't proved takes questions as well.
 limitSearch(30);
 for (const proof of proofs) console.log(explain(source, proof, proofs));
-// What gives a function is checked where it is used.
-const checked = proofs.filter((proof) => proof.outcome.kind === "proved" || !isFine(proof));
+// What gives a function is checked where it is used. Entries that the checker made, such as
+// `list<bit>`, aren't counted, nor is the program itself.
+const isWritten = ({ name }: Proof): boolean => /^\w+$/.test(name);
+const checked = proofs.filter(
+  (proof) => isWritten(proof) && (proof.outcome.kind === "proved" || !isFine(proof)),
+);
 const provedCount = checked.filter(({ outcome }) => outcome.kind === "proved").length;
 console.log(
-  `${provedCount} of ${checked.length} proved. What is proved is what is listed, and says nothing of what was meant.`,
+  `${provedCount} of ${checked.length} functions and types proved. What is proved is what is listed, and says nothing of what was meant.`,
 );
 if (!proofs.every(isFine)) process.exitCode = 1;

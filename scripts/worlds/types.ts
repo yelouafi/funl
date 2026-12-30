@@ -88,6 +88,13 @@ function seenFrom(scope: Scope, { known, functions, depth }: Known): Scope {
 
 /** A name that a later match gives a value to. */
 class Later extends Unsupported {}
+/** Alternatives that would make too many together: five dice have 6 * 6 * 6 * 6 * 6. */
+export class TooMany extends Unsupported {}
+const mostTogether = 64;
+function limited<Kind>(readings: readonly Kind[]): readonly Kind[] {
+  if (readings.length > mostTogether) throw new TooMany("this many alternatives together");
+  return readings;
+}
 
 function and(known: Known, ...claims: readonly Claim[]): Known {
   if (claims.some((claim) => moveClaim(claim, place) === null))
@@ -431,8 +438,8 @@ export function readMatches(
     try {
       const others = matches.filter((_, other) => other !== at);
       const named = nameFunction(match, scope, known);
-      if (named !== null) return named.flatMap((after) => readMatches(others, scope, after));
-      return read(match, scope, known).flatMap((reading) => readMatches(others, scope, reading));
+      const readings = named ?? read(match, scope, known);
+      return limited(readings.flatMap((after) => readMatches(others, scope, after)));
     } catch (error) {
       if (!(error instanceof Later)) throw error;
       postponed ??= error;
@@ -482,13 +489,16 @@ function readAll(
   scope: Scope,
   known: Known,
 ): readonly (Known & { readonly values: readonly Term[] })[] {
-  let readings: (Known & { readonly values: readonly Term[] })[] = [{ ...known, values: [] }];
+  type Values = Known & { readonly values: readonly Term[] };
+  let readings: readonly Values[] = [{ ...known, values: [] }];
   for (const expression of expressions)
-    readings = readings.flatMap(({ values, ...rest }) =>
-      read(expression, scope, rest).map(({ value, ...next }) => ({
-        ...next,
-        values: [...values, value],
-      })),
+    readings = limited(
+      readings.flatMap(({ values, ...rest }) =>
+        read(expression, scope, rest).map(({ value, ...next }) => ({
+          ...next,
+          values: [...values, value],
+        })),
+      ),
     );
   return readings;
 }
