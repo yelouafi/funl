@@ -306,7 +306,7 @@ function check(library: Library, proposals: readonly Proposal[], depth: number):
 
 const isBrokenGuess = ({ complaint: { reason } }: Refusal): boolean => reason === "BrokenRange";
 const certain = integer(constant(0n));
-const impossible = integer(constant(0n), false);
+export const impossible = integer(constant(0n), false);
 /** Every way that arguments can be outside each of the alternatives. */
 function rejections(accepts: readonly Conditions[]): readonly Conditions[] | null {
   // A parameter that is a function has a place, of which nothing is claimed.
@@ -402,6 +402,7 @@ function helperNeeds(
         ...inherited,
         ...takenApart(calling?.body ?? body, helper, { code, links }),
         ...constantsFor(calling?.body ?? body, helper, { code, links }),
+        ...limitsFor(helper, code),
         ...givenBefore(calling?.body ?? body, helper, { code, links }, earlier),
         ...possibleNeeds(
           helper,
@@ -541,6 +542,31 @@ function constantsFor(body: Goal, helper: Helper, library: Library): Conditions 
     return value === null ? [] : [equal(place(before + at), value)];
   });
 }
+/**
+ * That a number, or each item of a tuple, is within a limit that the loop tests, itself or by a
+ * type that it calls: `x <= 255` in `for (x: xs) { grey[x] }`, where xs is `(10, 20)`.
+ */
+function limitsFor({ body, inputs, captured }: Helper, code: readonly Relation[]): Conditions {
+  const called = callsIn(body);
+  const limits = new Set(numbersIn(body));
+  const addLimits = (claim: Claim): void => {
+    if (claim.kind === "each") addLimits(claim.item);
+    if (claim.kind !== "at most") return;
+    for (const side of [claim.left, claim.right])
+      if (side.kind === "constant") limits.add(side.value);
+  };
+  for (const { name, promises } of code)
+    if (called.has(name)) for (const { gives } of promises) gives.forEach(addLimits);
+  if (limits.size > mostLimits) return [];
+  const within = (of: Term): Conditions =>
+    [...limits].flatMap((limit) => [atMost(of, constant(limit)), atMost(constant(limit), of)]);
+  const first = inputs - captured.length;
+  return captured.flatMap((_, at) => {
+    const of = place(first + at);
+    return [...within(of), ...within(place(0)).map((claim) => each(of, claim))];
+  });
+}
+const mostLimits = 6;
 /**
  * What is known of a value that a loop has from a call. In `ws := all { gen[n] }; for (w: ws) { … }`
  * each item of ws is what `gen` gives.
@@ -790,6 +816,8 @@ function proveGroup(
           const guessed = withGuesses
             ? [
                 ...guesses(arity, each, result, isIn(gives)(integer(result, false))),
+                // It is allowed to have no answer, but that is seldom meant.
+                ...(given === "succeeds" ? [] : [impossible]),
                 ...ofTypes(result, called),
                 ...aboutParts(arity, each, gives),
                 ...betweenNumbers(result, numbersIn(member.body)),

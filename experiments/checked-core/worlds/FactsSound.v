@@ -474,7 +474,9 @@ Proof.
   assert (R: rows_hold (fun i => mono_val (nth (pred (Pos.to_nat i)) ms [])) rows).
   { apply tidy_holds; [apply Forall_filter; now apply rows_of_hold|constructor]. }
   pose proof (rows_of_hold ms _ V) as Asked.
-  apply orb_true_iff in H as [H|H]; [exact (refute_sound ms _ _ Asked R H)|].
+  apply orb_true_iff in H as [H|H].
+  { apply orb_true_iff in H as [H|H]; [|exact (refute_sound ms _ _ Asked R H)].
+    refine (refute_sound ms _ _ Asked _ H). now apply Forall_filter. }
   pose proof (sides_apart_hold w ms S) as A. fold pairs in A.
   apply Forall_filter with (f := fun sides => existsb matters (fst sides)) in A.
   destruct (filter (fun sides => existsb matters (fst sides)) _) as [|p pairs']; [discriminate|].

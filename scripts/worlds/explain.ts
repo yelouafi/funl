@@ -21,7 +21,7 @@ import type { Claim, CorePromise, Count, Origin, Reason, Relation, Term, Value }
 import { fromLayout, inputCount, isMeant, toLayout } from "./groups.ts";
 import type { Layout } from "./groups.ts";
 import { argumentNames } from "./meaning.ts";
-import { unprovedCallee } from "./prove.ts";
+import { impossible, unprovedCallee } from "./prove.ts";
 import type { Definition } from "./meaning.ts";
 import type { Case, Proof, Refusal } from "./prove.ts";
 import { givesFunction, mainName } from "./translate.ts";
@@ -211,11 +211,18 @@ export function findCall(
   }
   // The shortest call that goes wrong says most.
   const lengthOf = (args: readonly Value[]) => args.map(valueText).join().length;
-  for (const args of [...tried].sort((one, other) => lengthOf(one) - lengthOf(other))) {
-    if (isOver()) return result(endless);
-    const found = wrongCall(args);
-    if (found !== null) return result(found);
-  }
+  const shortest = [...tried].sort((one, other) => lengthOf(one) - lengthOf(other));
+  const firstWrong = (calls: readonly (readonly Value[])[]): Finding | null => {
+    for (const args of calls) {
+      const found = isOver() ? null : wrongCall(args);
+      if (found !== null) return found;
+    }
+    return null;
+  };
+  // Those that go wrong in the core language are the likely ones.
+  const suspects = new Set(shortest.filter(mayBeWrong));
+  const suspected = firstWrong([...suspects]);
+  if (suspected !== null) return result(suspected);
   // Then change some of them. A change of a change may be what it takes.
   const random = randomFrom(1);
   const numbers = numbersNear(source);
@@ -230,7 +237,7 @@ export function findCall(
     const found = mayBeWrong(args) ? wrongCall(args) : null;
     if (found !== null) return result(simplest(args, found));
   }
-  return result(endless);
+  return result(firstWrong(shortest.filter((args) => !suspects.has(args))) ?? endless);
 }
 const isTooDeep = (run: Run): boolean => "stopped" in run && run.stopped === "TooDeep";
 /** Longer arguments than this explain little. */
@@ -451,15 +458,9 @@ function isOfMissing(claim: Claim, among: readonly Claim[]): boolean {
       return false;
   }
 }
-/** A result that is both an integer and a tuple is one that never comes. */
-const isNever = (
-  { count, gives, found }: Pick<Case, "count" | "gives" | "found">,
-  arity: number,
-): boolean =>
-  count !== "succeeds" &&
-  [true, false].every((truth) =>
-    [...gives, ...found].some((claim) => same(claim, integer(place(arity), truth))),
-  );
+/** If what can't be is proved of a result, it never comes. */
+const isNever = ({ count, found }: Pick<Case, "count" | "found">): boolean =>
+  count !== "succeeds" && found.some((claim) => same(claim, impossible));
 function provedText(
   cases: readonly Case[],
   names: Names,
@@ -498,7 +499,7 @@ function provedText(
     ];
     return [
       `  accepts: ${asked.length === 0 ? "any integers and tuples" : [...new Set(asked)].join("; ")}`,
-      isNever({ count, gives, found }, arity)
+      isNever({ count, found })
         ? `  gives: ${counts.never}`
         : `  gives: ${counts[count]}${about === "" ? "" : `; ${about}`}${
             without?.kind === "each" ? `; ${termText(without.of, names)} has no items` : ""
@@ -512,13 +513,13 @@ function provedText(
  * which is seldom meant. So this is said where it is said to be proved.
  */
 function emptyText(source: string, proof: Proof, definition: Definition): string {
-  const { name, count, accepts, arity, assumed } = definition;
+  const { name, count, accepts, assumed } = definition;
   if (name === mainName) {
     const run = machineRun(source, definition, [], stepsOfProgram);
     return "answers" in run && run.answers.length === 0 ? ", BUT IT HAS NO ANSWER" : "";
   }
   if ((count !== "decides" && count !== "iterates") || assumed.length > 0) return "";
-  if (proof.outcome.kind === "proved" && proof.outcome.cases.every((each) => isNever(each, arity)))
+  if (proof.outcome.kind === "proved" && proof.outcome.cases.every(isNever))
     return ", BUT IT NEVER HAS AN ANSWER";
   const accepted = acceptedIn(source, definition, proof.code, true);
   let tried = 0;

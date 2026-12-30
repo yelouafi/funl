@@ -3,7 +3,7 @@
 import { Machine } from "../../src/index.ts";
 import type { Atom, Expression } from "../../src/index.ts";
 import { parse } from "../../src/index.ts";
-import { equal, length, moveClaim, part, place, same } from "./claims.ts";
+import { equal, integer, length, moveClaim, part, place, same, upTo } from "./claims.ts";
 import { run } from "./core.ts";
 import type { Claim, Count, Relation, Term, Value } from "./core.ts";
 import { alone } from "./groups.ts";
@@ -81,6 +81,8 @@ function callOf({ name, backwards }: Called, args: readonly Value[]): Expression
 type Called = Pick<Definition, "name" | "lambda" | "backwards">;
 const slice = 100;
 const mostTime = 2_000;
+/** A program is run once, so it may take longer than a call that is only tried. */
+const timeOfProgram = 20_000;
 /** What the Machine gives for a call on these values, if it ends in time. */
 export function machineRun(
   source: string,
@@ -93,9 +95,9 @@ export function machineRun(
     definition.name === mainName
       ? program
       : withMain(program, callOf(definition, args), scopeWith(definition));
-  return runInTime(main, steps);
+  return runInTime(main, steps, definition.name === mainName ? timeOfProgram : mostTime);
 }
-function runInTime(main: Expression, steps: number): Run & Counted {
+function runInTime(main: Expression, steps: number, time = mostTime): Run & Counted {
   const machine = new Machine(main);
   const began = performance.now();
   for (let done = 0; ;) {
@@ -104,7 +106,7 @@ function runInTime(main: Expression, steps: number): Run & Counted {
     if (status === "complete")
       return { answers: answers.map((answer) => answer.text), steps: done };
     // A few steps can take very long: values may double in size at each call.
-    const isOver = done >= steps || performance.now() - began > mostTime;
+    const isOver = done >= steps || performance.now() - began > time;
     if (status !== "limited" || isOver) return { stopped: status, steps: done };
   }
 }
@@ -407,10 +409,39 @@ export function* rowsFrom(lists: readonly (readonly Value[])[]): Generator<reado
 }
 export const rowsOf = (values: readonly Value[], length: number): Generator<readonly Value[]> =>
   rowsFrom(Array.from({ length }, () => values));
-/** How many values are made for a tuple whose length is declared, before its types reject some. */
+/** How many values are made for one argument, before its types reject some. */
 const mostShaped = 300;
-/** Small tuples of the length that is claimed, with items of their own shapes; or null. */
+const longestShaped = 10;
+const firstRows = (lists: readonly (readonly Value[])[]): readonly (readonly Value[])[] => {
+  const found: (readonly Value[])[] = [];
+  for (const row of rowsFrom(lists)) {
+    if (found.length >= mostShaped) break;
+    found.push(row);
+  }
+  return found;
+};
+/** Small integers, and those at the limits that the claims give, or null if it may be no integer. */
+function numbersIn(of: Term, needs: Conditions): readonly bigint[] | null {
+  const limits = needs.flatMap((claim) => {
+    if (claim.kind !== "at most" || !claim.truth) return [];
+    const { left, right } = claim;
+    if (right.kind === "constant" && same(left, of)) return [{ value: right.value, isMost: true }];
+    if (left.kind === "constant" && same(right, of)) return [{ value: left.value, isMost: false }];
+    return [];
+  });
+  if (limits.length === 0 && !needs.some((claim) => same(claim, integer(of)))) return null;
+  const near = limits.flatMap(({ value, isMost }) => [value, value + (isMost ? -1n : 1n)]);
+  return [...new Set([0n, 1n, ...near, 2n, -1n, 3n])].filter((number) =>
+    limits.every(({ value, isMost }) => (isMost ? number <= value : value <= number)),
+  );
+}
+/**
+ * Values of the form that the claims give a term: a number in a range, a tuple of a
+ * known length, or a short list of items of one form. It is null if they give none.
+ */
 function shaped(of: Term, needs: Conditions): readonly Value[] | null {
+  const numbers = numbersIn(of, needs);
+  if (numbers !== null) return numbers;
   const lengths = needs.flatMap((claim) =>
     claim.kind === "equal" &&
     claim.truth &&
@@ -420,19 +451,21 @@ function shaped(of: Term, needs: Conditions): readonly Value[] | null {
       : [],
   );
   const [size] = lengths;
-  if (size === undefined || size === 0 || size > longestShaped) return null;
-  const items = Array.from({ length: size }, (_, at) => {
-    const item = part(of, at);
-    return shaped(item, needs) ?? samples.slice(0, 7);
-  });
-  const found: Value[] = [];
-  for (const row of rowsFrom(items)) {
-    if (found.length >= mostShaped) break;
-    found.push(row);
-  }
-  return found;
+  if (size !== undefined && size > 0 && size <= longestShaped)
+    return firstRows(upTo(size).map((at) => shaped(part(of, at), needs) ?? samples.slice(0, 7)));
+  const ofItems = needs.flatMap((claim) =>
+    claim.kind === "each" && claim.truth && same(claim.of, of) ? [claim.item] : [],
+  );
+  const items = ofItems.length === 0 ? null : shaped(place(0), ofItems);
+  return items === null ? null : [[], ...firstRows([items]), ...firstRows([items, items])];
 }
-const longestShaped = 10;
+/** One of each list in turn, and each value once. */
+function inTurn(some: readonly Value[], others: readonly Value[]): readonly Value[] {
+  const seen = new Set<string>();
+  return upTo(Math.max(some.length, others.length))
+    .flatMap((at) => [...some.slice(at, at + 1), ...others.slice(at, at + 1)])
+    .filter((value) => !seen.has(valueText(value)) && seen.add(valueText(value)));
+}
 /**
  * Values for each argument. One that its type rejects, whatever the others are,
  * would only be in the way.
@@ -448,10 +481,9 @@ export function samplesForEach(
       needs.flatMap((claim) => moveClaim(claim, (to) => (to === at ? place(0) : null)) ?? []),
     );
     const made = own.flatMap((needs) => shaped(place(0), needs) ?? []);
-    const known = new Set(values.map(valueText));
-    return [...values, ...made.filter((value) => !known.has(valueText(value)))].filter((value) =>
-      own.some((needs) => needs.every((claim) => holds(claim, [value], accepted))),
-    );
+    const isAccepted = (value: Value) =>
+      own.some((needs) => needs.every((claim) => holds(claim, [value], accepted)));
+    return inTurn(values.filter(isAccepted), made.filter(isAccepted));
   });
 }
 

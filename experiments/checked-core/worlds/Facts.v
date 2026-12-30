@@ -377,6 +377,11 @@ Definition refute (asked rows:list row_of_numbers) : bool :=
   | [] => search effort rows
   | _ => search effort (tidy asked (near effort (flat_map (fun r => map fst (snd r)) asked) rows))
   end.
+(* With many facts [eliminate] has to leave some out. What follows from the facts that
+   are only about the numbers in what is asked must not be lost to that, so these go first. *)
+Definition only_about (asked:list row_of_numbers) (rows:list row_of_numbers) :=
+  let known := fold_left numbers_of asked [] in
+  filter (fun r => forallb (fun t => existsb (Pos.eqb (fst t)) known) (snd r)) rows.
 Definition row_of ms (p:poly) : list row_of_numbers :=
   match numbered ms (snd p) with Some r => [tighten (fst p,r)] | None => [] end.
 (* x <> y between integers: once one side is impossible, use the other. *)
@@ -406,7 +411,7 @@ Definition contradicts w extra :=
     | _ => touches (connected effort (fold_left numbers_of asked []) (all ++ flat_map fst numbered))
     end in
   let rows := tidy (filter matters all) [] in
-  refute asked rows ||
+  refute asked (only_about asked rows) || refute asked rows ||
   match filter (fun sides => existsb matters (fst sides)) numbered with
   | [] => false
   | numbered =>

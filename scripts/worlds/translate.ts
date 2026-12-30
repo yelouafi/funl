@@ -760,6 +760,24 @@ const clearlyAskedBy = (lambda: Lambda, scope: Scope, typeOf: TypeOf) =>
   acceptedBy(lambda, scope, argumentNames(lambda).length, new Map(), typeOf, readSome);
 
 /** The parameters that are functions, by the type they are matched with. */
+const anyFunction = (name: string, parameter: number): Assumed => ({
+  kind: "assumed",
+  name,
+  parameter,
+  arity: 1,
+  accepts: [[]],
+  count: "decides",
+  gives: [[]],
+});
+/** What `type` makes of a function, if it is a function type or a name for one. */
+function asFunctionType(type: Expression, scope: Scope, given: Assumed) {
+  const argument = wrappedBy(type);
+  const found = argument === null ? null : staticOf(type, bind(scope, argument, given));
+  return found?.kind === "closure" && found.lambda.declared?.contract === true ? found : null;
+}
+/** Whether a declared range is a function type. The function that is given is checked where it is used. */
+const hasFunctionRange = ({ range }: Lambda, scope: Scope): boolean =>
+  range !== undefined && asFunctionType(range.check, scope, anyFunction("the result", 0)) !== null;
 function functionParameters(
   name: string,
   lambda: Lambda,
@@ -775,20 +793,11 @@ function functionParameters(
       const { right } = match;
       if (wrappedBy(right) !== argument) continue;
       const own = `${name}.${match.left.name}`;
-      const plain: Assumed = {
-        kind: "assumed",
-        name: own,
-        parameter,
-        arity: 1,
-        accepts: [[]],
-        count: "decides",
-        gives: [[]],
-      };
+      const plain = anyFunction(own, parameter);
       const type = right.kind === "apply" ? staticOf(right.callee, scope) : null;
-      const found = staticOf(right, bind(scope, argument, plain));
+      const found = asFunctionType(right, scope, plain);
       if (type?.kind === "builtin" && type.name === "type") assumed.push(plain);
-      else if (found?.kind === "closure" && found.lambda.declared?.contract === true)
-        assumed.push(fromContract(plain, found, typeOf));
+      else if (found !== null) assumed.push(fromContract(plain, found, typeOf));
       else continue;
       names.set(argument, place(parameter)).set(match.left.name, place(parameter));
       return;
@@ -1321,6 +1330,7 @@ function one({ name, lambda }: Function, scope: Scope, context: Context): Transl
     const accepts = readings.map(({ claims }) =>
       isRead ? context.misread(claims, arity) : claims,
     );
+    if (hasFunctionRange(lambda, scope)) throw new Unsupported(givesFunction);
     const gives = rangeFor(lambda, scope, readings, place(arity));
     // A type that is not taken apart is called, so that the call says of a
     // value just what is claimed of it.
