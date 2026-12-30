@@ -59,6 +59,7 @@ import {
   helperGuesses,
   indexNeeds,
   measures,
+  partsOf,
   ofTypes,
   possibleNeeds,
   remaining,
@@ -650,18 +651,25 @@ function ofPlaces(claims: Conditions, goals: readonly Goal[]): Conditions {
  * `one { best[s] | moves[s] }` there are two such calls, and what only one gives is refused.
  */
 function inherited({ helper, definition, body, inputs }: Member, library: Library): Conditions {
-  if (helper === undefined || helper.parts !== null || helper.item !== undefined) return [];
-  const goals = everyStep(body, library);
-  const isResult = equalPlaces(inputs, goals);
+  if (helper === undefined || helper.item !== undefined) return [];
+  // A search such as `one { t: plan; t[0] = name; t }` gives an index as well as t.
+  const values = partsOf(helper);
   const declared =
     helper.caller === definition.name
-      ? onlyOne(definition.gives).map((claim) =>
-          moveClaim(claim, (at) => {
-            const input = at === definition.arity ? inputs : helper.parameters[at];
-            return input === undefined ? null : place(input);
+      ? values.flatMap((value) =>
+          onlyOne(definition.gives).flatMap((claim) => {
+            const moved = moveClaim(claim, (at) => {
+              if (at === definition.arity) return value;
+              const input = helper.parameters[at];
+              return input === undefined ? null : place(input);
+            });
+            return moved === null ? [] : [moved];
           }),
         )
       : [];
+  if (helper.parts !== null) return distinct(declared);
+  const goals = everyStep(body, library);
+  const isResult = equalPlaces(inputs, goals);
   /** What calls give that have their result at one of these places, which is `value` here. */
   const givenAt = (places: ReadonlySet<number>, value: Term, inputAt: (at: number) => Term) =>
     goals.flatMap((goal) => {
@@ -692,11 +700,7 @@ function inherited({ helper, definition, body, inputs }: Member, library: Librar
       ...betweenNumbers(place(0), numbersIn(body)),
     ].map((claim) => each(place(inputs), claim));
   });
-  return distinct([
-    ...declared.flatMap((claim) => claim ?? []),
-    ...givenAt(isResult, place(inputs), place),
-    ...ofItems,
-  ]);
+  return distinct([...declared, ...givenAt(isResult, place(inputs), place), ...ofItems]);
 }
 const helperCounts: readonly Count[] = ["succeeds", "decides", "iterates"];
 /** Every choice of one item from each list, but no more than `most`. */

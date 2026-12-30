@@ -14,6 +14,7 @@ import {
   rejectedByTypes,
   rowsFrom,
   samplesForEach,
+  timeOfProgram,
   valueText,
 } from "./compare.ts";
 import type { Run } from "./compare.ts";
@@ -178,11 +179,17 @@ export function findCall(
   let endless: Finding | null = null;
   let endlessRuns = 0;
   let left = total;
+  let patience = mostPatience;
   const isOver = () => left <= 0 || endlessRuns >= 3;
   /** Run a call. The result is null if nothing is wrong with it. */
   const wrongCall = (args: readonly Value[]): Finding | null => {
-    const run = machineRun(source, definition, args, steps);
+    let run = machineRun(source, definition, args, steps);
     left -= run.steps;
+    // A call that goes wrong in the core language, which is faster, may take its time here.
+    if (isGivenUp(run) && patience > 0 && layout !== undefined && mayBeWrong(args)) {
+      patience--;
+      run = machineRun(source, definition, args, stepsOfProgram, timeOfProgram);
+    }
     if ("stopped" in run && isGivenUp(run)) {
       endlessRuns++;
       const what =
@@ -268,6 +275,8 @@ export function findCall(
   }
   return result(firstWrong(shortest.filter((args) => !suspects.has(args))) ?? endless);
 }
+/** So many calls are given as much time as a program. */
+const mostPatience = 2;
 const isTooDeep = (run: Run): boolean => "stopped" in run && run.stopped === "TooDeep";
 /** Longer arguments than this explain little. */
 const longest = 80;
@@ -303,6 +312,9 @@ const isDull = (claim: Claim): boolean => {
     term.kind === "size" ||
     (term.kind === "arithmetic" && (hasSize(term.left) || hasSize(term.right)));
   if (claim.kind === "accepted") return claim.args.every(isWritten);
+  // The length of (a, b) is 2, whatever a and b are.
+  if (claim.kind === "equal" && claim.left.kind === "length" && claim.left.of.kind === "tuple")
+    return true;
   if (claim.kind === "at most" && (hasSize(claim.left) || hasSize(claim.right))) return true;
   return settled(claim) === true;
 };
@@ -487,6 +499,20 @@ function isOfMissing(claim: Claim, among: readonly Claim[]): boolean {
       return isMissing(claim.left) || isMissing(claim.right);
     case "accepted":
       return claim.args.some(isMissing);
+    // What is known of the item is what is said of every item of the same tuple.
+    case "each":
+      return (
+        isMissing(claim.of) ||
+        isOfMissing(
+          claim.item,
+          among.flatMap((other) => [
+            ...(other.kind === "each" && other.truth && same(other.of, claim.of)
+              ? [other.item]
+              : []),
+            ...[moveClaim(other, (at) => place(at + 1))].flatMap((moved) => moved ?? []),
+          ]),
+        )
+      );
     default:
       return false;
   }

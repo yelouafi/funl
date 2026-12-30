@@ -774,9 +774,34 @@ Proof.
   intros E. apply eqb_prop in E as ->. cbn [holds]. apply forallb_forall. intros v I.
   rewrite <-(decide_here_sound (with_item en v) _ _ _ (any_item_sat en w e v S I) A). apply eqb_reflx.
 Qed.
-Theorem decide_sound en w q b : sat en w -> decide w q = Some b -> holds en q = b.
+Lemma decide_as_written_sound en w q b : sat en w -> decide_as_written w q = Some b -> holds en q = b.
 Proof.
-  intros S. unfold decide. destruct (decide_here w q) eqn:D; [intros [= <-]; now apply (decide_here_sound en w)|].
+  intros S. unfold decide_as_written. destruct (decide_here w q) eqn:D; [intros [= <-]; now apply (decide_here_sound en w)|].
   destruct q as [| | |e c t| |]; try discriminate. destruct (of_any w e c t) eqn:A; [|exact (each_item_sound en w e c t b S)].
   intros [= <-]. now apply (of_any_sound en w).
+Qed.
+Lemma written_out_eval en w e : sat en w -> eval en (written_out w e) = eval en e.
+Proof.
+  induction w as [|[q b] w IH]; intros S; [reflexivity|]. unfold sat in S. cbn [forallb] in S. apply andb_true_iff in S as [F S].
+  specialize (IH S). cbn [written_out]. destruct q; try exact IH. destruct b0; try exact IH. destruct b; [|exact IH].
+  destruct (exp_eqb a e) eqn:E; [|exact IH]. apply exp_eqb_true in E as <-. unfold fact_holds in F. cbn [fst snd holds] in F.
+  apply eqb_prop,val_eqb_true in F. now symmetry.
+Qed.
+Lemma filled_in_eval en w e : sat en w -> eval en (filled_in w e) = eval en e.
+Proof.
+  intros S. induction e; try reflexivity; cbn [filled_in].
+  - rewrite item_of_eval,(written_out_eval en w _ S),IHe1,(known_value_eval en w e2 S). reflexivity.
+  - cbn [eval]. now rewrite IHe.
+  - cbn [eval]. now rewrite IHe.
+Qed.
+Lemma filled_query_holds en w q : sat en w -> holds en (filled_query w q) = holds en q.
+Proof.
+  intros S. destruct q; cbn [filled_query holds]; rewrite ?(filled_in_eval en w _ S); try reflexivity.
+  f_equal. rewrite map_map. apply map_ext. intros e. now apply filled_in_eval.
+Qed.
+Theorem decide_sound en w q b : sat en w -> decide w q = Some b -> holds en q = b.
+Proof.
+  intros S. unfold decide. destruct (decide_as_written w q) eqn:D; [intros [= <-]; exact (decide_as_written_sound en w q _ S D)|].
+  cbn zeta. destruct (query_eqb _ _); [discriminate|]. intros F. rewrite <-(filled_query_holds en w q S).
+  exact (decide_as_written_sound en w _ _ S F).
 Qed.

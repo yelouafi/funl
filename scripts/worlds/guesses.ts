@@ -157,7 +157,7 @@ export function betweenNumbers(of: Term, numbers: readonly bigint[]): Conditions
 }
 
 /** The single values in the result of a helper. */
-const partsOf = ({ parts, inputs }: Helper): readonly Term[] =>
+export const partsOf = ({ parts, inputs }: Helper): readonly Term[] =>
   parts === null ? [place(inputs)] : upTo(parts).map((at) => part(place(inputs), at));
 /** What a helper's result is by the way it is built, for a caller to assume. */
 export function shapeOf({ parts, inputs, result }: Helper): Conditions {

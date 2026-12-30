@@ -614,10 +614,37 @@ Definition each_item w e c t : option bool :=
       else None
   | None => None
   end.
-Definition decide w q : option bool :=
+Definition decide_as_written w q : option bool :=
   match decide_here w q,q with
   | Some b,_ => Some b
   | None,Each e c t =>
       if of_any w e c t then Some true else each_item w e c t
   | None,_ => None
+  end.
+(* The tuple that e is said to be, if that is written out. *)
+Fixpoint written_out (w:world) e : exp :=
+  match w with
+  | [] => e
+  | (Eq a (Tuple es),true)::rest => if exp_eqb a e then Tuple es else written_out rest e
+  | _::rest => written_out rest e
+  end.
+(* With i = 0, [((1, (2, 3)), (4, ()))[i][1]] is [(2, 3)]. *)
+Fixpoint filled_in w e : exp :=
+  match e with
+  | Part t j => item_of (written_out w (filled_in w t)) (known_value w j)
+  | Len a => Len (filled_in w a) | Size a => Size (filled_in w a)
+  | _ => e
+  end.
+Definition filled_query w q : query :=
+  match q with
+  | IsInt a => IsInt (filled_in w a)
+  | Le a b => Le (filled_in w a) (filled_in w b) | Eq a b => Eq (filled_in w a) (filled_in w b)
+  | Each e c t => Each (filled_in w e) c t
+  | Is t es => Is t (map (filled_in w) es)
+  | Has _ _ _ => q
+  end.
+Definition decide w q : option bool :=
+  match decide_as_written w q with
+  | Some b => Some b
+  | None => let filled := filled_query w q in if query_eqb q filled then None else decide_as_written w filled
   end.

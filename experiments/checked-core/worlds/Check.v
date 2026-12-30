@@ -325,7 +325,12 @@ Fixpoint first_some {A B} (f:A -> option B) xs : option B :=
 Definition which_row (w:world) : option query :=
   first_some (first_open w) (filter (fun c => match c with [] => false | _ => true end)
     (flat_map (fun f => match f with (Eq _ (Part (Tuple es) j),true) => [which_item w (Tuple es,j)] | _ => [] end) w)).
-Definition first_to_know w q := match which_row w with Some row => row | None => q end.
+(* The same for a question about a row, such as whether [plan[i][1]] is an integer. *)
+Definition row_asked (w:world) q : option query :=
+  first_some (first_open w) (filter (fun c => match c with [] => false | _ => true end)
+    (flat_map (fun p => match written_out w (fst p) with Tuple _ => [which_item w p] | _ => [] end) (items_of [(q,true)] []))).
+Definition first_to_know w q :=
+  match which_row w with Some row => row | None => match row_asked w q with Some row => row | None => q end end.
 (* The first world in which the run goes wrong, if there is one. [learnt] are
    the answers that follow from the facts w: they are kept apart, because more
    facts make arithmetic slower. Only a length is a fact at once, as the size of

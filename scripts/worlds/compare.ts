@@ -83,27 +83,28 @@ type Called = Pick<Definition, "name" | "lambda" | "backwards">;
 const slice = 100;
 const mostTime = 2_000;
 /** A program is run once, so it may take longer than a call that is only tried. */
-const timeOfProgram = 20_000;
+export const timeOfProgram = 20_000;
 /** What the Machine gives for a call on these values, if it ends in time. */
 export function machineRun(
   source: string,
   definition: Called,
   args: readonly Value[],
   steps = 10_000,
+  time = definition.name === mainName ? timeOfProgram : mostTime,
 ): Run & Counted {
   const program = parse(source);
   const main =
     definition.name === mainName
       ? program
       : withMain(program, callOf(definition, args), scopeWith(definition));
-  return runInTime(main, steps, definition.name === mainName ? timeOfProgram : mostTime);
+  return runInTime(main, steps, time);
 }
 /** The Machine can't go deeper, which says nothing about the program. */
 export const nestedTooDeep = "nested too deep";
 /** Whether a run was given up, so that it doesn't show how the call comes out. */
 export const isGivenUp = (run: Run): boolean =>
   "stopped" in run && (run.stopped === "limited" || run.stopped === nestedTooDeep);
-function runInTime(main: Expression, steps: number, time = mostTime): Run & Counted {
+function runInTime(main: Expression, steps: number, time: number): Run & Counted {
   const machine = new Machine(main);
   const began = performance.now();
   for (let done = 0; ;) {
@@ -127,7 +128,7 @@ export function rejectedByTypes(
   if (definition.types === undefined) return false;
   const { lambda } = definition.types;
   const main = withMain(parse(source), applied(lambda, args.map(atom)), scopeOf(lambda));
-  const run = runInTime(main, 10_000);
+  const run = runInTime(main, 10_000, mostTime);
   return "answers" in run && run.answers.length === 0;
 }
 /** The definitions that a call needs: the function's own, and itself. */
