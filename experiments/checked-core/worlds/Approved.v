@@ -344,8 +344,10 @@ Proof.
   { intros u Su -> X. apply existsb_exists in X as ([q' b']&F'&X). apply andb_true_iff in X as [X Y]. cbn [fst snd] in *. apply query_eqb_true in X as <-. subst b'.
     unfold sat in S,Su. rewrite forallb_forall in S,Su. pose proof (S _ F) as S1. pose proof (Su _ F') as S2. unfold fact_holds in S1,S2. cbn [fst snd] in S1,S2.
     destruct (holds en q); discriminate. }
-  destruct q; try discriminate; try (destruct b; [discriminate|]; exact (Two _ S eq_refl A));
-    try (destruct b; [discriminate|]; exact (Two _ (with_items_sat en _ _ S) eq_refl A)). destruct (surely_int w e) as [c|] eqn:C; [|discriminate].
+  destruct q; try discriminate; try (destruct b; [discriminate|]; exact (Two _ (with_items_sat en _ _ S) eq_refl A)).
+  2: { destruct b; [discriminate|]. pose proof S as S'. unfold sat in S'. rewrite forallb_forall in S'. specialize (S' _ F).
+       unfold fact_holds in S'. cbn [fst snd] in S'. rewrite (of_any_sound _ _ _ _ _ S A) in S'. discriminate. }
+  destruct (surely_int w e) as [c|] eqn:C; [|discriminate].
   apply (surely_int_sound _ _ _ _ S) in C. unfold sat in S. rewrite forallb_forall in S. specialize (S _ F). unfold fact_holds in S.
   cbn [fst snd holds] in S. rewrite C in S. destruct b,c; discriminate.
 Qed.
@@ -700,9 +702,9 @@ Proof.
     { rewrite (last_split _ false Ne) at 1. apply app_nth1. rewrite removelast_length. lia. }
     rewrite N. apply R,nth_In. rewrite removelast_length. lia.
 Qed.
-Lemma type_formed t p : well_formed p = true -> forall q, In q (type_promises t p) -> well_formed q = true.
+Lemma type_formed t p : well_formed p = true -> forall q, In q (asking_promises t p) -> well_formed q = true.
 Proof.
-  unfold type_promises. intros W q Q. destruct (is_test p) eqn:T; [|destruct Q]. pose proof (fun b => is_formed t p b T) as N.
+  unfold asking_promises. intros W q Q. destruct (is_test p) eqn:T; [|destruct Q]. pose proof (fun b => is_formed t p b T) as N.
   unfold well_formed in W. apply andb_true_iff in W as [W G]. apply andb_true_iff in W as [K0 M].
   destruct Q as [<-|[<-|[]]]; unfold well_formed; cbn [inputs needs gives measure]; rewrite forallb_app; cbn [forallb]; rewrite N,K0,M; [exact G|reflexivity].
 Qed.
@@ -712,9 +714,15 @@ Proof.
   apply andb_true_iff in W as [-> G]. rewrite forallb_app,G. cbn [forallb andb]. rewrite andb_true_r. unfold fact_over. cbn [fst query_over].
   apply forallb_forall. intros e E. apply in_map_iff in E as (k&<-&K). apply in_seq in K. cbn [over_places]. apply Nat.ltb_lt. lia.
 Qed.
+Lemma always_offered t ps q : In q (flat_map (type_promises t) ps ++ map (says_accepted t) ps) ->
+  In q (flat_map (asking_promises t) ps ++ map (says_accepted t) ps).
+Proof.
+  intros Q. apply in_app_or in Q as [Q|Q]; apply in_or_app; [|now right]. apply in_flat_map in Q as (p&P&Q). unfold type_promises in Q.
+  destruct (answers_always p); [|left; apply in_flat_map; eauto]. destruct Q as [<-|[]]. right. now apply in_map.
+Qed.
 Lemma offered_formed t r : (forall q, In q (promises r) -> well_formed q = true) -> forall q, In q (offered t r) -> well_formed q = true.
 Proof.
-  intros H q Q. unfold offered in Q. destruct (is_type r); [|auto]. apply in_app_or in Q as [Q|Q].
+  intros H q Q. unfold offered in Q. destruct (is_type r); [|auto]. apply always_offered in Q. apply in_app_or in Q as [Q|Q].
   - apply in_flat_map in Q as (p&P&Q). eapply type_formed; eauto.
   - apply in_map_iff in Q as (p&<-&P). apply says_accepted_formed. auto.
 Qed.
@@ -774,8 +782,8 @@ Lemma offered_kept r rest : agrees (r::rest) accepts -> (forall p, In p (promise
   (forall p xs, In p (promises r) -> fits_promise p xs -> exists rows, ends (map body (r::rest)) xs rows /\ keeps_promise p xs rows) ->
   forall q xs, In q (offered (length rest) r) -> fits_promise q xs -> exists rows, ends (map body (r::rest)) xs rows /\ keeps_promise q xs rows.
 Proof.
-  intros A W H q xs Q F. unfold offered in Q. destruct (is_type r) eqn:Ty; [|auto]. apply in_app_or in Q as [Q|Q].
-  - apply in_flat_map in Q as (p&P&Q). unfold type_promises in Q. destruct (is_test p) eqn:T; [|destruct Q].
+  intros A W H q xs Q F. unfold offered in Q. destruct (is_type r) eqn:Ty; [|auto]. apply always_offered in Q. apply in_app_or in Q as [Q|Q].
+  - apply in_flat_map in Q as (p&P&Q). unfold asking_promises in Q. destruct (is_test p) eqn:T; [|destruct Q].
     pose proof T as T'. unfold is_test in T'. apply andb_true_iff in T' as [T' Ef]. apply andb_true_iff in T' as [R _].
     assert (G: given xs = inputs p) by (destruct F as [F _]; destruct Q as [<-|[<-|[]]]; exact F).
     rewrite <-G in R. destruct (result_only_split _ R) as (ys&->).

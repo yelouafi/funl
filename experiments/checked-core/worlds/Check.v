@@ -296,7 +296,7 @@ Definition absurd (w:world) :=
   existsb (fun f => match f with
     | (IsInt e,b) => match surely_int w e with Some c => negb (Bool.eqb b c) | None => false end
     (* Nothing else sees that these two disagree with other facts. *)
-    | (Each _ _ _,false) => existsb (fun g => query_eqb (fst f) (fst g) && snd g) w
+    | (Each e c t,false) => of_any w e c t
     | (Is _ _,false) => existsb (fun g => query_eqb (fst f) (fst g) && snd g) (with_items (unique_parts (query_parts (fst f))) w)
     | _ => false end) w || contradicts w [].
 (* The first world in which the run goes wrong, if there is one. [learnt] are
@@ -344,7 +344,7 @@ Definition is_test p :=
   match eff p with Succeeds | Decides => true | _ => false end.
 (* What a relation promises to those after it. By definition a type has an
    answer where [Is] holds and none elsewhere. *)
-Definition type_promises t p :=
+Definition asking_promises t p :=
   let args := map Arg (seq 0 (pred (length (inputs p)))) in
   if is_test p then
     [Promise (inputs p) (needs p ++ [(Is t args,true)]) Succeeds (gives p) (measure p);
@@ -359,6 +359,9 @@ Definition surely_takes w r (es:list exp) :=
 (* If a test has an answer then the type accepts these arguments. *)
 Definition says_accepted t p :=
   if is_test p then Promise (inputs p) (needs p) (eff p) (gives p ++ [(Is t (map Arg (seq 0 (pred (length (inputs p))))),true)]) (measure p) else p.
+(* Nobody has to ask whether a test accepts something if it always has an answer. *)
+Definition answers_always p := match eff p with Succeeds => true | _ => false end.
+Definition type_promises t p := if answers_always p then [says_accepted t p] else asking_promises t p.
 Definition offered t r :=
   if is_type r then flat_map (type_promises t) (promises r) ++ map (says_accepted t) (promises r) else promises r.
 Fixpoint library_of code :=

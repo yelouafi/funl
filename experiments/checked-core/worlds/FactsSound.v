@@ -719,12 +719,15 @@ Proof.
     specialize (F (nth k (items (eval en e)) nowhere)). unfold with_item in D. rewrite D in F.
     destruct t; discriminate F; apply nth_In; lia.
 Qed.
+Lemma of_any_sound en w e c t : sat en w -> of_any w e c t = true -> holds en (Each e c t) = true.
+Proof.
+  intros S. unfold of_any. destruct (decide_here (any_item w e) c) as [b|] eqn:A; [|discriminate].
+  intros E. apply eqb_prop in E as ->. cbn [holds]. apply forallb_forall. intros v I.
+  rewrite <-(decide_here_sound (with_item en v) _ _ _ (any_item_sat en w e v S I) A). apply eqb_reflx.
+Qed.
 Theorem decide_sound en w q b : sat en w -> decide w q = Some b -> holds en q = b.
 Proof.
   intros S. unfold decide. destruct (decide_here w q) eqn:D; [intros [= <-]; now apply (decide_here_sound en w)|].
-  destruct q as [| | |e c0 t| |]; try discriminate. pose proof (each_item_sound en w e c0 t b S) as O.
-  destruct (decide_here (any_item w e) c0) as [c|] eqn:A; [|exact O].
-  destruct (Bool.eqb c t) eqn:E; [|exact O]. clear O. intros [= <-]. apply eqb_prop in E as ->.
-  cbn [holds]. apply forallb_forall. intros v I.
-  rewrite <-(decide_here_sound (with_item en v) _ _ _ (any_item_sat en w e v S I) A). apply eqb_reflx.
+  destruct q as [| | |e c t| |]; try discriminate. destruct (of_any w e c t) eqn:A; [|exact (each_item_sound en w e c t b S)].
+  intros [= <-]. now apply (of_any_sound en w).
 Qed.

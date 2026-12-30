@@ -457,6 +457,18 @@ export function limitSearch(seconds: number): void {
 let wasStopped = false;
 /** Whether something was left out because of that limit. */
 export const isSearchStopped = (): boolean => wasStopped;
+/** Whether the time for all of the search is over. */
+export const isTimeOver = (): boolean => Date.now() > searchEnds;
+/** Search with a part of the time that is left, so that one slow function leaves some for others. */
+export function withinShare<Result>(share: number, search: () => Result): Result {
+  const before = searchEnds;
+  searchEnds = Date.now() + (searchEnds - Date.now()) * share;
+  try {
+    return search();
+  } finally {
+    searchEnds = before;
+  }
+}
 /**
  * Stop a search after so many questions, and give null. Questions are counted
  * rather than time, so that every machine gives up at the same point.
@@ -481,7 +493,7 @@ function ask(request: string): Tree {
   if (questionsLeft-- <= 0) throw new GaveUp();
   const before = known.get(request);
   if (before !== undefined) return before;
-  if (Date.now() > searchEnds) {
+  if (isTimeOver()) {
     wasStopped = true;
     throw new GaveUp();
   }

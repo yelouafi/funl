@@ -214,9 +214,20 @@ export const indexNeeds = ({ tuple }: Helper): Conditions =>
         integer(place(tuple), false),
         atMost(place(0), length(place(tuple))),
       ];
-/** What a helper may rely on, beyond what its caller is said to rely on. */
+/** What is said of every item of some tuple, said of one value: it may be such an item. */
+const asOneItem = (of: Term, known: Conditions): Conditions =>
+  known.flatMap((claim) => {
+    if (claim.kind !== "each") return [];
+    const moved = moveClaim(claim.item, (at) => (at === 0 ? of : null));
+    return [...(moved === null ? [] : [moved]), ...asOneItem(of, [claim.item])];
+  });
+/**
+ * What a helper may rely on, beyond what its caller is said to rely on. `properties` are said
+ * of some value in what is declared, and may be so of others.
+ */
 export function possibleNeeds(
   { captured, tuple }: Helper,
+  properties: Conditions,
   known: Conditions,
   types: readonly KnownType[],
   holding: (claims: readonly Claim[]) => readonly Claim[],
@@ -230,7 +241,6 @@ export function possibleNeeds(
     among.flatMap((left) =>
       among.flatMap((right) => (left === right ? [] : [equal(left, right), ...make(left, right)])),
     );
-  const properties = propertiesIn(known);
   return distinct([
     ...places.flatMap((of) =>
       properties
@@ -242,7 +252,9 @@ export function possibleNeeds(
     ...others.flatMap((of) => integers.map((index) => atMost(length(of), index, false))),
     ...others.flatMap((of) => [
       integer(of, false),
+      ...asOneItem(of, known),
       ...aboutItems(of, known, integers),
+      ...properties.map((property) => each(of, property)),
       ...ofTypes(of, types),
     ]),
     ...pairs(others, (left, right) => [

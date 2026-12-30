@@ -121,6 +121,37 @@ const proved: Readonly<Record<string, string>> = {
     row(a: nat, b: nat, c: nat, d: nat) := (a, b, c, d);
     corner(i: index): index := if (i < 2) then { 0 } else { 2 };
     at(cells: row, r: index, c: index): nat := cells[corner(r)] + cells[corner(c) + 1]; 0`,
+  "a record that has a list of records": `
+    list(t: type) := ((a: tuple)<decides> => for (x: a) { t[x] });
+    positive(n: int)<decides> := { n > 0; n };
+    item(id: int, grams: positive) := (id, grams);
+    recipe(serves: positive, items: list(item)) := (serves, items);
+    serves(r: recipe): positive := r[0];
+    serves(4, ((1, 250), (2, 500)))`,
+  "a list of lists, and a list of records, as a result": `
+    list(t: type) := ((a: tuple)<decides> => for (x: a) { t[x] });
+    two(x: int): list(list(int)) := ((x, x), (x, 1));
+    pair(a: int, b: int) := (a, b);
+    twice(xs: list(int)): list(pair) := for (x: xs) { (x, x) };
+    (two(4), twice(4, 5))`,
+  "each item compared with a part of another one": `
+    list(t: type) := ((a: tuple)<decides> => for (x: a) { t[x] });
+    pair(a: int, b: int) := (a, b);
+    heaviest(xs: list(pair))<decides>: pair := one { i: xs; for (j: xs) { j[1] <= i[1] }; i };
+    heaviest[(1, 2), (3, 4)]`,
+  "a type with many alternatives, many times": `
+    die(d := (1 | 2 | 3 | 4 | 5 | 6)) := d;
+    hand(a: die, b: die, c: die, d: die, e: die) := (a, b, c, d, e);
+    hand(1, 2, 3, 4, 5)`,
+  "a type that rejects some pairs of alternatives": `
+    peg(p := (0 | 1 | 2)) := p;
+    move(from: peg, to: peg)<decides> := { if (from = to) then { fail } else { (from, to) } };
+    first(m: move): peg := m[0];
+    first(1, 2)`,
+  "a function that calls itself only to see whether that works": `
+    rest(xs: tuple) := all { i: int; i > 0; xs[i] };
+    all_(ds: tuple)<decides> := if (ds[0]) then { all_[rest(ds)]; ds } else { ds };
+    all_[(1, 2)]`,
   "an upper bound on items of a tuple in a tuple": `
     low(n: int)<decides> := { n <= 4; n };
     lows(xs: tuple)<decides> := for (x: xs) { low[x] };

@@ -8,9 +8,10 @@ import { run } from "./core.ts";
 import type { Claim, Count, Relation, Term, Value } from "./core.ts";
 import { alone } from "./groups.ts";
 import type { Layout } from "./groups.ts";
-import { bind, scopeOf, without } from "./meaning.ts";
+import { bind, scopeOf, scopes, without } from "./meaning.ts";
 import type { Conditions, Definition, Scope } from "./meaning.ts";
 import { mainName } from "./translate.ts";
+import { notConfirmed } from "./prove.ts";
 import type { Proof } from "./prove.ts";
 
 const atom = (value: Value): Atom =>
@@ -207,7 +208,8 @@ export function acceptedIn(
     const call = `${by}[${args.map(valueText).join(", ")}]`;
     const before = known.get(call);
     if (before !== undefined) return before;
-    const type = scopeOf(lambda).get(by);
+    // A function that is made while another one runs has no scope in the program.
+    const type = scopes.get(lambda)?.get(by);
     const isRelation = quickly && code.some(({ tests }) => tests?.has(by) === true);
     const isNamed = !isRelation && typeof type === "object" && type.kind === "definition";
     const run = isNamed ? machineRun(source, type, args) : relationRun(code, by, args);
@@ -463,6 +465,8 @@ export function compare(source: string, proof: Proof, most = 200): Comparison {
   let runs = 0;
   let tried = 0;
   const { outcome, name, definition } = proof;
+  if (outcome.kind === "unsupported" && outcome.what === notConfirmed)
+    problems.push(`${name}: ${notConfirmed}`);
   if (outcome.kind !== "proved" || definition === undefined) return { runs, problems, unfinished };
   // A function argument cannot be sampled as data.
   if (definition.assumed.length > 0 || definition.special !== undefined)

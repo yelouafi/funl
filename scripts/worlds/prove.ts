@@ -23,7 +23,7 @@ import {
 import { parse } from "../../src/index.ts";
 import type { Expression } from "../../src/index.ts";
 import type { SourceRange } from "../../src/source.ts";
-import { approveAll, complaint, plausible, isSearchStopped, within } from "./core.ts";
+import { approveAll, complaint, isTimeOver, plausible, within, withinShare } from "./core.ts";
 import type { Claim, Complaint, CorePromise, Count, Goal, Relation, Term } from "./core.ts";
 import {
   alone,
@@ -343,7 +343,8 @@ function helperNeeds(
       body: { kind: "yes" },
     },
   ]);
-  for (const { arity, accepts: declared, takesAnything, count, body, helpers } of definitions) {
+  for (const definition of definitions) {
+    const { arity, accepts: declared, takesAnything, count, gives, body, helpers } = definition;
     const accepts = takesAnything === true ? [[]] : declared;
     // A helper comes after those inside it, so its own needs are found first.
     for (const helper of [...helpers].reverse()) {
@@ -379,7 +380,13 @@ function helperNeeds(
       const candidates = distinct([
         ...inherited,
         ...takenApart(calling?.body ?? body, helper, { code, links }),
-        ...possibleNeeds(helper, known, typesOf(code), holding),
+        ...possibleNeeds(
+          helper,
+          propertiesIn([...known, ...onlyOne(gives)]),
+          known,
+          typesOf(code),
+          holding,
+        ),
       ]).filter((claim) => !always.some((other) => same(claim, other)));
       const held = [...always, ...holding(candidates)];
       const { item } = helper;
@@ -479,6 +486,31 @@ function takenApart(body: Goal, helper: Helper, library: Library): Conditions {
     const [tuple, result, index] = [to(goal.tuple), to(goal.result), numbers.get(goal.index)];
     if (tuple === null || result === null || index === undefined) return [];
     return [equal(place(result), { kind: "part", tuple: place(tuple), index: constant(index) })];
+  });
+}
+/** Claims about the items of `r[1]` as claims about the items of the place where the body has it. */
+function ofPlaces(claims: Conditions, goals: readonly Goal[]): Conditions {
+  const literals = new Map(
+    goals.flatMap((goal) => (goal.kind === "literal" ? [[goal.place, goal.value] as const] : [])),
+  );
+  const placeOf = (term: Term): number | null => {
+    if (term.kind === "place") return term.place;
+    if (term.kind !== "part" || term.index.kind !== "constant") return null;
+    const index = term.index.value;
+    const tuple = placeOf(term.tuple);
+    if (tuple === null) return null;
+    const alike = equalPlaces(tuple, goals);
+    for (const goal of goals) {
+      if (goal.kind === "pack" && alike.has(goal.place)) return goal.items[Number(index)] ?? null;
+      if (goal.kind === "item" && alike.has(goal.tuple) && literals.get(goal.index) === index)
+        return goal.result;
+    }
+    return null;
+  };
+  return claims.flatMap((claim) => {
+    if (claim.kind !== "each") return [];
+    const found = placeOf(claim.of);
+    return found === null ? [] : [{ ...claim, of: place(found) }];
   });
 }
 /**
@@ -628,12 +660,13 @@ function proveGroup(
           const found = guessed.filter((guess) => !gives.some((claim) => same(claim, guess)));
           return { needs: each, count: given, gives, found };
         };
-        const cases = [
-          ...(split.functions ? accepts.flatMap((each) => byEmptiness(arity, each)) : accepts).map(
-            (each) => caseOf(each, count),
-          ),
-          ...(takesAnything && isDeclared ? [caseOf([], "decides")] : []),
-        ];
+        const declared = (
+          split.functions ? accepts.flatMap((each) => byEmptiness(arity, each)) : accepts
+        ).map((each) => caseOf(each, count));
+        const asType = takesAnything && isDeclared ? [caseOf([], "decides")] : [];
+        // Callers use the first that fits. With a case for each side of a die, a hand of five
+        // would be looked at in 6 * 6 * 6 * 6 * 6 ways.
+        const cases = accepts.length > 1 ? [...asType, ...declared] : [...declared, ...asType];
         const ways = rejections(accepts);
         const isTried =
           withGuesses && count !== "never" && ways !== null && ways.length <= mostRejections;
@@ -653,7 +686,11 @@ function proveGroup(
       const hoped =
         item === undefined || helper.caller !== definition.name
           ? []
-          : aboutItem(declared, item, inHelper(definition.body, helper, library));
+          : aboutItem(
+              ofPlaces(declared, stepsWith(definition.body, library)),
+              item,
+              inHelper(definition.body, helper, library),
+            );
       const properties = propertiesIn([...declared, ...onlyOne(definition.gives)]);
       const found = withGuesses
         ? distinct([
@@ -985,19 +1022,20 @@ export function proveProgram(
       .sort((one, other) => other.code.length - one.code.length)
       .map((proof) => [proof, isApproved(proof)] as const),
   );
-  return proofs.map((proof): Proof =>
-    approval.get(proof) === true
-      ? proof
-      : { name: proof.name, code: [], outcome: { kind: "unsupported", what: tooLong } },
-  );
+  return proofs.map((proof): Proof => {
+    const said = approval.get(proof);
+    if (said === true) return proof;
+    const what = said === false ? notConfirmed : tooLong;
+    return { name: proof.name, code: [], outcome: { kind: "unsupported", what } };
+  });
 }
-/** False if the checker gives up. It never refuses, unless the two versions differ. */
-function isApproved({ name, code, definition, outcome }: Proof): boolean {
+/** The search found a proof that isn't one. This is a fault of the search, never of the program. */
+export const notConfirmed = "the search found a proof, but the check at the end doesn't confirm it";
+/** What the checker says, or null if it gives up. */
+function isApproved({ code, definition, outcome }: Proof): boolean | null {
   // A function parameter is taken at its word, so there is no whole program.
   if (outcome.kind !== "proved" || (definition?.assumed.length ?? 0) > 0) return true;
-  const said = within(Infinity, () => [code, ...outcome.outside].every(approveAll));
-  if (said === false) throw new Error(`The proof of ${name} is not approved.`);
-  return said === true;
+  return within(Infinity, () => [code, ...outcome.outside].every(approveAll));
 }
 /** The relations that a function or one of its loops calls. */
 const calledBy = ({ body, helpers }: Definition): ReadonlySet<string> =>
@@ -1086,12 +1124,14 @@ function searchRounds(
   let last = searchProofs(program, misread, searched);
   let best = last;
   for (let round = 1; round < mostRounds && unprovedOf(best) > 0 && learnFrom(last); round++) {
-    if (isSearchStopped()) break;
+    if (isTimeOver()) break;
     last = searchProofs(program, misread, searched);
     if (unprovedOf(last) < unprovedOf(best)) best = last;
   }
   return best;
 }
+/** What one function, or a few that call each other, may take of the time that is left. */
+const mostOfTime = 1 / 3;
 /** One round. What `learnFrom` has set decides what is tried. */
 function searchProofs(
   program: Expression,
@@ -1178,7 +1218,7 @@ function searchProofs(
   };
   const done: Proof[] = [];
   for (const group of groups) {
-    const proofs = proofsOf(group);
+    const proofs = withinShare(mostOfTime, () => proofsOf(group));
     // Start again. What is the same as before is not proved again.
     if (proofs.filter(learnsReturn).length > 0) return searchProofs(program, misread, searched);
     proofs.forEach(searched);
