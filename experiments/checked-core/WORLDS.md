@@ -26,7 +26,7 @@ fact: not proved
 With `nat(x: int)<decides> := { x >= 0; x }` and `fact(n: nat)` it is proved.
 "WRONG" is reserved for what a finished run on the Machine did: it got stuck
 or gave another number of answers. A run that doesn't end may just be long.
-Runs stop after 10,000 steps or two seconds, so the number of steps in that
+Runs stop after 10,000 steps or two seconds (later for the program itself and where the core language has found a mistake), so the number of steps in that
 message can differ between machines. What is proved can't.
 "No call that was tried goes wrong" means just that: the function may
 well be fine. The line is the first step that the checker couldn't show to go right,
@@ -751,6 +751,62 @@ declared form, and goes on from the calls that come closest to the case where th
 "never has an answer", which the checker proves. **The other 5 are mistakes that no type mentions**, such as heating where it should cool. No checker of this
 kind can find them.
 
+### A ninth newcomer, and where this levels off
+
+Once more, with programs about minesweeper, a project plan, molecules, poker, a cache, a memory allocator, crops and package versions. I had written
+down beforehand: 0 to 8 points more than the version before, a first run of 70 to 92%, nothing false, and mistakes that a type mentions
+shown with a call in 3 of 4 cases.
+
+The version from before the eighth newcomer's repairs proved 64 of 93, and the version after them **66 of 93**. That is 2 points more, so by the
+rule **this way of working has levelled off**. (The newcomer's own first runs, counted by the tool, which leaves out functions that only give a
+function, proved 66 of 87, 76%.) All three
+comparisons on programs that neither version had seen:
+
+| Repairs after      | tested on the programs of | before   | after    | points |
+| ------------------ | ------------------------- | -------- | -------- | ------ |
+| the sixth newcomer | the seventh               | 44 of 99 | 52 of 99 | +8     |
+| the seventh        | the eighth                | 81 of 97 | 86 of 97 | +5     |
+| the eighth         | the ninth                 | 64 of 93 | 66 of 93 | +2     |
+
+The first runs were 79, 71, 75, 56, 60, 62, 52, 89 and 76%. How hard the programs are makes a larger difference than a
+round of repairs does. What to expect of a new program of 30 lines is about 50 to 90% at the first try.
+
+The new version was also slower, twice as slow for poker. It proposed limits for loops also where the types already give them. It no
+longer does.
+
+The newcomer looked for the cause of each of the 21 that were not proved. 8 only call one of the other 13:
+
+| Cause                                                                           | Functions | Can it be repaired?                                    |
+| ------------------------------------------------------------------------------- | --------- | ------------------------------------------------------ |
+| it ends because something runs out: cells of a board, packages, tasks of a plan | 4         | not by guessing, somebody has to say what gets smaller |
+| it relies on "every list has a largest item"                                    | 1         | the same                                               |
+| too many cases, or too slow                                                     | 3         | each a little, by hand                                 |
+| a type that says too little, `what: any`                                        | 2         | in the program: `part_mass[(7,), 2]` does get stuck    |
+| a gap: a table whose rows have tuples in them, and types nested three deep      | 3         | the table is repaired, the nesting isn't               |
+
+I repaired what was general: tables, loops that take their rows apart, and the slowness. That gave one function more, 67 of 93, though I had seen the programs
+by then. After the seventh newcomer the same work had gained 31.
+
+So most of what is left isn't about funl. It is what any checker needs help with, if nobody may write a measure or a lemma.
+
+With changes to the programs all 91 functions were proved, in 14 runs, though two of the eight main expressions were not. Only 4 changes were better code, and the others were made to suit the checker. Two of
+those made the program worse: a counter that ends a search early without a word, and a check that turns a wrong row of a table into "no answer".
+
+What else it showed:
+
+- 5,205 random calls of proved functions went as promised.
+- **Some printed facts were false**, for the first time. For a list of pairs it said "the item[2] is an integer". In the proof an item that isn't there
+  counts as 0, so nothing false was proved, but nobody can know that who reads it. Such a line is now left out unless the length is known. That
+  also hid lines that were true, so the length of the rows that a loop writes is proved too, if all of them are written in one way.
+- Of 12 mistakes that were put in, 4 were shown with a call and 1 was only "not proved", although the search had found the call: the Machine needed
+  13,847 steps for it, and got 10,000. It gets more now, and the mistake is shown. 2 more were only hinted at, with "no answer". The other 5 change the
+  meaning and keep the types.
+- The newcomer had one real mistake: `a[0] < b[0] | (…)` is `a[0] < (b[0] | …)`. **The checker proved that function**, as its type only says
+  that it gives a version. Random calls against a second version of the program found it at once.
+
+Their verdict: they would use it for code that passes structured data around, for indexes, shapes, "exactly one answer" and recursion that must end. They wouldn't use it as
+evidence that a program is right, nor while editing, as a run takes from half a minute to seven.
+
 ### Right programs, made at random
 
 Newcomers are few, and each takes hours. So a [generator](../../scripts/worlds/randomOrdinary.ts) writes programs in their style that are
@@ -763,6 +819,9 @@ repaired their causes. For four other seeds I only ever looked at the totals:
 | before the generator was used          | 999 of 1,080   | 81         |
 | after the repairs for other seeds      | 1,067 of 1,080 | 13         |
 | after the seventh newcomer             | 1,071 of 1,080 | 9          |
+| after the ninth newcomer               | 1,076 of 1,080 | 4          |
+
+Each program had a minute, so load changes the last row a little: a run beside other work gave 1,074.
 
 This says that the repairs are general within that style. It doesn't say that newcomers write in that style, and
 the generator knows only what I thought of.
@@ -786,10 +845,14 @@ Not covered, and reported as such:
 - a loop that gives an outer name its value, and a search after something that may or
   may not be known,
 - a function compared with a value that is only known when the program runs,
-- functions with function parameters, and local ones, run backwards.
+- functions with function parameters, and local ones, run backwards,
+- what a function does before it gives a function, such as `{ 0[0]; … }` at the start of `up(low: int) := …`. It is only looked at where
+  the function is used.
 
 Not proved, though right:
 
+- what ends because something runs out: the cells of a board that weren't visited yet, or the tasks of a plan without a cycle. What a
+  function needs may be so for the data in the program and still not be in any type,
 - what needs an invariant that nobody guessed. Facts are about kinds, sizes,
   lengths, order, items and the program's types, with linear arithmetic
   and a few products. "The result is sorted" has to be declared, and it may have
@@ -803,6 +866,7 @@ Not proved, though right:
   such a distance in each,
 - what neighbours in a list have to do with each other, such as `xs[i] < xs[i + 1]` for all i, if the list is made with `+`. With a
   list of pairs, `(1, (2, (3, ())))`, a recursive type can say that, and it is proved,
+- what a loop over a tuple that is written out gives item by item: that `ys[2]` is `n + 3` for `ys := for (x: (1, 2, 3)) { x + n }`,
 - most facts about products. That `x * x`, `(x - y) * (x - y)` and `(x + 1) * (y + 1) - x * y` (for
   natural x and y) aren't negative is found, and that of `x * y * z`, but not that of `(x + 2 * y) * (x + 2 * y)`,
 - what calls a function that is reported WRONG or not proved, also where
@@ -812,8 +876,9 @@ Not proved, though right:
   the checker, or too much time. The search first gives up a question after 300 worlds, then after 3,000, and only then not at all, as
   another way may need far fewer. It never approves because it was cut off.
 
-Most small programs take a second. Programs of 30 lines with types of their own take
-3 to 30 seconds, and matrices with both sizes in their types a minute and a half.
+Most small programs take a second. The ninth newcomer's programs, of 30 to 50 lines with types of their own, took from half a minute to
+seven minutes with the usual limit of 300 seconds for the search. The limit doesn't cover the check at the end, nor the search
+for a call that goes wrong.
 
 ## Run it
 
