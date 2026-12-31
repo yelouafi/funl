@@ -416,6 +416,11 @@ export function measures(
     ...pairs((left, right) => [left, right], single),
     ...among(integers).map(([left, right]) => [apart(left, right)]),
     ...unsure.map((term) => [term]),
+    // A list that is worked off, and may get longer only when a count goes down. The count may
+    // have a type of its own, such as `n: closed(seen)`.
+    ...[...integers, ...unsure].flatMap((count) =>
+      others.filter((of) => of !== count).map((of) => [count, length(of)]),
+    ),
     // Up or down to a number in the program, as in `if (i > 9) then …`.
     ...integers.flatMap((term) =>
       numbers.flatMap((limit) => [[minus(constant(limit), term)], [minus(term, constant(limit))]]),

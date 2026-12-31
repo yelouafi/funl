@@ -5,7 +5,7 @@ import { DEPTH_LIMIT_MESSAGE } from "../../src/machine.ts";
 import type { Atom, Expression } from "../../src/index.ts";
 import { parse } from "../../src/index.ts";
 import { equal, integer, length, moveClaim, part, place, same, upTo } from "./claims.ts";
-import { run } from "./core.ts";
+import { isTimeOver, run } from "./core.ts";
 import type { Claim, Count, Relation, Term, Value } from "./core.ts";
 import { alone } from "./groups.ts";
 import type { Layout } from "./groups.ts";
@@ -381,7 +381,8 @@ export function samplesFor(code: readonly Relation[]): readonly Value[] {
       .map(([name, layout]) => {
         const values =
           accepted.get(layout) ?? acceptedBy(code.slice(at), layout, isMadeType(name), inner);
-        accepted.set(layout, values);
+        // Values that were not asked about for want of time may be accepted later.
+        if (!isTimeOver()) accepted.set(layout, values);
         return values;
       });
     typed.unshift(...found);

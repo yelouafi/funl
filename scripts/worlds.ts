@@ -58,9 +58,12 @@ if (isSearchStopped())
   console.log(
     `Some proofs took more than their share of ${seconds} seconds. More time may prove more.`,
   );
-// To say why something isn't proved takes questions as well.
-limitSearch(30);
-for (const proof of proofs) console.log(explain(source, proof, proofs));
+// To say why something isn't proved takes questions as well. Each function has its own time for
+// that, or the last ones would get none.
+for (const proof of proofs) {
+  limitSearch(60);
+  console.log(explain(source, proof, proofs));
+}
 // What gives a function is checked where it is used. Entries that the checker made, such as
 // `list<bit>`, aren't counted, nor is the program itself.
 const isWritten = ({ name }: Proof): boolean => /^\w+$/.test(name);

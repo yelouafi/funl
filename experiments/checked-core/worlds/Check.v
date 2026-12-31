@@ -13,8 +13,10 @@ Record promise := Promise { inputs:list bool; needs:world; eff:effect; gives:wor
 (* A relation that is used as a type gets a fact of its own, [Is], that says
    which arguments it accepts. To check the promises of a relation such facts
    may be unfolded, if they are about values that are at most [depth] tuples
-   deep in another. Any depth is sound. *)
-Record relation := Relation { promises:list promise; body:goal; is_type:bool; depth:nat }.
+   deep in another. Calls of relations before it may be unfolded as well, if
+   their arguments are less than [calls_depth] steps from known values, and so
+   none if that is 0. Any depth is sound. *)
+Record relation := Relation { promises:list promise; body:goal; is_type:bool; depth:nat; calls_depth:nat }.
 
 Definition filled (xs:row exp) := map (fun x => match x with Some e => e | None => Const 0 end) xs.
 
@@ -411,12 +413,31 @@ Fixpoint seen_from i who :=
   | Listed f => Listed (seen_from i f) | Headed f => Headed (seen_from i f)
   | Everywhere n f => Everywhere n (seen_from i f)
   end.
-(* Unfolding: run a type on arguments that it is said to accept, or not to.
-   A world in which the run ends otherwise is not possible. The run may ask
-   questions, and so finds out what accepting them means. *)
-Definition try_type (rest:list relation) own cur w i (r:relation) es : out (list (row exp)) :=
+(* The run of an earlier relation, as the current one sees it. *)
+Definition run_earlier (rest:list relation) own cur w i (r:relation) args : out (list (row exp)) :=
   invoke (enact_sym w) (fun d t who => call_sym w (library_of rest) own cur d t (seen_from i who)) Tuple (set_sym w)
-    (body r) true (map Some es ++ [None]).
+    (body r) true args.
+Definition try_type rest own cur w i r es := run_earlier rest own cur w i r (map Some es ++ [None]).
+(* Whether the first answer to a call is what the run of its body has found.
+   A result that the promise says how to build is not asked about. *)
+Definition same_answer w who args p (row:row exp) : out bool :=
+  every (fun k => holds_here w (Eq (Res who args First k) (nth k (filled row) (Const 0)),true))
+    (filter (fun k => match nth k args None,built p k with None,None => true | _,_ => false end) (seq 0 (length args))).
+(* Unfolding: run a type on arguments that it is said to accept, or not to, or a
+   relation on the arguments of a call that is known to have an answer, or none.
+   A world in which the run ends otherwise is not possible. The run may ask
+   questions, and so finds out what the fact means. *)
+Definition unfold_call (rest:list relation) own cur w i args b : out bool :=
+  match nth_error rest i,chosen w (library_of rest) own cur (Earlier i) args with
+  | Some r,Good p =>
+      let* rows := run_earlier rest own cur w i r args in
+      match rows,b with
+      | [],false => Good true
+      | row::_,true => same_answer w (Earlier i) args p row
+      | _,_ => Good false
+      end
+  | _,_ => Good true
+  end.
 Fixpoint unfold_types rest own cur w (facts:world) (otherwise:out unit) : out unit :=
   match facts with
   | [] => otherwise
@@ -432,6 +453,13 @@ Fixpoint unfold_types rest own cur w (facts:world) (otherwise:out unit) : out un
             end
           else unfold_types rest own cur w facts otherwise
       | None => unfold_types rest own cur w facts otherwise
+      end
+  | (Has (Earlier i) args First,b)::facts =>
+      match unfold_call rest own cur w i args b with
+      | Good true => unfold_types rest own cur w facts otherwise
+      | Good false => Good tt
+      | Halt (Ask q) => Halt (Ask q)
+      | Halt (Refuse _) => unfold_types rest own cur w facts otherwise
       end
   | _::facts => unfold_types rest own cur w facts otherwise
   end.
@@ -455,9 +483,36 @@ Fixpoint deep e :=
   | Op _ a b | Join a b => Nat.max (deep a) (deep b)
   | _ => 0
   end.
+Definition mostUnfolded := 12.
+(* How many steps an argument is from known values. A loop over an index calls
+   itself with i + 1, then with i + 1 + 1, and so on. What the relation's own
+   calls give is known as well: unfolding others does not make more of these.
+   A tuple that is written out is a step back, as a body takes it apart. *)
+Fixpoint steps_from e :=
+  match e with
+  | Part a b | Op _ a b => S (Nat.max (steps_from a) (steps_from b))
+  | Join a b => Nat.max (steps_from a) (steps_from b)
+  | Tuple es => pred (list_max (map steps_from es))
+  | Len a | Size a => steps_from a
+  | Res who args _ _ => if calls_self who then 0 else S (list_max (map (fun x => match x with Some e => steps_from e | None => 0 end) args))
+  | _ => 0
+  end.
+(* The values that a fact is about, if it can be unfolded. *)
+Definition subjects (f:claim) :=
+  match fst f with
+  | Is _ es => es
+  | Has _ args _ => flat_map (fun x => match x with Some e => [e] | None => [] end) args
+  | _ => []
+  end.
+(* The calls to unfold, the nearest first and then the oldest first. What a type
+   accepts is unfolded already. *)
+Definition of_calls (rest:list relation) n (w:world) : world :=
+  let calls := filter (fun f => match fst f with
+    | Has (Earlier i) _ First => match nth_error rest i with Some r => negb (is_type r) | None => false end
+    | _ => false end) (rev w) in
+  firstn mostUnfolded (flat_map (fun k => filter (fun f => list_max (map steps_from (subjects f)) =? k) calls) (seq 0 n)).
 (* The facts to unfold: those of a clear shape first, and the oldest first.
    What is said of every item of a tuple is said of the items in this world. *)
-Definition mostUnfolded := 12.
 Definition known_equal w a b :=
   exp_eqb a b || match recall w (Eq a b) with Some t => t | None => match recall w (Eq b a) with Some t => t | None => false end end.
 (* If x = t[0], what is said of t[0] is said of x as well. It is needed once. *)
@@ -476,6 +531,12 @@ Definition of_types depth (w:world) : world :=
   let about b := filter (fun f => match fst f with
     | Is _ es => forallb (fun e => deep e <=? depth) es && Bool.eqb (clear_shape w es) b | _ => false end) (rev all) in
   firstn mostUnfolded (said_once all [] (about true ++ about false)).
+(* A value of a clear shape takes one way through a body, where others are split
+   into cases. So what is about these comes first, be it a type or a call. *)
+Definition to_unfold rest depth calls (w:world) : world :=
+  let types := of_types depth w in let calls := of_calls rest calls w in
+  let clear b := filter (fun f => Bool.eqb (clear_shape w (subjects f)) b) in
+  clear true types ++ clear true calls ++ clear false types ++ clear false calls.
 Definition by_cases (w:world) why : out unit :=
   let items := items_of w [] in
   let cases := filter (fun c => match c with [] => false | _ => true end) (map (which_item w) items) in
@@ -490,14 +551,14 @@ Definition by_cases (w:world) why : out unit :=
    function looks at the time, and stops the search when that is over. *)
 Definition next_world (w:world) := w.
 (* What to ask where a run would be refused, before it is. *)
-Definition look_closer rest own cur depth w why : out unit :=
+Definition look_closer rest own cur depth calls w why : out unit :=
   match which_row w with
   | Some q => Halt (Ask q)
-  | None => unfold_types rest own cur w (of_types depth w) (by_cases w why)
+  | None => unfold_types rest own cur w (to_unfold rest depth calls w) (by_cases w why)
   end.
-Definition with_types rest own cur depth (f:world -> out unit) w : out unit :=
+Definition with_types rest own cur depth calls (f:world -> out unit) w : out unit :=
   match f (next_world w) with
-  | Halt (Refuse why) => look_closer rest own cur depth w why
+  | Halt (Refuse why) => look_closer rest own cur depth calls w why
   | m => m
   end.
 
@@ -505,7 +566,7 @@ Definition complaint rest r p : option (world * reason) :=
   if well_formed p then
     let library := library_of rest in
     first_bad library (promises r) (measure p)
-      (with_types rest (promises r) (measure p) (depth r) (judge library (promises r) (body r) p)) (needs p)
+      (with_types rest (promises r) (measure p) (depth r) (calls_depth r) (judge library (promises r) (body r) p)) (needs p)
   else Some ([],BadName).
 Fixpoint approve_all (code:list relation) : bool :=
   match code with

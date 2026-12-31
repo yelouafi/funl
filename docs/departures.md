@@ -321,7 +321,9 @@ and have not been approved one by one:
 - A function that is used as a type also has to end for every value, and to
   have at most one answer. Verse takes any function.
 - Recursive calls are taken by promises that the checker guesses and
-  then proves. Verse verifies a function by running it.
+  then proves. Verse verifies a function by running it. Where a type runs
+  an ordinary function, as `fewer(xs)` may run `left(xs)`, the bodies of earlier
+  functions that are called are run too, also of recursive ones.
 - A call with unknown arguments, such as `(1, 2) = app[a, b]`, is taken to end
   if the function ends by the shape of its tuples alone, with later equations
   applied first. This leans on the Machine's

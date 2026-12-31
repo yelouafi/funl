@@ -574,31 +574,32 @@ Lemma accepted_formed t q : well_formed (says_accepted t q) = true -> well_forme
 Proof.
   unfold says_accepted. destruct (is_test q); auto. unfold well_formed. cbn [inputs needs measure gives]. rewrite forallb_app,!andb_true_iff. tauto.
 Qed.
-Lemma try_type_sound w i r' es srows : sat en w -> nth_error rest i = Some r' -> takes r' (map (eval en) es) = true ->
-  try_type rest (promises r) (measure p) w i r' es = Good srows ->
-  accepts (length rest - S i) (map (eval en) es) = (0 <? length srows).
+Lemma run_earlier_sound w i r' args srows : sat en w -> nth_error rest i = Some r' ->
+  run_earlier rest (promises r) (measure p) w i r' args = Good srows ->
+  exists rows, ends (skipn i (map body rest)) (map (option_map (eval en)) args) rows /\
+    Forall2 (Forall2 (maybe (fun e v => eval en e = v))) srows rows.
 Proof.
-  intros Sw N T E. unfold try_type in E. set (vs := map (eval en) es).
+  intros Sw N E. unfold run_earlier in E. set (ys := map (option_map (eval en)) args).
   assert (R: outs (fun _ => True) (Forall2 (Forall2 (maybe (fun e v => eval en e = v))))
      (invoke (enact_sym w) (fun d t who => call_sym w library (promises r) (measure p) d t (seen_from i who)) Tuple (set_sym w)
-        (body r') true (map Some es ++ [None]))
-     (invoke enact_val (follow (fun who => by_promise (seen_from i who)) c) Tup set_val (body r') true (map Some vs ++ [None]))).
+        (body r') true args)
+     (invoke enact_val (follow (fun who => by_promise (seen_from i who)) c) Tup set_val (body r') true ys)).
   { apply (invoke_related _ eq).
     - intros; now apply enact_related'.
-    - intros d d' t who as_ ys <- H.
+    - intros d d' t who as_ ys' <- H.
       change (outs (fun _ => True) (Forall2 (Forall2 (maybe (fun e v => eval en e = v))))
-        (call_sym w library (promises r) (measure p) d t (seen_from i who) as_) (follow by_promise (followed en) d t (seen_from i who) ys)).
+        (call_sym w library (promises r) (measure p) d t (seen_from i who) as_) (follow by_promise (followed en) d t (seen_from i who) ys')).
       eapply call_related'; eauto.
     - intros es' vs' H. simpl. f_equal. clear - H. induction H; simpl; congruence.
     - intros; now apply set_related'.
     - reflexivity.
     - reflexivity.
-    - apply Forall2_app; [|repeat constructor]. subst vs. clear. induction es; constructor; simpl; auto. }
-  rewrite E in R. destruct R as (rows&I&R). apply Forall2_length in R. unfold row in *. rewrite R. clear E R srows.
+    - subst ys. clear. induction args as [|[a|] args IH]; simpl; constructor; simpl; auto. }
+  rewrite E in R. destruct R as (rows&I&R). exists rows. split; [|exact R]. clear E R srows.
   rewrite invoke_counted in I.
   destruct (tends_invoke (fun who => by_promise (seen_from i who)) (fun m who => bounded m (seen_from i who))
     (fun who ys rs H => ends_by (seen_from i who) ys rs H) _ _ _ _ I) as (n&N').
-  apply (agreed i r' vs rows N T). exists (S n). intros m M. destruct m as [|m]; [lia|].
+  exists (S n). intros m M. destruct m as [|m]; [lia|].
   specialize (N' m ltac:(lia)).
   assert (Sk: skipn i (map body rest) = body r'::skipn (S i) (map body rest)).
   { clear - N. revert i N. induction rest as [|r0 l IH]; intros [|i] N; try discriminate.
@@ -606,11 +607,44 @@ Proof.
     - exact (IH i N). }
   rewrite Sk. apply (run_body m _ _ true).
   pose proof (invoke_pointwise (fun who => bounded m (seen_from i who))
-    (reach (run m (body r'::skipn (S i) (map body rest))) (fun j => run m (skipn j (skipn (S i) (map body rest))))) (body r') true true (map Some vs ++ [None])) as X.
+    (reach (run m (body r'::skipn (S i) (map body rest))) (fun j => run m (skipn j (skipn (S i) (map body rest))))) (body r') true true ys) as X.
   match type of X with ?A -> _ => assert (A0: A) end.
-  { intros who ys. rewrite (seen_reach m i r' _ Sk eq_refl who ys).
-    destruct (reach _ _ who ys) as [rs|h]; [eexists; split; reflexivity|right; reflexivity]. }
+  { intros who zs. rewrite (seen_reach m i r' _ Sk eq_refl who zs).
+    destruct (reach _ _ who zs) as [rs|h]; [eexists; split; reflexivity|right; reflexivity]. }
   specialize (X A0). cbv beta in X,N'. rewrite N' in X. destruct X as (b&X&<-). exact X.
+Qed.
+Lemma try_type_sound w i r' es srows : sat en w -> nth_error rest i = Some r' -> takes r' (map (eval en) es) = true ->
+  try_type rest (promises r) (measure p) w i r' es = Good srows ->
+  accepts (length rest - S i) (map (eval en) es) = (0 <? length srows).
+Proof.
+  intros Sw N T E. destruct (run_earlier_sound _ _ _ _ _ Sw N E) as (rows&I&R).
+  apply Forall2_length in R. unfold row in *. rewrite R. apply (agreed i r' _ rows N T).
+  replace (map Some (map (eval en) es) ++ [None]) with (map (option_map (eval en)) (map Some es ++ [None])); [exact I|].
+  rewrite map_app,!map_map. reflexivity.
+Qed.
+(* A call that is known to have an answer, or none, does what its body does. *)
+Lemma unfold_call_sound w i args b t : sat en w -> holds en (Has (Earlier i) args First) = b ->
+  unfold_call rest (promises r) (measure p) w i args b = Good t -> t = true.
+Proof.
+  intros Sw H U. unfold unfold_call in U. destruct (nth_error rest i) as [r'|] eqn:N; [|congruence].
+  destruct (chosen _ _ _ _ _ _) as [q|] eqn:C; [|congruence].
+  set (ys := map (option_map (eval en)) args) in *.
+  assert (A: Forall2 (maybe (fun e v => eval en e = v)) args ys) by (subst ys; clear; induction args as [|[a|] args IH]; simpl; constructor; simpl; auto).
+  destruct (chosen_sound _ _ Sw _ _ _ _ _ _ _ A C) as (I1&M&Al). destruct (P _ _ _ I1 M Al) as (Re&_).
+  apply ends_by in Re as (n&Re). apply bind_good in U as (srows&E&U).
+  destruct (run_earlier_sound _ _ _ _ _ Sw N E) as (rows&(k&K)&R). fold ys in K.
+  assert (Eq_: answers en (Earlier i) ys = rows).
+  { specialize (Re (Nat.max n k) ltac:(lia)). specialize (K (Nat.max n k) ltac:(lia)). cbn [reach] in Re. congruence. }
+  cbn [holds position] in H. fold ys in H. rewrite Eq_ in H.
+  destruct R as [|srow row' srows rows Rr R]; cbn [nth_error] in H; subst b; [congruence|].
+  unfold same_answer in U.
+  assert (F: forallb (fun _ => true) (filter (fun k => match nth k args None,built q k with None,None => true | _,_ => false end) (seq 0 (length args))) = t).
+  { eapply every_good; [|exact U]. intros j u _ J. apply (holds_here_sound _ _ Sw) in J. rewrite <-J. unfold fact_holds. cbn [fst snd holds eval position].
+    fold ys. rewrite Eq_. cbn [nth_error place]. change (Const 0) with (Const 0). change nowhere with (eval en (Const 0)) at 1.
+    pose proof (filled_fill _ _ _ Rr) as Ff.
+    assert (G: eval en (nth j (filled srow) (Const 0)) = nth j (fill row') nowhere) by (rewrite <-Ff; symmetry; exact (map_nth (eval en) (filled srow) (Const 0) j)).
+    rewrite G,fill_nth. symmetry. apply eqb_true_iff. now apply val_eqb_true. }
+  rewrite <-F. now apply forallb_forall.
 Qed.
 Lemma surely_takes_sound w r' es : sat en w -> (forall q, In q (promises r') -> well_formed q = true) -> surely_takes w r' es = true ->
   takes r' (map (eval en) es) = true.
@@ -627,7 +661,10 @@ Lemma unfold_sound w facts other : sat en w -> forallb (fact_holds en) facts = t
   unfold_types rest (promises r) (measure p) w facts other = Good tt -> other = Good tt.
 Proof.
   intros Sw; induction facts as [|[q b] facts IH]; intros F U; [exact U|]. cbn [forallb] in F. apply andb_true_iff in F as [F1 F].
-  specialize (IH F). cbn [unfold_types] in U. destruct q; auto. destruct (nth_error rest _) as [r'|] eqn:N; auto.
+  specialize (IH F). cbn [unfold_types] in U. destruct q; auto.
+  { destruct who; auto. destruct j; auto. destruct (unfold_call _ _ _ _ _ _ _) as [[|]|[]] eqn:E; auto; try discriminate.
+    unfold fact_holds in F1. cbn [fst snd] in F1. apply eqb_prop in F1. now pose proof (unfold_call_sound _ _ _ _ _ Sw F1 E). }
+  destruct (nth_error rest _) as [r'|] eqn:N; auto.
   destruct ((_ <? _) && _) eqn:G; auto. apply andb_true_iff in G as [L G]. apply Nat.ltb_lt in L.
   apply (surely_takes_sound _ _ _ Sw) in G.
   2:{ intros q Q. apply (accepted_formed (length rest - S (length rest - S kind))). apply (formed (Earlier (length rest - S kind))). cbn [offers]. rewrite nth_library,N.
@@ -647,15 +684,23 @@ Proof.
   induction facts as [|f facts IH]; intros seen x X; cbn [said_once] in X; [exact X|].
   match type of X with In _ (if ?b then _ else _) => destruct b end; [right; exact (IH _ _ X)|]. destruct X as [->|X]; [now left|right; exact (IH _ _ X)].
 Qed.
-Lemma with_types_sound n f w : sat en w -> with_types rest (promises r) (measure p) n f w = Good tt -> f w = Good tt.
+Lemma with_types_sound n calls f w : sat en w -> with_types rest (promises r) (measure p) n calls f w = Good tt -> f w = Good tt.
 Proof.
   intros Sw H. unfold with_types, next_world in H. destruct (f w) as [[]|[]]; auto; try discriminate.
   unfold look_closer in H. destruct (which_row w); [discriminate|]. exfalso.
-  apply unfold_sound in H; [exact (by_cases_sound _ _ Sw H)|exact Sw|]. unfold of_types. set (all := with_items _ (across w)) in *.
-  assert (Sa: sat en all) by now apply with_items_sat,across_sat.
-  unfold sat in *. rewrite forallb_forall in *. intros x X. apply Sa. set (l := _ ++ _) in X.
-  assert (I: In x l) by (apply (said_once_in all l []); rewrite <-(firstn_skipn mostUnfolded); apply in_or_app; now left).
-  subst l. apply in_app_or in I. destruct I as [I|I]; apply filter_In in I; now apply in_rev.
+  apply unfold_sound in H; [exact (by_cases_sound _ _ Sw H)|exact Sw|].
+  assert (T: sat en (of_types n w)).
+  { unfold of_types. set (all := with_items _ (across w)) in *.
+    assert (Sa: sat en all) by now apply with_items_sat,across_sat.
+    unfold sat in *. rewrite forallb_forall in *. intros x X. apply Sa. set (l := _ ++ _) in X.
+    assert (I: In x l) by (apply (said_once_in all l []); rewrite <-(firstn_skipn mostUnfolded); apply in_or_app; now left).
+    subst l. apply in_app_or in I. destruct I as [I|I]; apply filter_In in I; now apply in_rev. }
+  assert (C: sat en (of_calls rest calls w)).
+  { unfold of_calls. unfold sat in *. rewrite forallb_forall in *. intros x X. apply Sw. set (l := flat_map _ _) in X.
+    assert (I: In x l) by (rewrite <-(firstn_skipn mostUnfolded); apply in_or_app; now left).
+    subst l. apply in_flat_map in I as (k&_&I). apply filter_In in I as [I _]. apply filter_In in I. now apply in_rev. }
+  unfold to_unfold. unfold sat in *. rewrite forallb_forall in *. intros x X.
+  repeat (apply in_app_or in X as [X|X]); apply filter_In in X as [X _]; auto.
 Qed.
 End Unfold.
 

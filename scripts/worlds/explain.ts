@@ -18,7 +18,7 @@ import {
   valueText,
 } from "./compare.ts";
 import type { Run } from "./compare.ts";
-import { blamedGoal, complaint, within } from "./core.ts";
+import { blamedGoal, complaint, isTimeOver, within } from "./core.ts";
 import type { SourceRange } from "../../src/source.ts";
 import type { Claim, CorePromise, Count, Origin, Reason, Relation, Term, Value } from "./core.ts";
 import { fromLayout, inputCount, isMeant, toLayout } from "./groups.ts";
@@ -89,8 +89,10 @@ export function claimText(claim: Claim, names: Names): string {
       return truth ? `for each item of ${of}, ${item}` : `not for each item of ${of}, ${item}`;
     }
     case "accepted": {
-      const args = claim.args.map(text).join(", ");
-      return `${claim.by} ${truth ? "accepts" : "does not accept"} ${args}`;
+      // The names in `same<k, xs>` are those of the type itself, so its values need saying.
+      const [of, ...outer] = claim.args.map(text);
+      const values = outer.length === 0 ? "" : `, where its own values are ${outer.join(", ")}`;
+      return `${claim.by} ${truth ? "accepts" : "does not accept"} ${of}${values}`;
     }
     case "answers":
       return `${claim.call.callee} ${truth ? "gives an answer" : "gives no answer"}`;
@@ -228,7 +230,8 @@ export function findCall(
   const tried: (readonly Value[])[] = [];
   const result = (finding: Finding | null) => ({ finding, tried: tried.length });
   for (const args of rowsFrom(samplesForEach(definition, code, quickly, near))) {
-    if (tried.length >= most) break;
+    // Without time no type accepts anything, and there may be millions of rows.
+    if (tried.length >= most || isTimeOver()) break;
     if (isAccepted(args)) tried.push(args);
   }
   // The shortest call that goes wrong says most.
@@ -261,7 +264,8 @@ export function findCall(
     if (now === mostHolds) closest.push(args);
   };
   tried.forEach(keep);
-  for (let change = 0; change < changes && tried.length > 0 && arity > 0 && !isOver(); change++) {
+  for (let change = 0; change < changes && tried.length > 0 && arity > 0; change++) {
+    if (isOver() || isTimeOver()) break;
     const from = near.length > 0 && random(2) === 0 ? closest : tried;
     const args = changed(from[random(from.length)] ?? [], numbers, random);
     const text = args.map(valueText).join();
@@ -571,6 +575,20 @@ function provedText(
 }
 
 /**
+ * If a result is proved to be a number and no number, then there is no call that has one. For
+ * a function that has to have an answer this means that it accepts no call. Not every such function
+ * is found: one that gives a tuple isn't.
+ */
+const acceptsNothing = ({ outcome }: Proof, { arity, count }: Definition): boolean =>
+  outcome.kind === "proved" &&
+  count === "succeeds" &&
+  outcome.cases.length > 0 &&
+  outcome.cases.every(({ gives, found }) =>
+    [true, false].every((truth) =>
+      [...gives, ...found].some((claim) => same(claim, integer(place(arity), truth))),
+    ),
+  );
+/**
  * A function that is declared to fail at times is also right if it always fails,
  * which is seldom meant. So this is said where it is said to be proved.
  */
@@ -580,12 +598,20 @@ function emptyText(source: string, proof: Proof, definition: Definition): string
     const run = machineRun(source, definition, [], stepsOfProgram);
     return "answers" in run && run.answers.length === 0 ? ", BUT IT HAS NO ANSWER" : "";
   }
+  if (acceptsNothing(proof, definition)) return ", BUT IT ACCEPTS NO CALL";
   if ((count !== "decides" && count !== "iterates") || assumed.length > 0) return "";
-  if (neverAnswers(proof)) return ", BUT IT NEVER HAS AN ANSWER";
+  // For a type with outer values, such as `same<k, xs>`, only the values that it rejects may be
+  // proved, and samples seldom fit together.
+  const hasOuter = definition.special?.kind === "made" && definition.special.captured > 0;
+  if (neverAnswers(proof))
+    return hasOuter
+      ? ", BUT ONLY FOR VALUES THAT IT REJECTS, and nothing is said of others"
+      : ", BUT IT NEVER HAS AN ANSWER";
+  if (hasOuter) return "";
   const accepted = acceptedIn(source, definition, proof.code, true);
   let tried = 0;
   for (const args of rowsFrom(samplesForEach(definition, proof.code, accepted))) {
-    if (tried >= mostTried) break;
+    if (tried >= mostTried || isTimeOver()) break;
     if (!accepts.some((needs) => needs.every((claim) => holds(claim, args, accepted)))) continue;
     const run = coreRun(proof, args);
     if ("stopped" in run) continue;
@@ -690,6 +716,7 @@ export function explain(source: string, proof: Proof, proofs: readonly Proof[]):
     ].join("\n");
   const none =
     tried === 0 ? "no call that its types accept was found" : "no call that was tried goes wrong";
-  const calls = finding === null ? none : `${finding.text}, but ${none}`;
+  const cut = isTimeOver() ? ", but the time to look for one ran out" : "";
+  const calls = `${finding === null ? none : `${finding.text}, but ${none}`}${cut}`;
   return `${title}: not proved\n  ${why}\n  ${calls}`;
 }

@@ -31,13 +31,14 @@ import {
   approveAll,
   complaint,
   isTimeOver,
+  isLookedInto,
   lookAtMost,
   plausible,
   wasAnyCut,
   within,
   withinShare,
 } from "./core.ts";
-import type { Claim, Complaint, CorePromise, Count, Goal, Relation, Term } from "./core.ts";
+import type { Claim, Complaint, CorePromise, Count, Goal, Reason, Relation, Term } from "./core.ts";
 import {
   alone,
   connected,
@@ -180,8 +181,12 @@ interface Proposal {
  * those that then fail, and repeat until the rest support each other:
  * induction, with the hypothesis found by trying.
  */
-function check(library: Library, proposals: readonly Proposal[], depth: number): Checked {
+function check(library: Library, proposals: readonly Proposal[], depths: Depths): Checked {
   const members = proposals.map(({ member }) => member);
+  // More facts make more cases. Where calls are looked into, what is declared may be proved only
+  // without some of the guesses.
+  const isBrokenGuess = (reason: Reason): boolean =>
+    reason === "BrokenRange" || (reason === "TooDeep" && depths.callsDepth > 0);
   const [first] = members;
   if (first === undefined) throw new Error("A group without members.");
   const layouts = members.length === 1 ? [alone(first)] : layoutsOf(members);
@@ -223,7 +228,7 @@ function check(library: Library, proposals: readonly Proposal[], depth: number):
       return ordered.map((each) => promiseOf(layout, measure, each));
     });
   const attempt = (promise: CorePromise, promises: readonly CorePromise[]) =>
-    complaint(library.code, { name, promises, body, depth }, promise);
+    complaint(library.code, { name, promises, body, ...depths }, promise);
 
   /** The members that go wrong, whatever becomes of the guesses. */
   const refusalsNow = (withGuesses: boolean): readonly Refusal[] => {
@@ -233,7 +238,7 @@ function check(library: Library, proposals: readonly Proposal[], depth: number):
         const tried = withGuesses ? each : { ...each, found: [] };
         const promise = promiseOf(layout, measure, tried);
         const found = attempt(promise, promises);
-        const code = [{ name, promises, body, depth }, ...library.code];
+        const code = [{ name, promises, body, ...depths }, ...library.code];
         if (found !== null)
           return [{ complaint: found, code, promise, member: member.name, layout }];
       }
@@ -253,7 +258,9 @@ function check(library: Library, proposals: readonly Proposal[], depth: number):
         // Guesses are claims about the member's own places.
         const moved = moveAll(each.found, toLayout(layout));
         const bare = promiseOf(layout, measure, { ...each, gives: [], found: [] });
-        const kept = new Set(plausible(library.code, { name, promises, body, depth }, bare, moved));
+        // What is guessed is seldom about what a call does inside, and to look there takes long.
+        const seen = { name, promises, body, depth: depths.depth };
+        const kept = new Set(plausible(library.code, seen, bare, moved));
         const found = each.found.filter((_, index) => kept.has(moved[index] ?? impossible));
         if (found.length < each.found.length) stable = false;
         return { ...each, found };
@@ -265,7 +272,7 @@ function check(library: Library, proposals: readonly Proposal[], depth: number):
       return { ...proposal, cases, never };
     });
     refusals = refusalsNow(stable);
-    if (!stable || !refusals.some(isBrokenGuess)) continue;
+    if (!stable || !refusals.some(({ complaint: { reason } }) => isBrokenGuess(reason))) continue;
     // What is plausible may still not be proved. Then drop just those guesses.
     const now = promisesNow();
     let dropped = false;
@@ -293,8 +300,19 @@ function check(library: Library, proposals: readonly Proposal[], depth: number):
       refusals = [];
     }
   }
+  // The same for all guesses at once.
+  if (depths.callsDepth > 0 && refusals.length > 0) {
+    const guessed = current;
+    current = current.map((proposal) => ({
+      ...proposal,
+      cases: proposal.cases.map((each) => ({ ...each, found: [] })),
+      never: [],
+    }));
+    if (refusalsNow(false).length === 0) refusals = [];
+    else current = guessed;
+  }
   return {
-    relation: { name, promises: promisesNow(), body, depth },
+    relation: { name, promises: promisesNow(), body, ...depths },
     results: current.map(({ member, layout, cases, measure }) => ({
       member,
       layout,
@@ -305,7 +323,6 @@ function check(library: Library, proposals: readonly Proposal[], depth: number):
   };
 }
 
-const isBrokenGuess = ({ complaint: { reason } }: Refusal): boolean => reason === "BrokenRange";
 const certain = integer(constant(0n));
 export const impossible = integer(constant(0n), false);
 /** Every way that arguments can be outside each of the alternatives. */
@@ -728,7 +745,28 @@ function inherited({ helper, definition, body, inputs }: Member, library: Librar
     ].map((claim) => each(place(inputs), claim));
   });
   const rows = rowLengths(body, library).map((claim) => each(place(inputs), claim));
-  return distinct([...declared, ...givenAt(isResult, place(inputs), place), ...ofItems, ...rows]);
+  return distinct([
+    ...declared,
+    ...givenAt(isResult, place(inputs), place),
+    ...ofItems,
+    ...rows,
+    ...keysOf(goals, inputs),
+  ]);
+}
+/** What a search by a key says of what it finds: `t[0] = id` in `one { t: plan; t[0] = id; t }`. */
+function keysOf(goals: readonly Goal[], inputs: number): Conditions {
+  const isFound = equalPlaces(inputs, goals);
+  const literals = new Map(
+    goals.flatMap((goal) => (goal.kind === "literal" ? [[goal.place, goal.value] as const] : [])),
+  );
+  return goals.flatMap((goal) => {
+    if (goal.kind !== "item" || !isFound.has(goal.tuple)) return [];
+    const index = literals.get(goal.index);
+    if (index === undefined) return [];
+    const isKey = equalPlaces(goal.result, goals);
+    const key: Term = { kind: "part", tuple: place(inputs), index: constant(index) };
+    return upTo(inputs).flatMap((input) => (isKey.has(input) ? [equal(key, place(input))] : []));
+  });
 }
 /** What a loop such as `for (x: xs) { (x[0], x[1]) }` makes: here the length of an item is 2. */
 function rowLengths(body: Goal, library: Library): Conditions {
@@ -828,9 +866,15 @@ interface Split {
   /** Prove functions apart for empty and other tuples. */
   readonly functions: boolean;
   /** How deep inside a value to look into claims about the program's types. */
-  readonly depth: number;
+  readonly depths: Depths;
 }
-const whole: Split = { loops: null, functions: false, depth: 1 };
+/** How deep types and calls are looked into, as a relation says it. */
+interface Depths {
+  readonly depth: number;
+  readonly callsDepth: number;
+}
+const shallow: Depths = { depth: 1, callsDepth: 0 };
+const whole: Split = { loops: null, functions: false, depths: shallow };
 /** The length of a tuple less an index, if that is what gets smaller. */
 const leftOver = ([term]: readonly Term[]): Left | null =>
   term?.kind === "arithmetic" &&
@@ -959,23 +1003,27 @@ function proveGroup(
   };
   const isHelper = (name: string) =>
     members.some((member) => member.name === name && member.helper !== undefined);
-  const settle = (measure: readonly (readonly Term[])[], withGuesses: boolean): Checked => {
+  const settle = (
+    measure: readonly (readonly Term[])[],
+    withGuesses: boolean,
+    depths = split.depths,
+  ): Checked => {
     for (;;) {
-      const checked = check(library, proposalsFor(measure, withGuesses), split.depth);
+      const checked = check(library, proposalsFor(measure, withGuesses), depths);
       if (!weaken(checked)) return checked;
     }
   };
 
   // Try first the measures that work without any facts about results.
+  // To look into calls takes long for a measure that is of no use, so do without it here.
   const quick = groupMeasures(members, library).map((measure) => {
-    const { refusals } = settle(measure, false);
+    const { refusals } = settle(measure, false, { ...split.depths, callsDepth: 0 });
     const smaller = refusals.every(({ complaint: { reason } }) => reason !== "NotSmaller");
     return { measure, smaller };
   });
-  const tried = [
-    ...quick.filter(({ smaller }) => smaller),
-    ...quick.filter((each) => !each.smaller),
-  ];
+  const useful = quick.filter(({ smaller }) => smaller);
+  const isEnough = split.depths.callsDepth > 0 && useful.length > 0;
+  const tried = isEnough ? useful : [...useful, ...quick.filter(({ smaller }) => !smaller)];
   let refused: Checked | undefined;
   const others: Refusal[] = [];
   for (const { measure } of tried.slice(0, 12)) {
@@ -1062,7 +1110,7 @@ function proveTogether(
   // A colour in an item in a list in a shop, `s[1][0][0]`, is three deep in the shop.
   if (hasTypes)
     for (const depth of [2, 3]) {
-      const next = proveWith(definitions, before, { ...whole, depth });
+      const next = proveWith(definitions, before, { ...whole, depths: { ...shallow, depth } });
       if (!failed(next)) return next;
     }
   if (definitions.some(({ helpers }) => helpers.length > 0))
@@ -1084,9 +1132,38 @@ function proveTogether(
     const better = proveWith([callee], library, { ...whole, loops: 0, functions: true });
     if (!failed(better)) ({ library } = better);
   }
-  if (library === before) return first;
-  const next = proveWith(definitions, library, whole);
-  return failed(next) ? first : next;
+  if (library !== before) {
+    const next = proveWith(definitions, library, whole);
+    if (!failed(next)) return next;
+  }
+  // What a function promises may not be all that matters: that `left(xs)` counts the zeros of
+  // xs is only in its body. This looks at far more cases, so it comes last, and only where the
+  // author has said something with such a function.
+  if (saysMore(definitions, called, proved) && isLookedInto())
+    for (const callsDepth of [1, 2]) {
+      const next = proveWith(definitions, before, { ...whole, depths: { ...shallow, callsDepth } });
+      if (!failed(next)) return next;
+    }
+  return first;
+}
+/** Whether a type of these, or of what they call, runs an ordinary function: `fewer(xs)` runs `left`. */
+function saysMore(
+  definitions: readonly Definition[],
+  called: ReadonlySet<string>,
+  proved: ReadonlyMap<string, Definition>,
+): boolean {
+  const callees = [...called].flatMap((name) => proved.get(name) ?? []);
+  const reached = new Set([...called, ...typesIn([...definitions, ...callees])]);
+  // A type calls only itself and earlier ones.
+  for (const type of [...proved.values()].reverse()) {
+    if (type.takesAnything !== true || !reached.has(type.name)) continue;
+    for (const name of calledBy(type)) {
+      const callee = proved.get(name);
+      if (callee !== undefined && callee.takesAnything !== true) return true;
+      reached.add(name);
+    }
+  }
+  return false;
 }
 function proveWith(definitions: readonly Definition[], before: Library, split: Split): Proved {
   const known: Library = {

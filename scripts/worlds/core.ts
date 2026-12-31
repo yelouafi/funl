@@ -132,6 +132,11 @@ export interface Relation {
   readonly tests?: ReadonlyMap<string, Layout>;
   /** How deep inside a value claims about types are looked into. */
   readonly depth?: number;
+  /**
+   * How far from known values the arguments of a call may be for the body of the callee to be
+   * looked into, where its promises don't say enough. 0 is not at all.
+   */
+  readonly callsDepth?: number;
 }
 export type Value = bigint | readonly Value[];
 export type Row = readonly (Value | null)[];
@@ -282,11 +287,11 @@ const typesIn =
     }
     throw new Error(`${name} is not proved to be a type.`);
   };
-/** The relation at `index`. Only the first one and types are looked into. */
+/** The relation at `index`. Only the first one, types, and calls if it says so, are looked into. */
 function relationText(code: readonly Relation[], index: number, whole = false): string {
   const relation = code[index];
   if (relation === undefined) throw new Error("No such relation.");
-  const { promises, body, tests, depth = 1 } = relation;
+  const { promises, body, tests, depth = 1, callsDepth = 0 } = relation;
   const types = typesIn(code);
   const isType = tests !== undefined;
   const targets = targetsAt(
@@ -295,7 +300,7 @@ function relationText(code: readonly Relation[], index: number, whole = false): 
   );
   const goal = whole || isType || index === 0 ? goalText(body, targets) : "no";
   const texts = list(promises.map((promise) => promiseText(promise, types)));
-  return `(${texts} ${goal} ${isType} ${depth})`;
+  return `(${texts} ${goal} ${isType} ${depth} ${callsDepth})`;
 }
 
 type Tree = string | { readonly list: boolean; readonly items: readonly Tree[] };
@@ -460,6 +465,11 @@ let wasStopped = false;
 export const isSearchStopped = (): boolean => wasStopped;
 /** Whether the time for all of the search is over. */
 export const isTimeOver = (): boolean => Date.now() > searchEnds;
+/**
+ * A check that looks into calls has no end of cases to look at, and what it was going to find it
+ * finds early. Without this limit each function that can't be proved takes all of the time.
+ */
+const mostWithCalls = 3_000;
 /** How many cases one check may look at, and how many are left of these. */
 let mostCases = Infinity;
 let mostListed = Infinity;
@@ -483,7 +493,16 @@ export function isListed(choices: number): boolean {
   wasCut = true;
   return false;
 }
-/** Whether a check was refused only because of that limit since it was set. */
+/**
+ * Whether to look into calls: not at first. What is found that way comes with fewer facts, and
+ * what calls the function may need these, so every other way comes before.
+ */
+export function isLookedInto(): boolean {
+  if (mostCases >= mostWithCalls) return true;
+  wasCut = true;
+  return false;
+}
+/** Whether something was left out only because of that limit since it was set. */
 export const wasAnyCut = (): boolean => wasCut;
 quick.stopWhen(() => casesLeft-- <= 0 || isTimeOver());
 /** Search with a part of the time that is left, so that one slow function leaves some for others. */
@@ -516,15 +535,16 @@ export function within<Result>(questions: number, search: () => Result): Result 
  * Ask the fast version of the checker, which counts with machine integers. What
  * it proves is only taken as proved after `approveAll`, which asks the other.
  */
-function ask(request: string, mayBeCut = false): Tree {
+function ask(request: string, patience?: { readonly most: number }): Tree {
   if (questionsLeft-- <= 0) throw new GaveUp();
   const before = known.get(request);
   if (before !== undefined) return before;
-  casesLeft = mayBeCut ? mostCases : Infinity;
+  casesLeft = patience === undefined ? Infinity : Math.min(patience.most, mostCases);
   const text = isTimeOver() ? outOfTime : quick.answer(request);
   if (text === outOfTime) {
     if (casesLeft < 0 && !isTimeOver()) {
-      wasCut = true;
+      // More patience helps only if that was the limit.
+      if (patience !== undefined && mostCases < patience.most) wasCut = true;
       return "cut";
     }
     wasStopped = true;
@@ -541,7 +561,8 @@ function ask(request: string, mayBeCut = false): Tree {
 
 /** What the first relation can call, then the relation itself. */
 const questionText = (code: readonly Relation[]): string => {
-  const library = code.slice(1).map((_, at) => relationText(code, at + 1));
+  const looksInside = (code[0]?.callsDepth ?? 0) > 0;
+  const library = code.slice(1).map((_, at) => relationText(code, at + 1, looksInside));
   return `${list(library)} ${relationText(code, 0)}`;
 };
 /** Why a promise cannot be kept, and the latest fact first of a case where. */
@@ -561,7 +582,9 @@ export function complaint(
   promise: CorePromise,
 ): Complaint | null {
   const code = [relation, ...library];
-  const said = ask(`(check ${questionText(code)} ${promiseText(promise, typesIn(code))})`, true);
+  const said = ask(`(check ${questionText(code)} ${promiseText(promise, typesIn(code))})`, {
+    most: (relation.callsDepth ?? 0) > 0 ? mostWithCalls : Infinity,
+  });
   if (said === "ok") return null;
   if (said === "cut") return { reason: "TooDeep", world: [], text: "" };
   const [reason, world] = items(said);

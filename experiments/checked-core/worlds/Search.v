@@ -19,7 +19,7 @@ Inductive event := Ended (learnt w:world) (rows:list (row exp)) | Called (learnt
 Definition asked w why := match why with
   | Ask q => Some q
   | Refuse why =>
-      match look_closer rest own (measure p) (depth r) w why with
+      match look_closer rest own (measure p) (depth r) (calls_depth r) w why with
       | Halt (Ask q) => Some q | _ => None end
   end.
 (* So many worlds are looked at. The most that any example needs is 154, and
@@ -53,7 +53,7 @@ Fixpoint events fuel splits learnt w more : list event * nat :=
   end end.
 Definition found := if absurd (needs p) then [] else fst (events 1000 mostSplits [] (needs p) mostWorlds).
 Definition follows learnt w args (f:claim) :=
-  match explore library own (measure p) (with_types rest own (measure p) (depth r) (fun u =>
+  match explore library own (measure p) (with_types rest own (measure p) (depth r) (calls_depth r) (fun u =>
     let* ok := holds_here u (subst_query (at_places (filled args)) (fst f),snd f) in
     if ok then Good tt else stop BrokenRange)) 200 12 learnt w with None => true | Some _ => false end.
 

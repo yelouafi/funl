@@ -137,8 +137,9 @@ let promise = function
       gives = list claim gives; measure = list exp measure }
   | _ -> raise (Bad "a promise")
 let relation = function
-  | Node [ps; g; is_type; depth] ->
-    { promises = list promise ps; body = goal g; is_type = bool is_type; depth = nat depth }
+  | Node [ps; g; is_type; depth; calls_depth] ->
+    { promises = list promise ps; body = goal g; is_type = bool is_type; depth = nat depth;
+      calls_depth = nat calls_depth }
   | _ -> raise (Bad "a relation")
 
 (* Where a run is refused in a world: the way to the first step that is to

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { compare } from "./compare.ts";
-import { approveAll } from "./core.ts";
+import { approveAll, limitSearch } from "./core.ts";
 import { explain } from "./explain.ts";
 import { atMost, constant, integer, place } from "./claims.ts";
 import type { Claim } from "./core.ts";
@@ -15,8 +15,68 @@ const fold = `fold(f: type{(:int, :int) => :int}, z: int, xs: tuple, i: int)<dec
 
 const flat = `nat(n: int)<decides> := { n >= 0; n };
   list(t: type) := ((xs: tuple)<decides> => for (x: xs) { t[x] });`;
+/** Lists of numbers as pairs, and how often a number is in one. */
+const ints = `ints(xs: any)<decides> :=
+    if (xs = ()) then { xs } else { exists h, r { xs = (h, r); int[h]; ints[r]; xs } };
+  often(k: int, xs: ints): int :=
+    if (xs = ()) then { 0 } else { often(k, xs[1]) + (if (xs[0] = k) then { 1 } else { 0 }) };
+  same(k: any, xs: any) :=
+    ((ys: ints)<decides> => { int[k]; ints[xs]; often(k, ys) = often(k, xs); ys });`;
 /** Programs of which every function is proved. */
 const proved: Readonly<Record<string, string>> = {
+  "what a type says of a function that calls itself": `${ints}
+    insert(k: int, x: int, xs: ints): same(k, (x, xs)) :=
+      if (xs = ()) then { (x, ()) } else {
+        if (x <= xs[0]) then { (x, xs) } else { (xs[0], insert(k, x, xs[1])) } };
+    insert(3, 3, (1, (3, (5, ()))))`,
+  "that a list keeps its sum when it is reversed": `
+    ints(xs: any)<decides> :=
+      if (xs = ()) then { xs } else { exists h, r { xs = (h, r); int[h]; ints[r]; xs } };
+    sum(xs: ints): int := if (xs = ()) then { 0 } else { xs[0] + sum(xs[1]) };
+    summing(a: any, b: any) :=
+      ((ys: ints)<decides> => { ints[a]; ints[b]; sum(ys) = sum(a) + sum(b); ys });
+    reverse(xs: ints, done: ints): summing(xs, done) :=
+      if (xs = ()) then { done } else { reverse(xs[1], (xs[0], done)) };
+    reverse((1, (2, (3, ()))), ())`,
+  "that a list with one more item is longer, though only the type calls the function": `${ints}
+    length(xs: ints): int := if (xs = ()) then { 0 } else { 1 + length(xs[1]) };
+    longer(xs: any) := ((ys: ints)<decides> => { ints[xs]; length(ys) = length(xs) + 1; ys });
+    put(x: int, xs: ints): longer(xs) := (x, xs);
+    put(1, (2, ()))`,
+  "a search that ends because its places run out, as a type says": `
+    nat(n: int)<decides> := { n >= 0; n };
+    nats(xs: tuple)<decides> := for (x: xs) { nat[x] };
+    bit(b := (0 | 1)) := b;
+    flags(xs: any)<decides> :=
+      if (xs = ()) then { xs } else { exists h, r { xs = (h, r); bit[h]; flags[r]; xs } };
+    left(xs: flags): nat := if (xs = ()) then { 0 } else { left(xs[1]) + (1 - xs[0]) };
+    fewer(xs: any) := ((ys: flags)<decides> => { flags[xs]; left(ys) < left(xs); ys });
+    left_in(xs: any) := ((n: nat)<decides> => { flags[xs]; n = left(xs); n });
+    mark(xs: flags, k: nat)<decides>: fewer(xs) := if (xs = ()) then { fail } else {
+      if (k = 0) then { xs[0] = 0; (1, xs[1]) } else { (xs[0], mark[xs[1], k - 1]) } };
+    next(k: nat): nats := if (k = 0) then { (1, 2) } else { (0, 1) };
+    visit(todo: nats, seen: flags, n: left_in(seen)): flags :=
+      if (k := todo[0]) then {
+        rest := all { i: int; i > 0; todo[i] };
+        if (now := mark[seen, k]) then { visit(rest + next(k), now, left(now)) }
+        else { visit(rest, seen, n) }
+      } else { seen };
+    none := (0, (0, (0, ())));
+    visit((0,), none, left(none))`,
+  "a list that is worked off, and may get longer while there is a budget": `${flat}
+    drain(todo: list[nat], n: nat): nat := if (k := todo[0]) then {
+      rest := all { i: int; i > 0; todo[i] };
+      if (k < n) then { drain(rest + (1, 2, 3), n - 1) } else { 1 + drain(rest, n) }
+    } else { 0 };
+    drain((1, 2, 3), 4)`,
+  "that what a search by a key finds has that key": `${flat}
+    below(m: any) := ((n: nat)<decides> => { nat[m]; n < m; n });
+    task(id: nat, length: nat, needs: list[below(id)]) := (id, length, needs);
+    plan := ((1, 3, ()), (2, 5, (1,)), (3, 2, (1,)), (4, 1, (2, 3)));
+    find(id: nat)<decides>: task := one { t: plan; t[0] = id; t };
+    sum(xs: list[nat], i: nat): nat := if (x := xs[i]) then { x + sum(xs, i + 1) } else { 0 };
+    before(id: nat)<decides>: nat := { t := find[id]; sum(for (n: t[2]) { before[n] + find[n][1] }, 0) };
+    before[4]`,
   "a search in a table by the numbers in its rows": `
     mark(m: int)<decides> := { (m = 1) | (m = 2); m };
     cell(c: int)<decides> := { 0 <= c; c <= 2; c };
@@ -1025,6 +1085,67 @@ describe("the proved checker", () => {
     const proofs = proveProgram(source);
     const f = proofs.find(({ name }) => name === "f");
     expect(f === undefined ? "" : explain(source, f, proofs)).toContain("f: WRONG");
+  });
+
+  it(
+    "finds a call for which it isn't so what a type says of a function",
+    { timeout: 60_000 },
+    () => {
+      // A number that is in the list already gets lost.
+      const source = `${ints}
+      insert(k: int, x: int, xs: ints): same(k, (x, xs)) :=
+        if (xs = ()) then { (x, ()) } else { if (x < xs[0]) then { (x, xs) } else {
+          if (x = xs[0]) then { xs } else { (xs[0], insert(k, x, xs[1])) } } }; 0`;
+      const proofs = proveProgram(source);
+      const insert = proofs.find(({ name }) => name === "insert");
+      const text = insert === undefined ? "" : explain(source, insert, proofs);
+      expect(text).toMatch(/insert: WRONG: insert\[(-?\d+), \1, \(\1, /);
+    },
+  );
+
+  it(
+    "doesn't say that a type rejects everything if that is all that is proved",
+    { timeout: 60_000 },
+    () => {
+      const source = `${ints}
+      endless(xs: ints): int := if (xs = ()) then { 0 } else { endless((1, xs)) };
+      odd(xs: any) := ((y: int)<decides> => { ints[xs]; y = endless(xs); y });
+      f(xs: ints): odd(xs) := 0; 0`;
+      const proofs = proveProgram(source);
+      const texts = proofs.map((proof) => explain(source, proof, proofs));
+      expect(texts.join("\n")).toContain("ONLY FOR VALUES THAT IT REJECTS");
+      expect(texts.join("\n")).not.toContain("NEVER HAS AN ANSWER");
+    },
+  );
+
+  it("stops looking for calls when the time for it is over", () => {
+    // Each argument is fine alone, and only a question tells that they don't fit together.
+    const source = `fit(a: any, b: any, c: any, d: any) := ((n: any)<decides> =>
+        if (n = ()) then { a = b; b = c; c = d; n }
+        else { exists h, r { n = (h, r); fit(a, b, c, d)[r]; n } });
+      f(a: any, b: any, c: any, d: any, n: fit(a, b, c, d))<decides> := if (a = b) then { c } else { d }; 0`;
+    const proofs = proveProgram(source);
+    const proof = proofs.find(({ name }) => name === "f");
+    if (proof === undefined) throw new Error("There is no f.");
+    limitSearch(0.001);
+    try {
+      const began = Date.now();
+      while (Date.now() - began < 2);
+      expect(explain(source, proof, proofs)).toContain("f: proved to end without getting stuck");
+      expect(Date.now() - began).toBeLessThan(5_000);
+    } finally {
+      limitSearch(Infinity);
+    }
+  }, 60_000);
+
+  it("says that a function is proved only because it accepts no call", () => {
+    const source = `above(a: any) := ((y: int)<decides> => { int[a]; y > y + a * a; y });
+      f(a: int, b: above(a)): int := 0[0];
+      g(a: int): int := a; 0`;
+    const proofs = proveProgram(source);
+    const texts = proofs.map((proof) => explain(source, proof, proofs).split("\n")[0]);
+    expect(texts).toContain("f: proved to end without getting stuck, BUT IT ACCEPTS NO CALL");
+    expect(texts).toContain("g: proved to end without getting stuck");
   });
 
   it("tries the tuple that the case spells out", { timeout: 60_000 }, () => {

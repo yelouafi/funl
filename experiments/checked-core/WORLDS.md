@@ -383,7 +383,56 @@ Limits:
 - A result type that depends on the arguments has to be a function of the result
   only: `upto[n]`, or `((r: any)<decides> => { sorted_from[low, r]; r })`.
 - What is proved is what the type says. That `sort` gives back the same numbers
-  is not in `sorted`, and is not proved.
+  is not in `sorted`. It can be said, though: see below.
+
+## Saying what a function has to do
+
+A type can run any function of the program, also a recursive one. So it can say what
+the result has to do with the arguments, and no syntax is needed for that:
+
+```text
+often(k: int, xs: ints): int :=                          # how often k is in xs
+  if (xs = ()) then { 0 } else { often(k, xs[1]) + (if (xs[0] = k) then { 1 } else { 0 }) };
+same(k: any, xs: any) :=
+  ((ys: ints)<decides> => { int[k]; ints[xs]; often(k, ys) = often(k, xs); ys });
+
+insert(k: int, x: int, xs: ints): same(k, (x, xs)) :=
+  if (xs = ()) then { (x, ()) } else {
+    if (x <= xs[0]) then { (x, xs) } else { (xs[0], insert(k, x, xs[1])) } };
+sort(k: int, xs: ints): same(k, xs) :=
+  if (xs = ()) then { xs } else { insert(k, xs[0], sort(k, xs[1])) };
+```
+
+This says that sorting loses no number and invents none. "For every k" is a parameter
+that the function only hands on. If `insert` drops a number that is there already, the answer is
+`insert: WRONG: insert[0, 0, (0, (0, ()))] gets stuck`.
+
+Three things can be said in this way:
+
+- **What comes out**, as above, or that a list keeps its sum when it is reversed.
+- **Why it ends.** With `fewer(xs)`, "a list with fewer zeros than xs", as the result type of the function
+  that takes a place, and a parameter `n: left_in(seen)` for how many are left, a graph search is proved
+  to end, because its places run out. Nothing can guess that, and the ninth newcomer's `open` failed for it.
+- **A lemma**: a function whose type says something of several calls, and whose result nobody needs. Its proof
+  is its own recursion.
+
+The checker needed one general rule for this. When a proof is stuck, it already ran the body of a type on
+values that are said to be accepted. Now it does the same with a call of an earlier function: if the call is known to have
+an answer, then the body gave it. First it looks into calls whose arguments are values that the function itself has, then also into those
+that are one step away from these.
+
+Looking into calls makes many more cases. So it comes last, with a limit on their number, and only where a type of the function, or of one that it calls,
+runs an ordinary function. That makes a difference that an author can see: `len((0, xs)) > len(xs)` in a body is proved only if some type there runs a function, `len` or another. In
+return, programs without such types are searched as before, and as fast.
+
+A function that speaks of itself in its own type isn't covered: the type has to come from earlier functions. That also
+rules out that a lemma is used to prove itself, other than by recursion on something smaller.
+
+What is missing most is **reasoning with equations**. The checker doesn't see that equal arguments give equal results, so with m = n + 1 it doesn't
+know that `tri(m - 1)` is `tri(n)`. That appending lists is associative isn't proved either. I tried this twice, first with three single rules and then with a
+closure under equality, where all values that are known to be equal are written as the simplest of them. Both were proved sound in Coq. The first gained one example for twice the time, and the
+second lost the sort above. The rule isn't the obstacle but the search: it splits into cases and runs code, and drowns in the
+cases of several equal calls before the equations matter.
 
 ## Departures
 
@@ -807,6 +856,53 @@ What else it showed:
 Their verdict: they would use it for code that passes structured data around, for indexes, shapes, "exactly one answer" and recursion that must end. They wouldn't use it as
 evidence that a program is right, nor while editing, as a run takes from half a minute to seven.
 
+### A tenth newcomer, who says what is meant
+
+The question was whether [types that say what a function has to do](#saying-what-a-function-has-to-do) help an ordinary programmer. The newcomer wrote
+eight programs, about sharing costs, a ferry, matching, an editor, a counting game, a cache, a loan and seating, and in plain words two
+properties of each. Only then were they told how to state these as types, on one page. Beforehand I had written down: 30 to 45% of the stated properties proved, a third can't be
+stated, and below 25% I call this a demonstration for small list functions and no tool.
+
+| Properties                     | of 16                                   |
+| ------------------------------ | --------------------------------------- |
+| stated                         | 16, in 2 to 24 lines                    |
+| proved as first stated         | **1**, and 0 by the version before      |
+| proved after at most 3 changes | 4                                       |
+| proved after a fourth          | 5, of which the version before proves 1 |
+
+So I was wrong twice: all could be stated, and far fewer were proved. 1 of 16 is well below my limit, and 4 of 16 with the author's help is just on it. **For proofs this is a demonstration
+and no tool.** What was proved: paying keeps the sum of all balances, a loan's debt gets smaller until it is paid, moving a cursor keeps the text, typing and then undoing changes nothing,
+and a search ends as it runs out of places. The last one only with another algorithm than the newcomer's. Two of these outputs also warn that no call with an answer was found, though there is one. What wasn't: a stable matching, balances that end at zero, a cache that is never stale,
+a table where nobody is forgotten.
+
+Why not, by the newcomer's analysis, of which I have checked the first and the last:
+
+- A list as a flat tuple hardly works. All proofs about lists needed nested pairs, `(1, (2, ()))`, which changes the whole program for the tool's sake.
+- An empty list, which is obvious to a person, is often where a proof gets stuck.
+- That two lists have the same size doesn't tell the checker that one has a first item if the other has.
+- What a test such as `right[c]` means is lost inside a type.
+- It takes too long: values with four parts, results with two.
+- Equal arguments give equal results, as said above.
+
+**Finding mistakes went much better.** I put one mistake into each of the 16 versions, and removed the program's own examples from those with stated types, as an example that goes wrong would be no find.
+
+| 16 mistakes                                           | shown with a call that goes wrong |
+| ----------------------------------------------------- | --------------------------------- |
+| in the 14 programs without stated types that they fit | 0                                 |
+| with stated types                                     | 10                                |
+
+Such a call is small: `seatings[(2,), ((2, 2),)]` for a round table where the last guest was not compared with the first, which the newcomer's own
+examples didn't notice. This needs no proof, and also works for the properties that aren't proved. It isn't new either: the version before finds the
+same 10. Only nobody had stated anything. Nothing was called wrong that is right, and no property turned out to be false. One of the 16, the stable matching, took too long for a full answer.
+
+There is a price. The types run whenever the program runs, and count at each call, so examples had to be made smaller.
+
+As a control, programs that state nothing: 94 of 104 of the newcomer's functions as first written, before and after, and 68 of 87 of the ninth newcomer's, before and
+after, in the same time. Of 1,080 functions made at random 1,067 are proved, before and after, and none that is wrong. (Three were lost and three gained. On a machine that did nothing else it was 1,076, so what is proved depends a little on time.)
+
+The newcomer's verdict: "I would use this as a counterexample finder with built-in specifications. I would not plan on getting proofs, except for simple arithmetic and 'why does it end' with
+a plain number."
+
 ### Right programs, made at random
 
 Newcomers are few, and each takes hours. So a [generator](../../scripts/worlds/randomOrdinary.ts) writes programs in their style that are
@@ -883,7 +979,7 @@ for a call that goes wrong.
 ## Run it
 
 ```sh
-npm run prove -- FILE [SECONDS]       # a program, searched for 300 seconds at most
+npm run prove -- FILE [SECONDS]       # searched for 300 seconds, then up to 60 for the text on each function
 node scripts/worlds-corpus.ts --all   # the guide and the catalogue
 node scripts/worlds-corpus.ts --examples   # the ordinary and the unseen programs
 node scripts/worlds-fuzz.ts 1 100     # 100 random programs from seed 1
