@@ -55,7 +55,7 @@ Definition found := if absurd (needs p) then [] else fst (events 1000 mostSplits
 Definition follows learnt w args (f:claim) :=
   match explore library own (measure p) (with_types rest own (measure p) (depth r) (calls_depth r) (fun u =>
     let* ok := holds_here u (subst_query (at_places (filled args)) (fst f),snd f) in
-    if ok then Good tt else stop BrokenRange)) 200 12 learnt w with None => true | Some _ => false end.
+    if ok then Good tt else stop BrokenRange)) 200 12 learnt w with Closed _ => true | Open _ _ => false end.
 
 (* Which claims are true of every answer. *)
 Definition true_after (claims:world) : list bool :=

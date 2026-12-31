@@ -97,6 +97,8 @@ export function move(goal: Goal, to: (place: number) => number): Goal {
       return { ...goal, left: to(goal.left), right: to(goal.right), result: to(goal.result) };
     case "item":
       return { ...goal, tuple: to(goal.tuple), index: to(goal.index), result: to(goal.result) };
+    case "tail":
+      return { ...goal, tuple: to(goal.tuple), result: to(goal.result) };
     case "or":
       return { ...goal, left: inner(goal.left), right: inner(goal.right) };
     case "and":
@@ -329,6 +331,8 @@ function flow(goals: readonly Goal[], before: Known): { known: Set<number>; wait
         return has(goal.place);
       case "item":
         return has(goal.tuple) && has(goal.index) && learn(goal.result);
+      case "tail":
+        return has(goal.tuple) && learn(goal.result);
       case "call":
         return learn(...goal.args);
       case "or": {
@@ -464,6 +468,48 @@ function mustBeClear(ready: readonly Goal[], rest: readonly Goal[], inside: Know
   for (const place of placesIn(all(ready)))
     if (later.has(place) && !inside.has(place))
       throw new Unsupported("a search after a value that may be unknown");
+}
+
+/**
+ * The tuple of which `all { goal }` gives all items but the first, or null if it does something
+ * else: `all { i: int; i > 0; xs[i] }` with an `item` that is `xs[i]`. Nothing proves that this is
+ * right, so only that shape is taken, and whatever isn't known to belong to it is refused. The
+ * index, the zero and the item have to be three different places of the loop itself (from `own`
+ * on). A place from outside would be waited for, and two that are equal are one more condition.
+ */
+function restOf(goal: Goal, item: number, own: number, known: Known): number | null {
+  const goals = steps(goal).filter((each) => !isNothing(each));
+  const looked = goals.find((each) => each.kind === "item");
+  const above = goals.find((each) => each.kind === "below");
+  const zero = goals.find((each) => each.kind === "literal");
+  if (looked === undefined || above === undefined || zero?.value !== 0n) return null;
+  const [indexes, results, zeros] = [
+    equalPlaces(looked.index, goals),
+    equalPlaces(looked.result, goals),
+    equalPlaces(zero.place, goals),
+  ];
+  const classes = [indexes, results, zeros];
+  const isLocal = classes.every((places) => [...places].every((at) => at >= own && !known.has(at)));
+  const areDifferent =
+    !indexes.has(looked.result) && !indexes.has(zero.place) && !results.has(zero.place);
+  const isShape = goals.every((each) => {
+    switch (each.kind) {
+      case "item":
+      case "literal":
+        return each === looked || each === zero;
+      case "below":
+        return each === above && zeros.has(above.left) && indexes.has(above.right);
+      case "number":
+        return indexes.has(each.place);
+      case "same":
+        // Both sides are in one of the three, or this is about something else.
+        return classes.some((places) => places.has(each.left));
+      default:
+        return false;
+    }
+  });
+  const isRest = isLocal && areDifferent && isShape && results.has(item);
+  return isRest && known.has(looked.tuple) ? looked.tuple : null;
 }
 
 /**
@@ -690,6 +736,8 @@ class Lowering {
       case "once":
         return { ...goal, goal: this.sequence(steps(goal.goal), known) };
       case "all": {
+        const tuple = restOf(goal.goal, goal.item, goal.own, known);
+        if (tuple !== null) return { kind: "tail", tuple, result: goal.whole };
         const use: Use = { kind: "all", item: goal.item };
         return this.collect(steps(goal.goal), use, goal.whole, goal.own, known);
       }

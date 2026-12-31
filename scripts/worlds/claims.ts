@@ -67,7 +67,8 @@ export function moveTerm(term: Term, to: Move): Term | null {
       return tuple === null || index === null ? null : { kind: "part", tuple, index };
     }
     case "length":
-    case "size": {
+    case "size":
+    case "rest": {
       const of = moveTerm(term.of, to);
       return of === null ? null : { kind: term.kind, of };
     }
@@ -147,7 +148,8 @@ function withHole(term: Term, found: Term[]): Term | null {
     case "constant":
       return term;
     case "length":
-    case "size": {
+    case "size":
+    case "rest": {
       const of = withHole(term.of, found);
       return of === null ? null : { kind: term.kind, of };
     }

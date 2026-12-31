@@ -28,15 +28,12 @@ let parse text =
 
 (* Integers are written in binary, sign first, so any size works. *)
 let z = function
-  | Word "0" -> Z0
+  | Word "0" -> Numbers.zero
   | Word w when String.length w > 1 && (w.[0] = '+' || w.[0] = '-') && w.[1] = '1' ->
-    let p = ref XH in
-    for i = 2 to String.length w - 1 do
-      p := (match w.[i] with '1' -> XI !p | '0' -> XO !p | _ -> raise (Bad w)) done;
-    if w.[0] = '+' then Zpos !p else Zneg !p
+    String.iteri (fun i digit -> if i > 0 && digit <> '0' && digit <> '1' then raise (Bad w)) w;
+    Numbers.of_digits (w.[0] = '-') (String.sub w 1 (String.length w - 1))
   | _ -> raise (Bad "an integer")
-let rec digits = function XH -> "1" | XO p -> digits p ^ "0" | XI p -> digits p ^ "1"
-let show_z = function Z0 -> "0" | Zpos p -> "+" ^ digits p | Zneg p -> "-" ^ digits p
+let show_z = Numbers.show_z
 let nat = function
   | Word w -> let n = int_of_string w in
     if n < 0 || n > 100000 then raise (Bad w) else Numbers.of_int n
@@ -72,6 +69,7 @@ let rec exp = function
   | Node [Word "len"; e] -> Len (exp e)
   | Node [Word "size"; e] -> Size (exp e)
   | Node [Word "join"; a; b] -> Join (exp a, exp b)
+  | Node [Word "rest"; e] -> Rest (exp e)
   | Node [Word "op"; o; a; b] -> Op (operator o, exp a, exp b)
   | Node [Word "res"; who; args; j; k] -> Res (target who, list (option exp) args, which j, nat k)
   | Items es -> Tuple (List.map exp es)
@@ -84,6 +82,7 @@ let rec show_exp = function
   | Len e -> "(len " ^ show_exp e ^ ")"
   | Size e -> "(size " ^ show_exp e ^ ")"
   | Join (a, b) -> "(join " ^ show_exp a ^ " " ^ show_exp b ^ ")"
+  | Rest e -> "(rest " ^ show_exp e ^ ")"
   | Op (o, a, b) -> "(op " ^ show_operator o ^ " " ^ show_exp a ^ " " ^ show_exp b ^ ")"
   | Res (who, args, j, k) -> "(res " ^ show_call who args j ^ " " ^ show_nat k ^ ")"
 and show_call who args j =
@@ -116,6 +115,7 @@ let equation = function
   | Node [Word "below"; x; y] -> Below (nat x, nat y)
   | Node [Word "number"; x] -> Number (nat x)
   | Node [Word "item"; x; i; y] -> Item (nat x, nat i, nat y)
+  | Node [Word "tail"; x; y] -> Tail (nat x, nat y)
   | _ -> raise (Bad "an equation")
 let rec goal = function
   | Word "yes" -> Yes
@@ -155,10 +155,11 @@ let locate library r p world why =
   let whole goal = if is_whole then Once (p.eff = Decides, nat (Word "0"), goal) else goal in
   let refused goal =
     match explore library r.promises p.measure
-            (fun w -> judge library r.promises (And (goal, No)) p w)
+            (fun w -> match judge library r.promises (And (goal, No)) p w with
+              | Good _ -> Good w | Halt halt -> Halt halt)
             (nat (Word "1000")) mostSplits [] world with
-    | Some (_, found) -> found = why
-    | None -> false in
+    | Open (_, found) -> found = why
+    | Closed _ -> false in
   let rec find around goal way =
     let into n around part = find around part (n :: way) in
     match goal with
@@ -225,6 +226,7 @@ let () = Js_of_ocaml.Js.export "answer" (Js_of_ocaml.Js.wrap_callback (fun text 
   Js_of_ocaml.Js.string (try answer (Js_of_ocaml.Js.to_string text) with
     | Bad what -> "error: expected " ^ what
     | Clock.Over -> "error: out of time"
+    | Fast.Too_large -> "error: a number is too large"
     | Stack_overflow -> "error: stack overflow")));
   Js_of_ocaml.Js.export "stopWhen" (Js_of_ocaml.Js.wrap_callback (fun is_over ->
     Clock.is_over := fun () -> Js_of_ocaml.Js.to_bool (Js_of_ocaml.Js.Unsafe.fun_call is_over [||])))

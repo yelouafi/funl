@@ -192,6 +192,10 @@ function evaluate(term: Term, places: readonly Value[]): Value {
     }
     case "size":
       return sizeOf(evaluate(term.of, places));
+    case "rest": {
+      const of = evaluate(term.of, places);
+      return typeof of === "bigint" ? [] : of.slice(1);
+    }
     case "arithmetic": {
       const left = integerOf(evaluate(term.left, places));
       const right = integerOf(evaluate(term.right, places));

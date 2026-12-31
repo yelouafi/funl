@@ -15,6 +15,7 @@ import {
   integer,
   moveAll,
   moveClaim,
+  outside,
   moveTerm,
   part,
   place,
@@ -24,6 +25,7 @@ import {
   upTo,
   propertiesIn,
 } from "./claims.ts";
+import { validateScope } from "../../src/ast.ts";
 import { parse } from "../../src/index.ts";
 import type { Expression } from "../../src/index.ts";
 import type { SourceRange } from "../../src/source.ts";
@@ -211,13 +213,14 @@ function check(library: Library, proposals: readonly Proposal[], depths: Depths)
       measure: measure.flatMap((term) => moveTerm(term, to) ?? []),
     };
   };
+  const none: readonly Case[] = [];
   let current = proposals.map(({ rejected, ...proposal }, at) => {
     const layout = layouts[at] ?? alone(proposal.member);
     const never = rejected.map((needs): Case => ({ needs, count: "never", gives: [], found: [] }));
-    return { ...proposal, layout, never };
+    return { ...proposal, layout, never, passing: none };
   });
   const promisesNow = () =>
-    current.flatMap(({ layout, measure, cases, never }) => {
+    current.flatMap(({ layout, measure, cases, never, passing }) => {
       const last = cases.length > 1 && cases.at(-1)?.needs.length === 0 ? cases.length - 1 : null;
       // A caller uses the first that fits. One without needs always does, so it comes after
       // those that say when there is no answer.
@@ -225,7 +228,7 @@ function check(library: Library, proposals: readonly Proposal[], depths: Depths)
         last === null
           ? [...cases, ...never]
           : [...cases.slice(0, last), ...never, ...cases.slice(last)];
-      return ordered.map((each) => promiseOf(layout, measure, each));
+      return [...passing, ...ordered].map((each) => promiseOf(layout, measure, each));
     });
   const attempt = (promise: CorePromise, promises: readonly CorePromise[]) =>
     complaint(library.code, { name, promises, body, ...depths }, promise);
@@ -311,6 +314,33 @@ function check(library: Library, proposals: readonly Proposal[], depths: Depths)
     if (refusalsNow(false).length === 0) refusals = [];
     else current = guessed;
   }
+  // What a type finds out about a value is often all that it asks for. Then such a value passes,
+  // which "at most one answer" does not say.
+  if (refusals.length === 0) {
+    current = current.map((proposal) => ({ ...proposal, passing: passingCases(proposal) }));
+    const holdsFor = ({ layout, measure }: (typeof current)[number], each: Case): boolean =>
+      attempt(promiseOf(layout, measure, each), promisesNow()) === null;
+    for (let isNew = true; isNew;) {
+      const before = promisesNow().length;
+      current = current.map((proposal) => ({
+        ...proposal,
+        passing: proposal.passing.filter((each) => holdsFor(proposal, each)),
+      }));
+      isNew = promisesNow().length < before;
+    }
+    // A caller has to show all that this asks for, so ask for nothing that follows from the rest.
+    current = current.map((proposal) => ({
+      ...proposal,
+      passing: proposal.passing.map((each) => {
+        let { needs } = each;
+        for (const claim of [...needs].reverse()) {
+          const fewer = needs.filter((other) => other !== claim);
+          if (holdsFor(proposal, { ...each, needs: fewer })) needs = fewer;
+        }
+        return { ...each, needs };
+      }),
+    }));
+  }
   return {
     relation: { name, promises: promisesNow(), body, ...depths },
     results: current.map(({ member, layout, cases, measure }) => ({
@@ -321,6 +351,25 @@ function check(library: Library, proposals: readonly Proposal[], depths: Depths)
     })),
     refusals,
   };
+}
+
+/**
+ * For a type, or what a loop such as `for (x: xs) { nat[x] }` tests its items with: that a value
+ * passes if it has everything that is known of those that do.
+ */
+function passingCases({ member, cases }: Pick<Proposal, "member" | "cases">): readonly Case[] {
+  const { definition, helper, inputs } = member;
+  const isTest =
+    helper === undefined ? definition.takesAnything === true : helper.result === "test";
+  const [only] = cases;
+  if (!isTest || only === undefined || cases.length > 1 || only.count !== "decides") return [];
+  const known = [...only.needs, ...only.gives, ...only.found];
+  const isBack = known.some((claim) => same(claim, equal(place(inputs), place(0))));
+  const about = known.flatMap((claim) => {
+    const moved = moveClaim(claim, (at) => (at < inputs ? place(at) : isBack ? place(0) : null));
+    return moved === null ? [] : [moved];
+  });
+  return [{ ...only, needs: distinct(about), count: "succeeds" }];
 }
 
 const certain = integer(constant(0n));
@@ -639,11 +688,13 @@ const hasLimit = (claim: Claim): boolean =>
 function givenBefore(body: Goal, helper: Helper, library: Library, earlier: Earlier): Conditions {
   const to = inHelper(body, helper, library);
   return around(body, helper.name, library).flatMap((goal) => {
-    if (goal.kind !== "call" || typeof goal.take === "object") return [];
-    const last = goal.args.at(-1);
+    if (goal.kind !== "call") return [];
+    // Where each item of a tuple is tested, what the test gives is so of every item.
+    const item = typeof goal.take === "object" ? goal.take.each : undefined;
+    const last = item === undefined ? goal.args.at(-1) : goal.args[item];
     const result = last === undefined ? null : to(last);
     if (result === null) return [];
-    const isList = goal.take === "all";
+    const isList = goal.take === "all" || item !== undefined;
     const inputs = goal.args.length - 1;
     const callee = calleeOf(goal, library);
     const known = earlier.get(goal.callee);
@@ -656,7 +707,8 @@ function givenBefore(body: Goal, helper: Helper, library: Library, earlier: Earl
     return given.flat().flatMap((claim) => {
       const moved = moveClaim(claim, (at) => {
         const own = callee === null ? at : fromLayout(callee.layout, at);
-        if (own === inputs) return place(isList ? 0 : result);
+        if (own === inputs || (item !== undefined && own === item))
+          return place(isList ? 0 : result);
         const input = to(goal.args[own ?? -1] ?? -1);
         return input === null ? null : place(isList ? input + 1 : input);
       });
@@ -689,13 +741,104 @@ function ofPlaces(claims: Conditions, goals: readonly Goal[]): Conditions {
     return found === null ? [] : [{ ...claim, of: place(found) }];
   });
 }
+/** Every goal that holds after this one, if it has an answer. */
+const holding = (goal: Goal): readonly Goal[] =>
+  steps(goal).flatMap((each) => (each.kind === "once" ? holding(each.goal) : [each]));
+/**
+ * What a body such as that of `for (r: rules) { rule[r] }` finds out about what it is given: how it
+ * takes that apart, and what the functions that it calls accept and give. Nothing has to be declared
+ * for it, so this is all that is known of `rules: any` in a type.
+ */
+function testedBy(body: Goal, inputs: number, library: Library): Conditions {
+  const goals = holding(body);
+  const terms = new Map<number, Term>(upTo(inputs).map((at) => [at, place(at)]));
+  const numbers = new Map(
+    goals.flatMap((goal) => (goal.kind === "literal" ? [[goal.place, goal.value] as const] : [])),
+  );
+  const learn = (at: number, term: Term | undefined): boolean => {
+    if (term === undefined || terms.has(at)) return false;
+    terms.set(at, term);
+    return true;
+  };
+  for (const [at, value] of numbers) learn(at, constant(value));
+  for (let isNew = true; isNew;) {
+    isNew = false;
+    for (const goal of goals) {
+      if (goal.kind === "same") {
+        const { left, right } = goal;
+        isNew = learn(left, terms.get(right)) || learn(right, terms.get(left)) || isNew;
+      } else if (goal.kind === "item" || goal.kind === "pack") {
+        const isPack = goal.kind === "pack";
+        const of = terms.get(isPack ? goal.place : goal.tuple);
+        if (of === undefined) continue;
+        const items = isPack
+          ? goal.items.map((item, at) => [item, BigInt(at)] as const)
+          : [[goal.result, numbers.get(goal.index)] as const];
+        for (const [item, index] of items)
+          if (index !== undefined)
+            isNew = learn(item, { kind: "part", tuple: of, index: constant(index) }) || isNew;
+      }
+    }
+  }
+  return distinct(
+    goals.flatMap((goal): readonly Claim[] => {
+      switch (goal.kind) {
+        case "pack": {
+          const of = terms.get(goal.place);
+          const { length: count } = goal.items;
+          return of === undefined
+            ? []
+            : [integer(of, false), equal(length(of), constant(BigInt(count)))];
+        }
+        case "number": {
+          const of = terms.get(goal.place);
+          return of === undefined ? [] : [integer(of)];
+        }
+        case "at most":
+        case "below": {
+          const [left, right] = [terms.get(goal.left), terms.get(goal.right)];
+          if (left === undefined || right === undefined) return [];
+          return [goal.kind === "at most" ? atMost(left, right) : atMost(right, left, false)];
+        }
+        case "call": {
+          const callee = calleeOf(goal, library);
+          if (callee === null || (goal.take !== undefined && typeof goal.take !== "object"))
+            return [];
+          const { layout, relation } = callee;
+          const item = goal.take?.each;
+          const claims = relation.promises.flatMap(({ count, needs, gives }) =>
+            count === "never" ? [] : [...needs, ...gives],
+          );
+          const moved = distinct(claims).flatMap((claim) => {
+            const found = moveClaim(claim, (at) => {
+              const own = fromLayout(layout, at);
+              const input = own === null ? undefined : goal.args[own];
+              if (item !== undefined && (own === item || own === layout.inputs)) return place(0);
+              const term = input === undefined ? undefined : terms.get(input);
+              if (term === undefined) return null;
+              return item === undefined ? term : outside(term);
+            });
+            return found === null ? [] : [found];
+          });
+          const tuple = item === undefined ? undefined : terms.get(goal.args[item] ?? -1);
+          if (item === undefined) return moved;
+          if (tuple === undefined) return [];
+          return [integer(tuple, false), ...moved.map((claim) => each(tuple, claim))];
+        }
+        default:
+          return [];
+      }
+    }),
+  ).filter((claim) => !(claim.kind === "at most" && same(claim.left, claim.right)));
+}
 /**
  * What a loop such as the one in `one { moves[s] }` may give: what is declared for the function
  * that it is in, and what the call gives that its result comes from. In
  * `one { best[s] | moves[s] }` there are two such calls, and what only one gives is refused.
  */
 function inherited({ helper, definition, body, inputs }: Member, library: Library): Conditions {
-  if (helper === undefined || helper.item !== undefined) return [];
+  if (helper === undefined) return [];
+  if (helper.item !== undefined) return [];
   // A search such as `one { t: plan; t[0] = name; t }` gives an index as well as t.
   const values = partsOf(helper);
   const declared =
@@ -930,6 +1073,10 @@ function proveGroup(
                 ...ofTypes(result, called),
                 ...aboutParts(arity, accepted, gives),
                 ...betweenNumbers(result, numbersIn(member.body)),
+                // `rest(xs) := all { i: int; i > 0; xs[i] }`, and what gives back such a rest.
+                ...(goalsIn(member.body).some(({ kind }) => kind === "tail")
+                  ? upTo(arity).map((at) => equal(result, { kind: "rest", of: place(at) }))
+                  : []),
                 ...definition.helpers
                   .flatMap((loop) => rowLengths(loop.body, library))
                   .map((claim) => each(result, claim)),
@@ -979,6 +1126,10 @@ function proveGroup(
         ? distinct([
             ...helperGuesses(helper, relied, types, hoped, properties),
             ...inherited(member, library),
+            // What is declared of the item says as much, with fewer facts.
+            ...(item !== undefined && hoped.length === 0
+              ? testedBy(member.body, member.inputs, library)
+              : []),
           ]).filter((claim) => !shapeOf(helper).some((other) => same(claim, other)))
         : [];
       const sides =
@@ -1057,6 +1208,10 @@ interface Proved {
 }
 const failed = ({ proofs }: Proved): boolean =>
   proofs.some(({ outcome }) => outcome.kind === "refused");
+const isWithoutEnd = ({ proofs }: Proved): boolean =>
+  proofs.some(
+    ({ outcome }) => outcome.kind === "refused" && outcome.complaint.reason === "TooDeep",
+  );
 /**
  * What a specialised function is given besides its arguments has no type. Try
  * integers, then tuples, then anything, for each such value.
@@ -1097,7 +1252,7 @@ function proveTogether(
   before: Library,
   proved: ReadonlyMap<string, Definition>,
 ): Proved {
-  const first = proveWith(definitions, before, whole);
+  let first = proveWith(definitions, before, whole);
   if (!failed(first)) return first;
   const called = new Set(membersOf(definitions).flatMap(({ body }) => [...callsIn(body)]));
   const mentioned = typesIn(definitions);
@@ -1140,9 +1295,11 @@ function proveTogether(
   // xs is only in its body. This looks at far more cases, so it comes last, and only where the
   // author has said something with such a function.
   if (saysMore(definitions, called, proved) && isLookedInto())
-    for (const callsDepth of [1, 2]) {
+    for (const callsDepth of [1, 2, 3]) {
       const next = proveWith(definitions, before, { ...whole, depths: { ...shallow, callsDepth } });
       if (!failed(next)) return next;
+      // Of what is left to prove, this one says more, unless it found no end.
+      if (!isWithoutEnd(next)) first = next;
     }
   return first;
 }
@@ -1333,7 +1490,10 @@ export function proveProgram(
   misread?: Misread,
   searched: (proof: Proof) => void = () => {},
 ): readonly Proof[] {
-  const proofs = searchRounds(parse(source), misread, searched);
+  const program = parse(source);
+  // The Machine runs no program with a name that nothing binds, so there is nothing to prove.
+  validateScope(program);
+  const proofs = searchRounds(program, misread, searched);
   // The longest code has most of the others in it, so that goes first.
   const approval = new Map(
     [...proofs]

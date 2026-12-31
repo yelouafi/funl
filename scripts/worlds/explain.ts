@@ -63,6 +63,8 @@ function termText(term: Term, names: Names): string {
       return `length of ${text(term.of)}`;
     case "size":
       return `size of ${text(term.of)}`;
+    case "rest":
+      return `the rest of ${text(term.of)} after its first item`;
     case "arithmetic":
       if (term.operator === "+" && term.left.kind === "constant" && term.left.value === 0n)
         return text(term.right);
@@ -488,6 +490,7 @@ function isOfMissing(claim: Claim, among: readonly Claim[]): boolean {
         );
       case "length":
       case "size":
+      case "rest":
         return isMissing(term.of);
       case "arithmetic":
         return isMissing(term.left) || isMissing(term.right);

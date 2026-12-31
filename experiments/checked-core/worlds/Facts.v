@@ -31,6 +31,7 @@ Fixpoint eval en (e:exp) : val :=
   | Len e => Int (Z.of_nat (length (items (eval en e))))
   | Size e => Int (weight (eval en e))
   | Join a b => Tup (items (eval en a) ++ items (eval en b))
+  | Rest e => Tup (tl (items (eval en e)))
   | Op o a b => Int (compute o (num (eval en a)) (num (eval en b)))
   | Res who args j k => place (nth_error (answers en who (map (option_map (eval en)) args)) (position en j)) k
   end.
@@ -50,11 +51,25 @@ Definition world := list claim.
 Definition fact_holds en (f:claim) := Bool.eqb (holds en (fst f)) (snd f).
 Definition sat en (w:world) := forallb (fact_holds en) w = true.
 
-(* An item of a tuple that is written out is that item. *)
+(* Item n. Of a tuple that is written out, or whose first items are, it is that item. *)
+Fixpoint nth_item e n :=
+  match e with
+  | Tuple es => nth n es (Const 0)
+  | Rest a => nth_item a (S n)
+  | Join (Tuple es) b => if n <? length es then nth n es (Const 0) else nth_item b (n - length es)
+  | _ => Part e (Const (Z.of_nat n))
+  end.
 Definition item_of e i :=
-  match e,i with
-  | Tuple es,Const z => if (0 <=? z)%Z then nth (Z.to_nat z) es (Const 0) else Const 0
-  | _,_ => Part e i
+  match i with
+  | Const z => if (0 <=? z)%Z then nth_item e (Z.to_nat z) else match e with Tuple _ => Const 0 | _ => Part e i end
+  | _ => Part e i
+  end.
+Definition rest_of e :=
+  match e with
+  | Tuple es => Tuple (tl es)
+  | Join (Tuple []) b => Rest b
+  | Join (Tuple (_::es)) b => Join (Tuple es) b
+  | _ => Rest e
   end.
 Fixpoint subst (f:nat -> exp) e : exp :=
   match e with
@@ -64,6 +79,7 @@ Fixpoint subst (f:nat -> exp) e : exp :=
   | Part e i => item_of (subst f e) (subst f i)
   | Len e => Len (subst f e) | Size e => Size (subst f e)
   | Join a b => Join (subst f a) (subst f b)
+  | Rest e => rest_of (subst f e)
   | Op o a b => Op o (subst f a) (subst f b)
   | Res who args j k => Res who (map (option_map (subst f)) args) j k
   end.
@@ -98,7 +114,7 @@ Fixpoint exp_eqb (a b:exp) : bool :=
       | [],[] => true | x::xs,y::ys => exp_eqb x y && go xs ys | _,_ => false end) xs ys
   | Part x i,Part y j => exp_eqb i j && exp_eqb x y
   | Join x i,Join y j => exp_eqb x y && exp_eqb i j
-  | Len x,Len y | Size x,Size y => exp_eqb x y
+  | Len x,Len y | Size x,Size y | Rest x,Rest y => exp_eqb x y
   | Op o x y,Op p u v => op_eqb o p && exp_eqb x u && exp_eqb y v
   | Res f xs i k,Res g ys j l => target_eqb f g && index_eqb i j && (k =? l) &&
       (fix go xs ys := match xs,ys with
@@ -170,7 +186,7 @@ Fixpoint linear e : poly :=
   | Op Add a b => combine (linear a) 1 (linear b)
   | Op Sub a b => combine (linear a) (-1) (linear b)
   | Op Mul a b => times (linear a) (linear b)
-  | Tuple _ | Join _ _ => constant 0
+  | Tuple _ | Join _ _ | Rest _ => constant 0
   | Size e => weigh e
   | Len e => count_items e
   | _ => (0%Z,[(1%Z,[e])])
@@ -181,7 +197,7 @@ Definition less a b := combine (at_most a b) 1 (constant (-1)).
 Definition surely_int w e :=
   match e with
   | Const _ | Op _ _ _ | Len _ | Size _ => Some true
-  | Tuple _ | Join _ _ => Some false
+  | Tuple _ | Join _ _ | Rest _ => Some false
   | _ => recall w (IsInt e)
   end.
 Definition both_int w a b :=
@@ -193,6 +209,19 @@ Definition stated (f:claim) : list poly :=
   | (Eq a b,true) => [at_most a b; at_most b a; at_most (Size a) (Size b); at_most (Size b) (Size a)]
   | _ => []
   end.
+(* Whether a tuple is not empty, as when an index into it is known. *)
+Definition not_negative (w:world) e :=
+  match e with Const z => (0 <=? z)%Z | _ => match recall w (Le (Const 0) e) with Some t => t | None => false end end.
+Definition says_at_least (w:world) e n :=
+  existsb (fun f => match f with
+    | (Le (Len a) (Const z),false) => exp_eqb e a && (n <=? z + 1)%Z
+    | (Le (Len a) i,false) => exp_eqb e a && (n <=? 1)%Z && not_negative w i
+    | (Eq (Len a) (Const 0),false) => exp_eqb e a && (n <=? 1)%Z
+    | (Eq (Len a) (Const z),true) => exp_eqb e a && (n <=? z)%Z
+    | _ => false end) w.
+Fixpoint has_at_least w e n := says_at_least w e n || match e with Rest a => has_at_least w a (n + 1)%Z | _ => false end.
+Definition has_item w e := has_at_least w e 1.
+Definition equally a b := [at_most a b; at_most b a].
 (* What is always true of the sizes and lengths that a query mentions. *)
 Definition around w e : list poly :=
   match e with
@@ -213,9 +242,19 @@ Definition around w e : list poly :=
                   [combine (weigh t) (-1) whole; combine whole (-1) (weigh t)]
                 else []
             | _ => [] end) w
+      | Rest t =>
+          at_most e (Size t) ::
+          (if has_item w t then equally e (Op Sub (Size t) (Size (item_of t (Const 0)))) else [])
       | _ => []
       end
-  | Len _ => [at_most (Const 0) e]
+  | Len x =>
+      at_most (Const 0) e ::
+      match x with
+      | Rest t =>
+          at_most e (Len t) :: at_most (Op Sub (Len t) (Const 1)) e ::
+          (if has_item w t then [at_most e (Op Sub (Len t) (Const 1))] else [])
+      | _ => []
+      end
   | _ => []
   end.
 Definition atoms (ps:list poly) := flat_map (fun p:poly => flat_map snd (snd p)) ps.
@@ -246,11 +285,12 @@ Definition products (ps:list poly) : list poly :=
    monomial gets a number first. A row is a constant and the coefficients of
    the numbers in increasing order. *)
 Definition row_of_numbers := (Z * list (positive * Z))%type.
-Fixpoint number m (ms:list (list exp)) : option nat :=
+Fixpoint number_from k m (ms:list (list exp)) : option nat :=
   match ms with
   | [] => None
-  | n::rest => if mono_eqb m n then Some 0 else option_map S (number m rest)
+  | n::rest => if mono_eqb m n then Some k else number_from (S k) m rest
   end.
+Definition number := number_from 0.
 Definition monomials (ps:list poly) : list (list exp) :=
   fold_left (fun ms t => match number (snd t) ms with Some _ => ms | None => ms ++ [snd t] end)
     (flat_map (fun p:poly => snd p) ps) [].
@@ -322,18 +362,20 @@ Definition eliminate i rows : list row_of_numbers :=
     match snd r with [] => if (fst r <? 0)%Z then [r] else [] | _ => [r] end) down) up) without.
 (* How often each number occurs with either sign. The one whose removal
    leaves the fewest rows goes first. *)
-Fixpoint tally i (c:Z) (ts:list (positive * (nat * nat))) :=
-  let one := match c with Zpos _ => (1,0) | _ => (0,1) end in
-  match ts with
-  | [] => [(i,one)]
-  | (j,n)::rest => match Pos.compare i j with
-      | Lt => (i,one)::ts
-      | Datatypes.Eq => (i,(fst one + fst n,snd one + snd n))::rest
-      | Gt => (j,n)::tally i c rest
-      end
-  end.
+Definition one_of (c:Z) := match c with Zpos _ => (1,0) | _ => (0,1) end.
+Fixpoint tally (r:list (positive * Z)) : list (positive * (nat * nat)) -> list (positive * (nat * nat)) :=
+  fix go ts :=
+    match r,ts with
+    | [],_ => ts
+    | (i,c)::r',[] => (i,one_of c)::tally r' []
+    | (i,c)::r',(j,n)::ts' => match Pos.compare i j with
+        | Lt => (i,one_of c)::tally r' ts
+        | Datatypes.Eq => (i,(fst (one_of c) + fst n,snd (one_of c) + snd n))::tally r' ts'
+        | Gt => (j,n)::go ts'
+        end
+    end.
 Definition easiest (rows:list row_of_numbers) : option positive :=
-  let ts := fold_left (fun ts r => fold_left (fun ts t => tally (fst t) (snd t) ts) (snd r) ts) rows [] in
+  let ts := fold_left (fun ts r => tally (snd r) ts) rows [] in
   let cost (n:nat * nat) := (Z.of_nat (fst n) * Z.of_nat (snd n) - Z.of_nat (fst n) - Z.of_nat (snd n))%Z in
   match ts with
   | [] => None
@@ -495,6 +537,17 @@ Definition decide_plain w q : option bool :=
       end
   end.
 
+(* Whether arithmetic says that q is b. This looks at one side only, where [decide_plain]
+   has to find out which it is. *)
+Definition confirms w (q:query) (b:bool) : bool :=
+  match q,b with
+  | Le a b,true => contradicts w [less b a]
+  | Le a b,false => contradicts w [at_most a b]
+  | Eq a b,true => both_int w a b && contradicts w [less a b] && contradicts w [less b a]
+  | Eq a b,false => both_int w a b && contradicts w [at_most a b;at_most b a]
+  | _,_ => false
+  end.
+
 (* What is known of the items t[j] that are mentioned: an item inside its
    tuple is smaller than it, and is what every item is said to be. If j is
    known, it is what that item is known to be. *)
@@ -502,7 +555,7 @@ Fixpoint parts e : list (exp * exp) :=
   match e with
   | Part t j => parts t ++ parts j ++ [(t,j)]
   | Join a b | Op _ a b => parts a ++ parts b
-  | Len a | Size a => parts a
+  | Len a | Size a | Rest a => parts a
   | Tuple es => flat_map parts es
   | Arg _ | Const _ | Res _ _ _ _ => []
   end.
@@ -555,11 +608,14 @@ Definition at_known_place w a b : world :=
 Definition learn (news w:world) : world :=
   fold_right (fun f known => match recall known (fst f) with
     | Some b => if Bool.eqb b (snd f) then known else f::known | None => f::known end) w news.
+(* The items that are written out in a value, such as x in [(x,) + ys]. *)
+Fixpoint written_items e : list exp :=
+  match e with Tuple es => es | Join a b => written_items a ++ written_items b | _ => [] end.
 Definition across w : world :=
   learn (flat_map (fun f => match f with
     | (Eq a b,true) => at_known_place w a b ++ copies w a b ++ copies w b a
     (* What is so of every item of (a, b) is so of a and of b. *)
-    | (Each (Tuple es) q t,true) => map (fun e => (subst_query (for_item e) q,t)) es
+    | (Each a q t,true) => map (fun e => (subst_query (for_item e) q,t)) (written_items a)
     | _ => [] end) w) w.
 (* A search gives an index i and x, with x = t[i]: what is known of t[i] is so of x. *)
 Definition named_item w news (p:exp * exp) : world :=
@@ -578,11 +634,14 @@ Definition items_of (w:world) (more:list (exp * exp)) : list (exp * exp) :=
 Definition informed w q : world := with_items (items_of w (query_parts q)) (across (across w)).
 Definition decide_here w q : option bool :=
   match decide_plain w q with Some b => Some b | None => decide_plain (informed w q) q end.
+(* Whether each item of e is one of u. *)
+Fixpoint has_part u e := exp_eqb e u || match u with Join a b => has_part a e || has_part b e | _ => false end.
+Fixpoint within e u := has_part u e || match e with Rest a => within a u | _ => false end.
 (* To show something of every item of e, show it of one of which nothing is
    known but what is said of all. It is Arg 0, so the others move up. *)
 Definition any_item w e : world :=
   flat_map (fun f => match f with
-    | (Each u q t,true) => if exp_eqb e u then [(q,t)] else []
+    | (Each u q t,true) => if within e u then [(q,t)] else []
     | _ => [] end) (across w)
   ++ map (fun f => (subst_query (fun k => Arg (S k)) (fst f),snd f)) w.
 Definition of_any w e c t := match decide_here (any_item w e) c with Some b => Bool.eqb b t | None => false end.
@@ -633,6 +692,7 @@ Fixpoint filled_in w e : exp :=
   match e with
   | Part t j => item_of (written_out w (filled_in w t)) (known_value w j)
   | Len a => Len (filled_in w a) | Size a => Size (filled_in w a)
+  | Rest a => rest_of (filled_in w a)
   | _ => e
   end.
 Definition filled_query w q : query :=

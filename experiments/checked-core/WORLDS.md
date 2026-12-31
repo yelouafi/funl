@@ -428,11 +428,15 @@ return, programs without such types are searched as before, and as fast.
 A function that speaks of itself in its own type isn't covered: the type has to come from earlier functions. That also
 rules out that a lemma is used to prove itself, other than by recursion on something smaller.
 
-What is missing most is **reasoning with equations**. The checker doesn't see that equal arguments give equal results, so with m = n + 1 it doesn't
-know that `tri(m - 1)` is `tri(n)`. That appending lists is associative isn't proved either. I tried this twice, first with three single rules and then with a
-closure under equality, where all values that are known to be equal are written as the simplest of them. Both were proved sound in Coq. The first gained one example for twice the time, and the
-second lost the sort above. The rule isn't the obstacle but the search: it splits into cases and runs code, and drowns in the
-cases of several equal calls before the equations matter.
+**Equations.** Equal arguments give equal results, so with m = n + 1, `tri(m - 1)` is `tri(n)`. In a world, all values that are
+known to be equal are written as the simplest of them ([`Equal.v`](worlds/Equal.v)), and the same call is then only one call. Two
+earlier attempts were each too slow, and I wrote here that search was the obstacle. It was, but it could be
+repaired: when a world is refused or closed, the checker now notes **which of its answers mattered** and skips the other half of each question
+that didn't. All of that is proved.
+
+**All items but the first.** `all { i: int; i > 0; xs[i] }` is how a flat list is taken apart. For the checker it was any loop, of which
+it knew only facts about every item. Now it is a value, "the rest of xs", whose items are those of xs, moved by one. So
+`total(rest(xs))` in a body and in a type are the same call. Recognising the loop (`restOf` in [`loops.ts`](../../scripts/worlds/loops.ts)) is part of the translation, so it is trusted and tested, not proved.
 
 ## Departures
 
@@ -870,12 +874,13 @@ stated, and below 25% I call this a demonstration for small list functions and n
 | proved after at most 3 changes | 4                                       |
 | proved after a fourth          | 5, of which the version before proves 1 |
 
-So I was wrong twice: all could be stated, and far fewer were proved. 1 of 16 is well below my limit, and 4 of 16 with the author's help is just on it. **For proofs this is a demonstration
-and no tool.** What was proved: paying keeps the sum of all balances, a loan's debt gets smaller until it is paid, moving a cursor keeps the text, typing and then undoing changes nothing,
+So I was wrong twice: all could be stated, and far fewer were proved. 1 of 16 is well below my limit, and 4 of 16 with the author's help is just on it. For proofs,
+that version was a demonstration and no tool. What was proved: paying keeps the sum of all balances, a loan's debt gets smaller until it is paid, moving a cursor keeps the text, typing and then undoing changes nothing,
 and a search ends as it runs out of places. The last one only with another algorithm than the newcomer's. Two of these outputs also warn that no call with an answer was found, though there is one. What wasn't: a stable matching, balances that end at zero, a cache that is never stale,
 a table where nobody is forgotten.
 
-Why not, by the newcomer's analysis, of which I have checked the first and the last:
+Why not, by the newcomer's analysis. [Later](#an-eleventh-newcomer-and-what-was-really-missing) I looked at the places themselves. The first and the last two were right, and
+the second was not: the case of an empty list is where the search happened to stop.
 
 - A list as a flat tuple hardly works. All proofs about lists needed nested pairs, `(1, (2, ()))`, which changes the whole program for the tool's sake.
 - An empty list, which is obvious to a person, is often where a proof gets stuck.
@@ -902,6 +907,45 @@ after, in the same time. Of 1,080 functions made at random 1,067 are proved, bef
 
 The newcomer's verdict: "I would use this as a counterexample finder with built-in specifications. I would not plan on getting proofs, except for simple arithmetic and 'why does it end' with
 a plain number."
+
+### An eleventh newcomer, and what was really missing
+
+After the tenth I first asked how far a proof can go at all. I wrote what their unproved properties claim by hand as formulas for the solver z3, on flat lists, with
+the promise of each function assumed for its recursive calls. It proved all 10 that I wrote down, in 1.2 seconds or less, and none of the 10 with a mistake in them. I had expected 2.
+So the statements are strong enough for a proof by induction, and what was missing was in the checker. (Two warnings: I chose the encoding, and one of the ten in a form of
+my own.) I didn't put a solver into the checker, as then the solver would have to be trusted too. Three things came out of it, all proved in Coq: which answers mattered, equations, and the
+rest of a list as a value, as [described above](#saying-what-a-function-has-to-do).
+
+After the first two, six of the tenth newcomer's last versions were proved whole, and I expected 4 of 16 from an eleventh newcomer, who wrote about rules, pegs, a road trip,
+clocks, a tariff, gift draws, a memory allocator and candies. **None of the 16 was proved.** The gains had come on programs that their author had
+already rewritten for the checker, with pairs for lists and with lemmas. New programs use flat lists and `rest(xs)`, which seven of the 16 did. With the rest of a list as a value
+three are proved, exactly as they were written: splitting a bill loses no unit, a plan for a trip never runs dry, and allocating keeps the size of the heap. As I
+looked at these programs for the repair, that says nothing of new ones.
+
+That third step needs a part that nothing proves: the translation has to see that a loop is "all items but the first". My first version looked for the parts of that loop
+and ignored others. **A reviewer proved two false things with it**, for example of `{ i: int; r := all { i > 0; xs[i] }; i = 2; r[1] }`, which gets stuck, and I
+found a third. Now one exact shape is accepted and all else refused, and `--loops` makes random loops that are nearly that shape. It finds two of these mistakes in the first version within 60 programs. What is trusted should have had a test of its own from the start.
+
+### A twelfth newcomer
+
+So a twelfth wrote eight programs and 16 properties, while the version was frozen: bubble sort, a countdown game, a diff of lists, a duel, a hash set, a sand pile, snakes and ladders, and
+delivery vans.
+
+| At the first run                                    | expected | result         |
+| --------------------------------------------------- | -------- | -------------- |
+| properties proved as stated, of 16                  | 3        | **1**          |
+| planted mistakes that were proved, of 16            | 0        | 0              |
+| planted mistakes shown with a call of a function    | 12       | **13**         |
+| functions and types proved, where nothing is stated | 80%      | 79 of 90 (88%) |
+
+The other 3 mistakes were only seen because the program's own example goes wrong. The reasons for the 15 that weren't proved:
+
+- 7 need a lemma that only the author can find, such as that a larger bound keeps being one,
+- 4 say something about the result of a function that isn't seen to end. "If it ends, then it is right" can't be said or proved here,
+- 3 are about what a `for` gives. That one `for` undoes another isn't seen, while for a function that calls itself with the rest of the list it is.
+  I tried to treat each `for (x: xs)` as such a function. It proved an example of mine, no program of a newcomer, and
+  broke two tests, so I took it out again,
+- 1, the duel, only needs more time for one of its functions.
 
 ### Right programs, made at random
 
@@ -986,6 +1030,7 @@ node scripts/worlds-fuzz.ts 1 100     # 100 random programs from seed 1
 node scripts/worlds-fuzz.ts 1 40 --types   # 40 with random recursive types
 node scripts/worlds-fuzz.ts 1 40 --tests   # 40 with types that are only a test
 node scripts/worlds-fuzz.ts 1 40 --values  # 40 with types that depend on a value
+node scripts/worlds-fuzz.ts 1 40 --loops   # 40 with loops that are nearly all items but the first
 node scripts/worlds-fuzz.ts 1 40 --ordinary   # 40 that are right, so all has to be proved
 npx vp test run scripts               # examples and refusals
 sh experiments/checked-core/worlds/build.sh DIR   # Coq 8.18, js_of_ocaml

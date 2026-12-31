@@ -23,6 +23,7 @@ Inductive exp :=
 | Arg (k:nat) | Const (z:Z) | Tuple (es:list exp)
 | Part (e i:exp) | Len (e:exp) | Size (e:exp)
 | Join (a b:exp)                          (* the items of a, then those of b *)
+| Rest (e:exp)                            (* the items of e but the first *)
 | Op (o:operator) (a b:exp)
 | Res (who:target) (args:list (option exp)) (j:index) (k:nat).
 (* What a run on symbols may need to know. *)
@@ -71,7 +72,8 @@ Inductive equation :=
 | AtMost (x y:nat)                      (* x <= y *)
 | Below (x y:nat)                       (* x < y *)
 | Number (x:nat)                        (* int[x] *)
-| Item (x i y:nat).                     (* y = x[i] *)
+| Item (x i y:nat)                      (* y = x[i] *)
+| Tail (x y:nat).                       (* y = all { i: int; i > 0; x[i] } *)
 (* The number m of a construct says where its own variables start. While
    its condition runs, an unknown variable below m cannot be bound. A [For]
    forgets its own variables after each round. *)
@@ -140,6 +142,7 @@ Definition ready (s:frame X) fl e :=
   | AtMost x y | Below x y => known s x && known s y
   | Number x => known s x
   | Item x i y => known s x && known s i && free s fl y
+  | Tail x y => known s x && free s fl y
   end.
 Fixpoint pick (s:frame X) fl es : option (equation * list equation) :=
   match es with

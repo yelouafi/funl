@@ -1,6 +1,6 @@
 // Random funl programs. Whatever is proved of them has to be true on the
 // Machine: that a call ends, how many answers it has and which.
-// node scripts/worlds-fuzz.ts [seed] [programs] [--types | --values | --tests | --ordinary | --misread]
+// node scripts/worlds-fuzz.ts [seed] [programs] [--types | --values | --tests | --ordinary | --misread | --loops]
 import { parse } from "../src/index.ts";
 import { compare } from "./worlds/compare.ts";
 import {
@@ -15,6 +15,7 @@ import {
 import { randomMisread } from "./worlds/misread.ts";
 import { findCall } from "./worlds/explain.ts";
 import { proveProgram, unprovedCallee } from "./worlds/prove.ts";
+import { loopProgram } from "./worlds/randomLoops.ts";
 import { ordinaryProgram } from "./worlds/randomOrdinary.ts";
 import { testProgram } from "./worlds/randomTests.ts";
 import { typedProgram } from "./worlds/randomTypes.ts";
@@ -30,6 +31,10 @@ const withValues = process.argv.includes("--values");
 const withTests = process.argv.includes("--tests");
 /** Only programs as people write them, which are right: what isn't proved is a gap. */
 const thatAreRight = process.argv.includes("--ordinary");
+/** Only loops that are, or nearly are, all items but the first. */
+const withLoops = process.argv.includes("--loops");
+/** What tells such loops apart are tuples with some items, which come late. */
+const callsToCompare = withLoops ? 300 : 30;
 /** Programs from the examples too, with types that are read wrongly on purpose. */
 const withMisreading = process.argv.includes("--misread");
 
@@ -329,15 +334,17 @@ for (let at = 0; at < wanted; at++) {
         () => testProgram({ chance, one }),
         () => valueProgram({ chance, one }),
       ])()
-    : thatAreRight
-      ? ordinaryProgram({ chance, one })
-      : withTests
-        ? testProgram({ chance, one })
-        : withValues
-          ? valueProgram({ chance, one })
-          : withTypes
-            ? typedProgram({ chance, one })
-            : program();
+    : withLoops
+      ? loopProgram({ chance, one })
+      : thatAreRight
+        ? ordinaryProgram({ chance, one })
+        : withTests
+          ? testProgram({ chance, one })
+          : withValues
+            ? valueProgram({ chance, one })
+            : withTypes
+              ? typedProgram({ chance, one })
+              : program();
   try {
     parse(source);
   } catch (error) {
@@ -364,7 +371,7 @@ for (let at = 0; at < wanted; at++) {
     totals[outcome.kind]++;
     const count = (reason: string) => reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
     if (outcome.kind === "unsupported") count(outcome.what);
-    const compared = compare(source, proof, 30);
+    const compared = compare(source, proof, callsToCompare);
     runs += compared.runs;
     // A call that is proved to end may just be slow, so these are for a reader.
     for (const call of compared.unfinished.slice(0, 1))

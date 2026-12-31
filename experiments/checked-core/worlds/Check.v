@@ -2,7 +2,7 @@
 
    A test that the facts do not decide stops the run with a question. The
    question splits the world in two, and the run starts again in each. *)
-Require Export Facts.
+Require Export Equal.
 
 (* Exactly one answer, at most one, any number, none. *)
 Inductive effect := Succeeds | Decides | Iterates | Never.
@@ -26,7 +26,7 @@ Fixpoint over_places (ok:nat -> bool) e : bool :=
   | Arg k => ok k | Const _ => true
   | Tuple es => forallb (over_places ok) es
   | Part a b | Join a b | Op _ a b => over_places ok a && over_places ok b
-  | Len a | Size a => over_places ok a
+  | Len a | Size a | Rest a => over_places ok a
   | Res _ _ _ _ => false
   end.
 Fixpoint query_over ok q : bool :=
@@ -55,8 +55,6 @@ Definition find_out q : out bool :=
   | None,IsInt e => match surely_int w e with Some b => Good b | None => Halt (Ask q) end
   | None,_ => Halt (Ask q)
   end.
-Definition part e i :=
-  match e with Tuple es => nth i es (Const 0) | _ => Part e (Const (Z.of_nat i)) end.
 Definition has_length e n : out bool :=
   match e with
   | Tuple es => Good (length es =? n)
@@ -75,7 +73,7 @@ Fixpoint same fuel a b : out bool :=
   | S k =>
       let parts es e :=
         let* fits := has_length e (length es) in
-        if fits then every (fun p => same k (nth p es (Const 0)) (part e p)) (seq 0 (length es))
+        if fits then every (fun p => same k (nth p es (Const 0)) (nth_item e p)) (seq 0 (length es))
         else Good false in
       match a,b with
       | Tuple es,_ => parts es b
@@ -117,8 +115,13 @@ Definition integers (s:frame exp) x y (k:exp -> exp -> out (list (frame exp))) :
   | _,_ => stop NotAnInteger
   end.
 Definition operate o a b :=
-  match a,b with Const x,Const y => Const (compute o x y) | _,_ => Op o a b end.
-Definition join a b := match a,b with Tuple xs,Tuple ys => Tuple (xs ++ ys) | _,_ => Join a b end.
+  match a,b with Const x,Const y => Const (compute o x y) | _,_ => shortest w (Op o a b) end.
+(* The item at an index that is not below 0. *)
+Fixpoint item_at e j :=
+  match j with
+  | Const _ => item_of e j
+  | _ => match e with Rest a => item_at a (shortest w (Op Add j (Const 1))) | _ => Part e j end
+  end.
 Definition enact_sym e (s:frame exp) : out (list (frame exp)) :=
   match e with
   | Same x y => match s x,s y with
@@ -128,7 +131,7 @@ Definition enact_sym e (s:frame exp) : out (list (frame exp)) :=
       match s x with
       | Some e =>
           let* fits := has_length e (length ids) in
-          if fits then set_all set_sym s ids (map (part e) (seq 0 (length ids))) else Good []
+          if fits then set_all set_sym s ids (map (nth_item e) (seq 0 (length ids))) else Good []
       | None => match present (load s ids) with
                 | Some es => set_sym s x (Tuple es) | None => stop Waiting end
       end
@@ -156,11 +159,15 @@ Definition enact_sym e (s:frame exp) : out (list (frame exp)) :=
             let* low := find_out (Le (Const 0) j) in
             let* high := find_out (Le (Len e) j) in
             if low && negb high then
-              set_sym s y (match e,j with
-                           | Tuple es,Const z => nth (Z.to_nat z) es (Const 0) | _,_ => Part e j end)
+              set_sym s y (item_at e j)
             else Good []
           else Good []
       | _,_ => stop Waiting
+      end
+  | Tail x y =>
+      match s x with
+      | Some e => let* t := find_out (IsInt e) in if t then stop NotATuple else set_sym s y (neat w (rest_of e))
+      | None => stop Waiting
       end
   end.
 
@@ -244,7 +251,7 @@ Fixpoint results p who (args:row exp) j k (xs:row exp) : row exp :=
   | [] => []
   | Some e::rest => Some e::results p who args j (S k) rest
   | None::rest =>
-      Some match built p k with Some e => subst (at_places (filled args)) e | None => Res who args j k end
+      Some match built p k with Some e => neat w (subst (at_places (filled args)) e) | None => Res who args j k end
       ::results p who args j (S k) rest
   end.
 (* Where answers are counted the callee may give at most one. Elsewhere the
@@ -294,13 +301,23 @@ Definition judge library own (g:goal) p w : out unit :=
 
 (* No values have these facts: something is and is not an integer, or the
    arithmetic is impossible. *)
-Definition absurd (w:world) :=
+Definition disagree (w:world) :=
   existsb (fun f => match f with
     | (IsInt e,b) => match surely_int w e with Some c => negb (Bool.eqb b c) | None => false end
-    (* Nothing else sees that these two disagree with other facts. *)
+    (* Nothing else sees that these three disagree with other facts. *)
+    | (Eq a b,false) => exp_eqb a b
     | (Each e c t,false) => of_any w e c t
-    | (Is _ _,false) => existsb (fun g => query_eqb (fst f) (fst g) && snd g) (with_items (unique_parts (query_parts (fst f))) w)
-    | _ => false end) w || contradicts w [].
+    (* What is said of every item is not so of one that is written out. *)
+    | (Each e c t,true) => existsb (fun x => match recall w (subst_query (for_item x) c) with
+        | Some b => negb (Bool.eqb b t) | None => false end) (written_items e)
+    | (Is _ _,false) =>
+        existsb (fun g => query_eqb (fst f) (fst g) && snd g) (with_items (unique_parts (query_parts (fst f))) w)
+    | _ => false end) w.
+Definition absurd (w:world) := disagree w || contradicts w [].
+(* The same for a world that has just been split on q, which nothing decided, so that
+   arithmetic of q alone is not impossible. That leaves what comes with an answer. *)
+Definition absurd_since (more w:world) :=
+  disagree w || match more with [] => false | _ => contradicts w [] end.
 (* Any item of a short tuple is one of a few. So t[j] is looked at for each j,
    if the length of t is known and j is not. *)
 Definition which_item (w:world) (p:exp * exp) : list query :=
@@ -341,32 +358,79 @@ Definition first_to_know w q :=
    facts make arithmetic slower. Only a length is a fact at once, as the size of
    a tuple is the sum of its parts where its length is known. Where an answer
    does not follow, the world splits. *)
-Definition mostSplits := 40.
+Definition mostSplits := 150.
 Definition tells_length (f:claim) := match f with (Eq (Len _) (Const _),true) => true | _ => false end.
-Fixpoint explore library own cur (f:world -> out unit) fuel splits learnt w : option (world * reason) :=
-  match f (learnt ++ w) with
-  | Good _ => None
-  | Halt (Refuse r) => Some (w,r)
+(* The facts that a test needs, more or less: what can be left out is left out,
+   half of the facts at a time. Nothing is proved of this search, as the result is
+   tested again. *)
+Fixpoint left_over (test:world -> bool) depth (before part after:world) : world :=
+  match part with
+  | [] => []
+  | _ => if test (before ++ after) then [] else
+      match depth,part with
+      | S d,_::_::_ =>
+          let half := Nat.div2 (length part) in
+          let front := left_over test d before (firstn half part) (skipn half part ++ after) in
+          front ++ left_over test d (before ++ front) (skipn half part) after
+      | _,_ => part
+      end
+  end.
+Definition needed (test:world -> bool) (w:world) : world :=
+  let some := left_over test 9 [] w [] in if test some then some else w.
+Definition fact_eqb (f g:claim) := query_eqb (fst f) (fst g) && Bool.eqb (snd f) (snd g).
+Definition said_in (w:world) f := existsb (fact_eqb f) w.
+Definition leaving_out w f : world := filter (fun g => negb (said_in w g)) f.
+Definition both (v w:world) : world := v ++ leaving_out v w.
+(* A world that is closed, with the facts that this needed, or one where the run goes wrong. *)
+Inductive explored := Closed (by_:world) | Open (w:world) (r:reason).
+(* Where the needed facts are all in w, the question that made this world out of w
+   had nothing to do with it. Then the other answer need not be looked at. *)
+Fixpoint explore library own cur (close:world -> out world) fuel splits learnt w : explored :=
+  let all := learnt ++ w in
+  match close all with
+  | Good core => Closed core
+  | Halt (Refuse r) => Open w r
   | Halt (Ask q) =>
       match fuel,splits with
       | S k,S n =>
           match decide w q with
-          | Some b => if tells_length (q,b) then explore library own cur f k splits learnt ((q,b)::w)
-                      else explore library own cur f k splits ((q,b)::learnt) w
+          | Some b =>
+              match (if tells_length (q,b) then explore library own cur close k splits learnt ((q,b)::w)
+                     else explore library own cur close k splits ((q,b)::learnt) w) with
+              | Open w r => Open w r
+              | Closed core =>
+                  if forallb (said_in all) core then Closed core else
+                  let decides u := match decide u q with Some c => Bool.eqb b c | None => false end in
+                  let why := needed (if confirms w q b then fun u => confirms u q b else decides) w in
+                  Closed (both why (leaving_out [(q,b)] core))
+              end
           | None =>
-              let q := first_to_know (learnt ++ w) q in
-              let enter u := if absurd u then None else explore library own cur f k n learnt u in
-              let all := learnt ++ w in
-              match enter ((q,true)::consequences all library own cur q ++ w) with
-              | Some bad => Some bad
-              | None => if impossible all library own cur q then None else enter ((q,false)::w)
+              let q := first_to_know all q in
+              let enter more u := if absurd_since more u then Closed (needed (if disagree u then disagree else absurd) u) else explore library own cur close k n learnt u in
+              let more := consequences all library own cur q in
+              match enter more ((q,true)::more ++ w) with
+              | Open w r => Open w r
+              | Closed yes =>
+                  if forallb (said_in all) yes then Closed yes else
+                  let used := leaving_out all (filter (said_in yes) more) in
+                  let follow u := forallb (said_in (consequences u library own cur q)) used in
+                  let old := both (leaving_out ((q,true)::used) yes) (match used with [] => [] | _ => needed follow all end) in
+                  if impossible all library own cur q then Closed (both old (needed (fun u => impossible u library own cur q) all))
+                  else match enter [] ((q,false)::w) with
+                       | Open w r => Open w r
+                       | Closed no => if forallb (said_in all) no then Closed no else Closed (both old (leaving_out [(q,false)] no))
+                       end
               end
           end
-      | _,_ => Some (w,TooDeep)
+      | _,_ => Open w TooDeep
       end
   end.
-Definition first_bad library own cur f w :=
-  if absurd w then None else explore library own cur f 1000 mostSplits [] w.
+Definition first_bad library own cur close w : option (world * reason) :=
+  if absurd w then None else
+  match explore library own cur close 1000 mostSplits [] w with
+  | Closed core => if forallb (said_in w) core then None else Some (w,TooDeep)
+  | Open w r => Some (w,r)
+  end.
 
 (* Needs and the measure mention inputs only, and no answers of calls. *)
 Definition well_formed p :=
@@ -438,30 +502,49 @@ Definition unfold_call (rest:list relation) own cur w i args b : out bool :=
       end
   | _,_ => Good true
   end.
-Fixpoint unfold_types rest own cur w (facts:world) (otherwise:out unit) : out unit :=
+(* Why no values have the facts of a world: arithmetic of the items that they mention, or
+   of the facts with equal values written alike, or a fact that isn't what a run gives. *)
+Inductive impossibility := ByItems | ByEquations | ByFact (fact:claim).
+(* Whether a question has two answers that may both be possible. What an unfolded call has
+   to be has one, so no work is done twice after it. *)
+Definition is_choice q :=
+  match q with
+  | Le _ _ => true
+  | Eq (Res _ _ _ _) _ | Eq _ (Res _ _ _ _) => false
+  | Eq _ _ => true
+  | _ => false
+  end.
+(* [choice] is the first of these questions. It is asked when there is no other, and nothing
+   that is impossible. *)
+Fixpoint unfold_types rest own cur w (facts:world) (choice:option query) (otherwise:out impossibility) : out impossibility :=
   match facts with
-  | [] => otherwise
-  | (Is t es,b)::facts =>
-      let i := length rest - S t in
-      match nth_error rest i with
-      | Some r =>
-          if (t <? length rest) && surely_takes w r es then
-            match try_type rest own cur w i r es with
-            | Good rows => if Bool.eqb (0 <? length rows) b then unfold_types rest own cur w facts otherwise else Good tt
-            | Halt (Ask q) => Halt (Ask q)
-            | Halt (Refuse _) => unfold_types rest own cur w facts otherwise
-            end
-          else unfold_types rest own cur w facts otherwise
-      | None => unfold_types rest own cur w facts otherwise
+  | [] => match choice with Some q => Halt (Ask q) | None => otherwise end
+  | fact::facts =>
+      let next choice := unfold_types rest own cur w facts choice otherwise in
+      let ask q := if is_choice q then next (match choice with None => Some q | _ => choice end) else Halt (Ask q) in
+      match fact with
+      | (Is t es,b) =>
+          let i := length rest - S t in
+          match nth_error rest i with
+          | Some r =>
+              if (t <? length rest) && surely_takes w r es then
+                match try_type rest own cur w i r es with
+                | Good rows => if Bool.eqb (0 <? length rows) b then next choice else Good (ByFact fact)
+                | Halt (Ask q) => ask q
+                | Halt (Refuse _) => next choice
+                end
+              else next choice
+          | None => next choice
+          end
+      | (Has (Earlier i) args First,b) =>
+          match unfold_call rest own cur w i args b with
+          | Good true => next choice
+          | Good false => Good (ByFact fact)
+          | Halt (Ask q) => ask q
+          | Halt (Refuse _) => next choice
+          end
+      | _ => next choice
       end
-  | (Has (Earlier i) args First,b)::facts =>
-      match unfold_call rest own cur w i args b with
-      | Good true => unfold_types rest own cur w facts otherwise
-      | Good false => Good tt
-      | Halt (Ask q) => Halt (Ask q)
-      | Halt (Refuse _) => unfold_types rest own cur w facts otherwise
-      end
-  | _::facts => unfold_types rest own cur w facts otherwise
   end.
 (* Unfolding says most where a value has been built or taken apart already:
    the type then takes the same way through its body. *)
@@ -479,20 +562,24 @@ Definition clear_shape w es :=
    of a list would be unfolded, then its tail, and so on. *)
 Fixpoint deep e :=
   match e with
-  | Part a _ => S (deep a)
+  | Part a _ | Rest a => S (deep a)
   | Op _ a b | Join a b => Nat.max (deep a) (deep b)
   | _ => 0
   end.
-Definition mostUnfolded := 12.
+Definition mostUnfolded := 60.
 (* How many steps an argument is from known values. A loop over an index calls
    itself with i + 1, then with i + 1 + 1, and so on. What the relation's own
    calls give is known as well: unfolding others does not make more of these.
-   A tuple that is written out is a step back, as a body takes it apart. *)
+   A tuple that is written out is a step back, as a body takes it apart. A sum in it is
+   no step, as a loop counts with its arguments and not with the items of a list. *)
 Fixpoint steps_from e :=
   match e with
   | Part a b | Op _ a b => S (Nat.max (steps_from a) (steps_from b))
-  | Join a b => Nat.max (steps_from a) (steps_from b)
-  | Tuple es => pred (list_max (map steps_from es))
+  | Rest a => S (steps_from a)
+  (* What comes after an item is the rest of this tuple, so that is a step back too. *)
+  | Join a b => Nat.max (steps_from a) (match a with Tuple (_::_) => pred (steps_from b) | _ => steps_from b end)
+  | Tuple es => pred (list_max (map (fun e => match e with
+      | Op _ a b => Nat.max (steps_from a) (steps_from b) | _ => steps_from e end) es))
   | Len a | Size a => steps_from a
   | Res who args _ _ => if calls_self who then 0 else S (list_max (map (fun x => match x with Some e => steps_from e | None => 0 end) args))
   | _ => 0
@@ -504,13 +591,26 @@ Definition subjects (f:claim) :=
   | Has _ args _ => flat_map (fun x => match x with Some e => [e] | None => [] end) args
   | _ => []
   end.
+Fixpoint calls_itself (g:goal) : bool :=
+  match g with
+  | Use who _ => calls_self who
+  | Or a b | And a b | For _ a b _ _ => calls_itself a || calls_itself b
+  | If _ c a b => calls_itself c || calls_itself a || calls_itself b
+  | Once _ _ g | All _ g _ _ => calls_itself g
+  | Yes | No | Tell _ => false
+  end.
 (* The calls to unfold, the nearest first and then the oldest first. What a type
-   accepts is unfolded already. *)
+   accepts is unfolded already. Steps are only counted where a relation calls
+   itself, as unfolding any other comes to an end. *)
 Definition of_calls (rest:list relation) n (w:world) : world :=
   let calls := filter (fun f => match fst f with
     | Has (Earlier i) _ First => match nth_error rest i with Some r => negb (is_type r) | None => false end
     | _ => false end) (rev w) in
-  firstn mostUnfolded (flat_map (fun k => filter (fun f => list_max (map steps_from (subjects f)) =? k) calls) (seq 0 n)).
+  let steps f := match fst f with
+    | Has (Earlier i) _ _ => match nth_error rest i with
+        | Some r => if calls_itself (body r) then list_max (map steps_from (subjects f)) else 0 | None => 0 end
+    | _ => 0 end in
+  firstn mostUnfolded (flat_map (fun k => filter (fun f => steps f =? k) calls) (seq 0 n)).
 (* The facts to unfold: those of a clear shape first, and the oldest first.
    What is said of every item of a tuple is said of the items in this world. *)
 Definition known_equal w a b :=
@@ -526,40 +626,66 @@ Fixpoint said_once (w:world) (seen facts:world) : world :=
         | _,_ => false end in
       if existsb again seen then said_once w seen rest else f::said_once w (f::seen) rest
   end.
-Definition of_types depth (w:world) : world :=
+(* Only a type that calls itself needs the limit. Where calls are looked into, others have none. *)
+Definition of_types (rest:list relation) depth calls (w:world) : world :=
+  let is_simple t := (0 <? calls) && match nth_error rest (length rest - S t) with
+    | Some r => negb (calls_itself (body r)) | None => false end in
   let all := with_items (items_of w []) (across w) in
   let about b := filter (fun f => match fst f with
-    | Is _ es => forallb (fun e => deep e <=? depth) es && Bool.eqb (clear_shape w es) b | _ => false end) (rev all) in
+    | Is t es => (is_simple t || forallb (fun e => deep e <=? depth) es) && Bool.eqb (clear_shape w es) b | _ => false end) (rev all) in
   firstn mostUnfolded (said_once all [] (about true ++ about false)).
 (* A value of a clear shape takes one way through a body, where others are split
    into cases. So what is about these comes first, be it a type or a call. *)
 Definition to_unfold rest depth calls (w:world) : world :=
-  let types := of_types depth w in let calls := of_calls rest calls w in
+  let types := of_types rest depth calls w in let calls := of_calls rest calls w in
   let clear b := filter (fun f => Bool.eqb (clear_shape w (subjects f)) b) in
   clear true types ++ clear true calls ++ clear false types ++ clear false calls.
-Definition by_cases (w:world) why : out unit :=
+Definition absurd_items (w:world) := absurd (with_items (items_of w []) (across (across w))).
+Definition by_cases (w:world) why : out impossibility :=
   let items := items_of w [] in
   let cases := filter (fun c => match c with [] => false | _ => true end) (map (which_item w) items) in
   match cases with
   | [] => stop why
   | _ => match first_some (first_open w) cases with
          | Some q => Halt (Ask q)
-         | None => if absurd (with_items items (across (across w))) then Good tt else stop why
+         | None => if absurd_items w then Good ByItems else stop why
          end
   end.
 (* One question can lead to many thousands of worlds. In ExtractQuick.v this
    function looks at the time, and stops the search when that is over. *)
 Definition next_world (w:world) := w.
 (* What to ask where a run would be refused, before it is. *)
-Definition look_closer rest own cur depth calls w why : out unit :=
+Definition absurd_equations (w:world) := absurd (simplified w).
+Definition look_closer rest own cur depth calls w why : out impossibility :=
   match which_row w with
   | Some q => Halt (Ask q)
-  | None => unfold_types rest own cur w (to_unfold rest depth calls w) (by_cases w why)
+  | None =>
+      let unfold facts := unfold_types rest own cur w (to_unfold rest depth calls facts) None in
+      unfold w
+        (* What follows from equations is looked at last, and only where calls are looked into:
+           most checks need none of it. *)
+        (if (calls =? 0) then by_cases w why
+         else if absurd_equations w then Good ByEquations
+         else unfold (simplified w) (by_cases w why))
   end.
-Definition with_types rest own cur depth calls (f:world -> out unit) w : out unit :=
+Definition refutes rest own cur (w:world) fact :=
+  (said_in w fact || said_in (with_items (items_of w []) (across w)) fact || said_in (simplified w) fact ||
+    said_in (with_items (items_of (simplified w) []) (across (simplified w))) fact) &&
+  match unfold_types rest own cur w [fact] None (stop TooDeep) with Good _ => true | _ => false end.
+Definition is_good {A} (m:out A) := match m with Good _ => true | _ => false end.
+(* Whether a world is closed, and by which facts: the run goes well, or no values have them. *)
+Definition with_types rest own cur depth calls (f:world -> out unit) w : out world :=
+  let closed test := let core := needed test w in if test core then Good core else stop TooDeep in
   match f (next_world w) with
-  | Halt (Refuse why) => look_closer rest own cur depth calls w why
-  | m => m
+  | Good _ => closed (fun u => is_good (f u))
+  | Halt (Refuse why) =>
+      match look_closer rest own cur depth calls w why with
+      | Good ByItems => closed absurd_items
+      | Good ByEquations => closed absurd_equations
+      | Good (ByFact fact) => closed (fun u => refutes rest own cur u fact)
+      | Halt halt => Halt halt
+      end
+  | Halt (Ask q) => Halt (Ask q)
   end.
 
 Definition complaint rest r p : option (world * reason) :=

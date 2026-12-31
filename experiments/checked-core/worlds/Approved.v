@@ -38,6 +38,7 @@ Proof.
   - now rewrite (IHe O a b E).
   - now rewrite (IHe O a b E).
   - apply andb_true_iff in O as [O1 O2]. now rewrite (IHe1 O1 a b E),(IHe2 O2 a b E).
+  - now rewrite (IHe O a b E).
   - apply andb_true_iff in O as [O1 O2]. now rewrite (IHe1 O1 a b E),(IHe2 O2 a b E).
 Qed.
 Lemma query_agree q : forall ok, query_over ok q = true -> forall a b, alike ok a b ->
@@ -100,11 +101,20 @@ Lemma query_over_subst q : forall ok ok' f, (forall k, ok k = true -> over_place
 Proof.
   assert (E: forall e ok ok' f, (forall k, ok k = true -> over_places ok' (f k) = true) -> over_places ok e = true -> over_places ok' (subst f e) = true).
   { assert (I: forall ok e i, over_places ok e = true -> over_places ok i = true -> over_places ok (item_of e i) = true).
-    { intros ok e i E1 E2. unfold item_of.
-      destruct e; try (cbn [over_places] in *; apply andb_true_iff; split; assumption).
-      destruct i; try (cbn [over_places] in *; apply andb_true_iff; split; assumption).
-      destruct (0 <=? z)%Z; [|reflexivity]. destruct (nth_in_or_default (Z.to_nat z) es (Const 0)) as [N| ->]; [|reflexivity].
-      cbn [over_places] in E1. rewrite forallb_forall in E1. exact (E1 _ N). }
+    { intros ok e i E1 E2.
+      assert (T: forall es n, forallb (over_places ok) es = true -> over_places ok (nth n es (Const 0)) = true).
+      { intros es n F. destruct (nth_in_or_default n es (Const 0)) as [N| ->]; [|reflexivity]. rewrite forallb_forall in F. exact (F _ N). }
+      assert (N: forall n, over_places ok (nth_item e n) = true).
+      { clear E2. revert E1. induction e; intros E1 n; cbn [nth_item over_places] in *; rewrite ?E1; try reflexivity; auto.
+        apply andb_true_iff in E1 as [A B].
+        destruct e1; cbn [over_places] in *; rewrite ?A,?B; try reflexivity. destruct (n <? _); auto. }
+      assert (P: over_places ok (Part e i) = true) by (cbn [over_places]; apply andb_true_iff; now split).
+      destruct i; try exact P. unfold item_of. destruct (0 <=? z)%Z; [apply N|]. destruct e; try exact P. reflexivity. }
+    assert (R: forall ok e, over_places ok e = true -> over_places ok (rest_of e) = true).
+    { intros ok e E. destruct e; auto.
+      - cbn [rest_of over_places] in *. destruct es; auto. cbn [forallb] in E. now apply andb_true_iff in E as [_ E].
+      - destruct e1; auto. destruct es; cbn [rest_of over_places forallb] in *; [exact E|].
+        apply andb_true_iff in E as [E1 E2]. apply andb_true_iff in E1 as [_ E1]. now rewrite E1,E2. }
     induction e using exp_all; intros ok ok' h F; cbn [over_places subst]; auto; try discriminate;
       try (rewrite !andb_true_iff; intros [A B]; split; eauto; fail); try (intros A; eauto; fail);
       try (intros A; apply andb_true_iff in A as [A B]; apply I; eauto; fail).
@@ -338,54 +348,112 @@ Qed.
 
 Lemma absurd_sound en w : sat en w -> absurd w = true -> False.
 Proof.
-  intros S. unfold absurd. rewrite orb_true_iff. intros [A|A]; [|eapply contradicts_sound; [exact S| |exact A]; constructor].
+  intros S. unfold absurd,disagree. rewrite orb_true_iff. intros [A|A]; [|eapply contradicts_sound; [exact S| |exact A]; constructor].
   apply existsb_exists in A as ([q b]&F&A).
   assert (Two: forall u, sat en u -> b = false -> existsb (fun g => query_eqb q (fst g) && snd g) u = true -> False).
   { intros u Su -> X. apply existsb_exists in X as ([q' b']&F'&X). apply andb_true_iff in X as [X Y]. cbn [fst snd] in *. apply query_eqb_true in X as <-. subst b'.
     unfold sat in S,Su. rewrite forallb_forall in S,Su. pose proof (S _ F) as S1. pose proof (Su _ F') as S2. unfold fact_holds in S1,S2. cbn [fst snd] in S1,S2.
     destruct (holds en q); discriminate. }
   destruct q; try discriminate; try (destruct b; [discriminate|]; exact (Two _ (with_items_sat en _ _ S) eq_refl A)).
-  2: { destruct b; [discriminate|]. pose proof S as S'. unfold sat in S'. rewrite forallb_forall in S'. specialize (S' _ F).
-       unfold fact_holds in S'. cbn [fst snd] in S'. rewrite (of_any_sound _ _ _ _ _ S A) in S'. discriminate. }
+  2: { destruct b; [discriminate|]. apply exp_eqb_true in A as ->. unfold sat in S. rewrite forallb_forall in S. specialize (S _ F).
+       unfold fact_holds in S. cbn [fst snd holds] in S. rewrite (proj2 (val_eqb_true _ _) eq_refl) in S. discriminate. }
+  2: { pose proof S as S'. unfold sat in S'. rewrite forallb_forall in S'. specialize (S' _ F).
+       unfold fact_holds in S'. cbn [fst snd] in S'. destruct b.
+       - apply existsb_exists in A as (x&I&A). apply written_items_in with (en:=en) in I.
+         destruct (recall w _) as [b|] eqn:R; [|discriminate]. apply (recall_sound _ _ _ _ S) in R.
+         rewrite (subst_holds _ _ _ _ (placed_item en x)) in R. cbn [holds] in S'. apply eqb_prop in S'.
+         rewrite forallb_forall in S'. specialize (S' _ I). rewrite R in S'. now rewrite S' in A.
+       - rewrite (of_any_sound _ _ _ _ _ S A) in S'. discriminate. }
   destruct (surely_int w e) as [c|] eqn:C; [|discriminate].
   apply (surely_int_sound _ _ _ _ S) in C. unfold sat in S. rewrite forallb_forall in S. specialize (S _ F). unfold fact_holds in S.
   cbn [fst snd holds] in S. rewrite C in S. destruct b,c; discriminate.
 Qed.
 (* Exploring: some world of the search is the real one. *)
-Lemma explore_sound en library own cur f real :
+Lemma fact_eqb_true f g : fact_eqb f g = true -> f = g.
+Proof.
+  destruct f,g. unfold fact_eqb. cbn [fst snd]. intros H. apply andb_true_iff in H as [H B]. apply query_eqb_true in H as ->. now apply eqb_prop in B as ->.
+Qed.
+Lemma said_in_true w f : said_in w f = true -> In f w.
+Proof. intros H. apply existsb_exists in H as (g&G&E). now apply fact_eqb_true in E as ->. Qed.
+Lemma sat_in en w : sat en w <-> forall f, In f w -> fact_holds en f = true.
+Proof. unfold sat. apply forallb_forall. Qed.
+Lemma sat_left_out en v w : (forall f, In f v -> fact_holds en f = true) -> sat en (leaving_out v w) -> sat en w.
+Proof.
+  rewrite !sat_in. intros V H f F. destruct (said_in v f) eqn:E; [now apply V,said_in_true|]. apply H,filter_In. now rewrite E.
+Qed.
+Lemma sat_both en v w : sat en (both v w) -> sat en v /\ sat en w.
+Proof.
+  unfold both. intros H. assert (V: sat en v) by (rewrite sat_in in *; intros; apply H; apply in_or_app; now left). split; [exact V|].
+  apply (sat_left_out en v); [now apply sat_in|]. rewrite sat_in in *. intros; apply H; apply in_or_app; now right.
+Qed.
+Lemma sat_within en w c : sat en w -> forallb (said_in w) c = true -> sat en c.
+Proof. rewrite !sat_in,forallb_forall. intros H C f F. now apply H,said_in_true,C. Qed.
+Lemma needed_true test w : test w = true -> test (needed test w) = true.
+Proof. intros T. unfold needed. now destruct (test (left_over _ _ _ _ _)) eqn:E. Qed.
+
+(* Coq would compute them where it compares terms. *)
+Opaque confirms needed contradicts disagree consequences impossible decide first_to_know.
+Lemma explore_sound en library own cur close (wanted:Prop) real :
   (forall who xs p, In p (offers library own who) -> matches en p xs -> allowed en cur who p xs ->
      real who xs = Good (answers en who xs) /\ kept en p xs (answers en who xs)) ->
-  forall fuel splits learnt w, sat en learnt -> sat en w -> explore library own cur f fuel splits learnt w = None ->
-  exists w', sat en w' /\ f w' = Good tt.
+  (forall w core, close w = Good core -> sat en core -> wanted) ->
+  forall fuel splits learnt w core, explore library own cur close fuel splits learnt w = Closed core -> sat en core -> wanted.
 Proof.
-  intros P fuel; induction fuel; intros splits learnt w L S E; cbn [explore] in E;
-    assert (A: sat en (learnt ++ w)) by (unfold sat in *; rewrite forallb_app,L; exact S);
-    destruct (f (learnt ++ w)) as [[]|[q|r]] eqn:F; try discriminate; eauto.
+  intros P C fuel; induction fuel; intros splits learnt w core E Sc; cbn [explore] in E;
+    destruct (close (learnt ++ w)) as [c|[q|r]] eqn:F; try discriminate; try (injection E as <-; now eauto).
   destruct splits as [|n]; [discriminate|]. destruct (decide w q) as [b|] eqn:D.
-  { assert (T: forall u, sat en u -> sat en ((q,b)::u)).
-    { intros u U. unfold sat. cbn [forallb]. unfold fact_holds at 1. cbn [fst snd]. rewrite (decide_sound _ _ _ _ S D),eqb_reflx. exact U. }
-    destruct (tells_length (q,b)); [exact (IHfuel _ _ _ L (T _ S) E)|exact (IHfuel _ _ _ (T _ L) S E)]. }
+  { match type of E with match ?entered with _ => _ end = _ => destruct entered as [c|] eqn:R; [|discriminate] end.
+    assert (IH: sat en c -> wanted) by (intros Sc'; destruct (tells_length (q,b)); eapply IHfuel; eauto).
+    destruct (forallb (said_in _) c); injection E as <-; [auto|]. apply sat_both in Sc as [W K]. apply IH.
+    assert (Q: holds en q = b).
+    { destruct (confirms w q b) eqn:Cf; [exact (confirms_sound _ _ _ _ W (needed_true (fun u => confirms u q b) _ Cf))|].
+      match type of W with sat en (needed ?t w) => pose proof (needed_true t w) as N; cbv beta in N end.
+      rewrite D,eqb_reflx in N. specialize (N eq_refl). match type of N with match ?d with _ => _ end = _ => destruct d as [b'|] eqn:D'; [|discriminate] end.
+      apply eqb_prop in N as <-. exact (decide_sound _ _ _ _ W D'). }
+    apply (sat_left_out _ [(q,b)]); [|exact K]. intros f [<-|[]]. unfold fact_holds. cbn [fst snd]. rewrite Q. apply eqb_reflx. }
   (* It doesn't matter what the world is split on. *)
   cbv zeta in E. remember (first_to_know (learnt ++ w) q) as other eqn:O. clear O F D q. rename other into q.
-  destruct (holds en q) eqn:Q.
-  - assert (S': sat en ((q,true)::consequences (learnt ++ w) library own cur q ++ w)).
-    { unfold sat. cbn [app forallb]. rewrite forallb_app. unfold fact_holds at 1. cbn [fst snd].
-      rewrite Q. cbn [Bool.eqb andb]. apply andb_true_iff; split; [|exact S]. eapply consequences_sat; eauto. }
-    destruct (absurd ((q,true)::_)) eqn:C; [exfalso; eapply absurd_sound; [exact S'|exact C]|].
-    destruct (explore _ _ _ _ fuel n learnt ((q,true)::_)) eqn:E1; [discriminate|]. eapply IHfuel; [exact L|exact S'|exact E1].
-  - assert (S': sat en ((q,false)::w)) by (unfold sat; cbn [forallb]; unfold fact_holds at 1; cbn [fst snd]; rewrite Q; exact S).
-    match type of E with match ?entered with _ => _ end = None => destruct entered; [discriminate|] end.
-    destruct (impossible (learnt ++ w) library own cur q) eqn:Im; [assert (T: holds en q = true) by (eapply (impossible_sound en (learnt ++ w) A library own cur real P); exact Im); congruence|].
-    destruct (absurd ((q,false)::w)) eqn:C; [exfalso; eapply absurd_sound; [exact S'|exact C]|]. eapply IHfuel; [exact L|exact S'|exact E].
+  set (all := learnt ++ w) in *. set (more := consequences all library own cur q) in *.
+  assert (Enter: forall new u c, (if absurd_since new u then Closed (needed (if disagree u then disagree else absurd) u) else explore library own cur close fuel n learnt u) = Closed c -> sat en c -> wanted).
+  { intros new u c X Y. destruct (absurd_since new u) eqn:A; [|eapply IHfuel; eauto]. injection X as <-. exfalso. apply (absurd_sound _ _ Y).
+    unfold absurd_since in A. destruct (disagree u) eqn:Di.
+    - unfold absurd at 1. now rewrite (needed_true _ _ Di).
+    - apply needed_true. unfold absurd. rewrite Di. destruct new; [discriminate|exact A]. }
+  match type of E with match ?entered with _ => _ end = _ => destruct entered as [yes|] eqn:E1; [|discriminate] end.
+  destruct (forallb (said_in all) yes) eqn:W1; [injection E as <-; eauto|].
+  assert (M: forall g, In g (leaving_out all (filter (said_in yes) more)) -> In g more).
+  { intros g G. unfold leaving_out in G. apply filter_In in G as [G _]. now apply filter_In in G as [G _]. }
+  set (used := leaving_out all (filter (said_in yes) more)) in *. clearbody used.
+  set (follow := fun u => forallb (said_in (consequences u library own cur q)) used) in *.
+  set (old := both (leaving_out ((q,true)::used) yes) _) in *.
+  assert (Yes: sat en old -> holds en q = true -> wanted).
+  { intros Old Q. apply sat_both in Old as [K U]. apply (Enter _ _ _ E1). apply (sat_left_out en ((q,true)::used)); [|exact K].
+    intros f [<-|I]; [unfold fact_holds; cbn [fst snd]; now rewrite Q|].
+    assert (T: follow all = true).
+    { unfold follow. apply forallb_forall. intros g G. apply existsb_exists. exists g. split; [exact (M _ G)|].
+      unfold fact_eqb. now rewrite eqb_reflx,andb_true_r,query_eqb_refl. }
+    apply needed_true in T. unfold follow in T at 1. rewrite forallb_forall in T. specialize (T _ I). apply said_in_true in T.
+    assert (U': sat en (needed follow all)) by (destruct used; [destruct I|exact U]).
+    pose proof (consequences_sat _ _ U' _ _ _ _ P _ Q) as Cs. rewrite sat_in in Cs. now apply Cs. }
+  destruct (impossible all library own cur q) eqn:Im.
+  { injection E as <-. apply sat_both in Sc as [Old N]. apply Yes; [exact Old|].
+    eapply impossible_sound; [exact N|exact P|]. exact (needed_true (fun u => impossible u library own cur q) _ Im). }
+  match type of E with match ?entered with _ => _ end = _ => destruct entered as [no|] eqn:E2; [|discriminate] end.
+  destruct (forallb (said_in all) no) eqn:W2; injection E as <-; [eauto|]. apply sat_both in Sc as [Old N].
+  destruct (holds en q) eqn:Q; [auto|]. apply (Enter _ _ _ E2). apply (sat_left_out en [(q,false)]); [|exact N].
+  intros f [<-|[]]. unfold fact_holds. cbn [fst snd]. now rewrite Q.
 Qed.
-Lemma first_bad_sound en library own cur f real :
+Lemma first_bad_sound en library own cur close (wanted:Prop) real :
   (forall who xs p, In p (offers library own who) -> matches en p xs -> allowed en cur who p xs ->
      real who xs = Good (answers en who xs) /\ kept en p xs (answers en who xs)) ->
-  forall w, sat en w -> first_bad library own cur f w = None -> exists w', sat en w' /\ f w' = Good tt.
+  (forall w core, close w = Good core -> sat en core -> wanted) ->
+  forall w, sat en w -> first_bad library own cur close w = None -> wanted.
 Proof.
-  intros P w S E. unfold first_bad in E. destruct (absurd w) eqn:C; [exfalso; eapply absurd_sound; [exact S|exact C]|].
-  eapply explore_sound; [exact P| |exact S|exact E]. reflexivity.
+  intros P C w S E. unfold first_bad in E. destruct (absurd w) eqn:A; [exfalso; eapply absurd_sound; [exact S|exact A]|].
+  destruct (explore _ _ _ _ _ _ _ _) as [core|] eqn:X; [|discriminate].
+  destruct (forallb (said_in w) core) eqn:I; [|discriminate]. eapply explore_sound; [exact P|exact C|exact X|]. now apply (sat_within en w).
 Qed.
+Transparent confirms needed contradicts disagree consequences impossible decide first_to_know.
 
 Section Judge.
 Variable en : env.
@@ -657,50 +725,52 @@ Proof.
   rewrite forallb_forall in *. intros f F. specialize (N _ F). unfold fact_holds. rewrite <-(subst_holds _ _ _ _ (placed_row en (es ++ [Const 0]))).
   destruct (decide_plain _ _) eqn:D; [|discriminate]. now rewrite (decide_plain_sound _ _ _ _ Sw D).
 Qed.
-Lemma unfold_sound w facts other : sat en w -> forallb (fact_holds en) facts = true ->
-  unfold_types rest (promises r) (measure p) w facts other = Good tt -> other = Good tt.
+Lemma unfold_sound w facts choice other found : sat en w -> forallb (fact_holds en) facts = true ->
+  unfold_types rest (promises r) (measure p) w facts choice other = Good found -> other = Good found.
 Proof.
-  intros Sw; induction facts as [|[q b] facts IH]; intros F U; [exact U|]. cbn [forallb] in F. apply andb_true_iff in F as [F1 F].
-  specialize (IH F). cbn [unfold_types] in U. destruct q; auto.
-  { destruct who; auto. destruct j; auto. destruct (unfold_call _ _ _ _ _ _ _) as [[|]|[]] eqn:E; auto; try discriminate.
+  intros Sw; revert choice; induction facts as [|[q b] facts IH]; intros choice F U; [destruct choice; [discriminate|exact U]|].
+  cbn [forallb] in F. apply andb_true_iff in F as [F1 F].
+  specialize (fun choice => IH choice F). cbn [unfold_types] in U. cbv zeta in U.
+  assert (Ask: forall q, (if is_choice q then unfold_types rest (promises r) (measure p) w facts (match choice with None => Some q | _ => choice end) other
+    else Halt (Ask q)) = Good found -> other = Good found) by (intros q0; destruct (is_choice q0); [apply IH|discriminate]).
+  destruct q; try (exact (IH _ U)).
+  { destruct who; try (exact (IH _ U)). destruct j; try (exact (IH _ U)). destruct (unfold_call _ _ _ _ _ _ _) as [[|]|[]] eqn:E; try (exact (IH _ U)); try (exact (Ask _ U)).
     unfold fact_holds in F1. cbn [fst snd] in F1. apply eqb_prop in F1. now pose proof (unfold_call_sound _ _ _ _ _ Sw F1 E). }
-  destruct (nth_error rest _) as [r'|] eqn:N; auto.
-  destruct ((_ <? _) && _) eqn:G; auto. apply andb_true_iff in G as [L G]. apply Nat.ltb_lt in L.
+  destruct (nth_error rest _) as [r'|] eqn:N; [|exact (IH _ U)].
+  destruct ((_ <? _) && _) eqn:G; [|exact (IH _ U)]. apply andb_true_iff in G as [L G]. apply Nat.ltb_lt in L.
   apply (surely_takes_sound _ _ _ Sw) in G.
   2:{ intros q Q. apply (accepted_formed (length rest - S (length rest - S kind))). apply (formed (Earlier (length rest - S kind))). cbn [offers]. rewrite nth_library,N.
       unfold offered. destruct (is_type r') eqn:Ty; [|unfold surely_takes in G; now rewrite Ty in G]. apply in_or_app; right. now apply in_map. }
-  destruct (try_type _ _ _ _ _ _ _) as [rows|[]] eqn:E; auto; try discriminate.
-  destruct (Bool.eqb _ b) eqn:B; auto. exfalso. pose proof (try_type_sound _ _ _ _ _ Sw N G E) as A.
+  destruct (try_type _ _ _ _ _ _ _) as [rows|[]] eqn:E; try (exact (IH _ U)); try (exact (Ask _ U)).
+  destruct (Bool.eqb _ b) eqn:B; [exact (IH _ U)|]. exfalso. pose proof (try_type_sound _ _ _ _ _ Sw N G E) as A.
   replace (length rest - S (length rest - S kind)) with kind in A by lia.
   unfold fact_holds in F1. cbn [fst snd holds] in F1. change (kinds en) with accepts in F1. rewrite A in F1. congruence.
 Qed.
-Lemma by_cases_sound w why : sat en w -> by_cases w why <> Good tt.
+Lemma absurd_items_sound w : sat en w -> absurd_items w = true -> False.
 Proof.
-  intros S. unfold by_cases. set (items := items_of w []). destruct (filter _ _); [discriminate|]. destruct (first_some _ _); [discriminate|].
-  destruct (absurd _) eqn:A; [|discriminate]. intros _. refine (absurd_sound en _ (with_items_sat en _ _ _) A). now apply across_sat,across_sat.
+  intros S A. refine (absurd_sound en _ (with_items_sat en _ _ _) A). now apply across_sat,across_sat.
 Qed.
-Lemma said_once_in w facts : forall seen x, In x (said_once w seen facts) -> In x facts.
+Lemma refutes_sound w fact : sat en w -> refutes rest (promises r) (measure p) w fact = true -> False.
 Proof.
-  induction facts as [|f facts IH]; intros seen x X; cbn [said_once] in X; [exact X|].
-  match type of X with In _ (if ?b then _ else _) => destruct b end; [right; exact (IH _ _ X)|]. destruct X as [->|X]; [now left|right; exact (IH _ _ X)].
+  intros S R. unfold refutes in R. apply andb_true_iff in R as [I U]. destruct (unfold_types _ _ _ _ _ _ _) as [found|] eqn:E; [|discriminate].
+  apply unfold_sound in E; [discriminate|exact S|]. cbn [forallb]. rewrite andb_true_r.
+  assert (I': In fact w \/ In fact (with_items (items_of w []) (across w)) \/ In fact (simplified w) \/
+    In fact (with_items (items_of (simplified w) []) (across (simplified w)))).
+  { repeat (apply orb_true_iff in I as [I|I]); apply said_in_true in I; auto. }
+  revert I'. pose proof (simplified_sat en _ S) as S'. pose proof (with_items_sat en (items_of w []) _ (across_sat en _ S)) as A.
+  pose proof (with_items_sat en (items_of (simplified w) []) _ (across_sat en _ S')) as A'. rewrite sat_in in *. intuition.
 Qed.
-Lemma with_types_sound n calls f w : sat en w -> with_types rest (promises r) (measure p) n calls f w = Good tt -> f w = Good tt.
+Lemma with_types_sound n calls f w core : with_types rest (promises r) (measure p) n calls f w = Good core -> sat en core -> f core = Good tt.
 Proof.
-  intros Sw H. unfold with_types, next_world in H. destruct (f w) as [[]|[]]; auto; try discriminate.
-  unfold look_closer in H. destruct (which_row w); [discriminate|]. exfalso.
-  apply unfold_sound in H; [exact (by_cases_sound _ _ Sw H)|exact Sw|].
-  assert (T: sat en (of_types n w)).
-  { unfold of_types. set (all := with_items _ (across w)) in *.
-    assert (Sa: sat en all) by now apply with_items_sat,across_sat.
-    unfold sat in *. rewrite forallb_forall in *. intros x X. apply Sa. set (l := _ ++ _) in X.
-    assert (I: In x l) by (apply (said_once_in all l []); rewrite <-(firstn_skipn mostUnfolded); apply in_or_app; now left).
-    subst l. apply in_app_or in I. destruct I as [I|I]; apply filter_In in I; now apply in_rev. }
-  assert (C: sat en (of_calls rest calls w)).
-  { unfold of_calls. unfold sat in *. rewrite forallb_forall in *. intros x X. apply Sw. set (l := flat_map _ _) in X.
-    assert (I: In x l) by (rewrite <-(firstn_skipn mostUnfolded); apply in_or_app; now left).
-    subst l. apply in_flat_map in I as (k&_&I). apply filter_In in I as [I _]. apply filter_In in I. now apply in_rev. }
-  unfold to_unfold. unfold sat in *. rewrite forallb_forall in *. intros x X.
-  repeat (apply in_app_or in X as [X|X]); apply filter_In in X as [X _]; auto.
+  intros H S. unfold with_types,next_world in H.
+  assert (C: forall test, (if test (needed test w) then Good (needed test w) else stop TooDeep) = Good core -> test core = true).
+  { intros test X. destruct (test (needed test w)) eqn:T; [|discriminate]. now injection X as <-. }
+  destruct (f w) as [[]|[]]; try discriminate.
+  - apply (C (fun u => is_good (f u))) in H. now destruct (f core) as [[]|].
+  - exfalso. destruct (look_closer _ _ _ _ _ _ _) as [[| |fact]|]; [| | |discriminate].
+    + exact (absurd_items_sound _ S (C _ H)).
+    + exact (absurd_sound en _ (simplified_sat en _ S) (C _ H)).
+    + exact (refutes_sound _ _ S (C (fun u => refutes rest (promises r) (measure p) u fact) H)).
 Qed.
 End Unfold.
 
@@ -722,8 +792,10 @@ Proof.
     assert (Sat: sat (en c) (needs p)).
     { destruct fit as [_ F]. unfold sat, true_of in *. unfold well_formed in W. apply andb_true_iff in W as [W _]. apply andb_true_iff in W as [W _].
       rewrite <-F. now apply (facts_eval _ _ W). }
-    destruct (first_bad_sound (en c) _ _ _ _ _ (P c) _ Sat checked) as (w&Sw&Jw).
-    apply (with_types_sound c (P c)) in Jw; [|exact Sw].
+    assert (T: exists w, sat (en c) w /\ judge library (promises r) (body r) p w = Good tt).
+    { eapply (first_bad_sound (en c)); [exact (P c)| |exact Sat|exact checked]. intros w core W' Sc. exists core. split; [exact Sc|].
+      exact (with_types_sound c (P c) _ _ _ _ _ W' Sc). }
+    destruct T as (w&Sw&Jw).
     destruct (judge_sound (en c) _ _ _ _ _ xs (P c) (proj1 fit) eq_refl _ Sw Jw) as (rows&I1&K). exists rows. split; auto.
     now apply (keeps_kept (en c) _ _ _ eq_refl). }
   assert (B: exists rows, invoke enact_val (exact by_promise) Tup set_val (body r) (counting p) xs = Good rows /\ keeps_promise p xs rows).

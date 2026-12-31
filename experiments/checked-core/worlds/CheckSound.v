@@ -1,5 +1,5 @@
 (* A symbolic run that ends well describes the run on values. *)
-Require Export Check FactsSound Related Follow.
+Require Export Check FactsSound EqualSound Related Follow.
 Close Scope Z_scope.
 
 Definition fill (xs:row val) := map (fun x => match x with Some v => v | None => nowhere end) xs.
@@ -55,12 +55,6 @@ Proof.
   apply bind_good in E as (c&C&E). rewrite (H x c) by (auto; now left).
   destruct c; [|simpl; congruence]. simpl. apply IH; auto. intros; apply H; auto. now right.
 Qed.
-Lemma part_eval e i : eval en (part e i) = nth i (items (eval en e)) nowhere.
-Proof.
-  destruct e; cbn [part eval]; try (unfold at_index; cbn [num];
-    destruct (Z.leb_spec 0 (Z.of_nat i)); [now rewrite Nat2Z.id|lia]).
-  simpl. change nowhere with (eval en (Const 0)). now rewrite map_nth.
-Qed.
 Lemma has_length_sound e n b : has_length w e n = Good b ->
   b = match eval en e with Tup vs => length vs =? n | Int _ => false end.
 Proof.
@@ -91,13 +85,13 @@ Proof.
   - destruct (exp_eqb a b) eqn:E; [|discriminate]. injection H as <-. apply exp_eqb_true in E as ->. now apply val_eqb_true.
   - destruct (exp_eqb a b) eqn:E; [injection H as <-; apply exp_eqb_true in E as ->; now apply val_eqb_true|].
     assert (P: forall es e, (let* fits := has_length w e (length es) in
-        if fits then every (fun p => same w k (nth p es (Const 0)) (part e p)) (seq 0 (length es)) else Good false) = Good t ->
+        if fits then every (fun p => same w k (nth p es (Const 0)) (nth_item e p)) (seq 0 (length es)) else Good false) = Good t ->
         val_eqb (eval en (Tuple es)) (eval en e) = t).
     { clear H E. intros es e H. apply bind_good in H as (f&F&H). apply has_length_sound in F.
       destruct f.
       - destruct (eval en e) as [|vs] eqn:E; [discriminate|]. symmetry in F. apply Nat.eqb_eq in F.
         cbn [eval]. rewrite <-list_eq_nth by (now rewrite map_length). rewrite map_length.
-        eapply every_good; [|exact H]. intros p c _ C. apply IHk in C. rewrite part_eval,E in C.
+        eapply every_good; [|exact H]. intros p c _ C. apply IHk in C. rewrite nth_item_eval,E in C.
         change nowhere with (eval en (Const 0)) at 1. now rewrite map_nth.
       - injection H as <-. destruct (val_eqb _ _) eqn:V; auto. apply val_eqb_true in V. rewrite <-V in F.
         cbn [eval] in F. rewrite map_length,Nat.eqb_refl in F. discriminate. }
@@ -161,20 +155,40 @@ Proof.
   destruct (i && j) eqn:IJ; [|left; exact I]. apply andb_true_iff in IJ as [-> ->].
   subst. destruct (eval en a) eqn:EA; [|discriminate]. destruct (eval en b) eqn:EB; [|discriminate]. auto.
 Qed.
-Lemma parts_related e vs n : eval en e = Tup vs -> length vs = n -> Forall2 den (map (part e) (seq 0 n)) vs.
+Lemma parts_related e vs n : eval en e = Tup vs -> length vs = n -> Forall2 den (map (nth_item e) (seq 0 n)) vs.
 Proof.
-  intros E <-. pose proof (part_eval e) as P. rewrite E in P. simpl in P. clear E.
+  intros E <-. pose proof (nth_item_eval en e) as P. rewrite E in P. simpl in P. clear E.
   assert (G: forall us k, (forall i, i < length us -> nth i us nowhere = nth (k+i) vs nowhere) ->
-    Forall2 den (map (part e) (seq k (length us))) us).
+    Forall2 den (map (nth_item e) (seq k (length us))) us).
   { induction us as [|u us IH]; intros k H; simpl; constructor.
     - rewrite P. specialize (H 0 ltac:(simpl; lia)). simpl in H. now rewrite Nat.add_0_r in H.
     - apply IH. intros i I. specialize (H (Datatypes.S i) ltac:(simpl; lia)). simpl in H. rewrite H. f_equal. lia. }
   apply (G vs 0). auto.
 Qed.
-Lemma operate_eval o a b m n : eval en a = Int m -> eval en b = Int n -> eval en (operate o a b) = Int (compute o m n).
+Lemma shortest_eval e : is_int (eval en e) = true -> eval en (shortest w e) = eval en e.
+Proof. exact (shortest_sound en w e S). Qed.
+Lemma operate_eval o a b m n : eval en a = Int m -> eval en b = Int n -> eval en (operate w o a b) = Int (compute o m n).
 Proof.
-  intros A B. unfold operate. destruct a; try (cbn [eval]; cbn [eval] in A,B; now rewrite A,B).
-  destruct b; try (cbn [eval]; cbn [eval] in A,B; now rewrite A,B). simpl in *. congruence.
+  intros A B. assert (E: eval en (Op o a b) = Int (compute o m n)) by (cbn [eval]; now rewrite A,B).
+  assert (F: eval en (shortest w (Op o a b)) = Int (compute o m n)) by (pose proof (shortest_eval (Op o a b)) as P; rewrite E in P; now apply P).
+  unfold operate. destruct a; auto. destruct b; auto.
+Qed.
+Lemma neat_eval e : eval en (neat w e) = eval en e.
+Proof. exact (neat_sound en w e S). Qed.
+Lemma item_at_eval e : forall j z, eval en j = Int z -> (0 <=? z)%Z = true ->
+  eval en (item_at w e j) = nth (Z.to_nat z) (items (eval en e)) nowhere.
+Proof.
+  assert (P: forall e j z, eval en j = Int z -> (0 <=? z)%Z = true -> eval en (Part e j) = nth (Z.to_nat z) (items (eval en e)) nowhere).
+  { intros a j n J Z. cbn [eval]. rewrite J. cbn [num]. unfold at_index. now rewrite Z. }
+  assert (C: forall e n z, eval en (Const n) = Int z -> (0 <=? z)%Z = true -> eval en (item_of e (Const n)) = nth (Z.to_nat z) (items (eval en e)) nowhere).
+  { intros a m n [= ->] Z. rewrite item_of_eval. cbn [eval num]. unfold at_index. now rewrite Z. }
+  induction e; intros index m J M; destruct index; try (exact (C _ _ _ J M)); try (exact (P _ _ _ J M)); cbn [item_at];
+    match goal with |- context [shortest w ?o] =>
+      assert (E: eval en o = Int (m + 1)) by (cbn [eval] in J |- *; now rewrite J);
+      assert (F: eval en (shortest w o) = Int (m + 1)) by (pose proof (shortest_eval o) as Q; rewrite E in Q; now apply Q) end;
+    apply Z.leb_le in M; rewrite (IHe _ _ F) by (apply Z.leb_le; lia); cbn [eval items];
+    replace (Z.to_nat (m + 1)) with (Datatypes.S (Z.to_nat m)) by lia;
+    (destruct (items (eval en e)); [now destruct (Z.to_nat m)|reflexivity]).
 Qed.
 Lemma enact_related' e s t : SYM s t -> RO (Forall2 SYM) (enact_sym w e s) (enact_val e t).
 Proof.
@@ -197,9 +211,7 @@ Proof.
     destruct (find_out w (IsInt b)) as [j|] eqn:B; [|left; exact I]. apply find_out_sound in B. cbn [holds] in A,B. rewrite X in A. rewrite Y in B. cbn [bind].
     destruct v as [m|vs],u as [n|us]; cbn [is_int] in A,B; subst i j; try (left; exact I).
     + apply set_related'; auto. now apply operate_eval.
-    + destruct o; try (left; exact I). apply set_related'; auto. unfold join.
-      assert (G: eval en (Join a b) = Tup (vs ++ us)) by (cbn [eval]; now rewrite X,Y).
-      destruct a; auto. destruct b; auto. cbn [eval items] in *. now rewrite map_app.
+    + destruct o; try (left; exact I). apply set_related'; auto. rewrite join_sound; now rewrite ?X,Y.
   - apply (integers_related s t x y _ (fun a b => Good (if (a <=? b)%Z then [t] else []))); auto. intros a b m n A B.
     destruct (find_out w (Le a b)) as [c|] eqn:C; [|left; exact I]. apply find_out_sound in C. simpl in C. rewrite A,B in C.
     simpl in C. rewrite C. apply outs_good. destruct c; auto.
@@ -220,11 +232,11 @@ Proof.
     simpl in C,C'. rewrite C. replace (z <? Z.of_nat (length vs))%Z with (negb hi)
       by (subst hi; destruct (Z.leb_spec (Z.of_nat (length vs)) z); destruct (Z.ltb_spec z (Z.of_nat (length vs))); auto; lia).
     destruct (lo && negb hi) eqn:B; [|apply outs_good; constructor]. apply andb_true_iff in B as [-> _].
-    apply set_related'; auto.
-    assert (G: eval en (Part e j) = nth (Z.to_nat z) vs (Int 0)).
-    { cbn [eval]. rewrite X,J. simpl. unfold at_index. now rewrite C. }
-    destruct e; auto. destruct j; auto. simpl in X,J. injection X as <-. injection J as <-.
-    change (Int 0) with (eval en (Const 0)). now rewrite map_nth.
+    apply set_related'; auto. rewrite (item_at_eval _ _ _ J C). now rewrite X.
+  - pose proof (H x) as X. destruct (s x) as [e|],(t x) as [v|]; simpl in X; try tauto; [|left; exact I].
+    destruct (find_out w (IsInt e)) as [c|] eqn:C; [|left; exact I]. apply find_out_sound in C. simpl in C. rewrite X in C. cbn [bind].
+    destruct v as [z|vs]; simpl in C; subst c; [left; exact I|].
+    apply set_related'; auto. now rewrite neat_eval,rest_of_eval,X.
 Qed.
 
 (* Calls are taken by their promises. *)
@@ -297,22 +309,23 @@ Proof.
   - now rewrite (IHe O).
   - now rewrite (IHe O).
   - apply andb_true_iff in O as [O1 O2]. now rewrite (IHe1 O1),(IHe2 O2).
+  - now rewrite rest_of_eval,(IHe O).
   - apply andb_true_iff in O as [O1 O2]. now rewrite (IHe1 O1),(IHe2 O2).
 Qed.
 Lemma results_related p who j args xs r : given xs = inputs p -> facts_at en r (gives p) ->
   Forall2 (maybe den) args xs -> nth_error (answers en who xs) (position en j) = Some r ->
   length r = length xs -> Forall (fun x => known (enter [x]) 0 = true) r ->
   (forall i v, nth i xs None = Some v -> nth i r None = Some v) ->
-  Forall2 (maybe den) (results p who args j 0 args) r.
+  Forall2 (maybe den) (results w p who args j 0 args) r.
 Proof.
   intros Gi Fa H N L K E. pose proof (den_args _ _ H) as D.
   assert (G: forall k ax xx rr, Forall2 (maybe den) ax xx -> length rr = length xx -> Forall (fun x => known (enter [x]) 0 = true) rr ->
     (forall i v, nth i xx None = Some v -> nth i rr None = Some v) -> (forall i, i < length rr -> nth i rr None = nth (k+i) r None) ->
-    Forall2 (maybe den) (results p who args j k ax) rr).
+    Forall2 (maybe den) (results w p who args j k ax) rr).
   { intros k ax xx rr Hx. revert k rr. induction Hx as [|a x ax xx AX Hx IH]; intros k rr L' K' E' N'.
     - destruct rr; [constructor|discriminate].
     - destruct rr as [|y rr]; [discriminate|]. pose proof (N' 0 ltac:(simpl; lia)) as N0. rewrite Nat.add_0_r in N0. simpl in N0.
-      assert (R: Forall2 (maybe den) (results p who args j (Datatypes.S k) ax) rr).
+      assert (R: Forall2 (maybe den) (results w p who args j (Datatypes.S k) ax) rr).
       { apply IH; auto; [now inversion K'| |].
         - intros i v V. exact (E' (Datatypes.S i) v V).
         - intros i I. specialize (N' (Datatypes.S i) ltac:(simpl; lia)). simpl in N'. rewrite N'. f_equal. lia. }
@@ -320,7 +333,7 @@ Proof.
       + destruct x as [x|]; simpl in AX; [|tauto]. specialize (E' 0 x eq_refl). simpl in E'. subst y. exact AX.
       + pose proof (Forall_inv K') as KY. unfold known in KY. destruct y as [y|]; [|discriminate].
         destruct (built p k) as [e|] eqn:B.
-        * cbn [maybe]. rewrite (built_right p args xs r k e H Gi Fa E B),fill_nth. now rewrite <-N0.
+        * cbn [maybe]. rewrite neat_eval,(built_right p args xs r k e H Gi Fa E B),fill_nth. now rewrite <-N0.
         * cbn [maybe eval]. rewrite D,N. simpl. now rewrite <-N0. }
   apply (G 0 args xs r); auto.
 Qed.
@@ -331,7 +344,7 @@ Proof.
   destruct (chosen_sound _ _ _ _ H C) as (I1&M&A). destruct (promised _ _ _ I1 M A) as (Re&Co&Ro).
   unfold follow. rewrite Re. cbn [bind]. pose proof (den_args _ _ H) as D.
   assert (G: forall j, RO (Forall2 (Forall2 (maybe den)))
-     (let* there := find_out w (Has who args j) in Good (if there then [results p who args j 0 args] else []))
+     (let* there := find_out w (Has who args j) in Good (if there then [results w p who args j 0 args] else []))
      (Good (match nth_error (answers en who xs) (position en j) with Some r => [r] | None => [] end))).
   { intros j. destruct (find_out w (Has who args j)) as [b|] eqn:F; [|left; exact I]. apply find_out_sound in F.
     cbn [holds] in F. rewrite D in F. cbn [bind]. destruct (nth_error _ _) as [r|] eqn:N; subst b; apply outs_good; [|constructor].

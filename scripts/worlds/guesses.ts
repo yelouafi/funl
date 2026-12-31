@@ -371,6 +371,15 @@ export function measures(
   const single = [...integers, ...others.map(size)];
   // `n: any` or `n: even` may be a number all the same.
   const unsure = others.filter((of) => !needs.some((claim) => same(claim, integer(of, false))));
+  // With a type about other values, as in `n: size_of(waiting)`, that is mostly why it is there.
+  const isTold = (of: Term): boolean =>
+    needs.some(
+      (claim) =>
+        claim.kind === "accepted" &&
+        claim.args.length > 1 &&
+        claim.args.some((argument) => same(argument, of)),
+    );
+  const [counts, tuples] = [unsure.filter(isTold), unsure.filter((of) => !isTold(of))];
   const pairs = <T>(make: (left: Term, right: Term) => T, among: readonly Term[]): T[] =>
     among.flatMap((left) =>
       among.filter((right) => right !== left).map((right) => make(left, right)),
@@ -405,6 +414,7 @@ export function measures(
   const isPart = ([tuple]: readonly [Term, Term]): boolean => tuple.kind === "part";
   return [
     ...single.map((term) => [term]),
+    ...counts.map((term) => [term]),
     ...others.map((other) => [length(other)]),
     ...pairs((left, right) => [minus(left, right)], integers),
     ...others.flatMap((left) => integers.map((right) => [minus(length(left), right)])),
@@ -415,7 +425,7 @@ export function measures(
     ...sums(single),
     ...pairs((left, right) => [left, right], single),
     ...among(integers).map(([left, right]) => [apart(left, right)]),
-    ...unsure.map((term) => [term]),
+    ...tuples.map((term) => [term]),
     // A list that is worked off, and may get longer only when a count goes down. The count may
     // have a type of its own, such as `n: closed(seen)`.
     ...[...integers, ...unsure].flatMap((count) =>

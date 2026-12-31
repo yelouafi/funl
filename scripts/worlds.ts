@@ -1,7 +1,7 @@
 // Check a funl program with the proved checker.
 // node scripts/worlds.ts FILE [SECONDS], or - to read the program from standard input
 import { readFileSync } from "node:fs";
-import { ParseError } from "../src/source.ts";
+import { ParseError, ScopeError } from "../src/source.ts";
 import { isSearchStopped, limitSearch } from "./worlds/core.ts";
 import { explain, neverAnswers } from "./worlds/explain.ts";
 import { isFine, proveProgram } from "./worlds/prove.ts";
@@ -48,7 +48,7 @@ function proofsOf(program: string): readonly Proof[] {
   try {
     return proveProgram(program, undefined, showProgress);
   } catch (error) {
-    if (!(error instanceof ParseError)) throw error;
+    if (!(error instanceof ParseError || error instanceof ScopeError)) throw error;
     console.error(error.message);
     process.exit(2);
   }

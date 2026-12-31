@@ -45,6 +45,8 @@ type Step =
       readonly index: number;
       readonly result: number;
     }
+  /** The result is `all { i: int; i > 0; tuple[i] }`: all items but the first. */
+  | { readonly kind: "tail"; readonly tuple: number; readonly result: number }
   | { readonly kind: "or"; readonly left: Goal; readonly right: Goal }
   | { readonly kind: "and"; readonly goals: readonly Goal[] }
   | {
@@ -89,7 +91,8 @@ export type Term =
   | { readonly kind: "constant"; readonly value: bigint }
   | { readonly kind: "tuple"; readonly items: readonly Term[] }
   | { readonly kind: "part"; readonly tuple: Term; readonly index: Term }
-  | { readonly kind: "length" | "size"; readonly of: Term }
+  /** The rest is a tuple without its first item. */
+  | { readonly kind: "length" | "size" | "rest"; readonly of: Term }
   | {
       readonly kind: "arithmetic";
       readonly operator: Operator;
@@ -193,6 +196,8 @@ function goalText(goal: Goal, targets: Targets): string {
       return `(number ${goal.place})`;
     case "item":
       return `(item ${goal.tuple} ${goal.index} ${goal.result})`;
+    case "tail":
+      return `(tail ${goal.tuple} ${goal.result})`;
     case "or":
       return `(or ${text(goal.left)} ${text(goal.right)})`;
     case "and": {
@@ -227,6 +232,8 @@ function termText(term: Term): string {
       return `(len ${termText(term.of)})`;
     case "size":
       return `(size ${termText(term.of)})`;
+    case "rest":
+      return `(rest ${termText(term.of)})`;
     case "join":
       return `(join ${termText(term.left)} ${termText(term.right)})`;
     case "arithmetic":
@@ -383,6 +390,8 @@ class Answers {
         return { kind: "length", of: this.termOf(first) };
       case "size":
         return { kind: "size", of: this.termOf(first) };
+      case "rest":
+        return { kind: "rest", of: this.termOf(first) };
       case "join":
         return { kind: "join", left: this.termOf(first), right: this.termOf(second) };
       case "op": {
@@ -452,7 +461,16 @@ function reasonOf(text: string): Reason {
 const known = new Map<string, Tree>();
 const mostKnown = 5_000;
 class GaveUp extends Error {}
-const tooDeep = "the checker ran out of stack";
+/** What the checker may say when it stops for a reason of its own, and what to call it. */
+const checkerStops: ReadonlyMap<string, string> = new Map([
+  ["error: stack overflow", "the checker ran out of stack"],
+  // The fast version is exact only up to 2^53.
+  ["error: a number is too large", "a number is too large for the search"],
+]);
+function giveUpIfStopped(said: string): void {
+  const why = checkerStops.get(said);
+  if (why !== undefined) throw new GaveUp(why);
+}
 const outOfTime = "error: out of time";
 let questionsLeft = Infinity;
 let searchEnds = Infinity;
@@ -551,7 +569,7 @@ function ask(request: string, patience?: { readonly most: number }): Tree {
     throw new GaveUp();
   }
   // A search that goes too deep has no answer, like one that takes too long.
-  if (text === "error: stack overflow") throw new GaveUp(tooDeep);
+  giveUpIfStopped(text);
   if (text.startsWith("error:")) throw new Error(`The checker said: ${text}`);
   const answer = parseTree(text);
   if (known.size >= mostKnown) known.clear();
@@ -688,7 +706,7 @@ export function approveAll(code: readonly Relation[]): boolean {
     const whole = list(texts.slice(at));
     if (approvedCode.has(whole)) continue;
     const said = checker.answer(`(approve ${texts[at] ?? ""} ${rest})`);
-    if (said === "error: stack overflow") throw new GaveUp(tooDeep);
+    giveUpIfStopped(said);
     if (said !== "true") return false;
     approvedCode.add(whole);
   }

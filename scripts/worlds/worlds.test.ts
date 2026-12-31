@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
+import { Machine, parse } from "../../src/index.ts";
+import { ScopeError } from "../../src/source.ts";
 import { compare } from "./compare.ts";
 import { approveAll, limitSearch } from "./core.ts";
 import { explain } from "./explain.ts";
@@ -22,8 +24,77 @@ const ints = `ints(xs: any)<decides> :=
     if (xs = ()) then { 0 } else { often(k, xs[1]) + (if (xs[0] = k) then { 1 } else { 0 }) };
   same(k: any, xs: any) :=
     ((ys: ints)<decides> => { int[k]; ints[xs]; often(k, ys) = often(k, xs); ys });`;
+/** All items but the first, and what is nearly that. */
+const rests = `rest(xs: tuple) := all { i: int; i > 0; xs[i] };
+  looked(xs: tuple) := all { exists i { i > 0; xs[i] } };
+  turned(xs: tuple) := all { exists i { 0 < i; xs[i] } };
+  later(xs: tuple) := all { i: int; i > 1; xs[i] };
+  whole(xs: tuple) := all { i: int; i >= 0; xs[i] };
+  placed(xs: tuple) := all { i: int; i > 0; (xs[i], i) };
+  places(xs: tuple) := all { i: int; i > 0; xs[i]; i };
+  twice(xs: tuple) := all { i: int; i > 0; xs[i]; xs[i] };
+  numbers(xs: tuple) := all { i: int; i > 0; int[xs[i]] };
+  above(xs: tuple, n: int) := all { i: int; i > n; xs[i] };
+  same(xs: tuple, y: any) := all { i: int; i > 0; y = xs[i]; y };`;
+/** Lists whose items are tested, and their sums. */
+const sums = `${flat}
+  rest(xs: tuple) := all { i: int; i > 0; xs[i] };
+  block(size: nat, used := (0 | 1)) := (size, used);
+  total(bs: list(block)): nat := if (b := bs[0]) then { b[0] + total(rest(bs)) } else { 0 };
+  as_large(bs: any) :=
+    ((cs: list(block))<decides> => { list(block)[bs]; total(cs) = total(bs); cs });`;
+/** Loops that are nearly all items but the first, and get stuck where they aren't. */
+const noRests: Readonly<Record<string, string>> = {
+  "an index from outside": "i: int; r := all { i > 0; xs[i] }; i = a; r[1]",
+  "an item from outside": "z: int; r := all { i: int; i > 0; xs[i] = z }; z = a; r[1]",
+  "a zero from outside": "z: int; r := all { i: int; i > z; xs[i] }; z = a; r[1]",
+  "a condition on other values": "r := all { i: int; i > 0; a = b; xs[i] }; r[1]",
+  "an item that is also the zero": "r := all { i: int; z: int; z = 0; i > z; xs[i] = z }; r[1]",
+};
 /** Programs of which every function is proved. */
 const proved: Readonly<Record<string, string>> = {
+  "all items but the first, and what is nearly that": `${rests} rest((1, 2, 3))`,
+  "that a sum stays the same, whatever part of a list is changed": `${sums}
+    same(bs: list(block)): as_large(bs) := bs;
+    again(bs: list(block)): as_large(bs) := if (b := bs[0]) then { (b,) + rest(bs) } else { bs };
+    split(bs: list(block))<decides>: as_large(bs) :=
+      { b := bs[0]; b[0] >= 2; ((2, 1), (b[0] - 2, 0)) + rest(bs) };
+    all { split[((3, 0), (5, 1))] }`,
+  "that a list is equal to its copy": `
+    ints(xs: tuple)<decides> := for (x: xs) { int[x] };
+    tail(xs: tuple): tuple := all { i: int; i > 0; xs[i] };
+    copy(s: ints): ints := if (e := s[0]) then { (e,) + copy(tail(s)) } else { () };
+    same(s: any) := ((u: int)<decides> => { ints[s]; copy(s) = s; u });
+    copies(s: ints): same(s) := if (s[0]) then { copies(tail(s)) } else { 0 };
+    0`,
+  "that what a cache holds is what is computed": `
+    nat(n: int)<decides> := { n >= 0; n };
+    slow(k: nat): nat := if (k = 0) then { 1 } else { slow(k - 1) + slow(k - 1) };
+    entry(k: nat, v: nat)<decides>: any := { v = slow(k); (k, v) };
+    list(t: type) := ((xs: tuple)<decides> => for (x: xs) { t[x] });
+    right(k: any) := ((v: nat)<decides> => { nat[k]; v = slow(k); v });
+    rest(xs: tuple) := all { i: int; i > 0; xs[i] };
+    get(k: nat, cache: list(entry)): right(k) :=
+      if (e := cache[0]) then { if (e[0] = k) then { e[1] } else { get(k, rest(cache)) } } else { slow(k) };
+    get(3, ((2, 4), (3, 8)))`,
+  "a loop with a count that goes down, whatever happens to the number": `
+    nat(n: int)<decides> := { n >= 0; n };
+    steps(n: nat, left: nat): nat := if (left = 0) then { n } else { steps(if (n > 100) then { n - 10 } else { n * 3 + 1 }, left - 1) };
+    steps(7, 20)`,
+  "that the parts add up": `${flat}
+    rest(xs: tuple) := all { i: int; i > 0; xs[i] };
+    min(a: int, b: int): int := if (a < b) then { a } else { b };
+    sum(xs: list(nat)): nat := if (x := xs[0]) then { x + sum(rest(xs)) } else { 0 };
+    adds_up_to(n: any) := ((parts: list(nat))<decides> => { nat[n]; sum(parts) = n; parts });
+    split(n: nat, widths: list(nat)): adds_up_to(n) := if (w := widths[0])
+      then { here := min(n, w); (here,) + split(n - here, rest(widths)) } else { (n,) };
+    split(9, (3, 4))`,
+  "a function that joins two items until there is one less": `${sums}
+    join(bs: list(block))<decides>: list(block) := { a := bs[0]; b := bs[1];
+      if (a[1] = 0; b[1] = 0) then { ((a[0] + b[0], 0),) + rest(rest(bs)) }
+      else { (a,) + join[rest(bs)] } };
+    tidy(bs: list(block)): list(block) := if (joined := join[bs]) then { tidy(joined) } else { bs };
+    tidy(((4, 1), (5, 0), (6, 0)))`,
   "what a type says of a function that calls itself": `${ints}
     insert(k: int, x: int, xs: ints): same(k, (x, xs)) :=
       if (xs = ()) then { (x, ()) } else {
@@ -437,6 +508,10 @@ down[3]`,
 };
 /** Functions named f that a type does not make right. */
 const untrue: Readonly<Record<string, string>> = {
+  "loses the first item of a list": `${sums} f(bs: list(block)): as_large(bs) := rest(bs); 0`,
+  "changes the item that it puts in front": `${sums}
+    f(bs: list(block)): as_large(bs) :=
+      if (b := bs[0]) then { ((b[0] + 1, b[1]),) + rest(bs) } else { bs }; 0`,
   "builds what the type does not accept": `list(xs: any)<decides> :=
       if (xs = ()) then { xs } else { exists h, t { xs = (h, t); int[h]; list[t]; xs } };
     f(xs: list): list := (xs, xs); 0`,
@@ -815,6 +890,7 @@ describe("the proved checker", () => {
 
   it.each(Object.entries({ ...untrue, ...untrueMade }))(
     "does not prove a function that %s",
+    { timeout: 60_000 },
     (_, source) => {
       expect(outcomeOf(source)).not.toBe("proved");
     },
@@ -835,6 +911,22 @@ describe("the proved checker", () => {
   });
 
   const slow = { timeout: 60_000 };
+  it.each(Object.entries(noRests))("doesn't take a loop for the rest: %s", slow, (_, body) => {
+    const source = `f(a: int, b: int): int := { xs := (4, 5, 6); ${body} }; f(1, 2)`;
+    const [proof] = proveProgram(source);
+    expect(new Machine(parse(source)).run(10_000).status).toBe("stuck");
+    expect(proof?.outcome.kind).not.toBe("proved");
+  });
+  it("takes only a loop over all items but the first for that", slow, () => {
+    const source = `${rests} 0`;
+    const proofs = proveProgram(source);
+    const found = proofs.filter((proof) =>
+      explain(source, proof, proofs).includes("the result = the rest of"),
+    );
+    expect(found.map(({ name }) => name)).toEqual(["rest", "looked", "turned"]);
+    // The first calls that are tried have no more than one item, which tells little here.
+    expect(proofs.flatMap((proof) => compare(source, proof, 300).problems)).toEqual([]);
+  });
   it("does not read a function that is given as a tuple", () => {
     const source = "f(t: type, x: t): any := x; f[int, 3]";
     const [f] = proveProgram(source);
@@ -876,6 +968,16 @@ describe("the proved checker", () => {
     expect(text).toMatch(
       /WRONG: f\[.*\n {2}line 3: `: cell`, at `c <= 2` in line 1\n.*\nthe program/,
     );
+  }, 60_000);
+  it("refuses a program with a name that nothing binds, as the Machine does", () => {
+    expect(() => proveProgram("f(x: int): int := x + y; 0")).toThrow(ScopeError);
+  });
+  it("proves the others where a function runs for too long", () => {
+    const source = `down(n: int): int := if (n > 0) then { down(n - 1) } else { 0 };
+      f(n: int): int := if (n = 100000000000000000000) then { 0[0] } else { down(1000000000) }; 0`;
+    const kinds = proveProgram(source).map(({ name, outcome }) => [name, outcome.kind]);
+    expect(kinds).toContainEqual(["down", "proved"]);
+    expect(kinds).not.toContainEqual(["f", "proved"]);
   }, 60_000);
   it("names the step in a type of a type, and says when no call was found", () => {
     const source = `cell(c: int)<decides> := { 0 <= c; c <= 2; c };

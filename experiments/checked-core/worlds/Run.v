@@ -60,6 +60,9 @@ Definition enact_val e (s:frame val) : out (list (frame val)) :=
       | Some (Int _),_ => stop NotATuple
       | _,_ => stop Waiting
       end
+  | Tail x y =>
+      match s x with
+      | Some (Tup vs) => set_val s y (Tup (tl vs)) | Some (Int _) => stop NotATuple | None => stop Waiting end
   end.
 
 Definition proc := row val -> out (list (row val)).
