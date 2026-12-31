@@ -18,6 +18,8 @@ export interface Store {
   /** Local proxy ID -> ID in the immediately enclosing search's store. */
   readonly outerVariables: Map<VariableId, VariableId>;
   nextId: number;
+  /** The cells bound since `forgetBindings`, for the trace: each step begins with it. */
+  readonly newlyBound: VariableId[];
   /**
    * Each reference's current value. Like cells, the heap belongs to the branch:
    * a fork copies it, so writes in a failing branch disappear with the branch.
@@ -50,6 +52,7 @@ export function createStore(
     cells: new Map(),
     outerVariables: new Map(),
     nextId: 0,
+    newlyBound: [],
     heap: new Map(),
     refs,
     written: new Set(),
@@ -63,6 +66,8 @@ export function cloneStore(store: Store, world: WorldHolder | null = null): Stor
     ...store,
     cells: new Map(store.cells),
     outerVariables: new Map(store.outerVariables),
+    // The copy belongs to another branch, whose own steps are still to come.
+    newlyBound: [],
     heap: new Map(store.heap),
     written: new Set(store.written),
     world: world ?? store.world,
@@ -133,9 +138,11 @@ function variablesIn(value: Value): VariableId[] {
 /** Import outer cells as rigid proxies. Stable IDs let pending operations keep
  * their references while information arrives from the enclosing computation. */
 function outerImporter(source: Store, destination: Store) {
-  const localIds = new Map([...destination.outerVariables].map(([inner, outer]) => [outer, inner]));
+  // Most refreshes copy nothing, so the ids are only turned around when something is.
+  let localIds: Map<VariableId, VariableId> | null = null;
   let changed = false;
   function copyVariable(outerId: VariableId): Variable {
+    localIds ??= new Map([...destination.outerVariables].map(([inner, outer]) => [outer, inner]));
     const existing = localIds.get(outerId);
     if (existing !== undefined) return { kind: "variable", id: existing };
     const outer = cellAt(source, outerId);
@@ -152,6 +159,7 @@ function outerImporter(source: Store, destination: Store) {
     // Only this inward synchronization may supply a rigid cell's binding.
     const copied = mapVariables(binding, copyVariable);
     destination.cells.set(innerId, { ...inner, binding: copied });
+    destination.newlyBound.push(innerId);
     changed = true;
   }
   return {
@@ -407,6 +415,12 @@ export function bindVariable(store: Store, variable: Variable, value: Value): vo
   const cell = cellAt(store, variable.id);
   if (cell.binding !== null) throw new Error("Only an unbound variable may be bound.");
   store.cells.set(variable.id, { ...cell, binding: value });
+  store.newlyBound.push(variable.id);
+}
+
+/** Note bindings from here on. */
+export function forgetBindings(store: Store): void {
+  store.newlyBound.length = 0;
 }
 
 /** Only tuple edges participate: a closure may capture its own binding. */

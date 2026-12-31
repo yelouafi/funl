@@ -135,7 +135,9 @@ function currentNames(atom: Atom): readonly string[] {
 
 /** The vars a step reads when it resolves its names, in source order. */
 export function immediateReads(expression: Expression): readonly string[] {
-  return [...new Set(immediateAtoms(expression).flatMap(currentNames))];
+  const names = immediateAtoms(expression).flatMap(currentNames);
+  // This runs at every step, and most steps read none.
+  return names.length < 2 ? names : [...new Set(names)];
 }
 
 /**

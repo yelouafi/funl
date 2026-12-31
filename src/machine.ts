@@ -28,20 +28,21 @@ import type {
   VariableId,
 } from "./runtime.ts";
 import {
+  answerImporter,
+  assignFrame,
   captureEnvironment,
+  captureHeap,
   cloneStore,
   createStore,
   dereference,
+  forgetBindings,
   formatValue,
   freshVariable,
-  answerImporter,
-  assignFrame,
-  captureHeap,
   handOverHeap,
   rebaseHeap,
-  resolveValue,
   refName,
   refreshOuterBindings,
+  resolveValue,
 } from "./store.ts";
 import type { Store } from "./store.ts";
 import type { SourceRange } from "./source.ts";
@@ -350,6 +351,7 @@ function createSearch(
     nextTaskId: 0,
     nextRound: 0,
     successes: 0,
+    innermostMessage: "",
     taken: 0,
     depth,
     limits,
@@ -496,12 +498,6 @@ function refreshSearch(state: SearchState, outerStore: Store): void {
   }
 }
 
-function innermostMessage(event: StepEvent): string {
-  let inner = event;
-  while (inner.searchEvent) inner = inner.searchEvent;
-  return inner.message;
-}
-
 /** Failed, broken and pruned branches never run or change again. */
 function isFinished(branch: Branch): boolean {
   return branch.status === "failed" || branch.status === "error" || branch.status === "pruned";
@@ -538,6 +534,7 @@ function cloneSearch(state: SearchState, world: WorldHolder | null = null): Sear
     nextTaskId: state.nextTaskId,
     nextRound: state.nextRound,
     successes: state.successes,
+    innermostMessage: state.innermostMessage,
     taken: state.taken,
     depth: state.depth,
     limits: state.limits,
@@ -684,7 +681,8 @@ function stepBranch(state: SearchState, branch: Branch): StepEvent {
 
   // Inner searches never bind cells of the enclosing branch, and refreshed rigid
   // proxies are synchronized before this point, so only this step's work is reported.
-  const unboundBefore = unboundCells(branch.store);
+  const cellsBefore = branch.store.nextId;
+  forgetBindings(branch.store);
   let choiceAllowed = true;
   // Only actual heap operations wait for the turn; work that merely might use
   // references, such as starting a search, runs as it would without it.
@@ -820,13 +818,14 @@ function stepBranch(state: SearchState, branch: Branch): StepEvent {
           // Name only this search and the innermost step: deep recursion
           // through f(x) nests a check per call, and a prefix per level
           // would grow each message with the depth.
-          message: `${search.kind} · ${event.branchId}: ${innermostMessage(event)}`,
+          message: `${search.kind} · ${event.branchId}: ${search.innermostMessage}`,
           source: event.source,
           taskId: current.id,
           bodyStart: current.opensBody,
           frame: current.frame,
           internal: event.internal,
           searchEvent: event,
+          innermostMessage: search.innermostMessage,
           searchKind: search.kind,
         });
       }
@@ -1109,7 +1108,7 @@ function stepBranch(state: SearchState, branch: Branch): StepEvent {
       bodyStart: current.opensBody,
       frame: current.frame,
       internal,
-      unboundBefore,
+      cellsBefore,
     });
     if (decidedSearch) decidedSearch.decidedAt = event.step;
     return event;
@@ -2200,17 +2199,19 @@ interface EventDetails {
   readonly taskId?: number | null;
   readonly internal?: boolean;
   readonly searchEvent?: StepEvent;
+  readonly innermostMessage?: string;
   readonly searchKind?: SearchKind;
   readonly bodyStart?: boolean;
   readonly frame?: string | null;
-  /** Unbound cells before the step; any of them now bound is reported. */
-  readonly unboundBefore?: ReadonlySet<number>;
+  /** The first cell number that was free before the step; an older cell that it bound is reported. */
+  readonly cellsBefore?: number;
   readonly world?: WorldRequest;
 }
 
 function recordEvent(state: SearchState, branch: Branch, details: EventDetails): StepEvent {
   state.steps++;
   const internal = details.internal ?? false;
+  const boundNow = olderCellsBound(branch.store, details.cellsBefore);
   const event = {
     step: state.steps,
     branchId: branch.id,
@@ -2222,8 +2223,8 @@ function recordEvent(state: SearchState, branch: Branch, details: EventDetails):
     source: details.source ?? null,
     taskId: details.taskId ?? null,
     internal,
-    bound: newlyBound(branch.store, details.unboundBefore),
-    changed: changedCells(branch.store, details.unboundBefore),
+    bound: boundNow.map((id) => ({ id, name: branch.store.cells.get(id)?.name ?? "" })),
+    changed: changedCells(branch.store, new Set(boundNow)),
     // Fork children inherit the parent's fork event as their last step.
     branchStart: branch.lastStep === null || branch.lastStep.branchId !== branch.id,
     bodyStart: details.bodyStart ?? false,
@@ -2232,13 +2233,16 @@ function recordEvent(state: SearchState, branch: Branch, details: EventDetails):
     ...(details.searchKind ? { searchKind: details.searchKind } : {}),
     ...(details.world ? { world: details.world } : {}),
   };
+  state.innermostMessage = details.innermostMessage ?? event.message;
   branch.lastStep = event;
   if (!internal) branch.lastVisibleStep = event;
   return event;
 }
 
-function unboundCells(store: Store): ReadonlySet<number> {
-  return new Set([...store.cells].flatMap(([id, cell]) => (cell.binding === null ? [id] : [])));
+/** The cells that are older than the step and were bound in it, in the order they were made. */
+function olderCellsBound(store: Store, cellsBefore: number | undefined): readonly VariableId[] {
+  if (cellsBefore === undefined) return [];
+  return store.newlyBound.filter((id) => id < cellsBefore).sort((one, other) => one - other);
 }
 
 /**
@@ -2247,14 +2251,7 @@ function unboundCells(store: Store): ReadonlySet<number> {
  * value reaches such a cell through aliases and tuple parts. Only steps that
  * bind something are walked, each cell once.
  */
-function changedCells(
-  store: Store,
-  unboundBefore: ReadonlySet<number> | undefined,
-): StepEvent["changed"] {
-  if (unboundBefore === undefined) return [];
-  const boundNow = new Set(
-    [...unboundBefore].filter((id) => (store.cells.get(id)?.binding ?? null) !== null),
-  );
+function changedCells(store: Store, boundNow: ReadonlySet<VariableId>): StepEvent["changed"] {
   if (boundNow.size === 0) return [];
   // Per cell: whether its value reaches a cell bound in this step, and the
   // unbound cell it reads as when it is a chain of aliases (null otherwise).
@@ -2311,15 +2308,4 @@ function changedCells(
     changed.push({ id, name: cell.name, unknownAs });
   }
   return changed;
-}
-
-function newlyBound(
-  store: Store,
-  unboundBefore: ReadonlySet<number> | undefined,
-): StepEvent["bound"] {
-  if (unboundBefore === undefined) return [];
-  return [...unboundBefore].flatMap((id) => {
-    const cell = store.cells.get(id);
-    return cell && cell.binding !== null ? [{ id, name: cell.name }] : [];
-  });
 }

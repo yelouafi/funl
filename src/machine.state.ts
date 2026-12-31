@@ -241,6 +241,8 @@ export interface SearchState {
   nextRound: number;
   /** Successes so far that had their turn with the heap, to order handoffs. */
   successes: number;
+  /** What the last step said, or the innermost step where that ran a search. */
+  innermostMessage: string;
   /** A for's alternatives before this index are done: failed, or taken by the for. */
   taken: number;
   /** How many searches enclose this one; the program's own search is 0. */
