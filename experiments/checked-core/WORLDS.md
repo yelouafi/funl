@@ -1024,7 +1024,7 @@ What is left mostly needs a fact that only induction gives, so the author has to
 - **The agenda is then proved whole**: booking a meeting keeps the agenda in order and adds its length to the busy time, and the first gap is free. It took one line that says which meeting comes first after
   booking, and a small recursive function that says that what is over before the first meeting is in the way of none.
 - The search tree is not. Its order has to be said with the largest and the smallest key, and with what `put` does to these. Each is proved of a tree, but all of it together for `put` is too many cases:
-  the search didn't end in 200 seconds.
+  it isn't proved with 1,500 seconds for the search either.
 
 The other four I left as they are.
 
