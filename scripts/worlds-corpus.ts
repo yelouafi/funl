@@ -15,6 +15,7 @@ import {
   typedUnseen,
   unseen,
 } from "./worlds/examples.ts";
+import { limitSearch } from "./worlds/core.ts";
 import { proveProgram } from "./worlds/prove.ts";
 
 const showAll = process.argv.includes("--all");
@@ -46,7 +47,11 @@ const totals = { proved: 0, refused: 0, unsupported: 0 };
 let runs = 0;
 let problems = 0;
 for (const { name, source } of sources) {
-  for (const proof of proveProgram(source)) {
+  // Some checks of functions that can't be proved never come to an end.
+  limitSearch(60);
+  const proofs = proveProgram(source);
+  limitSearch(Infinity);
+  for (const proof of proofs) {
     const { definition, outcome } = proof;
     const key =
       definition === undefined

@@ -31,6 +31,9 @@ export const equal = (left: Term, right: Term, truth = true): Claim => ({
 export const integer = (of: Term, truth = true): Claim => ({ kind: "integer", of, truth });
 /** In `item`, place 0 is the item and place k + 1 is the outer place k. */
 export const each = (of: Term, item: Claim): Claim => ({ kind: "each", of, item, truth: true });
+/** How many lists deep a claim speaks: 2 for the items of the items. */
+export const nesting = (claim: Claim): number =>
+  claim.kind === "each" ? 1 + nesting(claim.item) : 0;
 
 const text = (value: unknown): string =>
   JSON.stringify(value, (_, inner: unknown) => (typeof inner === "bigint" ? `${inner}n` : inner));

@@ -422,11 +422,19 @@ an answer, then the body gave it. First it looks into calls whose arguments are 
 that are one step away from these.
 
 Looking into calls makes many more cases. So it comes last, with a limit on their number, and only where a type of the function, or of one that it calls,
-runs an ordinary function. That makes a difference that an author can see: `len((0, xs)) > len(xs)` in a body is proved only if some type there runs a function, `len` or another. In
-return, programs without such types are searched as before, and as fast.
+says something about other values, as `fewer(xs)` does, or runs an ordinary function. That makes a difference that an author can see: `len((0, xs)) > len(xs)` in a body is proved only if there is such a type. In
+return, programs without them are searched as before, and as fast.
 
 A function that speaks of itself in its own type isn't covered: the type has to come from earlier functions. That also
 rules out that a lemma is used to prove itself, other than by recursion on something smaller.
+
+**What helps a proof**, as the twelfth newcomer found out the hard way:
+
+- Write a function that a property is about as a recursion on the rest of the list, `rest(xs: tuple) := all { i: int; i > 0; xs[i] }`, and not as a `for`. Every proof about lists that they got needed this.
+- If a loop ends because of something that has to be computed, give it along as a parameter whose type says what it is: `n: size_of(ns)`.
+- If a property is true because it is true for the rest, call the lemma for the rest. One lemma for each case is often proved where one for all isn't.
+- All functions share the time. To work on one, leave out what doesn't matter for it, or give more seconds: `npm run prove -- FILE 900`.
+- The case that is shown is where the search stopped. It may be an easy one, such as the empty list, and what is missing is elsewhere.
 
 **Equations.** Equal arguments give equal results, so with m = n + 1, `tri(m - 1)` is `tri(n)`. In a world, all values that are
 known to be equal are written as the simplest of them ([`Equal.v`](worlds/Equal.v)), and the same call is then only one call. Two
@@ -945,7 +953,47 @@ The other 3 mistakes were only seen because the program's own example goes wrong
 - 3 are about what a `for` gives. That one `for` undoes another isn't seen, while for a function that calls itself with the rest of the list it is.
   I tried to treat each `for (x: xs)` as such a function. It proved an example of mine, no program of a newcomer, and
   broke two tests, so I took it out again,
-- 1, the duel, only needs more time for one of its functions.
+- 1, the duel, was stuck because the checker looked into calls only where a type calls a function by name. That is repaired. One of its functions still takes too long.
+
+Then the newcomer got the checker and could change each program three times. I expected 6 whole programs.
+
+| Whole programs proved, of 16          | tenth newcomer | twelfth newcomer |
+| ------------------------------------- | -------------- | ---------------- |
+| as first stated                       | 1              | 1                |
+| after at most 3 changes by the author | 4              | **8**            |
+
+What is proved: toppling loses only what falls over the edge, and **the sand pile comes to rest**, however high it is. A patch made by `diff(old, new)` turns `old` into `new`. Inserting a key in the hash set
+damages no other. No bubble is lost uncounted, and none is left to pop. The countdown game ends, and a van leaves no parcel behind that would fit. The properties are the ones stated at first, or stronger. The price was in the code: `for` became
+recursion, sizes are given along, and the countdown game got another algorithm.
+
+I ran all eight again with the final version: 32 seconds to five minutes each. I also put a mistake of my own into each of them and removed the examples. None of
+these is proved, and 7 of the 8 are shown with a call, such as `topple[(1,), 0]`.
+
+For the other 8 the newcomer proved the parts, and what puts them together took too long: `duel` is four lines that call a proved `turn`. They believe that all these properties are true.
+"When it failed, I was guessing about its speed, not learning anything about my program." In their words:
+
+- **For finding mistakes: "yes, clearly."** Of the calls that it finds: "Those are better test cases than mine", for a type of 2 to 14 lines.
+- **For proofs: "only for something that really matters."** "What works is impressive", but most loops had to become recursion, and one only guesses why something takes long.
+
+Some messages misled them, and say something else now: a call that was certainly wrong came with "the checker gave up here, which may not be the reason", and
+that a function "is not proved for" some arguments meant that no fitting promise was found.
+
+### Mistakes without proofs
+
+The newcomers valued the calls that go wrong more than the proofs. But the checker looked for such a call only after a proof had failed for a reason.
+Where the time was over, or where the type of the result wasn't proved, **it never looked**, though that needs no proof: the function runs on
+small arguments, and the Machine says whether its types accept them and whether it goes wrong. So what people liked best hung on what works least.
+
+Now every function that is not proved is tried. I ran the planted mistakes of three newcomers once more, with 5 seconds for the search for proofs:
+
+| Mistakes shown with a call of a function | before, 120 seconds | now, 5 seconds |
+| ---------------------------------------- | ------------------- | -------------- |
+| tenth newcomer                           | not run             | 13 of 17       |
+| eleventh newcomer                        | 7 of 16             | 12 of 16       |
+| twelfth newcomer                         | 13 of 16            | **16 of 16**   |
+
+A program takes about half a minute in this way, and up to three minutes. I had looked at these mistakes for the repair, so the numbers say little about others.
+A call that is shown is certain: the Machine ran it. None was shown in 67 right programs of the last two, counting the versions of a program. "No call that was tried goes wrong" says much less: some 200 small calls and changes of them went well.
 
 ### Right programs, made at random
 
@@ -1024,6 +1072,7 @@ for a call that goes wrong.
 
 ```sh
 npm run prove -- FILE [SECONDS]       # searched for 300 seconds, then up to 60 for the text on each function
+npm run prove -- FILE 5               # mostly to look for calls that go wrong
 node scripts/worlds-corpus.ts --all   # the guide and the catalogue
 node scripts/worlds-corpus.ts --examples   # the ordinary and the unseen programs
 node scripts/worlds-fuzz.ts 1 100     # 100 random programs from seed 1
@@ -1032,6 +1081,7 @@ node scripts/worlds-fuzz.ts 1 40 --tests   # 40 with types that are only a test
 node scripts/worlds-fuzz.ts 1 40 --values  # 40 with types that depend on a value
 node scripts/worlds-fuzz.ts 1 40 --loops   # 40 with loops that are nearly all items but the first
 node scripts/worlds-fuzz.ts 1 40 --ordinary   # 40 that are right, so all has to be proved
+node scripts/worlds-fuzz.ts 1 25 --hurried    # what is proved must have no call that goes wrong, also without time for proofs
 npx vp test run scripts               # examples and refusals
 sh experiments/checked-core/worlds/build.sh DIR   # Coq 8.18, js_of_ocaml
 ```

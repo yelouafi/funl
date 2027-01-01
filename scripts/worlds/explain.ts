@@ -11,6 +11,7 @@ import {
   isGivenUp,
   machineRun,
   nestedTooDeep,
+  canTell,
   rejectedByTypes,
   rowsFrom,
   samplesForEach,
@@ -24,7 +25,7 @@ import type { Claim, CorePromise, Count, Origin, Reason, Relation, Term, Value }
 import { fromLayout, inputCount, isMeant, toLayout } from "./groups.ts";
 import type { Layout } from "./groups.ts";
 import { argumentNames } from "./meaning.ts";
-import { impossible, unprovedCallee } from "./prove.ts";
+import { impossible, tooLong, unprovedCallee } from "./prove.ts";
 import type { Conditions, Definition } from "./meaning.ts";
 import type { Case, Proof, Refusal } from "./prove.ts";
 import { givesFunction, mainName } from "./translate.ts";
@@ -114,7 +115,7 @@ const reasons: Readonly<Record<Reason, string>> = {
   NotATuple: "something used as a tuple may be a number",
   OuterUnknown: "a condition or a loop may have to find the value of an outer name",
   WrongCount: "a part that has to give one answer may give none, or several",
-  NoDirection: "a call may have arguments that the function is not proved for",
+  NoDirection: "no promise of the function that is called was found to fit here",
   NotSmaller: "nothing was found that gets smaller at every recursive call",
   ManyAnswers: "a part may give several answers where one is expected",
   BrokenEffect: "the number of answers may differ from what is declared",
@@ -171,7 +172,7 @@ export function findCall(
     near = [],
   }: Search = {},
 ): { readonly finding: Finding | null; readonly tried: number } {
-  const { name, count, accepts, arity, assumed, backwards, special } = definition;
+  const { name, count, arity, assumed, backwards, special } = definition;
   if (assumed.length > 0 || special !== undefined) return { finding: null, tried: 0 };
   const callText = (args: readonly Value[], what: string): string => {
     if (name === mainName) return `it ${what}`;
@@ -212,8 +213,13 @@ export function findCall(
   const accepted = acceptedIn(source, definition, code);
   // The core language runs much faster, and the Machine has the last word.
   const quickly = acceptedIn(source, definition, code, true);
+  const accepts = definition.accepts.map((needs) =>
+    needs.filter((claim) => canTell(definition, code, claim)),
+  );
+  const areAllTold = accepts.flat().length === definition.accepts.flat().length;
   const isAccepted = (args: readonly Value[], by = accepted) =>
-    accepts.some((needs) => needs.every((claim) => holds(claim, args, by)));
+    accepts.some((needs) => needs.every((claim) => holds(claim, args, by))) &&
+    (areAllTold || !rejectedByTypes(source, definition, args));
   const mayBeWrong = (args: readonly Value[]): boolean => {
     if (layout === undefined) return true;
     const run = coreRun({ code, layout }, args);
@@ -231,7 +237,7 @@ export function findCall(
   };
   const tried: (readonly Value[])[] = [];
   const result = (finding: Finding | null) => ({ finding, tried: tried.length });
-  for (const args of rowsFrom(samplesForEach(definition, code, quickly, near))) {
+  for (const args of rowsFrom(samplesForEach({ ...definition, accepts }, code, quickly, near))) {
     // Without time no type accepts anything, and there may be millions of rows.
     if (tried.length >= most || isTimeOver()) break;
     if (isAccepted(args)) tried.push(args);
@@ -648,7 +654,20 @@ export function explain(source: string, proof: Proof, proofs: readonly Proof[]):
     if (outcome.what === givesFunction) return `${title}: ${givesFunction}`;
     const { what, at } = outcome;
     const where = at === undefined ? "" : `\n  ${originText(source, [at])}`;
-    return `${title}: not covered on its own: ${what}${where}`;
+    const reached = what === tooLong ? "not proved\n  " : "not covered on its own: ";
+    const said = `${title}: ${reached}${what}${where}`;
+    if (definition !== undefined) {
+      const { finding, tried } = findCall(source, definition, proof);
+      const callee = unprovedCallee(proof, proofs);
+      const reason =
+        callee === undefined
+          ? "the checker can't tell at which step"
+          : `the reason may be in ${titleOf(callee)}, which is not proved`;
+      return finding?.wrong === true
+        ? `${title}: WRONG: ${finding.text}\n  ${reason}`
+        : `${said}\n  ${callsText(finding, tried)}`;
+    }
+    return said;
   }
   if (definition === undefined) return `${title}: not covered`;
   if (outcome.kind === "proved") {
@@ -704,7 +723,7 @@ export function explain(source: string, proof: Proof, proofs: readonly Proof[]):
         ? own === null
           ? // The promises of its loops are taken as given, and one of those may be wrong.
             step.includes("\n")
-            ? `${step.split("\n", 1)[0]}\n  the checker gave up here, which may not be the reason`
+            ? `${step.split("\n", 1)[0]}\n  that this call goes wrong is certain, but it may be at another line`
             : "the checker can't tell at which step"
           : whyText(source, own)
         : `the reason may be in ${titleOf(callee)}, which is not proved`;
@@ -717,9 +736,12 @@ export function explain(source: string, proof: Proof, proofs: readonly Proof[]):
       "  is proved, but not that they accept nothing else",
       ...(why.startsWith("line ") || when === "" ? [`  ${why}`] : [`  ${when}`]),
     ].join("\n");
+  return `${title}: not proved\n  ${why}\n  ${callsText(finding, tried)}`;
+}
+/** What came of looking for a call that goes wrong, if there is none. */
+function callsText(finding: Finding | null, tried: number): string {
   const none =
     tried === 0 ? "no call that its types accept was found" : "no call that was tried goes wrong";
   const cut = isTimeOver() ? ", but the time to look for one ran out" : "";
-  const calls = `${finding === null ? none : `${finding.text}, but ${none}`}${cut}`;
-  return `${title}: not proved\n  ${why}\n  ${calls}`;
+  return `${finding === null ? none : `${finding.text}, but ${none}`}${cut}`;
 }

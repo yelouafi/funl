@@ -15,6 +15,7 @@ import {
   integer,
   moveAll,
   moveClaim,
+  nesting,
   outside,
   moveTerm,
   part,
@@ -25,13 +26,14 @@ import {
   upTo,
   propertiesIn,
 } from "./claims.ts";
-import { validateScope } from "../../src/ast.ts";
+import { freeVariables, validateScope } from "../../src/ast.ts";
 import { parse } from "../../src/index.ts";
 import type { Expression } from "../../src/index.ts";
 import type { SourceRange } from "../../src/source.ts";
 import {
   approveAll,
   complaint,
+  isSearchStopped,
   isTimeOver,
   isLookedInto,
   lookAtMost,
@@ -178,6 +180,18 @@ interface Proposal {
   readonly measure: readonly Term[];
 }
 
+/** Members that call each other as one relation, and where each of them is in it. */
+function joined(members: readonly Member[], known: Links) {
+  const [first] = members;
+  if (first === undefined) throw new Error("A group without members.");
+  const layouts = members.length === 1 ? [alone(first)] : layoutsOf(members);
+  const links = new Map([
+    ...known,
+    ...members.map(({ name }, at) => [name, layouts[at] ?? alone(first)] as const),
+  ]);
+  const name = layouts[0]?.relation ?? first.name;
+  return { layouts, links, name, body: merge(members, layouts, links) };
+}
 /**
  * Check a group of members that call each other. Assume every guess, drop
  * those that then fail, and repeat until the rest support each other:
@@ -189,16 +203,7 @@ function check(library: Library, proposals: readonly Proposal[], depths: Depths)
   // without some of the guesses.
   const isBrokenGuess = (reason: Reason): boolean =>
     reason === "BrokenRange" || (reason === "TooDeep" && depths.callsDepth > 0);
-  const [first] = members;
-  if (first === undefined) throw new Error("A group without members.");
-  const layouts = members.length === 1 ? [alone(first)] : layoutsOf(members);
-  const links = new Map([
-    ...library.links,
-    ...members.map(({ name }, at) => [name, layouts[at] ?? alone(first)] as const),
-  ]);
-  const name = layouts[0]?.relation ?? first.name;
-  const body = merge(members, layouts, links);
-
+  const { layouts, name, body } = joined(members, library.links);
   const promiseOf = (
     layout: Layout,
     measure: readonly Term[],
@@ -712,10 +717,16 @@ function givenBefore(body: Goal, helper: Helper, library: Library, earlier: Earl
         const input = to(goal.args[own ?? -1] ?? -1);
         return input === null ? null : place(isList ? input + 1 : input);
       });
-      return moved === null ? [] : [isList ? each(place(result), moved) : moved];
+      if (moved === null) return [];
+      const about = isList ? each(place(result), moved) : moved;
+      // What a loop says of its items comes back to it here, and would get deeper in every round:
+      // of a list that is empty, all of it is true.
+      return nesting(about) > mostNested ? [] : [about];
     });
   });
 }
+/** A table in a list, three lists deep, is as far as guesses go. */
+const mostNested = 3;
 /** Claims about the items of `r[1]` as claims about the items of the place where the body has it. */
 function ofPlaces(claims: Conditions, goals: readonly Goal[]): Conditions {
   const literals = new Map(
@@ -1303,7 +1314,10 @@ function proveTogether(
     }
   return first;
 }
-/** Whether a type of these, or of what they call, runs an ordinary function: `fewer(xs)` runs `left`. */
+/**
+ * Whether a type of these, or of what they call, runs an ordinary function: `fewer(xs)` runs `left`.
+ * The body of that function may be part of the type already, so its source is asked as well.
+ */
 function saysMore(
   definitions: readonly Definition[],
   called: ReadonlySet<string>,
@@ -1314,7 +1328,7 @@ function saysMore(
   // A type calls only itself and earlier ones.
   for (const type of [...proved.values()].reverse()) {
     if (type.takesAnything !== true || !reached.has(type.name)) continue;
-    for (const name of calledBy(type)) {
+    for (const name of [...calledBy(type), ...freeVariables(type.lambda)]) {
       const callee = proved.get(name);
       if (callee !== undefined && callee.takesAnything !== true) return true;
       reached.add(name);
@@ -1322,12 +1336,40 @@ function saysMore(
   }
   return false;
 }
+/** With what the functions take for granted of their function parameters. */
+const withAssumed = (definitions: readonly Definition[], { links, code }: Library): Library => ({
+  links,
+  code: [...definitions.flatMap(({ assumed }) => assumed.map(assumedRelation)), ...code],
+});
+/** Members that call each other, those that are called first. */
+const groupsOf = (definitions: readonly Definition[]): readonly (readonly Member[])[] =>
+  connected(membersOf(definitions), ({ body }) => callsIn(body));
+/**
+ * Functions for which there is no proof, and why. They promise nothing, so what calls them
+ * is refused, unless it is proved by running them. And they can be run to look for a call that goes wrong.
+ */
+function unproved(
+  definitions: readonly Definition[],
+  before: Library,
+  why: (definition: Definition) => string = () => tooLong,
+): Proved {
+  let library = withAssumed(definitions, before);
+  const proofs: Proof[] = [];
+  for (const members of groupsOf(definitions)) {
+    const { layouts, links, name, body } = joined(members, library.links);
+    library = { code: [{ name, promises: [], body }, ...library.code], links };
+    for (const [at, { helper, definition }] of members.entries()) {
+      const layout = layouts[at];
+      if (helper !== undefined || layout === undefined) continue;
+      const outcome = { kind: "unsupported", what: why(definition) } as const;
+      proofs.push({ name: definition.name, definition, code: library.code, layout, outcome });
+    }
+  }
+  return { proofs, library };
+}
 function proveWith(definitions: readonly Definition[], before: Library, split: Split): Proved {
-  const known: Library = {
-    links: before.links,
-    code: [...definitions.flatMap(({ assumed }) => assumed.map(assumedRelation)), ...before.code],
-  };
-  const groups = connected(membersOf(definitions), ({ body }) => callsIn(body));
+  const known = withAssumed(definitions, before);
+  const groups = groupsOf(definitions);
   // What one helper finds can be what the next relies on, so go round until
   // no helper learns anything new.
   let earlier: Earlier = new Map();
@@ -1469,7 +1511,7 @@ function withRest(proof: Proof, library: Library, known: ReadonlyMap<string, Def
     const together = proveFor(ways);
     return failed(together) ? ways.map((way) => proveFor([way])) : [together];
   });
-  if (tried === null) return unsupported(tooLong);
+  if (tried === null) return { ...proof, outcome: { kind: "unsupported", what: tooLong } };
   const proofs = tried.flatMap((each) => each.proofs);
   for (const each of proofs)
     if (each.outcome.kind === "refused")
@@ -1477,7 +1519,7 @@ function withRest(proof: Proof, library: Library, known: ReadonlyMap<string, Def
   return { ...proof, outcome: { ...outcome, outside: proofs.map(({ code }) => code) } };
 }
 
-const tooLong = "it takes too long to find a proof";
+export const tooLong = "it takes too long to find a proof";
 /** The largest program that was proved so far asked about 600. */
 const mostQuestions = 3_000;
 /**
@@ -1504,7 +1546,7 @@ export function proveProgram(
     const said = approval.get(proof);
     if (said === true) return proof;
     const what = said === false ? notConfirmed : tooLong;
-    return { name: proof.name, code: [], outcome: { kind: "unsupported", what } };
+    return { ...proof, outcome: { kind: "unsupported", what } };
   });
 }
 /** The search found a proof that isn't one. This is a fault of the search, never of the program. */
@@ -1529,7 +1571,7 @@ export function unprovedCallee(
   { definition, outcome }: Proof,
   proofs: readonly Proof[],
 ): Proof | undefined {
-  if (definition === undefined || outcome.kind !== "refused") return undefined;
+  if (definition === undefined || outcome.kind === "proved") return undefined;
   const reached = (from: Definition): ReadonlySet<string> => {
     const names = new Set(calledBy(from));
     for (const name of names) {
@@ -1541,7 +1583,7 @@ export function unprovedCallee(
   const called = calledBy(definition);
   return proofs.find(
     (proof) =>
-      proof.outcome.kind === "refused" &&
+      proof.outcome.kind !== "proved" &&
       called.has(proof.name) &&
       proof.definition !== undefined &&
       !reached(proof.definition).has(definition.name),
@@ -1567,7 +1609,9 @@ function learnsReturn(proof: Proof): boolean {
  * bodies are run, one level deeper in each round.
  * Returns whether there is something new.
  */
-function learnFrom(proofs: readonly Proof[]): boolean {
+function learnFrom(all: readonly Proof[]): boolean {
+  // Where the time was over nothing is known of what is missing.
+  const proofs = all.filter(({ outcome }) => outcome.kind !== "unsupported");
   const promised = new Set(
     proofs.flatMap(({ name, definition }) =>
       definition?.opaque === true && !definition.recursive ? [name] : [],
@@ -1607,12 +1651,18 @@ function searchRounds(
   let best: readonly Proof[] = [];
   for (const { cases, listed } of patience) {
     lookAtMost(cases, listed);
-    for (const { definition } of best)
-      if (definition !== undefined) callsRun.delete(definition.lambda);
-    best = bestOf(best, searchDeeper(program, misread, searched));
+    for (const { definition, outcome } of best)
+      if (definition !== undefined && outcome.kind !== "unsupported")
+        callsRun.delete(definition.lambda);
+    best = bestOf(best, searchDeeper(program, misread, searched, mostOfTime));
     if (unprovedOf(best) === 0 || !wasAnyCut() || isTimeOver()) break;
   }
   lookAtMost(Infinity);
+  // What needs more than its share gets what the others have left.
+  for (const share of largerShares) {
+    if (unprovedOf(best) === 0 || !isSearchStopped() || isTimeOver()) break;
+    best = bestOf(best, searchDeeper(program, misread, searched, share));
+  }
   return best;
 }
 /**
@@ -1636,23 +1686,26 @@ function searchDeeper(
   program: Expression,
   misread: Misread | undefined,
   searched: (proof: Proof) => void,
+  most: number,
 ): readonly Proof[] {
-  let last = searchProofs(program, misread, searched);
+  let last = searchProofs(program, misread, searched, most);
   let best = last;
   for (let round = 1; round < mostRounds && unprovedOf(best) > 0 && learnFrom(last); round++) {
     if (isTimeOver()) break;
-    last = searchProofs(program, misread, searched);
+    last = searchProofs(program, misread, searched, most);
     best = bestOf(best, last);
   }
   return best;
 }
 /** What a function, or a few that call each other, may take of the time that is left if more follow. */
 const mostOfTime = 1 / 3;
+const largerShares = [2 / 3, 1];
 /** One round. What `learnFrom` has set decides what is tried. */
 function searchProofs(
   program: Expression,
   misread: Misread | undefined,
   searched: (proof: Proof) => void,
+  most: number,
 ): readonly Proof[] {
   let library: Library = { code: [], links: new Map() };
   const known = new Map<string, Definition>();
@@ -1682,6 +1735,13 @@ function searchProofs(
       const at = isDefinition(each) ? undefined : each.at;
       return what === null ? [] : [{ name, code: [], outcome: { kind: "unsupported", what, at } }];
     });
+    // Their types may be read only in part, so that is for running them, and not for proofs.
+    const runnable = (): readonly Proof[] =>
+      unproved(
+        definitions,
+        library,
+        (each) => notCovered(each) ?? "it is proved together with a function that is not covered",
+      ).proofs;
     const giveUp = (): void => {
       // Whatever calls these is refused, as they have no promise.
       const blank = definitions.map(({ name }): Relation => ({
@@ -1692,8 +1752,9 @@ function searchProofs(
       library = { ...library, code: [...blank, ...library.code] };
     };
     if (unable.length > 0) {
+      const proofs = definitions.length === group.length ? runnable() : unable;
       giveUp();
-      return unable;
+      return proofs;
     }
     // What has to end without its comparisons goes first: if it is refused,
     // so is everything that is proved together with it.
@@ -1709,14 +1770,18 @@ function searchProofs(
       }
       return proveAny([...rests, ...definitions], library, known);
     });
-    const loop = proved === null ? null : unprovedLoop(proved.proofs, earlier);
-    if (proved === null || loop !== null) {
+    if (proved === null) {
+      for (const { name } of definitions) types.delete(name);
+      const given = unproved(definitions, library);
+      if (definitions.every(({ assumed }) => assumed.length === 0)) ({ library } = given);
+      else giveUp();
+      return given.proofs;
+    }
+    const loop = unprovedLoop(proved.proofs, earlier);
+    if (loop !== null) {
       giveUp();
       for (const { name } of definitions) types.delete(name);
-      const what =
-        loop === null
-          ? tooLong
-          : `a loop over ${loop}, which is not proved to give back its argument`;
+      const what = `a loop over ${loop}, which is not proved to give back its argument`;
       return definitions.map(({ name }) => ({
         name,
         code: [],
@@ -1734,10 +1799,11 @@ function searchProofs(
   };
   const done: Proof[] = [];
   for (const [at, group] of groups.entries()) {
-    const share = Math.max(mostOfTime, 1 / (groups.length - at));
+    const share = Math.max(most, 1 / (groups.length - at));
     const proofs = withinShare(share, () => proofsOf(group));
     // Start again. What is the same as before is not proved again.
-    if (proofs.filter(learnsReturn).length > 0) return searchProofs(program, misread, searched);
+    if (proofs.filter(learnsReturn).length > 0)
+      return searchProofs(program, misread, searched, most);
     proofs.forEach(searched);
     done.push(...proofs);
   }

@@ -9,7 +9,7 @@ import { isTimeOver, run } from "./core.ts";
 import type { Claim, Count, Relation, Term, Value } from "./core.ts";
 import { alone } from "./groups.ts";
 import type { Layout } from "./groups.ts";
-import { bind, scopeOf, scopes, without } from "./meaning.ts";
+import { bind, namesIn, scopeOf, scopes, without } from "./meaning.ts";
 import type { Conditions, Definition, Scope } from "./meaning.ts";
 import { mainName } from "./translate.ts";
 import { notConfirmed } from "./prove.ts";
@@ -207,6 +207,21 @@ function evaluate(term: Term, places: readonly Value[]): Value {
   }
 }
 type Accepted = (by: string, args: readonly Value[]) => boolean;
+/** The definition of a type. One that is made while another function runs has no scope in the program. */
+const definitionOf = ({ lambda }: Definition, by: string) => {
+  const type = scopes.get(lambda)?.get(by);
+  return typeof type === "object" && type.kind === "definition" ? type : undefined;
+};
+/**
+ * Whether `acceptedIn` can run what a claim mentions. A type without a name of its own has to be proved for
+ * that. If it isn't, only the Machine can tell what it accepts, as part of the types of a whole call.
+ */
+export const canTell = (definition: Definition, code: readonly Relation[], claim: Claim): boolean =>
+  [...namesIn([claim])].every(
+    (by) =>
+      definitionOf(definition, by) !== undefined ||
+      code.some(({ tests }) => tests?.has(by) === true),
+  );
 /**
  * What the program's own types accept, by running them on the Machine. One
  * without a name, such as `list[int]`, can only run as a relation of `code`.
@@ -214,7 +229,7 @@ type Accepted = (by: string, args: readonly Value[]) => boolean;
  */
 export function acceptedIn(
   source: string,
-  { lambda }: Definition,
+  definition: Definition,
   code: readonly Relation[],
   quickly = false,
 ): Accepted {
@@ -223,10 +238,9 @@ export function acceptedIn(
     const call = `${by}[${args.map(valueText).join(", ")}]`;
     const before = known.get(call);
     if (before !== undefined) return before;
-    // A function that is made while another one runs has no scope in the program.
-    const type = scopes.get(lambda)?.get(by);
+    const type = definitionOf(definition, by);
     const isRelation = quickly && code.some(({ tests }) => tests?.has(by) === true);
-    const isNamed = !isRelation && typeof type === "object" && type.kind === "definition";
+    const isNamed = !isRelation && type !== undefined;
     const run = isNamed ? machineRun(source, type, args) : relationRun(code, by, args);
     const accepts = "answers" in run && run.answers.length > 0;
     known.set(call, accepts);

@@ -1,6 +1,6 @@
 // Random funl programs. Whatever is proved of them has to be true on the
 // Machine: that a call ends, how many answers it has and which.
-// node scripts/worlds-fuzz.ts [seed] [programs] [--types | --values | --tests | --ordinary | --misread | --loops]
+// node scripts/worlds-fuzz.ts [seed] [programs] [--types | --values | --tests | --ordinary | --misread | --loops] [--hurried]
 import { parse } from "../src/index.ts";
 import { compare } from "./worlds/compare.ts";
 import {
@@ -13,7 +13,8 @@ import {
   unseen,
 } from "./worlds/examples.ts";
 import { randomMisread } from "./worlds/misread.ts";
-import { findCall } from "./worlds/explain.ts";
+import { explain, findCall } from "./worlds/explain.ts";
+import { limitSearch } from "./worlds/core.ts";
 import { proveProgram, unprovedCallee } from "./worlds/prove.ts";
 import { loopProgram } from "./worlds/randomLoops.ts";
 import { ordinaryProgram } from "./worlds/randomOrdinary.ts";
@@ -37,6 +38,9 @@ const withLoops = process.argv.includes("--loops");
 const callsToCompare = withLoops ? 300 : 30;
 /** Programs from the examples too, with types that are read wrongly on purpose. */
 const withMisreading = process.argv.includes("--misread");
+
+/** Look for calls that go wrong as if there was no time for proofs. What is proved has none. */
+const isHurried = process.argv.includes("--hurried");
 
 let state = seed * 7919;
 /** Mulberry32, so that a seed names a run. */
@@ -317,6 +321,7 @@ const examples = [
   ...dependentUnseen,
 ];
 const totals = { proved: 0, refused: 0, unsupported: 0 };
+const totalsInHurry = { functions: 0, wrong: 0 };
 const reasons = new Map<string, number>();
 let invalid = 0;
 let runs = 0;
@@ -355,7 +360,10 @@ for (let at = 0; at < wanted; at++) {
   if (process.env["TRACE"] !== undefined) console.log(`${at}:\n${source}`);
   const start = performance.now();
   const { misread, count: misreadings } = randomMisread({ chance, one });
+  // Some checks of functions that can't be proved never come to an end.
+  limitSearch(60);
   const proofs = withMisreading ? proveProgram(source, misread) : proveProgram(source);
+  limitSearch(Infinity);
   misreadTypes += withMisreading ? misreadings() : 0;
   const took = performance.now() - start;
   proving += took;
@@ -366,6 +374,21 @@ for (let at = 0; at < wanted; at++) {
     problems.push(problem);
     if (problems.length <= 5) console.log(`PROBLEM ${problem}\n`);
   };
+  if (isHurried) {
+    limitSearch(0.001);
+    const hurried = proveProgram(source);
+    limitSearch(60);
+    for (const { name, outcome } of proofs) {
+      const proof = hurried.find((each) => each.name === name);
+      if (proof === undefined) continue;
+      const text = explain(source, proof, hurried);
+      totalsInHurry.functions++;
+      if (!text.includes(": WRONG: ")) continue;
+      totalsInHurry.wrong++;
+      if (outcome.kind === "proved") report(`proved, and yet ${text}\n${source}`);
+    }
+    limitSearch(Infinity);
+  }
   for (const proof of proofs.filter(({ name }) => !given.includes(name))) {
     const { outcome, definition: defined, name } = proof;
     totals[outcome.kind]++;
@@ -391,6 +414,7 @@ for (let at = 0; at < wanted; at++) {
 }
 console.log(Object.fromEntries([...reasons].sort((a, b) => b[1] - a[1])));
 if (withMisreading) console.log({ misreadTypes });
+if (isHurried) console.log("without time for proofs", totalsInHurry);
 console.log({ seed, ...totals, unexplained, unfinished, invalid, runs, problems: problems.length });
 const seconds = (time: number) => (time / 1000).toFixed(1);
 console.log(

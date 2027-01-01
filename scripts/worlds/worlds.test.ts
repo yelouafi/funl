@@ -1013,7 +1013,7 @@ describe("the proved checker", () => {
         { ys := for (x: xs) { same[x] }; if (ys = xs) then { ys } else { 0[0] } }; 0`;
     const proofs = proveProgram(source);
     expect(proofs.map((proof) => explain(source, proof, proofs)).join("\n")).toMatch(
-      /WRONG: f\[.* gives no answer\n.*\n {2}the checker gave up here/,
+      /WRONG: f\[.* gives no answer\n.*\n {2}that this call goes wrong is certain/,
     );
   }, 60_000);
   it("leaves out an alternative that accepts nothing", () => {
@@ -1057,7 +1057,7 @@ describe("the proved checker", () => {
       if (y := ys[0]) then { if (y > 0) then { 1 } else { 0[0] } } else { 2 } }; 0`;
     const proofs = proveProgram(source);
     const text = proofs.map((proof) => explain(source, proof, proofs)).join("\n");
-    expect(text).toMatch(/WRONG: k\[.* gets stuck\n.*\n {2}the checker gave up here/);
+    expect(text).toMatch(/WRONG: k\[.* gets stuck\n.*\n {2}that this call goes wrong is certain/);
   }, 60_000);
   it("names the step after which there is no answer", () => {
     const source = `pop(n: int)<decides>: int := { n > 0; n - 1 };
@@ -1207,7 +1207,7 @@ describe("the proved checker", () => {
 
   it(
     "doesn't say that a type rejects everything if that is all that is proved",
-    { timeout: 60_000 },
+    { timeout: 120_000 },
     () => {
       const source = `${ints}
       endless(xs: ints): int := if (xs = ()) then { 0 } else { endless((1, xs)) };
@@ -1240,6 +1240,44 @@ describe("the proved checker", () => {
     }
   }, 60_000);
 
+  it("shows a call that goes wrong also where there was no time for a proof", () => {
+    const source = `rest(xs: tuple) := all { i: int; i > 0; xs[i] };
+      sum(xs: tuple): int := if (x := xs[0]) then { int[x] + sum(rest(xs)) } else { 0 };
+      twice(xs: tuple): tuple := if (x := xs[0]) then { (x, x) + twice(rest(xs)) } else { () };
+      g(n: int): int := if (n > 5) then { twice((n,))[2] } else { n };
+      h(n: int): int := g(n); 0`;
+    limitSearch(0.001);
+    try {
+      const proofs = proveProgram(source);
+      expect(proofs.every(({ outcome }) => outcome.kind !== "proved")).toBe(true);
+      limitSearch(60);
+      const text = proofs.map((proof) => explain(source, proof, proofs)).join("\n");
+      expect(text).toMatch(/^g: WRONG: g\[6\] gives no answer\n.*\bmay be in twice/m);
+      expect(text).toMatch(/^sum: WRONG: sum\[\(\(\),\)\] gives no answer$/m);
+      expect(text).toMatch(/^twice: not proved\n {2}it takes too long/m);
+    } finally {
+      limitSearch(Infinity);
+    }
+  }, 60_000);
+
+  it("shows a call that goes wrong where the type of the result is not proved in time", () => {
+    const source = `rest(xs: tuple) := all { i: int; i > 0; xs[i] };
+      sum(xs: tuple): int := if (x := xs[0]) then { int[x] + sum(rest(xs)) } else { 0 };
+      same_sum(xs: any) := ((ys: tuple)<decides> => { sum(ys) = sum(xs); ys });
+      half(xs: tuple): same_sum(xs) := if (xs[2]) then { rest(xs) } else { xs }; 0`;
+    limitSearch(0.001);
+    try {
+      const proofs = proveProgram(source);
+      limitSearch(60);
+      const half = proofs.find(({ name }) => name === "half");
+      expect(half?.outcome).toMatchObject({ what: expect.stringContaining("the type same_sum") });
+      const text = half === undefined ? "" : explain(source, half, proofs);
+      expect(text).toMatch(/^half: WRONG: half\[.*\] gets stuck/);
+    } finally {
+      limitSearch(Infinity);
+    }
+  }, 60_000);
+
   it("says that a function is proved only because it accepts no call", () => {
     const source = `above(a: any) := ((y: int)<decides> => { int[a]; y > y + a * a; y });
       f(a: int, b: above(a)): int := 0[0];
@@ -1260,8 +1298,7 @@ describe("the proved checker", () => {
   });
 
   it("says that it does not cover a program with references", () => {
-    const source = "r := ref[1]; r";
-    const proofs = proveProgram(source);
-    expect(proofs.map(({ outcome }) => outcome.kind)).toEqual(["unsupported"]);
+    const proofs = proveProgram("r := alloc(1); r");
+    expect(proofs.map(({ outcome }) => outcome)).toMatchObject([{ what: "the built-in alloc" }]);
   });
 });

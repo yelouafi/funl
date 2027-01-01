@@ -54,7 +54,7 @@ function proofsOf(program: string): readonly Proof[] {
   }
 }
 const proofs = proofsOf(source);
-if (isSearchStopped())
+if (isSearchStopped() && !proofs.every(isFine))
   console.log(
     `Some proofs took more than their share of ${seconds} seconds. More time may prove more.`,
   );
@@ -79,6 +79,10 @@ const makers = proofs.filter(
 if (makers.length > 0)
   console.log(
     `Not counted, as each gives a function: ${makers.map(({ name }) => name).join(", ")}.`,
+  );
+if (proofs.some((proof) => proof.outcome.kind === "refused" && !isFine(proof)))
+  console.log(
+    "Where something is not proved, the case shown is the one where the search stopped. What is missing may be elsewhere.",
   );
 const main = proofs.find(({ name }) => name === mainName);
 const isMainProved = main === undefined || main.outcome.kind === "proved";
