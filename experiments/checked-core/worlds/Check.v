@@ -319,13 +319,15 @@ Definition absurd (w:world) := disagree w || contradicts w [].
 Definition absurd_since (more w:world) :=
   disagree w || match more with [] => false | _ => contradicts w [] end.
 (* Any item of a short tuple is one of a few. So t[j] is looked at for each j,
-   if the length of t is known and j is not. *)
+   if the length of t is known and j is not. In a table that is written out, as the
+   days of the months are, each item is known then, so it may be longer. *)
+Definition longest_table := 40.
 Definition which_item (w:world) (p:exp * exp) : list query :=
   let (t,j) := p in
   match j,known_length w t with
   | Const _,_ | _,None => []
   | _,Some n =>
-      if (n <=? Z.of_nat short)%Z then
+      if (n <=? Z.of_nat (match t with Tuple _ => longest_table | _ => short end))%Z then
         match decide_plain w (Le (Const 0) j),decide_plain w (Le (Len t) j) with
         | Some true,Some false => map (fun k => Eq j (Const (Z.of_nat k))) (seq 0 (Z.to_nat n))
         | _,_ => []

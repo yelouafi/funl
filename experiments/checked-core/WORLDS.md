@@ -1030,7 +1030,50 @@ The other four I left as they are.
 
 A function that takes another function, and isn't covered, is not tried: the Machine's function types accept any value, so a number in place of a function would look like a mistake of the author.
 
-A call that is shown is certain: the Machine ran it. None was shown in 77 right programs of the last three newcomers, counting the versions of a program. "No call that was tried goes wrong" says much less: some 200 small calls and changes of them went well.
+The Machine ran each call that is shown. None was shown in 77 right programs of the last three newcomers, counting the versions of a program, though [the next newcomer](#a-fourteenth-newcomer) had one. "No call that was tried goes wrong" says much less: some 200 small calls and changes of them went well.
+
+### What I used to add by hand
+
+I had called two things the next steps: an answer "right, if it ends", and help with lemmas. So I counted first. Of the 24 functions of the last two newcomers that fail for a reason of their own, 3 miss an end, 3 need more time, and
+16 miss a fact that only induction gives. So "right, if it ends" would hardly help. I then compared programs before and after my help, to see which facts I had added by hand. Two kinds can be found without an author:
+
+- **What comes first in a result, for each way through the body** ([`ways.ts`](../../scripts/worlds/ways.ts)). `book(m, ms)` gives `(m, ())`, `(m, ms)` or `(ms[0], book(m, ms[1]))`. That its first meeting is `m` or `ms[0]`, whichever is earlier,
+  is what keeps the agenda in order. Now each way through the `if`s of a function that calls itself can be a promise of its own, as a caller may use any promise whose conditions it shows.
+- **When one comparison is enough.** `free[m, ms]` looks at every meeting. That `m[1] <= ms[0][0]` is enough for it needs the order of ms, and induction. Now each comparison between two arguments in the body of a function that may fail
+  is tried as enough for success, and kept if that is proved.
+
+With these, **the agenda of the thirteenth newcomer is proved whole as it was written**, without my line and my lemma. Both are only guesses, so no Coq code changed for them and there is nothing new to trust.
+For the sixteen programs of the twelfth newcomer, as they were stated at first, this changed nothing: one is whole, as before.
+
+When one comparison is enough is also said in the output, as it is what an author would otherwise write as a lemma: "always has an answer if: length of ms = 0; or m[1] <= ms[0][0]".
+
+### A fourteenth newcomer
+
+A fourteenth newcomer, again without seeing the checker, wrote a cipher, sorted tickets, a calendar, a car park, a queue made of two lists, Mastermind, a repair of brackets,
+a majority vote, two jugs, and jobs that take turns. Each states what it does, and has two planted mistakes. I wrote down what I expected first:
+
+| Programs that were never looked at                 | expected | first run    | after repairs |
+| -------------------------------------------------- | -------- | ------------ | ------------- |
+| mistakes shown with a call, in 5 seconds           | 15 of 20 | **15 of 20** | 16 of 20      |
+| right programs proved whole, in 300 seconds        | 4 of 10  | **4 of 10**  | 4 of 10       |
+| right programs of which a call is said to be wrong | 0        | **1**        | 0             |
+
+**The last row is the worst thing that the checker can do short of a false proof.** I had written that a call that is shown is certain. It wasn't: for `find(y, m, n)`, where `n` has the type
+`where days_before(y, m) + n <= year_length(y)`, the types do reject the call that was shown, but the Machine needed more than 10,000 steps to see it, and "not rejected so far" was taken for "accepted".
+One wrong version of that program was also accused with such a call, so it doesn't count as shown: that makes 15, not 16. Now a call is only called wrong if the Machine has run its types to an end and they did not reject it.
+
+Proved whole as they were written: joining two sorted lists keeps the order and loses no ticket, the vote finds whoever has more than half, pouring loses no water, and the turns of all jobs
+add up to their work. Of the other six:
+
+- The calendar looks up the days of a month in a table of twelve. The checker looked at each item only for tuples of up to ten. In a table that is written out it now does so up to forty. This needed a change of one number in the Coq code,
+  and all proofs hold as before. With it 9 of its 12 functions are proved, not 7. What is left is that the days before all twelve months add up to a year.
+- The cipher, the calendar, the queue and Mastermind miss a fact about a whole list or a whole sum, that only induction gives.
+- The car park has too many cases, and the brackets are characters, which aren't covered.
+
+The review of this version found a proof that was lost: a promise that one comparison is enough said less of the result than the general one, and took its place in a recursive call. The search took it for proved, and the check at the end
+refused it, as it should. Now all is proved once more with such promises, or they are dropped.
+
+I had considered a search for one more kind of lemma: that what holds for one bound holds for another. At most one of these six programs would need it, so I didn't build it.
 
 ### Right programs, made at random
 

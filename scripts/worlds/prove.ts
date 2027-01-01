@@ -87,6 +87,7 @@ import {
 } from "./translate.ts";
 import type { Definition, Misread } from "./translate.ts";
 import { failures, provedToReturn, returnsArgument } from "./types.ts";
+import { comparedIn, termsOf, waysThrough } from "./ways.ts";
 
 /** What is said of a function, about its own places: arguments, then result. */
 export interface Case {
@@ -120,6 +121,8 @@ export type Outcome =
       readonly kind: "proved";
       /** One for each way to accept the arguments. */
       readonly cases: readonly Case[];
+      /** When a function that may fail is proved not to, as far as that was found. */
+      readonly enough: readonly Case[];
       readonly measure: readonly Term[];
       /**
        * The code of the proofs that the types accept no other arguments. A
@@ -175,6 +178,7 @@ interface Checked {
     readonly member: Member;
     readonly layout: Layout;
     readonly cases: readonly Case[];
+    readonly enough: readonly Case[];
     readonly measure: readonly Term[];
   }[];
   readonly refusals: readonly Refusal[];
@@ -226,6 +230,7 @@ function check(library: Library, proposals: readonly Proposal[], depths: Depths)
     };
   };
   const none: readonly Case[] = [];
+  const isEnough = new Set<Case>();
   let current = proposals.map(({ rejected, ...proposal }, at) => {
     const layout = layouts[at] ?? alone(proposal.member);
     const never = rejected.map((needs): Case => ({ needs, count: "never", gives: [], found: [] }));
@@ -329,7 +334,12 @@ function check(library: Library, proposals: readonly Proposal[], depths: Depths)
   // What a type finds out about a value is often all that it asks for. Then such a value passes,
   // which "at most one answer" does not say.
   if (refusals.length === 0) {
-    current = current.map((proposal) => ({ ...proposal, passing: passingCases(proposal) }));
+    const without = current;
+    current = current.map((proposal) => {
+      const enough = enoughFor(proposal, library);
+      for (const each of enough) isEnough.add(each);
+      return { ...proposal, passing: [...passingCases(proposal), ...enough] };
+    });
     const holdsFor = ({ layout, measure }: (typeof current)[number], each: Case): boolean =>
       attempt(promiseOf(layout, measure, each), promisesNow()) === null;
     for (let isNew = true; isNew;) {
@@ -340,6 +350,7 @@ function check(library: Library, proposals: readonly Proposal[], depths: Depths)
       }));
       isNew = promisesNow().length < before;
     }
+    const withAll = current;
     // A caller has to show all that this asks for, so ask for nothing that follows from the rest.
     current = current.map((proposal) => ({
       ...proposal,
@@ -349,16 +360,30 @@ function check(library: Library, proposals: readonly Proposal[], depths: Depths)
           const fewer = needs.filter((other) => other !== claim);
           if (holdsFor(proposal, { ...each, needs: fewer })) needs = fewer;
         }
-        return { ...each, needs };
+        const least = { ...each, needs };
+        if (isEnough.has(each)) isEnough.add(least);
+        return least;
       }),
     }));
+    // A call uses the first promise that fits, so a new one can take the place of one that says
+    // more. Hence all is proved once more with those that are kept.
+    const isStillProved = (): boolean =>
+      refusalsNow(true).length === 0 &&
+      current.every((each) =>
+        [...each.passing, ...each.never].every((other) => holdsFor(each, other)),
+      );
+    if (current.some(({ passing }) => passing.length > 0) && !isStillProved()) {
+      current = withAll;
+      if (!isStillProved()) current = without;
+    }
   }
   return {
     relation: { name, promises: promisesNow(), body, ...depths },
-    results: current.map(({ member, layout, cases, measure }) => ({
+    results: current.map(({ member, layout, cases, measure, passing }) => ({
       member,
       layout,
       cases,
+      enough: passing.filter((each) => isEnough.has(each)),
       measure,
     })),
     refusals,
@@ -382,6 +407,53 @@ function passingCases({ member, cases }: Pick<Proposal, "member" | "cases">): re
     return moved === null ? [] : [moved];
   });
   return [{ ...only, needs: distinct(about), count: "succeeds" }];
+}
+
+/**
+ * That one comparison is enough for a function that may fail, such as a type about several values. In
+ * `free(m, ms) := if (ms = ()) then { ms } else { (m[1] <= ms[0][0] | ms[0][1] <= m[0]); free[m, ms[1]]; ms }`
+ * with ms in order, `m[1] <= ms[0][0]` is enough, which only induction shows. Each comparison in the
+ * body is tried, and what is not proved is dropped.
+ */
+function enoughFor(
+  { member, cases }: Pick<Proposal, "member" | "cases">,
+  library: Library,
+): readonly Case[] {
+  const { definition, helper, inputs, body } = member;
+  const { accepts, recursive, count } = definition;
+  const [declared] = accepts;
+  const isTest = helper === undefined && recursive && count === "decides";
+  if (!isTest || inputs < 2 || declared === undefined || accepts.length > 1) return [];
+  // The last case is about all arguments, so what it says is so here.
+  const { gives, found } = cases.at(-1) ?? { gives: [], found: [] };
+  const caseFor = (needs: Conditions): Case => ({
+    needs: distinct([...declared, ...needs]),
+    count: "succeeds",
+    gives,
+    found,
+  });
+  const compared = comparedIn(everyStep(body, library), inputs);
+  if (compared.length === 0 || compared.length > mostCompared) return [];
+  const isSized = (at: number): boolean =>
+    isIn(declared)(integer(place(at))) ||
+    declared.some((claim) => claim.kind === "equal" && same(claim.left, length(place(at))));
+  const empty = upTo(inputs)
+    .filter((at) => !isSized(at))
+    .map((at) => [integer(place(at), false), equal(length(place(at)), constant(0n))]);
+  return [...empty, ...compared.map((claim) => [...filledFor(claim), claim])].map(caseFor);
+}
+const mostCompared = 4;
+/** That the tuples are long enough for what a comparison is about. */
+function filledFor(claim: Claim): Conditions {
+  const filled = (term: Term): Conditions =>
+    term.kind === "part"
+      ? [
+          ...filled(term.tuple),
+          integer(term.tuple, false),
+          atMost(length(term.tuple), term.index, false),
+        ]
+      : [];
+  return claim.kind === "at most" ? [...filled(claim.left), ...filled(claim.right)] : [];
 }
 
 const certain = integer(constant(0n));
@@ -768,35 +840,7 @@ const holding = (goal: Goal): readonly Goal[] =>
  * for it, so this is all that is known of `rules: any` in a type.
  */
 function testedBy(goals: readonly Goal[], inputs: number, library: Library): Conditions {
-  const terms = new Map<number, Term>(upTo(inputs).map((at) => [at, place(at)]));
-  const numbers = new Map(
-    goals.flatMap((goal) => (goal.kind === "literal" ? [[goal.place, goal.value] as const] : [])),
-  );
-  const learn = (at: number, term: Term | undefined): boolean => {
-    if (term === undefined || terms.has(at)) return false;
-    terms.set(at, term);
-    return true;
-  };
-  for (const [at, value] of numbers) learn(at, constant(value));
-  for (let isNew = true; isNew;) {
-    isNew = false;
-    for (const goal of goals) {
-      if (goal.kind === "same") {
-        const { left, right } = goal;
-        isNew = learn(left, terms.get(right)) || learn(right, terms.get(left)) || isNew;
-      } else if (goal.kind === "item" || goal.kind === "pack") {
-        const isPack = goal.kind === "pack";
-        const of = terms.get(isPack ? goal.place : goal.tuple);
-        if (of === undefined) continue;
-        const items = isPack
-          ? goal.items.map((item, at) => [item, BigInt(at)] as const)
-          : [[goal.result, numbers.get(goal.index)] as const];
-        for (const [item, index] of items)
-          if (index !== undefined)
-            isNew = learn(item, { kind: "part", tuple: of, index: constant(index) }) || isNew;
-      }
-    }
-  }
+  const terms = termsOf(goals, inputs);
   return distinct(
     goals.flatMap((goal): readonly Claim[] => {
       switch (goal.kind) {
@@ -1027,6 +1071,8 @@ interface Split {
   readonly functions: boolean;
   /** Say apart what is so of a tuple with items, if a type that calls itself accepts it. */
   readonly types: boolean;
+  /** Say apart what is so for each way through the `if`s of a function that calls itself. */
+  readonly ways: boolean;
   /** How deep inside a value to look into claims about the program's types. */
   readonly depths: Depths;
 }
@@ -1036,7 +1082,7 @@ interface Depths {
   readonly callsDepth: number;
 }
 const shallow: Depths = { depth: 1, callsDepth: 0 };
-const whole: Split = { loops: null, functions: false, types: false, depths: shallow };
+const whole: Split = { loops: null, functions: false, types: false, ways: false, depths: shallow };
 /** The length of a tuple less an index, if that is what gets smaller. */
 const leftOver = ([term]: readonly Term[]): Left | null =>
   term?.kind === "arithmetic" &&
@@ -1107,6 +1153,18 @@ function proveGroup(
         const declared = (
           split.functions ? accepts.flatMap((each) => byEmptiness(arity, each)) : accepts
         ).map((each) => caseOf(each, count));
+        // That `book(m, ms)` starts with m or with ms[0], whichever is earlier, is two facts.
+        const ofWays =
+          split.ways && withGuesses && !takesAnything && definition.recursive
+            ? accepts.flatMap((each) =>
+                waysThrough(member.body, arity, (goal) =>
+                  holding(goal).flatMap((step) => stepsWith(step, library)),
+                ).map((way) => {
+                  const { found, ...rest } = caseOf([...each, ...way.needs], count);
+                  return { ...rest, found: distinct([...found, ...way.found]) };
+                }),
+              )
+            : [];
         const asType = takesAnything && isDeclared ? [caseOf([], "decides")] : [];
         // `sorted[rest]; if (rest = ()) then { xs } else { first <= rest[0]; xs }` needs that rest[0] is a
         // number, which is so only where there is one. All that the body tests anywhere is a guess.
@@ -1130,8 +1188,8 @@ function proveGroup(
         const inside = left === null ? [] : declared.map((each) => upToTheEnd(each, left, arity));
         const cases =
           accepts.length > 1
-            ? [...ofItems, ...asType, ...declared]
-            : [...ofItems, ...inside, ...declared, ...asType];
+            ? [...ofWays, ...ofItems, ...asType, ...declared]
+            : [...ofWays, ...ofItems, ...inside, ...declared, ...asType];
         const ways = rejections(accepts);
         const isTried =
           withGuesses && count !== "never" && ways !== null && ways.length <= mostRejections;
@@ -1312,6 +1370,13 @@ function proveTogether(
       const next = proveWith(definitions, before, { ...whole, depths: { ...shallow, depth } });
       if (!failed(next)) return next;
     }
+  const isRecursive = definitions.some(
+    ({ recursive, takesAnything }) => recursive && takesAnything !== true,
+  );
+  if (isRecursive) {
+    const next = proveWith(definitions, before, { ...whole, ways: true });
+    if (!failed(next)) return next;
+  }
   if (definitions.some(({ helpers }) => helpers.length > 0))
     for (const loops of [0, 1] as const) {
       const next = proveWith(definitions, before, { ...whole, loops });
@@ -1341,10 +1406,14 @@ function proveTogether(
   if (saysMore(definitions, called, proved) && isLookedInto())
     // `repeat(runs[0][0] + 1, x)` has an argument that is three steps from a known value.
     for (const callsDepth of [1, 2, 3, 4]) {
-      const next = proveWith(definitions, before, { ...whole, depths: { ...shallow, callsDepth } });
+      const split = { ...whole, depths: { ...shallow, callsDepth } };
+      const next = proveWith(definitions, before, split);
       if (!failed(next)) return next;
       // Of what is left to prove, this one says more, unless it found no end.
       if (!isWithoutEnd(next)) first = next;
+      if (!isRecursive) continue;
+      const apart = proveWith(definitions, before, { ...split, ways: true });
+      if (!failed(apart)) return apart;
     }
   return first;
 }
@@ -1421,7 +1490,7 @@ function proveWith(definitions: readonly Definition[], before: Library, split: S
       const links = new Map(library.links);
       for (const { member, layout } of results) links.set(member.name, layout);
       library = { code: [relation, ...library.code], links };
-      for (const { member, layout, cases, measure } of results) {
+      for (const { member, layout, cases, enough, measure } of results) {
         const { name, helper, definition } = member;
         // What holds in both parts of a loop is what callers may expect.
         const [only] = cases;
@@ -1431,7 +1500,7 @@ function proveWith(definitions: readonly Definition[], before: Library, split: S
         const [refusal] = refusals;
         const outcome: Outcome =
           refusal === undefined
-            ? { kind: "proved", cases, measure, outside: [] }
+            ? { kind: "proved", cases, enough, measure, outside: [] }
             : { kind: "refused", ...refusal };
         proofs.push({ name, definition, code: library.code, layout, outcome });
       }

@@ -119,17 +119,22 @@ function runInTime(main: Expression, steps: number, time: number): Run & Counted
     if (status !== "limited" || isOver) return { stopped: status, steps: done };
   }
 }
-/** Whether the Machine finds that the types of the parameters reject these values. */
-export function rejectedByTypes(
+/**
+ * Whether the types of the parameters may reject these values: the Machine finds that they do, or
+ * doesn't get to an end. Only a call that the types are known to accept can be called wrong.
+ */
+export function mayBeRejected(
   source: string,
   definition: Definition,
   args: readonly Value[],
+  steps = 10_000,
+  time = mostTime,
 ): boolean {
   if (definition.types === undefined) return false;
   const { lambda } = definition.types;
   const main = withMain(parse(source), applied(lambda, args.map(atom)), scopeOf(lambda));
-  const run = runInTime(main, 10_000, mostTime);
-  return "answers" in run && run.answers.length === 0;
+  const run = runInTime(main, steps, time);
+  return "answers" in run ? run.answers.length === 0 : isGivenUp(run);
 }
 /** The definitions that a call needs: the function's own, and itself. */
 const scopeWith = ({ lambda, backwards }: Called): Scope => {
@@ -583,8 +588,11 @@ export function compare(source: string, proof: Proof, most = 200): Comparison {
       needs.every((claim) => holds(claim, args, accepted)),
     );
     const fits = fitting.length > 0;
+    const isEnough = outcome.enough.some(({ needs }) =>
+      needs.every((claim) => holds(claim, args, accepted)),
+    );
     const call = `${name}[${args.map(valueText).join(", ")}]`;
-    if (!fits && !rejectedByTypes(source, definition, args))
+    if (!fits && !mayBeRejected(source, definition, args))
       problems.push(`${call}: accepted, though its types were not read so`);
     runs++;
     const { steps: _, ...machine } = machineRun(source, definition, args);
@@ -612,6 +620,7 @@ export function compare(source: string, proof: Proof, most = 200): Comparison {
     const wrong = (fits ? fitting.map(({ count }) => count) : (["never"] as const)).filter(
       (count) => !isCount(found, count),
     );
+    if (isEnough && found === 0) problems.push(`${call}: no answer, though one is promised`);
     for (const count of wrong) problems.push(`${call}: ${found} answers, promised ${count}`);
     for (const each of results) {
       const places = [...args, each];

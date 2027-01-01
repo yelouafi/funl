@@ -1356,6 +1356,85 @@ describe("the proved checker", () => {
     const proof = proveProgram(source).find(({ name }) => name === "f");
     expect(proof?.outcome.kind).not.toBe("proved");
   }, 60_000);
+  it("proves what comes first in a result, for each way through a function", () => {
+    const source = `meeting(from: int, to: int)<decides> := { from < to; (from, to) };
+      agenda(ms: any)<decides> := if (ms = ()) then { ms } else { exists m, rest {
+        ms = (m, rest); meeting[m]; agenda[rest];
+        if (rest = ()) then { ms } else { m[1] <= rest[0][0]; ms } } };
+      free(m: meeting, ms: agenda)<decides>: agenda := if (ms = ()) then { ms } else {
+        ((m[1] <= ms[0][0]) | (ms[0][1] <= m[0])); free[m, ms[1]]; ms };
+      book(m: meeting, ms: agenda where free[m, ms]): agenda :=
+        if (ms = ()) then { (m, ()) }
+        else { if (m[0] < ms[0][0]) then { (m, ms) } else { (ms[0], book(m, ms[1])) } }; 0`;
+    expect(proveProgram(source).filter((proof) => !isFine(proof))).toEqual([]);
+  }, 120_000);
+  it("finds that one comparison is enough for all items", () => {
+    // What is over before the first meeting is in the way of none: that needs induction.
+    const source = `meeting(from: int, to: int)<decides> := { from < to; (from, to) };
+      agenda(ms: any)<decides> := if (ms = ()) then { ms } else { exists m, rest {
+        ms = (m, rest); meeting[m]; agenda[rest];
+        if (rest = ()) then { ms } else { m[1] <= rest[0][0]; ms } } };
+      free(m: meeting, ms: agenda)<decides>: agenda := if (ms = ()) then { ms } else {
+        ((m[1] <= ms[0][0]) | (ms[0][1] <= m[0])); free[m, ms[1]]; ms };
+      before(m: meeting, ms: agenda where ms[0]): agenda :=
+        if (m[1] <= ms[0][0]) then { free[m, ms] } else { ms };
+      after(m: meeting, ms: agenda where ms[0]): agenda :=
+        if (ms[0][1] <= m[0]) then { free[m, ms] } else { ms }; 0`;
+    const proofs = proveProgram(source);
+    const text = proofs.map((proof) => explain(source, proof, proofs)).join("\n");
+    expect(text).toContain("before: proved to end");
+    expect(text).toContain("always has an answer if: length of ms = 0; or m[1] <= ms[0][0]\n");
+    // It may still be in the way of the next one.
+    expect(text).toContain("after: not proved");
+  }, 120_000);
+  it("proves all once more with the promise that one comparison is enough", () => {
+    // `go` gives what its last call gives. A promise that it succeeds must not hide what that is.
+    const proofs = proveProgram(`srt(xs: any)<decides> :=
+        if (xs = ()) then { xs }
+        else { exists h, r { xs = (h, r); int[h]; srt[r]; if (r = ()) then { xs } else { h <= r[0]; xs } } };
+      go(k: int, xs: srt)<decides>: int := if (xs = ()) then { k } else { k <= xs[0]; go[k, xs[1]] };
+      more(k: int, xs: srt)<decides>: int := if (xs = ()) then { k } else { k <= xs[0]; more[k, xs[1]] + 1 };
+      0`);
+    expect(proofs.filter((proof) => !isFine(proof)).map(({ name }) => name)).toEqual([]);
+    expect(proofs.find(({ name }) => name === "go")?.outcome).toMatchObject({
+      kind: "proved",
+      enough: [{ count: "succeeds" }, { count: "succeeds" }],
+    });
+  }, 60_000);
+  it("looks at each item of a table as long as the months of a year", () => {
+    const table = (last: string) => `positive(n: int)<decides> := { n > 0; n };
+      length(m: int where (1 <= m; m <= 12)): positive :=
+        (31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, ${last})[m - 1]; 0`;
+    const [right, wrong] = ["31", "0"].map((last) =>
+      proveProgram(table(last)).find(({ name }) => name === "length"),
+    );
+    expect(right?.outcome.kind).toBe("proved");
+    expect(wrong?.outcome.kind).toBe("refused");
+  });
+  it("calls no call wrong if it takes too long to see that its types accept it", () => {
+    // The sum doesn't fit in a year, which takes the Machine more than 10,000 steps to find.
+    const source = `year(y: int)<decides> := { y >= 0; y <= 99; y };
+      month(m: int)<decides> := { m >= 1; m <= 12; m };
+      nat(n: int)<decides> := { n >= 0; n };
+      rest(n: nat, k: int where k > 0): nat := if (n < k) then { n } else { rest(n - k, k) };
+      leap(y: year)<decides> := { rest(y, 4) = 0; y };
+      length(y: year, m: month): nat :=
+        if (m = 2) then { if (leap[y]) then { 29 } else { 28 } }
+        else { (31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)[m - 1] };
+      before(y: year, m: month): nat :=
+        if (m = 1) then { 0 } else { before(y, m - 1) + length(y, m - 1) };
+      find(y: year, m: month, n: nat where before(y, m) + n <= 365): month :=
+        if (n <= length(y, m)) then { m } else { find(y, m + 1, n - length(y, m)) }; 0`;
+    limitSearch(5);
+    try {
+      const proofs = proveProgram(source);
+      limitSearch(60);
+      const text = proofs.map((proof) => explain(source, proof, proofs)).join("\n");
+      expect(text).not.toContain("WRONG");
+    } finally {
+      limitSearch(Infinity);
+    }
+  }, 120_000);
   it("gives the reason of a measure that works, not that another one doesn't", () => {
     const source = `ints(xs: any)<decides> :=
         if (xs = ()) then { xs } else { exists h, r { xs = (h, r); int[h]; ints[r]; xs } };

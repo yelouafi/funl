@@ -12,7 +12,7 @@ import {
   machineRun,
   nestedTooDeep,
   canTell,
-  rejectedByTypes,
+  mayBeRejected,
   rowsFrom,
   samplesForEach,
   timeOfProgram,
@@ -186,6 +186,13 @@ export function findCall(
   let left = total;
   let patience = mostPatience;
   const isOver = () => left <= 0 || endlessRuns >= 3;
+  /** A type may take longer than its function: `where days_before(y, m) + n <= 365` counts months. */
+  const isRejected = (args: readonly Value[]): boolean => {
+    if (!mayBeRejected(source, definition, args)) return false;
+    if (patience <= 0) return true;
+    patience--;
+    return mayBeRejected(source, definition, args, stepsOfProgram, timeOfProgram);
+  };
   /** Run a call. The result is null if nothing is wrong with it. */
   const wrongCall = (args: readonly Value[]): Finding | null => {
     let run = machineRun(source, definition, args, steps);
@@ -206,7 +213,7 @@ export function findCall(
     }
     const what = wrongIn(run, count);
     // The call is only wrong if the types accept it, whatever was read of them.
-    return what === null || rejectedByTypes(source, definition, args)
+    return what === null || isRejected(args)
       ? null
       : { args, wrong: true, isMiscounted: !("stopped" in run), text: callText(args, what) };
   };
@@ -220,7 +227,7 @@ export function findCall(
   const areAllTold = isRead && accepts.flat().length === definition.accepts.flat().length;
   const isAccepted = (args: readonly Value[], by = accepted) =>
     accepts.some((needs) => needs.every((claim) => holds(claim, args, by))) &&
-    (areAllTold || !rejectedByTypes(source, definition, args));
+    (areAllTold || !mayBeRejected(source, definition, args));
   const mayBeWrong = (args: readonly Value[]): boolean => {
     if (layout === undefined) return true;
     const run = coreRun({ code, layout }, args);
@@ -588,6 +595,20 @@ function provedText(
   });
 }
 
+/** When a function that may fail is proved not to: what is asked beyond what its types accept. */
+function enoughText(enough: readonly Case[], names: Names, { accepts }: Definition) {
+  const said = accepts.flat();
+  const ways = enough.map(({ needs }) => {
+    const news = needs.filter((claim) => !said.some((other) => same(claim, other)));
+    // That it has an item to compare goes without saying.
+    const compared = news.filter((claim) => claim.kind === "at most" && !isAboutLength(claim));
+    return (compared.length > 0 ? compared : news).map((claim) => claimText(claim, names));
+  });
+  const known = [...new Set(ways.map((way) => way.join(" and ")))].filter((way) => way !== "");
+  return known.length === 0 ? [] : [`  always has an answer if: ${known.join("; or ")}`];
+}
+const isAboutLength = (claim: Claim): boolean =>
+  claim.kind === "at most" && [claim.left, claim.right].some(({ kind }) => kind === "length");
 /**
  * If a result is proved to be a number and no number, then there is no call that has one. For
  * a function that has to have an answer this means that it accepts no call. Not every such function
@@ -683,6 +704,7 @@ export function explain(source: string, proof: Proof, proofs: readonly Proof[]):
     return [
       said,
       ...provedText(cases, names, definition),
+      ...enoughText(outcome.enough, names, definition),
       ...(definition.recursive ? [`  gets smaller: ${smaller}`] : []),
     ].join("\n");
   }

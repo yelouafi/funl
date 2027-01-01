@@ -123,6 +123,19 @@ const integerParts = (claims: Conditions): readonly Term[] =>
       claim.kind === "integer" && claim.truth && claim.of.kind === "part" ? [claim.of] : [],
     ),
   );
+/** The parts of a value that are said to be tuples, or to be accepted by a type. */
+const tupleParts = (claims: Conditions, whole: Term): readonly Term[] =>
+  distinct(
+    claims.flatMap((claim) => {
+      if (claim.kind === "integer" && !claim.truth) return [claim.of];
+      return claim.kind === "accepted" && claim.truth ? claim.args : [];
+    }),
+  ).filter(
+    (of) =>
+      of.kind === "part" &&
+      same(of.tuple, whole) &&
+      !claims.some((claim) => same(claim, integer(of))),
+  );
 const sumOf = (terms: readonly Term[]): Term | null =>
   terms.length < 2 || terms.length > mostParts ? null : terms.reduce(plus);
 /**
@@ -130,12 +143,24 @@ const sumOf = (terms: readonly Term[]): Term | null =>
  * a result that is declared to have such parts.
  */
 export function aboutParts(inputs: number, needs: Conditions, gives: Conditions): Conditions {
-  const [integers] = split(inputs, needs);
+  const [integers, others] = split(inputs, needs);
   const parts = integerParts(gives);
-  if (parts.length > mostParts) return [];
+  // `(line, rest) = take(…, ws)` leaves a rest that is no larger than ws, so a loop over it ends.
+  const tuples = tupleParts(gives, place(inputs));
+  const sizes =
+    tuples.length > mostParts
+      ? []
+      : tuples.flatMap((of) =>
+          others.flatMap((other) => [
+            atMost(size(of), size(other)),
+            atMost(size(other), size(of), false),
+          ]),
+        );
+  if (parts.length > mostParts) return sizes;
   // A move takes something from one part or the other, so their sum gets smaller.
   const [before, after] = [sumOf(integerParts(needs)), sumOf(parts)];
   return [
+    ...sizes,
     ...parts.flatMap((of) =>
       integers.flatMap((other) => [atMost(of, other), atMost(other, of, false)]),
     ),
