@@ -1,5 +1,6 @@
 // Compare a proved function with the Machine. The theorem speaks of the core
 // program, so the translation into it has to be tested.
+import { freeVariables } from "../../src/ast.ts";
 import { Machine } from "../../src/index.ts";
 import { DEPTH_LIMIT_MESSAGE } from "../../src/machine.ts";
 import type { Atom, Expression } from "../../src/index.ts";
@@ -39,6 +40,50 @@ function withMain(program: Expression, main: Expression, defined: Scope): Expres
     return withMain(second, main, defined);
   // Only the first match of a name defines it.
   return { ...program, second: withMain(second, main, without(defined, first.left.name)) };
+}
+/**
+ * Whether this needs a name that gets its value in a part of the program that `withMain` leaves out:
+ * `limit` in `limit := double(5); f(n: int): int := n + limit`, or what is defined after a `var`. Then
+ * a run without that part gets stuck, and says nothing about the program.
+ */
+function needsMore(program: Expression, main: Expression, defined: Scope): boolean {
+  const names = new Set<string>();
+  const values = new Map<string, Expression>();
+  let rest = program;
+  for (;;) {
+    if (rest.kind === "exists") {
+      names.add(rest.name);
+      rest = rest.body;
+      continue;
+    }
+    const first = rest.kind === "sequence" ? rest.first : rest;
+    if (first.kind === "equal" && first.left.kind === "variable") {
+      const { name } = first.left;
+      if (defined.has(name) && !values.has(name)) values.set(name, first.right);
+    }
+    if (rest.kind !== "sequence") break;
+    rest = rest.second;
+  }
+  const reached = new Set(freeVariables(main));
+  for (const name of reached) {
+    const value = values.get(name);
+    if (value === undefined && names.has(name)) return true;
+    if (value !== undefined) for (const each of freeVariables(value)) reached.add(each);
+  }
+  return false;
+}
+/** A run of this instead of the program's own main expression. */
+function runInstead(
+  source: string,
+  main: Expression,
+  defined: Scope,
+  steps: number,
+  time: number,
+): Run & Counted {
+  const program = parse(source);
+  return needsMore(program, main, defined)
+    ? { stopped: needsTheRest, steps: 0 }
+    : runInTime(withMain(program, main, defined), steps, time);
 }
 type Counted = { readonly steps: number };
 export type Run = { readonly answers: readonly string[] } | { readonly stopped: string };
@@ -92,18 +137,17 @@ export function machineRun(
   steps = 10_000,
   time = definition.name === mainName ? timeOfProgram : mostTime,
 ): Run & Counted {
-  const program = parse(source);
-  const main =
-    definition.name === mainName
-      ? program
-      : withMain(program, callOf(definition, args), scopeWith(definition));
-  return runInTime(main, steps, time);
+  return definition.name === mainName
+    ? runInTime(parse(source), steps, time)
+    : runInstead(source, callOf(definition, args), scopeWith(definition), steps, time);
 }
 /** The Machine can't go deeper, which says nothing about the program. */
 export const nestedTooDeep = "nested too deep";
+/** A call can't be run on its own, which says nothing about it either. */
+export const needsTheRest = "a name gets its value in the rest of the program";
 /** Whether a run was given up, so that it doesn't show how the call comes out. */
 export const isGivenUp = (run: Run): boolean =>
-  "stopped" in run && (run.stopped === "limited" || run.stopped === nestedTooDeep);
+  "stopped" in run && ["limited", nestedTooDeep, needsTheRest].includes(run.stopped);
 function runInTime(main: Expression, steps: number, time: number): Run & Counted {
   const machine = new Machine(main);
   const began = performance.now();
@@ -132,8 +176,8 @@ export function mayBeRejected(
 ): boolean {
   if (definition.types === undefined) return false;
   const { lambda } = definition.types;
-  const main = withMain(parse(source), applied(lambda, args.map(atom)), scopeOf(lambda));
-  const run = runInTime(main, steps, time);
+  const call = applied(lambda, args.map(atom));
+  const run = runInstead(source, call, scopeOf(lambda), steps, time);
   return "answers" in run ? run.answers.length === 0 : isGivenUp(run);
 }
 /** The definitions that a call needs: the function's own, and itself. */

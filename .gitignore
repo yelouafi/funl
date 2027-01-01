@@ -8,3 +8,4 @@ coverage/
 output/playwright/
 .claude/launch.json
 docs/verse/
+.worlds/

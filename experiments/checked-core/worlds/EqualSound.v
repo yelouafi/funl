@@ -80,7 +80,7 @@ Proof.
   intros V E. unfold add_rule. cbv zeta. destruct (exp_eqb _ _); [exact V|].
   assert (A: eval en (simplest w rules (fst p)) = eval en (simplest w rules (snd p))) by now rewrite !(simplest_eval _ _ V).
   unfold simplest in A.
-  destruct (Z.ltb _ _); intros r I; destruct I as [I|I]; try (now apply V); rewrite <-I; cbn [fst snd]; congruence.
+  destruct (then_by _ _); intros r I; destruct I as [I|I]; try (now apply V); rewrite <-I; cbn [fst snd]; congruence.
 Qed.
 End World.
 Lemma spelled_out_eval w e n : sat en w -> surely_int w e = Some false -> eval en (Len e) = Int n ->
@@ -147,7 +147,7 @@ Proof.
   assert (G: forall ps rules, (forall p, In p ps -> In p all) -> valid rules -> valid (fold_left (add_rule w) ps rules)).
   { intros ps. induction ps as [|p ps IH]; intros rules I V; [exact V|]. cbn [fold_left]. apply IH; [intros; apply I; now right|].
     apply (add_rule_valid w S); [exact V|]. apply E,I. now left. }
-  assert (V: valid []) by (intros r []). revert V. generalize (@nil rule). generalize 3%nat. intros n. induction n as [|n IH]; intros rules V; [exact V|].
+  assert (V: valid []) by (intros r []). revert V. generalize (@nil rule). generalize 8%nat. intros n. induction n as [|n IH]; intros rules V; [exact V|].
   cbn [all_rules]. cbv zeta. destruct (_ =? _)%nat; [exact V|]. apply IH,G; auto.
 Qed.
 Lemma simplest_query_holds w rules q : sat en w -> valid rules -> holds en (simplest_query w rules q) = holds en q.

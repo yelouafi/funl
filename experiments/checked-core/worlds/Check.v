@@ -663,12 +663,16 @@ Definition look_closer rest own cur depth calls w why : out impossibility :=
   | Some q => Halt (Ask q)
   | None =>
       let unfold facts := unfold_types rest own cur w (to_unfold rest depth calls facts) None in
-      unfold w
-        (* What follows from equations is looked at last, and only where calls are looked into:
-           most checks need none of it. *)
-        (if (calls =? 0) then by_cases w why
-         else if absurd_equations w then Good ByEquations
-         else unfold (simplified w) (by_cases w why))
+      (* What follows from equations is looked at only where calls are looked into, as most checks
+         need none of it, and only before a world is divided, as it takes long. *)
+      match unfold w (stop why) with
+      | Good how => Good how
+      | Halt (Ask q) => if (0 <? calls) && is_choice q && absurd_equations w then Good ByEquations else Halt (Ask q)
+      | Halt (Refuse _) =>
+          if calls =? 0 then by_cases w why
+          else if absurd_equations w then Good ByEquations
+          else unfold (simplified w) (by_cases w why)
+      end
   end.
 Definition refutes rest own cur (w:world) fact :=
   (said_in w fact || said_in (with_items (items_of w []) (across w)) fact || said_in (simplified w) fact ||

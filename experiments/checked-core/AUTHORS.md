@@ -1,0 +1,103 @@
+# Writing programs for the checker
+
+`npm run prove -- FILE [SECONDS]` runs a funl program through the checker. For each function it says one of these:
+
+- **proved**: for all arguments that its types accept, it ends, never gets stuck, and its result has the declared type.
+  If it takes a function, that function has to say the same each time that it is called with the same arguments.
+- **WRONG**, with a call: the types accept this call, and it goes wrong when it is run. Look at this first.
+- **not proved**: no proof was found, and no call that goes wrong either. The program may still be right.
+
+Start with `5` seconds while there may be mistakes. Give 300 or more when you want proofs. Answers are kept in `.worlds/answers.txt`, so a
+second run goes on from where the first one stopped, and after a change only what it touches is asked again. Nothing relies on that file:
+what is proved is always approved again at the end, so you can delete it at any time.
+
+## Say what a function does
+
+A type is a function that succeeds for the values that it accepts, so it can run your own functions:
+
+```text
+ints(xs: any)<decides> := if (xs = ()) then { xs } else { exists h, r { xs = (h, r); int[h]; ints[r]; xs } };
+total(xs: ints): int := if (xs = ()) then { 0 } else { xs[0] + total(xs[1]) };
+
+same_total(xs: any) := ((ys: ints)<decides> => { ints[xs]; total(ys) = total(xs); ys });
+add_last(xs: ints, x: int): same_total((x, xs)) :=
+  if (xs = ()) then { (x, ()) } else { (xs[0], add_last(xs[1], x)) };
+```
+
+`add_last` is now proved to lose no number. If it did, you would get a call that shows it.
+
+## When something is not proved
+
+The output names the line, and often what is missing:
+
+```text
+leave: not proved
+  line 33: `: left(q)`
+  it could not show that waiting((reverse(q[1]), ())) = waiting(q)[1]
+```
+
+Where a function has an `if`, the output also says which ways through it are proved (`proved when xs = ()`) and which one is missing
+(`missing when xs isn't ()`). The line `it could not show that …` is about the way that is missing.
+
+Ask yourself why that is so. If it needs a fact about a whole list, or about all numbers up to n, **state that fact as a function, and call it
+where it is needed**. Here `waiting` joins two lists, and the fact is that joining `()` at the end changes nothing:
+
+```text
+nobody_after(xs: any) := ((u: int)<decides> => { ints[xs]; append(xs, ()) = xs; u });
+append_nothing(xs: ints): nobody_after(xs) := if (xs = ()) then { 0 } else { append_nothing(xs[1]) };
+```
+
+Nobody needs the result, which is any number. The function calls itself for the rest, and that is the induction. In `leave`, the call
+`append_nothing(reverse(q[1]));` before the result is then all that it takes.
+
+### Give the value that both sides are
+
+A fact about two lists being equal is easier to prove if the function gives that list, and not any number. Then the recursion builds it
+item by item, and each step says what the next one needs:
+
+```text
+glue(xs: ints, ys: ints): ints := if (xs = ()) then { ys } else { (xs[0], glue(xs[1], ys)) };
+
+three_is(xs: any, ys: any, zs: any) := ((both: ints)<decides> => { ints[xs]; ints[ys]; ints[zs];
+  both = glue(glue(xs, ys), zs); both = glue(xs, glue(ys, zs)); both });
+three(xs: ints, ys: ints, zs: ints): three_is(xs, ys, zs) :=
+  if (xs = ()) then { glue(ys, zs) } else { (xs[0], three(xs[1], ys, zs)) };
+```
+
+### Or let the function itself say it
+
+If a fact is about one recursive function only, put it in the type of its result, as `add_last` does above. The recursive call then gives
+the fact for the rest, and no other function is needed. But a type that says much makes everything after it slower, so keep there what the
+callers need, and state the rest apart.
+
+### For every k
+
+A type can't say "for every k". Make k a parameter that the function only passes along, as in `often(k, ys) = often(k, xs)` with
+`sort(k: int, xs: ints): same(k, xs)`. What is proved is then about that k, whichever it is. Don't let the result depend on it: nothing checks that.
+
+## What helps
+
+More about types that depend on other values is in [WORLDS.md](WORLDS.md#saying-what-a-function-has-to-do), and whole programs are in [`examples`](examples).
+
+- Lists as pairs, `(1, (2, (3, ())))`, are easier than flat tuples. For a flat one, recurse with
+  `rest(xs: tuple): tuple := all { i: int; i > 0; xs[i] }` and not with `for`.
+- One small fact for each function. Two small ones are often proved where one large one isn't.
+- A fact about a helper belongs to the helper: if `least(a, b) = least(b, a)` matters, state that first, and use it in what is built from `least`.
+- If a loop ends because something is used up, pass that along as a parameter: `n: size_of(ns)`, where `size_of(ns)` accepts only the size of `ns`.
+- If a list is built from a recursive call, and the order matters, say how its first item follows from the arguments.
+- Put a `where` and each of its conditions in parentheses: `(x: int where (x > 0; x < 9))`.
+- Mention a value that the proof goes through, such as `turn(xs[1]);` on a line of its own. What its type says is then known.
+- If a case matters, write it as an `if` in the function that states the fact. A condition that is only inside a type is used less often.
+- If one way through a function is hard, make it a function of its own, with the type that it needs. The rest is then proved without it.
+- A fact that is proved can be given along as a parameter: after `a: fact(xs)`, the function knows it, and the caller has to have called the lemma.
+- Take a list apart in one place: `exists a, b, r { xs = ((a, b), r); … }`. For one author a proof went through with that, and not with `xs[0][1]`.
+- Equations between numbers, such as how often k is in a list, go through more easily than those between lists.
+- There is no `else if`. Write `else { if (…) then { … } else { … } }`.
+- All functions share the time, and the output says which ones took longest. To work on one, leave out what it doesn't need. If all
+  are proved alone, but not together, run the whole program again: what was found is kept.
+- The type of a function can't use that function itself. State such a fact as a function that comes after it.
+
+## What it can't do
+
+References, characters and strings aren't covered. Most facts about products aren't found. Numbers added up over many cases, such as
+four pegs in six colours, soon take too long. More is in [WORLDS.md](WORLDS.md#what-it-covers).

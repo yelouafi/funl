@@ -3,6 +3,7 @@
 // numbered places: the arguments, then the result, then local variables.
 import type { SourceRange } from "../../src/source.ts";
 import type { Layout } from "./groups.ts";
+import type { Memory } from "./memory.ts";
 import quick from "./quick.cjs";
 import checker from "./worlds.cjs";
 
@@ -460,6 +461,18 @@ function reasonOf(text: string): Reason {
 /** Answers so far. A search asks the same thing again with other guesses. */
 const known = new Map<string, Tree>();
 const mostKnown = 5_000;
+let memory: Memory | undefined;
+/** Use the answers of earlier runs, and keep those that took long to find. */
+export function rememberIn(earlier: Memory): void {
+  memory = earlier;
+}
+/** Ask everything again. An earlier answer may come from a file that was changed. */
+export function forgetAnswers(): void {
+  memory?.forget();
+  known.clear();
+}
+/** What is found faster than this, in milliseconds, isn't worth a line in the memory. */
+const isQuick = 5;
 class GaveUp extends Error {}
 /** What the checker may say when it stops for a reason of its own, and what to call it. */
 const checkerStops: ReadonlyMap<string, string> = new Map([
@@ -488,6 +501,17 @@ export const isTimeOver = (): boolean => Date.now() > searchEnds;
  * finds early. Without this limit each function that can't be proved takes all of the time.
  */
 const mostWithCalls = 3_000;
+let limitWithCalls = mostWithCalls;
+/** Search with checks that look into calls stopped after this many cases. */
+export function withFewCases<Result>(cases: number, search: () => Result): Result {
+  const before = limitWithCalls;
+  limitWithCalls = Math.min(cases, mostWithCalls);
+  try {
+    return search();
+  } finally {
+    limitWithCalls = before;
+  }
+}
 /** How many cases one check may look at, and how many are left of these. */
 let mostCases = Infinity;
 let mostListed = Infinity;
@@ -558,12 +582,23 @@ function ask(request: string, patience?: { readonly most: number }): Tree {
   const before = known.get(request);
   if (before !== undefined) return before;
   casesLeft = patience === undefined ? Infinity : Math.min(patience.most, mostCases);
-  const text = isTimeOver() ? outOfTime : quick.answer(request);
+  const allowed = casesLeft;
+  const cut = (): Tree => {
+    // More patience helps only if that was the limit.
+    if (patience !== undefined && mostCases < patience.most) wasCut = true;
+    return "cut";
+  };
+  const remembered = memory?.recall(request);
+  const wasCutAt = remembered?.startsWith(cutAt) ? Number(remembered.slice(cutAt.length)) : 0;
+  if (wasCutAt >= allowed) return cut();
+  const isKnown = remembered !== undefined && wasCutAt === 0;
+  const started = Date.now();
+  const text = isKnown ? remembered : isTimeOver() ? outOfTime : quick.answer(request);
+  const isSlow = !isKnown && Date.now() - started >= isQuick;
   if (text === outOfTime) {
     if (casesLeft < 0 && !isTimeOver()) {
-      // More patience helps only if that was the limit.
-      if (patience !== undefined && mostCases < patience.most) wasCut = true;
-      return "cut";
+      if (isSlow) memory?.keep(request, `${cutAt}${allowed}`);
+      return cut();
     }
     wasStopped = true;
     throw new GaveUp();
@@ -571,11 +606,50 @@ function ask(request: string, patience?: { readonly most: number }): Tree {
   // A search that goes too deep has no answer, like one that takes too long.
   giveUpIfStopped(text);
   if (text.startsWith("error:")) throw new Error(`The checker said: ${text}`);
+  if (isSlow) memory?.keep(request, text);
   const answer = parseTree(text);
   if (known.size >= mostKnown) known.clear();
   known.set(request, answer);
   return answer;
 }
+/** How the memory writes that an answer wasn't found after so many cases. */
+const cutAt = "cut at ";
+
+/**
+ * The relations that a question is about: those that are reached from the first one. So a change
+ * elsewhere in the program leaves the question the same.
+ */
+function reachedFrom(
+  code: readonly Relation[],
+  promise: CorePromise,
+  claims: readonly Claim[] = [],
+): readonly Relation[] {
+  const names = code.map(({ name }) => name);
+  const looksInside = (code[0]?.callsDepth ?? 0) > 0;
+  const reached = new Set([0]);
+  const addTypes = (some: readonly Claim[]): void => {
+    for (const claim of some) {
+      if (claim.kind === "each") addTypes([claim.item]);
+      if (claim.kind === "accepted")
+        reached.add(code.findIndex((each) => each.tests?.has(claim.by)));
+    }
+  };
+  addTypes([...promise.needs, ...promise.gives, ...claims]);
+  // A set that grows while it is gone through gives the new ones too.
+  for (const at of reached) {
+    const relation = code[at];
+    if (relation === undefined) continue;
+    for (const { needs, gives } of relation.promises) addTypes([...needs, ...gives]);
+    const isBodyAsked = at === 0 || relation.tests !== undefined || looksInside;
+    if (isBodyAsked)
+      for (const name of calleesOf(relation.body)) reached.add(names.indexOf(name, at));
+  }
+  return code.filter((_, at) => reached.has(at));
+}
+const calleesOf = (goal: Goal): readonly string[] =>
+  goal.kind === "call" ? [goal.callee] : innerGoals(goal).flatMap(calleesOf);
+const innerGoals = (goal: Goal): readonly Goal[] =>
+  goal.kind === "and" ? goal.goals : partsOf(goal);
 
 /** What the first relation can call, then the relation itself. */
 const questionText = (code: readonly Relation[]): string => {
@@ -599,9 +673,9 @@ export function complaint(
   relation: Relation,
   promise: CorePromise,
 ): Complaint | null {
-  const code = [relation, ...library];
+  const code = reachedFrom([relation, ...library], promise);
   const said = ask(`(check ${questionText(code)} ${promiseText(promise, typesIn(code))})`, {
-    most: (relation.callsDepth ?? 0) > 0 ? mostWithCalls : Infinity,
+    most: (relation.callsDepth ?? 0) > 0 ? limitWithCalls : Infinity,
   });
   if (said === "ok") return null;
   if (said === "cut") return { reason: "TooDeep", world: [], text: "" };
@@ -619,10 +693,12 @@ export interface Blamed {
 }
 /** The first step of the relation's body that is to blame, if one can be told. */
 export function blamedGoal(
-  code: readonly Relation[],
+  all: readonly Relation[],
   promise: CorePromise,
   { reason, text }: Complaint,
 ): Blamed | null {
+  // The text of the world speaks of relations by where they are among these.
+  const code = reachedFrom(all, promise);
   const [relation] = code;
   if (relation === undefined || !blamesStep.has(reason)) return null;
   const said = ask(
@@ -681,7 +757,7 @@ export function plausible(
   claims: readonly Claim[],
   callee?: string,
 ): readonly Claim[] {
-  const code = [relation, ...library];
+  const code = reachedFrom([relation, ...library], promise, claims);
   const types = typesIn(code);
   const asked = `${questionText(code)} ${promiseText(promise, types)}`;
   const texts = list(claims.map((claim) => claimText(claim, types)));
@@ -696,12 +772,17 @@ export function plausible(
 /**
  * The check that the theorem is about, on a whole program, newest first. A program is approved
  * if each relation is approved after those that it can call: `approve_step` in Approved.v.
+ * Those that are `assumed` are not asked about, so that is then no proof about a whole program.
  */
-export function approveAll(code: readonly Relation[]): boolean {
+export function approveAll(
+  code: readonly Relation[],
+  assumed: ReadonlySet<string> = new Set(),
+): boolean {
   const texts = code.map((_, at) => relationText(code, at, true));
   // A relation speaks of others only by how far before it they are, and of types by their place
   // from the oldest. So the same text after the same rest always means the same.
   for (const at of [...texts.keys()].reverse()) {
+    if (assumed.has(code[at]?.name ?? "")) continue;
     const rest = list(texts.slice(at + 1));
     const whole = list(texts.slice(at));
     if (approvedCode.has(whole)) continue;

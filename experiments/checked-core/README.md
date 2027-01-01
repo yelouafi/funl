@@ -9,7 +9,8 @@ alone. In particular there is no translation theorem about funl or Verse.
 **[Checking whole programs](WORLDS.md)** is the newest layer and the one to
 try. It takes funl source with nothing added, and proves that each function
 ends, never gets stuck and has as many answers as it declares, or looks for a
-call that goes wrong. `npm run prove -- FILE`.
+call that goes wrong. `npm run prove -- FILE`. [How to write programs for it](AUTHORS.md)
+is a short guide, with [whole programs](examples) that are proved.
 
 **[Rules whose equations wait](RULES.md)** was the first layer to start
 from funl source. Equations run when their values

@@ -1,10 +1,12 @@
 // Check a funl program with the proved checker.
 // node scripts/worlds.ts FILE [SECONDS], or - to read the program from standard input
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { ParseError, ScopeError } from "../src/source.ts";
-import { isSearchStopped, limitSearch } from "./worlds/core.ts";
-import { explain, neverAnswers } from "./worlds/explain.ts";
-import { isFine, proveProgram } from "./worlds/prove.ts";
+import { forgetAnswers, isSearchStopped, limitSearch, rememberIn } from "./worlds/core.ts";
+import { explain, neverAnswers, titleOf } from "./worlds/explain.ts";
+import { memoryIn } from "./worlds/memory.ts";
+import { isFine, notConfirmed, proveProgram } from "./worlds/prove.ts";
 import type { Proof } from "./worlds/prove.ts";
 import { mainName } from "./worlds/translate.ts";
 
@@ -16,6 +18,8 @@ if (file === undefined || !(seconds > 0)) {
   process.exit(2);
 }
 limitSearch(seconds);
+const pathOf = (relative: string): string => fileURLToPath(new URL(relative, import.meta.url));
+rememberIn(memoryIn(pathOf("../.worlds/answers.txt"), pathOf("./worlds/quick.cjs")));
 function sourceOf(path: string): string {
   try {
     return readFileSync(path === "-" ? 0 : path, "utf8");
@@ -33,11 +37,17 @@ const said = {
   refused: "no proof is found so far",
   unsupported: "not covered so far",
 };
+/** How long the search was busy with each function. Those that call each other are searched together. */
+const spent = new Map<string, number>();
+let lastSearched = started;
 /** The search goes round, so only what has changed is said again: the outcome last known. */
 const shown = new Map<string, string>();
 function showProgress(proof: Proof): void {
   const { name, outcome } = proof;
-  const passed = Date.now() - started;
+  const now = Date.now();
+  spent.set(name, (spent.get(name) ?? 0) + now - lastSearched);
+  lastSearched = now;
+  const passed = now - started;
   const isNews = shown.get(name) !== outcome.kind && shown.get(name) !== "proved";
   if (!isNews || (outcome.kind !== "proved" && isFine(proof))) return;
   shown.set(name, outcome.kind);
@@ -53,11 +63,28 @@ function proofsOf(program: string): readonly Proof[] {
     process.exit(2);
   }
 }
-const proofs = proofsOf(source);
+const isConfirmed = ({ outcome }: Proof): boolean =>
+  outcome.kind !== "unsupported" || outcome.what !== notConfirmed;
+let proofs = proofsOf(source);
+if (!proofs.every(isConfirmed)) {
+  // The search relies on what it remembers, and the check at the end doesn't.
+  console.error(
+    "What earlier runs have found doesn't hold, so it is forgotten, and all is searched again.",
+  );
+  forgetAnswers();
+  limitSearch(seconds);
+  proofs = proofsOf(source);
+}
 if (isSearchStopped() && !proofs.every(isFine))
   console.log(
-    `Some proofs took more than their share of ${seconds} seconds. More time may prove more.`,
+    `Some proofs took more than their share of ${seconds} seconds. More time may prove more, and a new run goes on from here.`,
   );
+if (lastSearched - started > patience) {
+  const timeOf = ({ name }: Proof): number => spent.get(name) ?? 0;
+  const slowest = [...proofs].sort((one, other) => timeOf(other) - timeOf(one)).slice(0, 3);
+  const times = slowest.map((proof) => `${titleOf(proof)} ${Math.round(timeOf(proof) / 1_000)} s`);
+  console.log(`The search took longest for: ${times.join(", ")}.`);
+}
 // To say why something isn't proved takes questions as well. Each function has its own time for
 // that, or the last ones would get none.
 for (const proof of proofs) {

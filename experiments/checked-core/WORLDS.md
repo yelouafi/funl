@@ -81,9 +81,10 @@ is extracted from that same Coq code.
 There is a second version, `quick.cjs`, in which places and counts are machine integers.
 It is up to twice as fast and does all the searching. Nothing relies on it:
 a function is only said to be proved after the first version has approved it. The one
-exception is a function with a function parameter, as `f: type{(:int) => :int}`. It is
-checked for a stand-in that is taken at its word, so there is no whole program to approve.
-Each call of it with a known function is approved.
+exception is the parameter in a function such as `g(f: type{(:int) => :int})`: a stand-in for
+`f` is taken at its word, and all the rest is approved. It is also taken to say the same each time
+that it is called with the same arguments. Every function that the checker covers does, but one that
+counts its calls in a reference doesn't, and then the program that passes it is not approved.
 
 ## Who has to be right
 
@@ -1075,6 +1076,87 @@ refused it, as it should. Now all is proved once more with such promises, or the
 
 I had considered a search for one more kind of lemma: that what holds for one bound holds for another. At most one of these six programs would need it, so I didn't build it.
 
+### Two authors with the checker in hand
+
+I had written that going further needs a language in which authors write lemmas. That was wrong: funl has that already, as a function whose type says a fact.
+So the question is what an author gets who sees what the checker says, and may change the program. Two authors, AI agents like all newcomers
+here, wrote four programs each, with real properties: removing a product takes exactly its cost off the total, merged calendars are busy when one of the two was, a compiler leaves exactly the value.
+They froze them, and then had up to five rounds of 300 seconds for each, with the version before this one.
+
+| Eight programs                              | expected | got   |
+| ------------------------------------------- | -------- | ----- |
+| proved whole as first written               | 3        | **0** |
+| proved whole after the author's changes     | 6        | **4** |
+| said to be proved or WRONG, though it isn't | 0        | **0** |
+
+It took them 1 to 4 rounds, up to 48 tries with a part of a program, and 10 to 25 more lines. One found two small mistakes of their own with it. Both would use it for small
+functions on lists with a clear property, and not yet for their own work. **What held them up were the messages and the time, more than the proofs**: most parts that were missing in the end had
+been proved in some smaller file.
+
+What I changed for that:
+
+- **Answers are kept** between runs, in `.worlds/answers.txt`. A second run of the cipher took 13 seconds instead of 71, with the same output. Nothing relies on them: each line has a checksum
+  against damage, and who forges answers can lose proofs by that, but not gain any.
+- **What is stated comes first.** Where a type runs ordinary functions, the search proved everything that it could guess about a function together with what the author stated. Now it first proves only
+  that, without guesses, and for the rest it has a quarter of the time. That the reverse of a join is the join of the reverses went from not proved in 250 seconds to proved in 54.
+- **The output says which way through a function is missing**: "proved when xs = ()", "missing when xs isn't ()", and, where it can be said, which equation. Before, it often showed
+  the case that it had stopped at, such as an empty list, which was fine.
+- **Equal tuples.** From equal heads and equal rests the checker concluded that two lists are equal only if the equations happened to point the right way. Of two values that are as heavy it now has one that is always
+  the simpler one ([`Equal.v`](worlds/Equal.v)). It also looks at what follows from equations before it divides a world. All proofs hold as before.
+
+With that the same versions of their programs give this. These numbers aren't blind, as I had seen the programs:
+
+| Program                          | the author got        | now                        |
+| -------------------------------- | --------------------- | -------------------------- |
+| results of an exam, split in two | whole, in 274 seconds | whole, in 171              |
+| merged calendars                 | whole, in 296         | whole, in 230              |
+| numbers as digits                | whole                 | whole, in 136              |
+| a league table                   | whole                 | whole, in 246              |
+| a cart                           | 8 of 9 functions      | **whole**, in 279          |
+| a compiler to a stack machine    | 12 of 15              | **whole**, in 174          |
+| transfers between accounts       | 15 of 24              | 22 of 24, after three runs |
+| a search tree                    | 14 of 15              | 14 of 15                   |
+
+Seconds are for the whole run, on a machine that was also busy with other runs, and with nothing remembered but for the transfers.
+
+**One false "proved" was found on the way**, by asking what a function that takes functions may rely on, and it had been in the version before. For `g(f: type{(:int) => :int}, xs: ints): seven(xs) := f(0)`, where `seven(xs)` says that xs has seven items,
+g was said to be proved. The stand-in for `f` had an empty body, so once calls were looked into, it had no answer, and everything follows from that. Only what was said about g itself was wrong, as every use of g with a real
+function was checked with that function. Now the stand-in says nothing of its answers except its type, and all but the stand-in goes through the approval at the end, which it didn't before.
+
+What didn't help: to keep functions closed that the statement doesn't mention, as facts about them are mostly enough. It was tried twice, with the same answer. On 14 programs it proved nothing new and lost one.
+
+Some programs of these and of the next author are in [`examples`](examples), to run and to change: [a compiler](examples/compiler.verse) to a stack machine whose code is proved to leave exactly the value of every expression, [a cart](examples/cart.verse), [a line with a cursor](examples/cursor.verse), [a bill](examples/bill.verse), and
+[results](examples/results.verse) that are split in two and woven together again. Such types have a price when the program runs: the Machine tests them at every call, and types that compute much make that slow. `calculate((3, (1, 2, 3), (2, 10, 4)))`
+takes 270,000 steps, which is 18 seconds or more, while the proof for all expressions takes three minutes. A proof makes these tests needless, but nothing leaves them out yet. How to write such programs is in [AUTHORS.md](AUTHORS.md).
+
+### A third author, with what the first two taught
+
+A third author, again an AI agent, then wrote four new programs with that version and with [AUTHORS.md](AUTHORS.md), which now says what had helped the first two. They had not seen the checker, and had up to four rounds for each program. Expected before they began, and got:
+
+| Four programs, never looked at              | expected | got   |
+| ------------------------------------------- | -------- | ----- |
+| proved whole as first written               | 1        | **0** |
+| proved whole after the author's changes     | 3        | **4** |
+| said to be proved or WRONG, though it isn't | 0        | **0** |
+
+Three took one round and the line with a cursor two, with 9 to 17 more lines each and two tries with a part of a program in all. What is proved: adding, removing and uniting sorted sets changes what is in them as it should; moving the cursor keeps the text,
+and deleting what was just typed gives the line back; a simplified formula has the same value, and no constant is left inside; a bill is split into shares that differ by a cent at most and add up, and the debts add up to 0.
+They ran 1,738 calls of the proved functions, and all were right. They also put a mistake into each program, and each was shown with a call.
+
+The agent says that it would use it "for small, pure list and tree code with a property worth stating". What they missed led to two more changes, which their numbers don't have in them:
+
+- **One recursive type in another.** That every list of naturals is a list of integers wasn't found, unless `nats` was written with `ints` in its own type. It takes induction, so it has to be found when `nats` is proved. Now each recursive type that was proved
+  before is a guess for the result, and types that test less are proved first. Of types with equally many tests, the one written first is the one that others can be found to be a part of. That sixteen agents had to write programs before this was noticed says something about counting root causes: it had looked like a fact that only that program needed.
+- **The equation that is named** was sometimes an easy one: that the rest of a list is one shorter, and not that the text stays the same. A function without an `if` is now looked at as closely as each way through one with an `if`, and whether a list is empty is no longer called missing.
+
+With both, their four final programs are proved whole again, each in one run from nothing, in 217 to 276 seconds on a busy machine. As first written they are still not: 11 of 13, 8 of 13, 10 of 11 and 3 of 5.
+
+**A false WRONG was found in the review after that**, and it too had been in the versions before. To see that a call goes wrong, it is run with only the program's functions. In `limit := double(5); f(n: int): int := n + limit` the value of `limit` was left out of that run, and so was all
+that came after a `var`. Then `f(0)` got stuck for want of `limit`, and f was called WRONG. Of 1,572 versions of the agents' programs only one had that, as the others have only functions and plain numbers at the top level, which is why no test had shown it. Now such a call isn't run, a value that is the same wherever it is computed is
+known to the checker, and what comes after a `var` is listed as not covered, where it wasn't mentioned at all.
+
+A limit that the author pointed out: "for every k" is a parameter here, so what is proved of `union(k, a, b)` is about that k. That the result doesn't depend on k is plain to see where k is only passed along, but nothing states or proves it.
+
 ### Right programs, made at random
 
 Newcomers are few, and each takes hours. So a [generator](../../scripts/worlds/randomOrdinary.ts) writes programs in their style that are
@@ -1108,7 +1190,8 @@ Not covered, and reported as such:
   that is passed to one,
 - a function picked while the program runs,
 - tuple types such as `(int, int)`, and `check<fails>`,
-- names that are used before their definition at the top level, and local
+- names of functions that are used before their definition at the top level, a name whose value isn't the same wherever it is computed,
+  as `x := (1 | 2)`, with the functions that use it, all that comes after a `var`, and local
   functions with functions as arguments,
 - a loop that gives an outer name its value, and a search after something that may or
   may not be known,
@@ -1137,6 +1220,7 @@ Not proved, though right:
 - what a loop over a tuple that is written out gives item by item: that `ys[2]` is `n + 3` for `ys := for (x: (1, 2, 3)) { x + n }`,
 - most facts about products. That `x * x`, `(x - y) * (x - y)` and `(x + 1) * (y + 1) - x * y` (for
   natural x and y) aren't negative is found, and that of `x * y * z`, but not that of `(x + 2 * y) * (x + 2 * y)`,
+- facts that need several lemmas at once about long expressions, such as what two transfers do to a third account. Each is proved alone, and together they take too long,
 - what calls a function that is reported WRONG or not proved, also where
   it only makes calls that go right, as such a function has no promise,
 - `swap(t: type, x: t, y: t)` on its own, as `t` may be any function,
@@ -1152,6 +1236,7 @@ for a call that goes wrong.
 
 ```sh
 npm run prove -- FILE [SECONDS]       # searched for 300 seconds, then up to 60 for the text on each function
+npm run prove -- FILE                 # again: goes on from what it has found
 npm run prove -- FILE 5               # mostly to look for calls that go wrong
 node scripts/worlds-corpus.ts --all   # the guide and the catalogue
 node scripts/worlds-corpus.ts --examples   # the ordinary and the unseen programs

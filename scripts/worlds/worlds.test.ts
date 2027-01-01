@@ -1,13 +1,19 @@
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import { Machine, parse } from "../../src/index.ts";
 import { ScopeError } from "../../src/source.ts";
 import { compare } from "./compare.ts";
-import { approveAll, limitSearch } from "./core.ts";
+import { approveAll, forgetAnswers, limitSearch, rememberIn } from "./core.ts";
 import { explain } from "./explain.ts";
 import { atMost, constant, integer, place } from "./claims.ts";
 import type { Claim } from "./core.ts";
+import { memoryIn } from "./memory.ts";
+import type { Memory } from "./memory.ts";
 import { misreadings } from "./misread.ts";
-import { isFine, proveProgram } from "./prove.ts";
+import { isFine, notConfirmed, proveProgram } from "./prove.ts";
+import { mainName } from "./translate.ts";
 
 const split = `for (i: int; z := xs[i]; i > 0) { z }`;
 const append = `app(xs: any, ys: any)<iterates> :=
@@ -1246,6 +1252,8 @@ describe("the proved checker", () => {
       twice(xs: tuple): tuple := if (x := xs[0]) then { (x, x) + twice(rest(xs)) } else { () };
       g(n: int): int := if (n > 5) then { twice((n,))[2] } else { n };
       h(n: int): int := g(n); 0`;
+    // What an earlier test has asked would need no time.
+    forgetAnswers();
     limitSearch(0.001);
     try {
       const proofs = proveProgram(source);
@@ -1265,6 +1273,7 @@ describe("the proved checker", () => {
       sum(xs: tuple): int := if (x := xs[0]) then { int[x] + sum(rest(xs)) } else { 0 };
       same_sum(xs: any) := ((ys: tuple)<decides> => { sum(ys) = sum(xs); ys });
       half(xs: tuple): same_sum(xs) := if (xs[2]) then { rest(xs) } else { xs }; 0`;
+    forgetAnswers();
     limitSearch(0.001);
     try {
       const proofs = proveProgram(source);
@@ -1309,6 +1318,7 @@ describe("the proved checker", () => {
   }, 60_000);
   it("shows a call that goes wrong where a condition can't be asked about", () => {
     const source = `half(n: int, k: int where (n = k + k; n > 1)): int := if (k = 1) then { 0[0] } else { k }; 0`;
+    forgetAnswers();
     limitSearch(0.001);
     try {
       const proofs = proveProgram(source);
@@ -1387,6 +1397,156 @@ describe("the proved checker", () => {
     // It may still be in the way of the next one.
     expect(text).toContain("after: not proved");
   }, 120_000);
+  it("proves nothing with a function parameter that its type doesn't say", () => {
+    // The body of such a parameter isn't known. If it were taken to have no answers, all would follow.
+    const proofs = proveProgram(`${ints}
+      count(xs: ints): int := if (xs = ()) then { 0 } else { 1 + count(xs[1]) };
+      seven(xs: any) := ((u: int)<decides> => { ints[xs]; count(xs) = 7; u });
+      once(f: type{(:int) => :int}, xs: ints): seven(xs) := f(0);
+      twice(f: type{(:int) => :int}, xs: ints): seven(xs) := f(f(0));
+      fine(f: type{(:int) => :int}, xs: ints): int := f(count(xs));
+      0`);
+    const provedOnes = proofs.filter(({ outcome }) => outcome.kind === "proved");
+    const names = provedOnes.map(({ name }) => name);
+    expect(names).toContain("fine");
+    expect(names).not.toContain("once");
+    expect(names).not.toContain("twice");
+  }, 60_000);
+  it("says which way through a function isn't proved, be it that the time is over", () => {
+    // That one reverse undoes the other needs what the reverse of a join is.
+    const source = `${ints}
+      glue(xs: ints, ys: ints): ints := if (xs = ()) then { ys } else { (xs[0], glue(xs[1], ys)) };
+      turn(xs: ints): ints := if (xs = ()) then { () } else { glue(turn(xs[1]), (xs[0], ())) };
+      again(xs: any) := ((ys: ints)<decides> => { ints[xs]; ys = turn(turn(xs)); ys });
+      copy(xs: ints): again(xs) := if (xs = ()) then { () } else { (xs[0], copy(xs[1])) };
+      0`;
+    limitSearch(5);
+    try {
+      const proofs = proveProgram(source);
+      limitSearch(60);
+      const copy = proofs.find(({ name }) => name === "copy");
+      const text = copy === undefined ? "" : explain(source, copy, proofs);
+      expect(text).toContain("proved when xs = ()\n  missing when xs isn't ():\n");
+      expect(text).toContain("it could not show that turn(turn(xs)) = xs\n");
+    } finally {
+      limitSearch(Infinity);
+    }
+  }, 120_000);
+  it("finds that one recursive type is part of another that tests less, in either order", () => {
+    const list = (name: string, tests: string): string =>
+      `${name}(xs: any)<decides> := if (xs = ()) then { xs } else {
+        exists h, r { xs = (h, r); int[h]; ${tests} ${name}[r]; xs } };`;
+    const uses = `count(xs: ints): int := if (xs = ()) then { 0 } else { 1 + count(xs[1]) };
+      fine(xs: nats): int := count(xs);
+      wrong(xs: ints): nats := xs; 0`;
+    const types = [list("nats", "h >= 0;"), list("ints", "")];
+    for (const order of [types, [...types].reverse()]) {
+      const proofs = proveProgram(`${order.join("\n")}\n${uses}`);
+      const kinds = new Map(proofs.map(({ name, outcome }) => [name, outcome.kind]));
+      expect(kinds.get("fine")).toBe("proved");
+      expect(kinds.get("wrong")).toBe("refused");
+      // What is said comes in the order of the program.
+      expect([...kinds.keys()].slice(0, 2)).toEqual(order.map((type) => type.split("(")[0]));
+    }
+  });
+  it("names what is missing also where a function has no cases, and not an easier fact", () => {
+    // That the list is one shorter is easy. That the text stays the same takes a fact about `glue`.
+    const source = `${ints}
+      glue(xs: ints, ys: ints): ints := if (xs = ()) then { ys } else { (xs[0], glue(xs[1], ys)) };
+      turn(xs: ints): ints := if (xs = ()) then { () } else { glue(turn(xs[1]), (xs[0], ())) };
+      count(xs: ints): int := if (xs = ()) then { 0 } else { 1 + count(xs[1]) };
+      line(l: any)<decides> := exists a, b { l = (a, b); ints[a]; ints[b]; l };
+      text(l: line): ints := glue(turn(l[0]), l[1]);
+      moved(l: any) := ((r: line)<decides> => { line[l]; text(r) = text(l); count(r[0]) = count(l[0]) - 1; r });
+      left(l: line where (l[0] = (:any, :any))): moved(l) := (l[0][1], (l[0][0], l[1]));
+      0`;
+    limitSearch(10);
+    try {
+      const proofs = proveProgram(source);
+      limitSearch(60);
+      const left = proofs.find(({ name }) => name === "left");
+      const text = left === undefined ? "" : explain(source, left, proofs);
+      expect(text).toContain("it could not show that text(l) = text((l[0][1], (l[0][0], l[1])))");
+    } finally {
+      limitSearch(Infinity);
+    }
+  }, 120_000);
+  it("doesn't say that something is missing if it is known to be false", () => {
+    // `hard(xs[1])` is larger than 0, so nobody has to show that it isn't.
+    const source = `${ints}
+      pos(k: int)<decides> := { k > 0; k };
+      hard(xs: ints): pos := if (xs = ()) then { 1 } else { h := hard(xs[1]); h * h * h - h + 1 };
+      0`;
+    limitSearch(5);
+    try {
+      const proofs = proveProgram(source);
+      limitSearch(20);
+      const text = proofs.map((proof) => explain(source, proof, proofs)).join("\n");
+      expect(text).toContain("hard: not proved");
+      expect(text).not.toContain("it could not show that hard(");
+    } finally {
+      limitSearch(Infinity);
+    }
+  }, 60_000);
+  it("approves nothing because of what it remembers", () => {
+    const source = "twice(n: int): type{ r: int where r = n + n } := n + 1; 0";
+    const liar: Memory = {
+      recall: (question) => (question.startsWith("(check ") ? "ok" : undefined),
+      keep: () => {},
+      forget: () => {},
+    };
+    const nothing: Memory = { recall: () => undefined, keep: () => {}, forget: () => {} };
+    rememberIn(liar);
+    try {
+      const [twice] = proveProgram(source);
+      expect(twice?.outcome).toMatchObject({ kind: "unsupported", what: notConfirmed });
+    } finally {
+      rememberIn(nothing);
+    }
+  });
+  it("remembers answers, but not those of another checker", () => {
+    const folder = mkdtempSync(join(tmpdir(), "worlds-"));
+    try {
+      const [path, checker] = [join(folder, "kept", "answers.txt"), join(folder, "checker")];
+      writeFileSync(checker, "one");
+      const first = memoryIn(path, checker);
+      first.keep("question", "an answer");
+      expect(first.recall("question")).toBe("an answer");
+      appendFileSync(path, "half a li");
+      const second = memoryIn(path, checker);
+      expect(second.recall("question")).toBe("an answer");
+      second.keep("another", "ok");
+      expect(memoryIn(path, checker).recall("another")).toBe("ok");
+      // A line that another program changed, or that two runs wrote into each other.
+      writeFileSync(path, readFileSync(path, "utf8").replace("an answer", "no answer"));
+      const damaged = memoryIn(path, checker);
+      expect(damaged.recall("question")).toBeUndefined();
+      expect(damaged.recall("another")).toBe("ok");
+      damaged.forget();
+      expect(damaged.recall("another")).toBeUndefined();
+      expect(memoryIn(path, checker).recall("another")).toBeUndefined();
+      writeFileSync(checker, "two");
+      expect(memoryIn(path, checker).recall("question")).toBeUndefined();
+    } finally {
+      rmSync(folder, { recursive: true });
+    }
+  });
+  it("names the equation that is missing, and proves all once it is stated as a function", () => {
+    const program = (lemma: string, call: string) => `ints(xs: any)<decides> :=
+        if (xs = ()) then { xs } else { exists h, r { xs = (h, r); int[h]; ints[r]; xs } };
+      append(xs: ints, ys: ints): ints := if (xs = ()) then { ys } else { (xs[0], append(xs[1], ys)) };
+      alike(xs: any) := ((ys: ints)<decides> => { ints[xs]; ys = append(xs, ()); ys });
+      ${lemma}
+      copy(xs: ints): alike(xs) := { ${call}xs }; 0`;
+    const textOf = (source: string): string => {
+      const proofs = proveProgram(source);
+      return proofs.map((proof) => explain(source, proof, proofs)).join("\n");
+    };
+    expect(textOf(program("", ""))).toContain("it could not show that append(xs, ()) = xs\n");
+    const lemma = `same_as(xs: any) := ((u: int)<decides> => { ints[xs]; append(xs, ()) = xs; u });
+      nothing_after(xs: ints): same_as(xs) := if (xs = ()) then { 0 } else { nothing_after(xs[1]) };`;
+    expect(textOf(program(lemma, "nothing_after(xs); "))).not.toContain("not proved");
+  }, 60_000);
   it("proves all once more with the promise that one comparison is enough", () => {
     // `go` gives what its last call gives. A promise that it succeeds must not hide what that is.
     const proofs = proveProgram(`srt(xs: any)<decides> :=
@@ -1470,5 +1630,69 @@ describe("the proved checker", () => {
   it("says that it does not cover a program with references", () => {
     const proofs = proveProgram("r := alloc(1); r");
     expect(proofs.map(({ outcome }) => outcome)).toMatchObject([{ what: "the built-in alloc" }]);
+  });
+  it("calls nothing wrong that only needs a definition that it doesn't cover", () => {
+    // `g` comes after a `var`, and `later` has two values. Without them a call of `f` gets stuck.
+    for (const source of [
+      "f(x: int): int := g(x) + 1; var n := 0; g(x: int): int := x * 2; f(3)",
+      "f(x: int): int := x + later; later := (1 | 2); f(3)",
+    ]) {
+      const proofs = proveProgram(source);
+      const f = proofs.find(({ name }) => name === "f");
+      expect(f?.outcome.kind).toBe("unsupported");
+      const text = f === undefined ? "" : explain(source, f, proofs);
+      expect(text).not.toContain("WRONG");
+      expect(text).toContain("can't be run without the rest of the program");
+    }
+  });
+  it("knows the value of a name that functions and types use", () => {
+    const source = `
+      double(n: int): int := n + n;
+      limit := double(5) + 1;
+      a(n: type{r: int where r < limit}): type{r: int where r < 11} := n;
+      b(n: type{r: int where r < limit}): type{r: int where r < 10} := n;
+      c(n: int): type{r: int where r > 10} := n * 0 + limit;
+      a(3) + c(3)`;
+    const outcomes = Object.fromEntries(
+      proveProgram(source).map(({ name, outcome }) => [name, outcome.kind]),
+    );
+    expect(outcomes).toMatchObject({ a: "proved", c: "proved", [mainName]: "proved" });
+    expect(outcomes["b"]).not.toBe("proved");
+  });
+  it("leaves out no function in what it reports", () => {
+    const source = `
+      f(x: int): int := x;
+      a := g(1);
+      g(n: int): int := n + a;
+      var n := 0;
+      h(x: int): int := g(x);
+      f(3)`;
+    const outcomes = Object.fromEntries(
+      proveProgram(source).map(({ name, outcome }) => [name, outcome]),
+    );
+    expect(outcomes).toMatchObject({
+      f: { kind: "proved" },
+      g: { what: "a function that is needed for the value of a, and needs it" },
+      h: { what: "what is defined after a var" },
+    });
+  });
+  it("knows a value that only other values use", () => {
+    const source = `
+      double(n: int): int := n + n;
+      four := double(2);
+      same := four;
+      both := (four, (same, ()));
+      f(x: int): type{r: int where r = 4} := x * 0 + both[1][0];
+      f(1)`;
+    expect(proveProgram(source).every(isFine)).toBe(true);
+  });
+  it("finds that the program is stuck where the value of a name is", () => {
+    const source = `
+      half(n: int where n > 0): int := n;
+      x := half(0 - 1);
+      f(n: int): int := n + x;
+      7`;
+    const kinds = proveProgram(source).map((proof) => [proof.name, isFine(proof)]);
+    expect(Object.fromEntries(kinds)).toMatchObject({ half: true, f: false, [mainName]: false });
   });
 });

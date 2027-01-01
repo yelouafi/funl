@@ -39,6 +39,39 @@ Definition neat w e :=
   end.
 (* [join] is for tuples, and leaves out what is before it if that is nothing. *)
 Definition joined w a b := match surely_int w b with Some false => neat w (join a b) | _ => Join a b end.
+(* Of two values that are as heavy, which is the simpler one has to be the same wherever they are:
+   if a[1] were written as b[1], and b as a, then writing them so would never end. Any order does
+   that goes by the first part that differs. *)
+Definition kind_of e := match e with
+  | Const _ => 0 | Arg _ => 1 | Len _ => 2 | Size _ => 3 | Rest _ => 4 | Part _ _ => 5 | Op _ _ _ => 6
+  | Join _ _ => 7 | Tuple _ => 8 | Res _ _ _ _ => 9 end.
+Definition then_by (c d:comparison) := match c with Datatypes.Eq => d | _ => c end.
+Definition index_order i j := match i,j with
+  | First,First => Datatypes.Eq | First,_ => Lt | _,First => Gt | Any m,Any n => Nat.compare m n end.
+Definition operator_rank o := match o with Add => 0 | Sub => 1 | Mul => 2 end.
+Definition target_rank who := match who with Self => 0 | Earlier _ => 1 | Listed _ => 2 | Headed _ => 3 | Everywhere _ _ => 4 end.
+Fixpoint target_order f g := match f,g with
+  | Earlier i,Earlier j => Nat.compare i j
+  | Listed f,Listed g | Headed f,Headed g => target_order f g
+  | Everywhere m f,Everywhere n g => then_by (Nat.compare m n) (target_order f g)
+  | _,_ => Nat.compare (target_rank f) (target_rank g) end.
+Fixpoint in_order (a b:exp) {struct a} : comparison :=
+  let all := fix all xs ys := match xs,ys with
+    | x::xs,y::ys => then_by (in_order x y) (all xs ys) | [],[] => Datatypes.Eq | [],_ => Lt | _,[] => Gt end in
+  let some := fix some xs ys := match xs,ys with
+    | Some x::xs,Some y::ys => then_by (in_order x y) (some xs ys)
+    | None::xs,None::ys => some xs ys | [],[] => Datatypes.Eq | [],_ => Lt | _,[] => Gt | None::_,_ => Lt | _,_ => Gt end in
+  match a,b with
+  | Const m,Const n => Z.compare m n
+  | Arg m,Arg n => Nat.compare m n
+  | Len a,Len b | Size a,Size b | Rest a,Rest b => in_order a b
+  | Part a i,Part b j | Join a i,Join b j => then_by (in_order a b) (in_order i j)
+  | Op o a i,Op p b j => then_by (Nat.compare (operator_rank o) (operator_rank p)) (then_by (in_order a b) (in_order i j))
+  | Tuple xs,Tuple ys => all xs ys
+  | Res f xs i m,Res g ys j n =>
+      then_by (target_order f g) (then_by (some xs ys) (then_by (Nat.compare m n) (index_order i j)))
+  | _,_ => Nat.compare (kind_of a) (kind_of b)
+  end.
 (* A value with its heft, which tells most values apart at once. The first of a rule is to be
    written as the second. *)
 Definition weighed := (exp * Z)%type.
@@ -77,7 +110,8 @@ Definition simplest_weighed rules := rewrite rules 8.
 Definition simplest rules e := fst (simplest_weighed rules e).
 Definition add_rule rules (p:exp * exp) : list rule :=
   let a := simplest_weighed rules (fst p) in let b := simplest_weighed rules (snd p) in
-  if exp_eqb (fst a) (fst b) then rules else if (snd a <? snd b)%Z then (b,a)::rules else (a,b)::rules.
+  if exp_eqb (fst a) (fst b) then rules else match then_by (Z.compare (snd a) (snd b)) (in_order (fst a) (fst b)) with
+    | Lt => (b,a)::rules | _ => (a,b)::rules end.
 End Rewriting.
 (* A tuple of known length is the tuple of its items. *)
 Definition spelled_out e n := Tuple (map (fun k => item_of e (Const (Z.of_nat k))) (seq 0 (Z.to_nat n))).
@@ -125,7 +159,7 @@ Fixpoint all_rules w rounds (equations:list (exp * exp)) rules : list rule :=
   | S n => let more := fold_left (add_rule w) equations rules in
            if length more =? length rules then rules else all_rules w n equations more
   end.
-Definition rules_of (w:world) : list rule := all_rules w 3 (equations_of w) [].
+Definition rules_of (w:world) : list rule := all_rules w 8 (equations_of w) [].
 Definition simplest_query w rules q :=
   match q with
   | IsInt a => IsInt (simplest w rules a)

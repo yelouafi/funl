@@ -463,7 +463,7 @@ class Translator {
         : closureOf(known);
     if (closure === null && known.kind === "definition")
       return all([...goals, this.callSpecial(known, given, target)]);
-    if (closure === null) throw new Unsupported("a function passed to a recursive function");
+    if (closure === null) throw new Unsupported("this use of a function as an argument");
     if (this.context.callsItself.has(closure.lambda) || this.isMadeType(closure))
       return all([...goals, this.callMade(closure, given, target)]);
     const { calls, levels } = this;
@@ -632,7 +632,7 @@ class Translator {
       // The function goes along unchanged, so any value can stand for it.
       const own = functions.find(({ parameter }) => parameter === at);
       if (own === undefined || !this.stillThe(own, place))
-        throw new Unsupported("a function passed to a recursive function");
+        throw new Unsupported("this use of a function as an argument");
       const stand = this.fresh();
       goals.push({ kind: "literal", place: stand, value: 0n });
       return stand;
@@ -898,6 +898,12 @@ export function translate(
     usedByTypes: inTypes(program, definers),
   };
   const defined = new Set<number>();
+  const usedInFunctions = new Set(written.flatMap(({ lambda }) => [...freeVariables(lambda)]));
+  // A set also goes through what is added to it on the way.
+  for (const name of usedInFunctions) {
+    const value = definers.get(name)?.value;
+    if (value !== undefined) for (const each of freeVariables(value)) usedInFunctions.add(each);
+  }
   let scope: Scope = new Map();
   for (const group of groupsOf(definers)) {
     const lambdas = group.flatMap(({ name, value }) =>
@@ -914,14 +920,30 @@ export function translate(
         if (lambdas.some(({ name }) => name === each.name)) scope = bind(scope, each.name, each);
     } else {
       const known = staticOf(first.value, scope);
-      if (group.length > 1) continue;
+      if (group.length > 1) {
+        const values = group.filter(({ value }) => value.kind !== "lambda").map(({ name }) => name);
+        const unsupported = `a function that is needed for the value of ${values.join(", ")}, and needs it`;
+        for (const each of lambdas) groups.push([{ kind: "refused", ...each, unsupported }]);
+        continue;
+      }
       if (known !== null) scope = bind(scope, first.name, known);
       else if (isLiteral(first.value, scope))
         scope = bind(scope, first.name, { kind: "constant", value: first.value, scope });
-      else continue;
+      else {
+        // The statement stays in the program, where its value has to be found as well.
+        if (usedInFunctions.has(first.name) && comesOutOneWay(first.value, scope))
+          scope = bind(scope, first.name, { kind: "constant", value: first.value, scope });
+        continue;
+      }
     }
     for (const { at } of group) defined.add(at);
   }
+
+  if (rest.kind === "var")
+    for (const { name, lambda } of functionsAfter(rest.body)) {
+      const unsupported = "what is defined after a var";
+      groups.push([{ kind: "refused", name, lambda, unsupported }]);
+    }
 
   const others = statements.filter((_, at) => !defined.has(at));
   if (endsWithDefinition && others.length === 0) return groups;
@@ -1030,6 +1052,58 @@ function groupsOf(definers: ReadonlyMap<string, Definer>): readonly (readonly De
   return groups;
 }
 
+/** The functions that are defined after a `var`, which the checker doesn't look at. */
+function functionsAfter(program: Expression): readonly Function[] {
+  const found = new Map<string, Lambda>();
+  for (let rest = program; ;) {
+    if (rest.kind === "exists" || rest.kind === "var") rest = rest.body;
+    else {
+      const first = rest.kind === "sequence" ? rest.first : rest;
+      if (first.kind === "equal" && first.left.kind === "variable" && first.right.kind === "lambda")
+        if (!found.has(first.left.name)) found.set(first.left.name, first.right);
+      if (rest.kind !== "sequence") break;
+      rest = rest.second;
+    }
+  }
+  return [...found].map(([name, lambda]) => ({ name, lambda }));
+}
+/**
+ * Whether a value has no choice in it, and nothing that may stay unknown, as `double(5) + 1`. Then it
+ * makes no difference whether it is computed once or at each use, as `limit` in
+ * `limit := double(5) + 1; f(n: int): int := n + limit`. It may still fail or get stuck.
+ */
+function comesOutOneWay(expression: Expression, scope: Scope, found = new Set<string>()): boolean {
+  const isFound = (each: Expression): boolean => comesOutOneWay(each, scope, found);
+  switch (expression.kind) {
+    case "integer":
+      return true;
+    case "variable":
+      return found.has(expression.name) || scope.has(expression.name);
+    case "tuple":
+      return expression.items.every(isFound);
+    case "exists":
+      return !scope.has(expression.name) && isFound(expression.body);
+    case "sequence":
+      return isFound(expression.first) && isFound(expression.second);
+    case "equal": {
+      if (!isFound(expression.right)) return false;
+      if (expression.left.kind === "variable") found.add(expression.left.name);
+      return isFound(expression.left);
+    }
+    case "arithmetic":
+      return isFound(expression.left) && isFound(expression.right);
+    case "check": {
+      const { body, effect } = expression;
+      const isOne = effect === "succeeds" || effect === "decides";
+      return (
+        isOne &&
+        (body.kind === "apply" ? isFound(body.callee) && isFound(body.argument) : isFound(body))
+      );
+    }
+    default:
+      return false;
+  }
+}
 /** Whether it is made of integers and names that are known already. */
 const isLiteral = (expression: Expression, scope: Scope): boolean =>
   expression.kind === "integer" ||

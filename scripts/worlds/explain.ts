@@ -3,13 +3,25 @@
 // A refusal alone does not say that the program is wrong: the checker may just
 // fail to see that it is right. So a refused function is run on small
 // arguments, and a call that goes wrong is shown if there is one.
-import { constant, each, equal, integer, length, moveClaim, part, place, same } from "./claims.ts";
+import {
+  constant,
+  each,
+  equal,
+  integer,
+  length,
+  moveClaim,
+  part,
+  place,
+  same,
+  upTo,
+} from "./claims.ts";
 import {
   acceptedIn,
   coreRun,
   holds,
   isGivenUp,
   machineRun,
+  needsTheRest,
   nestedTooDeep,
   canTell,
   mayBeRejected,
@@ -19,12 +31,13 @@ import {
   valueText,
 } from "./compare.ts";
 import type { Run } from "./compare.ts";
-import { blamedGoal, complaint, isTimeOver, within } from "./core.ts";
+import { blamedGoal, complaint, isTimeOver, within, withinShare } from "./core.ts";
 import type { SourceRange } from "../../src/source.ts";
 import type { Claim, CorePromise, Count, Origin, Reason, Relation, Term, Value } from "./core.ts";
 import { fromLayout, inputCount, isMeant, toLayout } from "./groups.ts";
 import type { Layout } from "./groups.ts";
 import { argumentNames } from "./meaning.ts";
+import { partsOfRefused } from "./parts.ts";
 import { impossible, tooLong, unprovedCallee } from "./prove.ts";
 import type { Conditions, Definition } from "./meaning.ts";
 import type { Case, Proof, Refusal } from "./prove.ts";
@@ -72,8 +85,10 @@ function termText(term: Term, names: Names): string {
       return `(${text(term.left)} ${term.operator} ${text(term.right)})`;
     case "join":
       return `(${text(term.left)} + ${text(term.right)})`;
-    case "result":
-      return `the result of ${term.call.callee}`;
+    case "result": {
+      const args = term.call.args.flatMap((arg) => (arg === null ? [] : [text(arg)]));
+      return `${term.call.callee}(${args.join(", ")})`;
+    }
   }
 }
 export function claimText(claim: Claim, names: Names): string {
@@ -207,7 +222,9 @@ export function findCall(
       const what =
         run.stopped === nestedTooDeep
           ? "nests deeper than the Machine can go"
-          : "did not end in the time that it was given";
+          : run.stopped === needsTheRest
+            ? "can't be run without the rest of the program"
+            : "did not end in the time that it was given";
       endless ??= { args, wrong: false, isMiscounted: false, text: callText(args, what) };
       return null;
     }
@@ -308,8 +325,94 @@ const longest = 80;
 /** What is special about the case that the checker could not deal with. */
 function caseText(refusal: Refusal, definition: Definition): string {
   const names = namesOf(definition);
-  const own = caseOf(refusal, definition).map((claim) => claimText(claim, names));
-  return own.length === 0 ? "" : `when ${[...new Set(own)].reverse().slice(0, 6).join(" and ")}`;
+  const facts = caseOf(refusal, definition);
+  // That a tuple is at most 1 means nothing to a reader.
+  const isNumber = (of: Term): boolean => !facts.some((claim) => same(claim, integer(of, false)));
+  const own = facts.filter(
+    (claim) => claim.kind !== "at most" || (isNumber(claim.left) && isNumber(claim.right)),
+  );
+  const words = wordsOf(own, names);
+  return words.length === 0 ? "" : `when ${[...words].reverse().slice(0, 6).join(" and ")}`;
+}
+/**
+ * What is said of calls in that case and is not shown, newest first: mostly the equation or the bound
+ * that the proof lacks, which an author can then state and prove as a function of its own.
+ */
+function missingText(
+  { complaint, member, layout }: Refusal,
+  definition: Definition,
+  proofs: readonly Proof[],
+): string {
+  if (!isAboutCount(complaint.reason) || member !== definition.name || member === mainName)
+    return "";
+  const own = namesOf(definition);
+  const names = upTo(layout.width + 1).map((at) => own[fromLayout(layout, at) ?? -1] ?? "a value");
+  const arities = new Map(proofs.map((proof) => [proof.name, proof.definition?.arity]));
+  const isReadable = (term: Term): boolean =>
+    partsOf(term).every(
+      (each) =>
+        each.kind !== "result" ||
+        (each.call.take === undefined &&
+          arities.get(each.call.callee) === each.call.args.filter((arg) => arg !== null).length),
+    );
+  const missing = complaint.world.flatMap((claim) => {
+    // That two values differ is mostly assumed, to see that it can't be. A number that is larger than
+    // another is as often something that is known, so about those nothing is said.
+    if (claim.truth || claim.kind !== "equal") return [];
+    const sides = [claim.left, claim.right];
+    // Whether a list is empty is a case that it went through, and nothing that had to be shown.
+    if (claim.left.kind === "length" && claim.right.kind === "constant") return [];
+    const isAboutCalls = sides.flatMap(partsOf).some(({ kind }) => kind === "result");
+    return isAboutCalls && sides.every(isReadable) && !isDull(claim)
+      ? [claimText({ ...claim, truth: true }, names)]
+      : [];
+  });
+  const [newest] = missing.filter((text) => text.length <= longestMissing);
+  return newest === undefined ? "" : `it could not show that ${newest}`;
+}
+const longestMissing = 200;
+/** A term and all that it is made of, calls and their arguments included. */
+function partsOf(term: Term): readonly Term[] {
+  switch (term.kind) {
+    case "place":
+    case "constant":
+      return [term];
+    case "tuple":
+      return [term, ...term.items.flatMap(partsOf)];
+    case "part":
+      return [term, ...partsOf(term.tuple), ...partsOf(term.index)];
+    case "length":
+    case "size":
+    case "rest":
+      return [term, ...partsOf(term.of)];
+    case "join":
+    case "arithmetic":
+      return [term, ...partsOf(term.left), ...partsOf(term.right)];
+    case "result":
+      return [term, ...term.call.args.flatMap((arg) => (arg === null ? [] : partsOf(arg)))];
+  }
+}
+/** Claims as words, and those that say together that a tuple is empty, or isn't, as one. */
+function wordsOf(claims: Conditions, names: Names): readonly string[] {
+  const isTuple = (of: Term): boolean => claims.some((claim) => same(claim, integer(of, false)));
+  const emptiness = (claim: Claim): { of: Term; isEmpty: boolean } | null => {
+    if (claim.kind !== "equal" && claim.kind !== "at most") return null;
+    const { left, right } = claim;
+    const isZero = right.kind === "constant" && right.value === 0n;
+    if (left.kind !== "length" || !isZero || !isTuple(left.of)) return null;
+    return { of: left.of, isEmpty: claim.truth };
+  };
+  const told = claims.flatMap((claim) => emptiness(claim)?.of ?? []);
+  const words = claims.flatMap((claim): readonly string[] => {
+    const found = emptiness(claim);
+    if (found !== null) return [`${termText(found.of, names)} ${found.isEmpty ? "=" : "isn't"} ()`];
+    const isSaid =
+      claim.kind === "integer" &&
+      !claim.truth &&
+      told.some((of) => same(integer(of), integer(claim.of)));
+    return isSaid ? [] : [claimText(claim, names)];
+  });
+  return [...new Set(words)];
 }
 /** What it claims of the arguments, without what is always so. */
 function caseOf({ complaint, member, layout }: Refusal, definition: Definition): Conditions {
@@ -553,7 +656,10 @@ function provedText(
   names: Names,
   { assumed, arity, count: declared }: Definition,
 ): readonly string[] {
-  const functions = assumed.map(({ parameter }) => `${names[parameter]} is a function of its type`);
+  const functions = assumed.map(
+    ({ parameter }) =>
+      `${names[parameter]} is a function of its type that says the same each time that it is called`,
+  );
   // What holds for any value, where it is used as a type, isn't what is declared.
   const isPossible = ({ needs, count }: Case) =>
     count === declared && !needs.some((claim) => settled(claim) === false);
@@ -627,7 +733,12 @@ const acceptsNothing = ({ outcome }: Proof, { arity, count }: Definition): boole
  * A function that is declared to fail at times is also right if it always fails,
  * which is seldom meant. So this is said where it is said to be proved.
  */
-function emptyText(source: string, proof: Proof, definition: Definition): string {
+function emptyText(
+  source: string,
+  proof: Proof,
+  definition: Definition,
+  callee: Proof | undefined,
+): string {
   const { name, count, accepts, assumed } = definition;
   if (name === mainName) {
     const run = machineRun(source, definition, [], stepsOfProgram);
@@ -638,6 +749,9 @@ function emptyText(source: string, proof: Proof, definition: Definition): string
   // For a type with outer values, such as `same<k, xs>`, only the values that it rejects may be
   // proved, and samples seldom fit together.
   const hasOuter = definition.special?.kind === "made" && definition.special.captured > 0;
+  // A call of what isn't proved counts as one that goes wrong, so it has to come after a rejection.
+  if (neverAnswers(proof) && callee !== undefined)
+    return `, BUT ONLY FOR VALUES THAT IT REJECTS, as ${titleOf(callee)} isn't proved yet`;
   if (neverAnswers(proof))
     return hasOuter
       ? ", BUT ONLY FOR VALUES THAT IT REJECTS, and nothing is said of others"
@@ -663,13 +777,66 @@ const stepsOfProgram = 200_000;
 const fewTried = 10;
 const mostTried = 200;
 
-function titleOf({ name, definition }: Proof): string {
+export function titleOf({ name, definition }: Proof): string {
   if (name === mainName) return "the program";
   if (definition?.special?.kind === "given")
     return `${definition.special.of}, for a function that it is given (${name})`;
   if (definition?.backwards === undefined) return name;
   const given = namesOf(definition).slice(0, -1).join(" and ");
   return `${definition.backwards.of}, run backwards from ${given}`;
+}
+/** What could not be shown, and where. */
+const stepText = (
+  source: string,
+  refusal: Refusal,
+  definition: Definition,
+  proofs: readonly Proof[],
+): string =>
+  [whyText(source, refusal), missingText(refusal, definition, proofs)]
+    .filter((line) => line !== "")
+    .join("\n  ");
+/**
+ * Which ways through a function are proved on their own and which aren't, and what is missing in the
+ * first of those. There are no lines if it has only one way, or none of them has an answer.
+ */
+function partsText(
+  source: string,
+  whole: Refusal,
+  definition: Definition,
+  proofs: readonly Proof[],
+): { readonly lines: readonly string[]; readonly refusal: Refusal } {
+  // Half of the time that is left is for finding a call that goes wrong.
+  const { proved, refused, unknown } = withinShare(1 / 2, () => partsOfRefused(whole));
+  const [first, ...others] = refused;
+  if (proved.length === 0 && first === undefined) return { lines: [], refusal: whole };
+  // With one way there is nothing to tell apart, but the deeper look often stops at what is missing.
+  const isOneWay = [...proved, ...unknown, ...refused.map(({ way }) => way)].length === 1;
+  if (isOneWay) return { lines: [], refusal: first?.refusal ?? whole };
+  if (first === undefined && unknown.length === 0)
+    return {
+      lines: ["each way through it is proved on its own, but all together are not"],
+      refusal: whole,
+    };
+  const names = namesOf(definition);
+  const text = (ways: readonly Conditions[]): string =>
+    ways.map((way) => wordsOf(way, names).join(" and ")).join("; or ");
+  const line = (said: string, ways: readonly Conditions[]): readonly string[] =>
+    ways.length === 0 ? [] : [`${said} ${text(ways)}`];
+  const refusal = first?.refusal ?? whole;
+  return {
+    lines: [
+      ...line("proved when", proved),
+      ...(first === undefined
+        ? []
+        : [`missing when ${text([first.way])}:`, stepText(source, refusal, definition, proofs)]),
+      ...line(
+        "missing too when",
+        others.map(({ way }) => way),
+      ),
+      ...line("it takes too long to tell when", unknown),
+    ],
+    refusal,
+  };
 }
 /** A line or more about one function, or about the program itself. */
 export function explain(source: string, proof: Proof, proofs: readonly Proof[]): string {
@@ -685,20 +852,24 @@ export function explain(source: string, proof: Proof, proofs: readonly Proof[]):
     if (definition !== undefined) {
       const { finding, tried } = findCall(source, definition, proof);
       const callee = unprovedCallee(proof, proofs);
+      const parts =
+        callee === undefined && outcome.refusal !== undefined
+          ? partsText(source, outcome.refusal, definition, proofs).lines
+          : [];
       const reason =
         callee === undefined
           ? "the checker can't tell at which step"
           : `the reason may be in ${titleOf(callee)}, which is not proved`;
       return finding?.wrong === true
         ? `${title}: WRONG: ${finding.text}\n  ${reason}`
-        : `${said}\n  ${callsText(finding, tried)}`;
+        : [said, ...parts, callsText(finding, tried)].join("\n  ");
     }
     return said;
   }
   if (definition === undefined) return `${title}: not covered`;
   if (outcome.kind === "proved") {
     const { cases, measure } = outcome;
-    const said = `${title}: proved to end without getting stuck${emptyText(source, proof, definition)}`;
+    const said = `${title}: proved to end without getting stuck${emptyText(source, proof, definition, unprovedCallee(proof, proofs))}`;
     if (name === mainName) return said;
     const smaller = measure.map((term) => termText(term, names)).join(", then ");
     return [
@@ -709,12 +880,18 @@ export function explain(source: string, proof: Proof, proofs: readonly Proof[]):
     ].join("\n");
   }
   const callee = unprovedCallee(proof, proofs);
-  const shownRefusal = callee === undefined ? clearest(outcome) : outcome;
+  const parts =
+    callee === undefined && outcome.isOutside !== true
+      ? partsText(source, clearest(outcome), definition, proofs)
+      : { lines: [], refusal: outcome };
+  const shownRefusal = parts.refusal;
   const when = caseText(shownRefusal, definition);
-  const step = whyText(source, shownRefusal);
+  const step = stepText(source, shownRefusal, definition, proofs);
   const why =
     callee === undefined
-      ? `${step}${when === "" ? "" : `\n  ${when}`}`
+      ? (parts.lines.length > 0 ? parts.lines : [step, when].filter((line) => line !== "")).join(
+          "\n  ",
+        )
       : `it calls ${titleOf(callee)}, which is not proved`;
   // Then the function is right for what was read of its types. Any other call is
   // of interest, as the types may get stuck on it.
@@ -724,7 +901,8 @@ export function explain(source: string, proof: Proof, proofs: readonly Proof[]):
     isOutside ? { ...definition, accepts: [[]] } : definition,
     {
       ...proof,
-      near: caseOf(shownRefusal, definition),
+      // The deeper look says better what is missing, and the first one is nearer to a call.
+      near: caseOf(outcome, definition),
       ...(name === mainName ? { steps: stepsOfProgram } : {}),
       // What goes wrong is more likely to be in the function that is called.
       ...(callee === undefined ? {} : { most: 60, changes: 0 }),

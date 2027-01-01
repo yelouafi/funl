@@ -40,6 +40,7 @@ import {
   plausible,
   wasAnyCut,
   within,
+  withFewCases,
   withinShare,
 } from "./core.ts";
 import type { Claim, Complaint, CorePromise, Count, Goal, Reason, Relation, Term } from "./core.ts";
@@ -85,9 +86,10 @@ import {
   runsNoDeeper,
   translate,
 } from "./translate.ts";
-import type { Definition, Misread } from "./translate.ts";
+import type { Definition, Misread, Translated } from "./translate.ts";
 import { failures, provedToReturn, returnsArgument } from "./types.ts";
 import { comparedIn, termsOf, waysThrough } from "./ways.ts";
+import type { Way } from "./ways.ts";
 
 /** What is said of a function, about its own places: arguments, then result. */
 export interface Case {
@@ -109,12 +111,18 @@ export interface Refusal {
   readonly isOutside?: true;
   /** What was refused with other measures, for a message to choose from. */
   readonly others?: readonly Refusal[];
+  /** When each way through the function's own `if`s is taken, to ask about each for a message. */
+  readonly ways?: readonly Conditions[];
+  /** What may get smaller, if that is not for several functions together. */
+  readonly measures?: readonly (readonly Term[])[];
 }
 export type Outcome =
   | {
       readonly kind: "unsupported";
       readonly what: string;
       readonly at?: SourceRange | undefined;
+      /** What was missing before the time was over. */
+      readonly refusal?: Refusal;
     }
   | ({ readonly kind: "refused" } & Refusal)
   | {
@@ -482,6 +490,17 @@ const typesOf = (code: readonly Relation[]): readonly KnownType[] =>
       name.includes(".") ? [] : [{ name, arity: inputs }],
     ),
   );
+/**
+ * The recursive ones of these. That every list of naturals is a list of integers takes induction, so
+ * it has to be found when `nats` is proved. Any other type is just run on the value.
+ */
+const recursiveTypes = (code: readonly Relation[]): readonly KnownType[] =>
+  typesOf(
+    code.filter(({ name, body, tests }) => {
+      const names = new Set([name, ...(tests?.keys() ?? [])]);
+      return [...callsIn(body)].some((each) => names.has(each));
+    }),
+  );
 type Needs = ReadonlyMap<string, Conditions>;
 /** What was proved of helpers in an earlier round. */
 type Earlier = ReadonlyMap<string, Case>;
@@ -628,6 +647,9 @@ const everyStep = (body: Goal, library: Library): readonly Goal[] =>
     if (tuple === undefined || result === undefined) return [goal];
     return [goal, { kind: "same", left: tuple, right: result }];
   });
+/** When each way through the `if`s of a body is taken. */
+const waysOf = ({ body, inputs }: Body, library: Library): readonly Way[] =>
+  waysThrough(body, inputs, (goal) => holding(goal).flatMap((step) => stepsWith(step, library)));
 const isIn =
   (claims: Conditions) =>
   (claim: Claim): boolean =>
@@ -1075,6 +1097,8 @@ interface Split {
   readonly ways: boolean;
   /** How deep inside a value to look into claims about the program's types. */
   readonly depths: Depths;
+  /** Prove only what is declared, without any guesses. */
+  readonly isBare?: true;
 }
 /** How deep types and calls are looked into, as a relation says it. */
 interface Depths {
@@ -1103,6 +1127,8 @@ function upToTheEnd(whole: Case, { index, end }: Left, arity: number): Case {
     found: [...whole.found, ...found],
   };
 }
+/** How many measures a message is worth. */
+const mostMeasures = 4;
 /** Find counts, facts and a measure for members that call each other. */
 function proveGroup(
   library: Library,
@@ -1111,6 +1137,7 @@ function proveGroup(
   split: Split,
 ): Checked {
   const types = typesOf(library.code);
+  const recursive = recursiveTypes(library.code);
   // A goal with one answer at most does not need a helper for its answers.
   const counts = new Map(
     members.map(({ name, helper }) => [name, helper?.result === "answers" ? 2 : 0]),
@@ -1128,7 +1155,13 @@ function proveGroup(
         const caseOf = (accepted: Conditions, given: Count): Case => {
           // A type that it calls may be its declared range, which callers may ask for.
           const calls = callsIn(member.body);
-          const called = types.filter((type) => calls.has(type.name));
+          const wider = takesAnything && definition.recursive ? recursive : [];
+          const called = [
+            ...types.filter(
+              ({ name: each }) => calls.has(each) && !wider.some((type) => type.name === each),
+            ),
+            ...wider,
+          ];
           const result = place(arity);
           const guessed = withGuesses
             ? [
@@ -1157,9 +1190,7 @@ function proveGroup(
         const ofWays =
           split.ways && withGuesses && !takesAnything && definition.recursive
             ? accepts.flatMap((each) =>
-                waysThrough(member.body, arity, (goal) =>
-                  holding(goal).flatMap((step) => stepsWith(step, library)),
-                ).map((way) => {
+                waysOf(member, library).map((way) => {
                   const { found, ...rest } = caseOf([...each, ...way.needs], count);
                   return { ...rest, found: distinct([...found, ...way.found]) };
                 }),
@@ -1271,7 +1302,7 @@ function proveGroup(
   let refused: Checked | undefined;
   const others: Refusal[] = [];
   for (const { measure } of tried.slice(0, 12)) {
-    const checked = settle(measure, true);
+    const checked = settle(measure, split.isBare !== true);
     if (checked.refusals.length === 0) return checked;
     // Then the reason is another one, which no other measure takes away.
     const isSmaller = checked.refusals.every(
@@ -1285,10 +1316,30 @@ function proveGroup(
     if (isSmaller) break;
   }
   if (refused === undefined) throw new Error("No measure was tried.");
-  return { ...refused, refusals: refused.refusals.map((each) => ({ ...each, others })) };
+  const waysIn = (name: string): readonly Conditions[] => {
+    const member = members.find((each) => each.name === name);
+    return member === undefined || member.helper !== undefined
+      ? []
+      : waysOf(member, library).map((way) => way.needs);
+  };
+  const isAlone = members.length === 1;
+  const refusals = refused.refusals.map((each) => {
+    const measures = isAlone ? tried.map(({ measure }) => measure[0] ?? []) : [];
+    return {
+      ...each,
+      others,
+      ways: waysIn(each.member),
+      measures: measures.slice(0, mostMeasures),
+    };
+  });
+  return { ...refused, refusals };
 }
 
-/** A function parameter, as a relation that is known by its type alone. */
+/**
+ * A function parameter, as a relation that is known by its type alone. Where calls are looked into,
+ * its body is too, and one without answers would prove anything. So it calls itself with what it
+ * is given, which says nothing new.
+ */
 function assumedRelation({ name, arity, accepts, count, gives }: Assumed): Relation {
   const promises = accepts.map((needs): CorePromise => ({
     inputs: patternOf(arity),
@@ -1297,7 +1348,7 @@ function assumedRelation({ name, arity, accepts, count, gives }: Assumed): Relat
     gives: onlyOne(gives),
     measure: [],
   }));
-  return { name, promises, body: { kind: "no" } };
+  return { name, promises, body: { kind: "call", callee: name, args: upTo(arity + 1) } };
 }
 
 interface Proved {
@@ -1353,6 +1404,10 @@ function proveTogether(
   let first = proveWith(definitions, before, whole);
   if (!failed(first)) return first;
   const called = new Set(membersOf(definitions).flatMap(({ body }) => [...callsIn(body)]));
+  // Nothing else helps where a function that is called has no proof.
+  const isBlocked = ({ outcome }: Proof): boolean =>
+    outcome.kind === "refused" && isWithoutCallee(outcome, [...called], before);
+  if (first.proofs.some(isBlocked)) return first;
   const mentioned = typesIn(definitions);
   const hasTypes = before.code.some(
     ({ name, tests }) =>
@@ -1403,7 +1458,21 @@ function proveTogether(
   // What a function promises may not be all that matters: that `left(xs)` counts the zeros of
   // xs is only in its body. This looks at far more cases, so it comes last, and only where the
   // author has said something with such a function.
-  if (saysMore(definitions, called, proved) && isLookedInto())
+  if (saysMore(definitions, called, proved) && isLookedInto()) {
+    // That the reverse of a join is the join of the reverses takes seconds to prove, and to find out
+    // what else may be so of the result takes minutes. So that comes after, with a part of the time.
+    for (const { cases, depths } of fewCases)
+      for (const callsDepth of depths) {
+        const split = { ...whole, depths: { ...shallow, callsDepth } };
+        const bare = withFewCases(cases, () =>
+          proveWith(definitions, before, { ...split, isBare: true }),
+        );
+        if (failed(bare)) continue;
+        const more = withinShare(shareOfMore, () =>
+          within(mostQuestions, () => proveWith(definitions, before, split)),
+        );
+        return more === null || failed(more) ? bare : more;
+      }
     // `repeat(runs[0][0] + 1, x)` has an argument that is three steps from a known value.
     for (const callsDepth of [1, 2, 3, 4]) {
       const split = { ...whole, depths: { ...shallow, callsDepth } };
@@ -1415,8 +1484,20 @@ function proveTogether(
       const apart = proveWith(definitions, before, { ...split, ways: true });
       if (!failed(apart)) return apart;
     }
+  }
   return first;
 }
+/**
+ * To fail at one depth takes longer than to succeed at the next, so look at few cases of each first.
+ * What one level proves two do too, mostly with fewer cases.
+ */
+const fewCases = [
+  { cases: 200, depths: [2, 1] },
+  { cases: 1_000, depths: [2, 1] },
+  { cases: 3_000, depths: [2, 1, 3, 4] },
+];
+/** The part of the time that it is worth to say more of what is proved already. */
+const shareOfMore = 1 / 4;
 /**
  * Whether a type of these, or of what they call, runs an ordinary function: `fewer(xs)` runs `left`.
  * The body of that function may be part of the type already, so its source is asked as well.
@@ -1464,11 +1545,17 @@ function unproved(
     for (const [at, { helper, definition }] of members.entries()) {
       const layout = layouts[at];
       if (helper !== undefined || layout === undefined) continue;
-      const outcome = { kind: "unsupported", what: why(definition) } as const;
+      const outcome = withLastRefusal(definition, why(definition));
       proofs.push({ name: definition.name, definition, code: library.code, layout, outcome });
     }
   }
   return { proofs, library };
+}
+/** Why each function was refused last, to say so if the time is over before there is an answer. */
+const lastRefusal = new Map<Expression, Refusal>();
+function withLastRefusal({ lambda }: Definition, what: string): Outcome {
+  const refusal = what === tooLong ? lastRefusal.get(lambda) : undefined;
+  return { kind: "unsupported", what, ...(refusal === undefined ? {} : { refusal }) };
 }
 function proveWith(definitions: readonly Definition[], before: Library, split: Split): Proved {
   const known = withAssumed(definitions, before);
@@ -1498,6 +1585,8 @@ function proveWith(definitions: readonly Definition[], before: Library, split: S
           learnt.set(name, { ...only, found: common(cases.map(({ found }) => found)) });
         if (helper !== undefined) continue;
         const [refusal] = refusals;
+        if (refusal !== undefined && !isWithoutCallee(refusal, [...callsIn(member.body)], before))
+          lastRefusal.set(definition.lambda, refusal);
         const outcome: Outcome =
           refusal === undefined
             ? { kind: "proved", cases, enough, measure, outside: [] }
@@ -1656,9 +1745,14 @@ export function proveProgram(
 export const notConfirmed = "the search found a proof, but the check at the end doesn't confirm it";
 /** What the checker says, or null if it gives up. */
 function isApproved({ code, definition, outcome }: Proof): boolean | null {
-  // A function parameter is taken at its word, so there is no whole program.
-  if (outcome.kind !== "proved" || (definition?.assumed.length ?? 0) > 0) return true;
-  return within(Infinity, () => [code, ...outcome.outside].every(approveAll));
+  if (outcome.kind !== "proved") return true;
+  // A function parameter is taken at its word. The functions given for it are checked where they are used.
+  // The proofs about its types have that parameter too, by a name of their own.
+  const parameters = [definition, definition?.types].flatMap((each) => each?.assumed ?? []);
+  const assumed = new Set(parameters.map(({ name }) => name));
+  return within(Infinity, () =>
+    [code, ...outcome.outside].every((each) => approveAll(each, assumed)),
+  );
 }
 /** The relations that a function or one of its loops calls. */
 const calledBy = ({ body, helpers }: Definition): ReadonlySet<string> =>
@@ -1670,11 +1764,8 @@ export const isFine = ({ outcome }: Proof): boolean =>
  * A function that is called and was not proved. Of functions that call each other none
  * is the reason, as they are only proved together.
  */
-export function unprovedCallee(
-  { definition, outcome }: Proof,
-  proofs: readonly Proof[],
-): Proof | undefined {
-  if (definition === undefined || outcome.kind === "proved") return undefined;
+export function unprovedCallee({ definition }: Proof, proofs: readonly Proof[]): Proof | undefined {
+  if (definition === undefined) return undefined;
   const reached = (from: Definition): ReadonlySet<string> => {
     const names = new Set(calledBy(from));
     for (const name of names) {
@@ -1686,7 +1777,7 @@ export function unprovedCallee(
   const called = calledBy(definition);
   return proofs.find(
     (proof) =>
-      proof.outcome.kind !== "proved" &&
+      !isFine(proof) &&
       called.has(proof.name) &&
       proof.definition !== undefined &&
       !reached(proof.definition).has(definition.name),
@@ -1775,11 +1866,34 @@ function searchRounds(
 function bestOf(before: readonly Proof[], now: readonly Proof[]): readonly Proof[] {
   const [more, less] =
     unprovedOf(now) < unprovedOf(before) || before.length === 0 ? [now, before] : [before, now];
-  return more.map((proof) => {
+  const best = more.map((proof) => {
     const other = less.find(({ name }) => name === proof.name);
     return other !== undefined && worth(other) > worth(proof) ? other : proof;
   });
+  const proved = new Set(
+    best.flatMap(({ name, outcome }) => (outcome.kind === "proved" ? [name] : [])),
+  );
+  // A call was refused as the function that is called had no proof yet. It has one now, so that is
+  // no reason any more.
+  return best.map((proof) =>
+    proof.definition !== undefined && isBlockedBy(proof, proved)
+      ? { ...proof, outcome: withLastRefusal(proof.definition, tooLong) }
+      : proof,
+  );
 }
+/** Whether this was refused as one of these, which it calls, had no promise. */
+function isBlockedBy({ definition, outcome, code }: Proof, names: ReadonlySet<string>): boolean {
+  if (outcome.kind !== "refused" || definition === undefined) return false;
+  const called = [...calledBy(definition)].filter((name) => names.has(name));
+  return isWithoutCallee(outcome, called, { code });
+}
+const isWithoutCallee = (
+  { complaint: { reason } }: Refusal,
+  called: readonly string[],
+  { code }: Pick<Library, "code">,
+): boolean =>
+  reason === "NoDirection" &&
+  called.some((name) => code.find((each) => each.name === name)?.promises.length === 0);
 /**
  * A reason why something isn't proved says more than that there was no time. It says most if
  * calls were looked into, as easier cases were proved then.
@@ -1819,8 +1933,8 @@ function searchProofs(
   let library: Library = { code: [], links: new Map() };
   const known = new Map<string, Definition>();
   const earlier = new Map<string, Proof>();
-  const groups = translate(program, misread);
-  const all = groups.flat().filter(isDefinition);
+  const written = translate(program, misread);
+  const all = written.flat().filter(isDefinition);
   // A function that returns what it is given is a test. What a call of it says
   // is kept too: `even[n]` in a body.
   const tests = all.filter(
@@ -1828,6 +1942,7 @@ function searchProofs(
       recursive && count === "decides" && returnsArgument(lambda, "any"),
   );
   const wanted = new Set([...typesIn(all), ...tests.map(({ name }) => name)]);
+  const groups = widerTypesFirst(written, new Set(tests.map(({ name }) => name)));
   const types = new Set<string>();
   const proofsOf = (group: (typeof groups)[number]): readonly Proof[] => {
     const definitions = group.filter(isDefinition);
@@ -1836,7 +1951,7 @@ function searchProofs(
       const missing = [...typesIn([each])].find((name) => !types.has(name));
       return missing === undefined
         ? null
-        : `the type ${missing} may be asked about any value, and isn't proved to end for all of them`;
+        : `the type ${missing} isn't proved to end for every value. If it relies on a condition, test that first inside the type`;
     };
     const unable = group.flatMap((each): readonly Proof[] => {
       const { name } = each;
@@ -1920,5 +2035,55 @@ function searchProofs(
     proofs.forEach(searched);
     done.push(...proofs);
   }
-  return done;
+  const placeOf = new Map(written.flat().map(({ name }, at) => [name, at]));
+  return done.sort((one, other) => (placeOf.get(one.name) ?? 0) - (placeOf.get(other.name) ?? 0));
+}
+/**
+ * A type can only be found to be part of another one that was proved before, as `nats` of `ints`. So
+ * where the program leaves the order open, recursive types come first, and of these the one that
+ * tests less, as it may accept more.
+ */
+function widerTypesFirst(
+  groups: readonly (readonly Translated[])[],
+  recursiveTests: ReadonlySet<string>,
+): readonly (readonly Translated[])[] {
+  const named = groups.flatMap((group) => {
+    const [first] = group;
+    return first === undefined ? [] : [{ name: first.name, group }];
+  });
+  const groupOf = new Map(
+    named.flatMap(({ name, group }) => group.map((each) => [each.name, name] as const)),
+  );
+  const definitionOf = new Map(
+    groups.flatMap((group) => group.filter(isDefinition).map((each) => [each.name, each] as const)),
+  );
+  const usedBy = (each: Definition): readonly string[] => [...calledBy(each), ...typesIn([each])];
+  const countTests = (each: Definition): number => {
+    const called = [...calledBy(each)].flatMap((name) => definitionOf.get(name) ?? []);
+    const bodies = [each, ...called.filter(({ recursive }) => !recursive)].map(({ body }) => body);
+    return bodies.reduce((count, body) => count + goalsIn(body).length, 0);
+  };
+  const tests = named.flatMap((each) => {
+    const [only, ...others] = each.group.filter(isDefinition);
+    return only !== undefined && others.length === 0 && recursiveTests.has(only.name)
+      ? [{ ...each, count: countTests(only) }]
+      : [];
+  });
+  tests.sort((one, other) => one.count - other.count);
+  const first = new Set(tests.map(({ name }) => name));
+  const members = [...tests, ...named.filter(({ name }) => !first.has(name))];
+  const ordered = connected(
+    members,
+    ({ group }) =>
+      new Set(
+        group
+          .filter(isDefinition)
+          .flatMap(usedBy)
+          .flatMap((name) => groupOf.get(name) ?? []),
+      ),
+  );
+  // Groups that use each other in some other way than by calls stay as they are.
+  return ordered.some((group) => group.length > 1)
+    ? groups
+    : ordered.flatMap((group) => group.map((each) => each.group));
 }

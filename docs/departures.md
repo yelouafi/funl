@@ -320,6 +320,10 @@ and have not been approved one by one:
   requirement.
 - A function that is used as a type also has to end for every value, and to
   have at most one answer. Verse takes any function.
+- A function that is a parameter, as in `g(f: type{(:int) => :int})`, is taken
+  to say the same each time that it is called with the same arguments. A
+  function that counts its calls in a reference doesn't. References aren't
+  covered, so a program that passes such a function isn't proved, but `g` is.
 - Recursive calls are taken by promises that the checker guesses and
   then proves. Verse verifies a function by running it. Where a type runs
   an ordinary function, as `fewer(xs)` may run `left(xs)`, the bodies of earlier
