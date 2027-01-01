@@ -77,7 +77,14 @@ import type { Helper } from "./loops.ts";
 import { callsIn, equalPlaces, goalsIn, lookups, numbersIn, returningIn, steps } from "./loops.ts";
 import { typesIn } from "./meaning.ts";
 import type { Assumed, Conditions } from "./meaning.ts";
-import { callsRun, givesFunction, isDefinition, runsNoDeeper, translate } from "./translate.ts";
+import {
+  callsRun,
+  givesFunction,
+  isDefinition,
+  onlyToRun,
+  runsNoDeeper,
+  translate,
+} from "./translate.ts";
 import type { Definition, Misread } from "./translate.ts";
 import { failures, provedToReturn, returnsArgument } from "./types.ts";
 
@@ -760,8 +767,7 @@ const holding = (goal: Goal): readonly Goal[] =>
  * takes that apart, and what the functions that it calls accept and give. Nothing has to be declared
  * for it, so this is all that is known of `rules: any` in a type.
  */
-function testedBy(body: Goal, inputs: number, library: Library): Conditions {
-  const goals = holding(body);
+function testedBy(goals: readonly Goal[], inputs: number, library: Library): Conditions {
   const terms = new Map<number, Term>(upTo(inputs).map((at) => [at, place(at)]));
   const numbers = new Map(
     goals.flatMap((goal) => (goal.kind === "literal" ? [[goal.place, goal.value] as const] : [])),
@@ -1019,6 +1025,8 @@ interface Split {
   readonly loops: 0 | 1 | null;
   /** Prove functions apart for empty and other tuples. */
   readonly functions: boolean;
+  /** Say apart what is so of a tuple with items, if a type that calls itself accepts it. */
+  readonly types: boolean;
   /** How deep inside a value to look into claims about the program's types. */
   readonly depths: Depths;
 }
@@ -1028,7 +1036,7 @@ interface Depths {
   readonly callsDepth: number;
 }
 const shallow: Depths = { depth: 1, callsDepth: 0 };
-const whole: Split = { loops: null, functions: false, depths: shallow };
+const whole: Split = { loops: null, functions: false, types: false, depths: shallow };
 /** The length of a tuple less an index, if that is what gets smaller. */
 const leftOver = ([term]: readonly Term[]): Left | null =>
   term?.kind === "arithmetic" &&
@@ -1100,6 +1108,20 @@ function proveGroup(
           split.functions ? accepts.flatMap((each) => byEmptiness(arity, each)) : accepts
         ).map((each) => caseOf(each, count));
         const asType = takesAnything && isDeclared ? [caseOf([], "decides")] : [];
+        // `sorted[rest]; if (rest = ()) then { xs } else { first <= rest[0]; xs }` needs that rest[0] is a
+        // number, which is so only where there is one. All that the body tests anywhere is a guess.
+        const ofItems =
+          split.types && withGuesses && takesAnything && definition.recursive
+            ? upTo(Math.min(arity, 1)).map((at) => {
+                const filled = [
+                  integer(place(at), false),
+                  atMost(length(place(at)), constant(0n), false),
+                ];
+                const { found, ...rest } = caseOf(filled, "decides");
+                const tested = testedBy(goalsIn(member.body), arity, library);
+                return { ...rest, found: distinct([...found, ...tested]) };
+              })
+            : [];
         // Callers use the first that fits. With a case for each side of a die, a hand of five
         // would be looked at in 6 * 6 * 6 * 6 * 6 ways.
         // `size(xs, i) := if (xs[i]) then { 1 + size(xs, i + 1) } else { 0 }` counts what is left
@@ -1107,7 +1129,9 @@ function proveGroup(
         const left = withGuesses && accepts.length === 1 ? leftOver(measure[at] ?? []) : null;
         const inside = left === null ? [] : declared.map((each) => upToTheEnd(each, left, arity));
         const cases =
-          accepts.length > 1 ? [...asType, ...declared] : [...inside, ...declared, ...asType];
+          accepts.length > 1
+            ? [...ofItems, ...asType, ...declared]
+            : [...ofItems, ...inside, ...declared, ...asType];
         const ways = rejections(accepts);
         const isTried =
           withGuesses && count !== "never" && ways !== null && ways.length <= mostRejections;
@@ -1139,7 +1163,7 @@ function proveGroup(
             ...inherited(member, library),
             // What is declared of the item says as much, with fewer facts.
             ...(item !== undefined && hoped.length === 0
-              ? testedBy(member.body, member.inputs, library)
+              ? testedBy(holding(member.body), member.inputs, library)
               : []),
           ]).filter((claim) => !shapeOf(helper).some((other) => same(claim, other)))
         : [];
@@ -1191,11 +1215,16 @@ function proveGroup(
   for (const { measure } of tried.slice(0, 12)) {
     const checked = settle(measure, true);
     if (checked.refusals.length === 0) return checked;
-    // Among failures, a measure that works says more than one that does not.
-    if (refused === undefined) refused = checked;
-    else others.push(...checked.refusals);
     // Then the reason is another one, which no other measure takes away.
-    if (checked.refusals.every(({ complaint: { reason } }) => reason !== "NotSmaller")) break;
+    const isSmaller = checked.refusals.every(
+      ({ complaint: { reason } }) => reason !== "NotSmaller",
+    );
+    // Among failures, a measure that works says more than one that does not.
+    if (refused === undefined || isSmaller) {
+      others.push(...(refused?.refusals ?? []));
+      refused = checked;
+    } else others.push(...checked.refusals);
+    if (isSmaller) break;
   }
   if (refused === undefined) throw new Error("No measure was tried.");
   return { ...refused, refusals: refused.refusals.map((each) => ({ ...each, others })) };
@@ -1273,6 +1302,10 @@ function proveTogether(
       (called.has(name) ||
         [...tests.keys()].some((test) => called.has(test) || mentioned.has(test))),
   );
+  if (definitions.some(({ takesAnything, recursive }) => takesAnything === true && recursive)) {
+    const next = proveWith(definitions, before, { ...whole, types: true });
+    if (!failed(next)) return next;
+  }
   // A colour in an item in a list in a shop, `s[1][0][0]`, is three deep in the shop.
   if (hasTypes)
     for (const depth of [2, 3]) {
@@ -1306,7 +1339,8 @@ function proveTogether(
   // xs is only in its body. This looks at far more cases, so it comes last, and only where the
   // author has said something with such a function.
   if (saysMore(definitions, called, proved) && isLookedInto())
-    for (const callsDepth of [1, 2, 3]) {
+    // `repeat(runs[0][0] + 1, x)` has an argument that is three steps from a known value.
+    for (const callsDepth of [1, 2, 3, 4]) {
       const next = proveWith(definitions, before, { ...whole, depths: { ...shallow, callsDepth } });
       if (!failed(next)) return next;
       // Of what is left to prove, this one says more, unless it found no end.
@@ -1677,9 +1711,15 @@ function bestOf(before: readonly Proof[], now: readonly Proof[]): readonly Proof
     return other !== undefined && worth(other) > worth(proof) ? other : proof;
   });
 }
-/** A reason why something isn't proved says more than that there was no time. */
-const worth = (proof: Proof): number =>
-  isFine(proof) ? 2 : proof.outcome.kind === "refused" ? 1 : 0;
+/**
+ * A reason why something isn't proved says more than that there was no time. It says most if
+ * calls were looked into, as easier cases were proved then.
+ */
+function worth(proof: Proof): number {
+  if (isFine(proof)) return 3;
+  if (proof.outcome.kind !== "refused") return 0;
+  return (proof.code[0]?.callsDepth ?? 0) > 0 ? 2 : 1;
+}
 const unprovedOf = (all: readonly Proof[]): number => all.filter((each) => !isFine(each)).length;
 /** Search until nothing more is learnt. */
 function searchDeeper(
@@ -1732,8 +1772,12 @@ function searchProofs(
     const unable = group.flatMap((each): readonly Proof[] => {
       const { name } = each;
       const what = isDefinition(each) ? notCovered(each) : each.unsupported;
-      const at = isDefinition(each) ? undefined : each.at;
-      return what === null ? [] : [{ name, code: [], outcome: { kind: "unsupported", what, at } }];
+      if (what === null) return [];
+      if (isDefinition(each)) return [{ name, code: [], outcome: { kind: "unsupported", what } }];
+      const outcome = { kind: "unsupported", what, at: each.at } as const;
+      const definition = what === givesFunction ? undefined : onlyToRun(each);
+      const { code } = library;
+      return [{ name, code, outcome, ...(definition === undefined ? {} : { definition }) }];
     });
     // Their types may be read only in part, so that is for running them, and not for proofs.
     const runnable = (): readonly Proof[] =>

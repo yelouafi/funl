@@ -419,7 +419,7 @@ Three things can be said in this way:
 The checker needed one general rule for this. When a proof is stuck, it already ran the body of a type on
 values that are said to be accepted. Now it does the same with a call of an earlier function: if the call is known to have
 an answer, then the body gave it. First it looks into calls whose arguments are values that the function itself has, then also into those
-that are one step away from these.
+that are up to four steps away from these.
 
 Looking into calls makes many more cases. So it comes last, with a limit on their number, and only where a type of the function, or of one that it calls,
 says something about other values, as `fewer(xs)` does, or runs an ordinary function. That makes a difference that an author can see: `len((0, xs)) > len(xs)` in a body is proved only if there is such a type. In
@@ -433,6 +433,8 @@ rules out that a lemma is used to prove itself, other than by recursion on somet
 - Write a function that a property is about as a recursion on the rest of the list, `rest(xs: tuple) := all { i: int; i > 0; xs[i] }`, and not as a `for`. Every proof about lists that they got needed this.
 - If a loop ends because of something that has to be computed, give it along as a parameter whose type says what it is: `n: size_of(ns)`.
 - If a property is true because it is true for the rest, call the lemma for the rest. One lemma for each case is often proved where one for all isn't.
+- If a new value is built from the result of a recursive call, say in the type how its first item follows from the arguments. An order that is kept usually needs it.
+- Put a `where` in parentheses: `(x: int where x > 0), y: int`, and each of its conditions too, `((a = ()) | (b < c))`. Without them, `where` takes in the parameters that follow.
 - All functions share the time. To work on one, leave out what doesn't matter for it, or give more seconds: `npm run prove -- FILE 900`.
 - The case that is shown is where the search stopped. It may be an easy one, such as the empty list, and what is missing is elsewhere.
 
@@ -989,11 +991,46 @@ Now every function that is not proved is tried. I ran the planted mistakes of th
 | Mistakes shown with a call of a function | before, 120 seconds | now, 5 seconds |
 | ---------------------------------------- | ------------------- | -------------- |
 | tenth newcomer                           | not run             | 13 of 17       |
-| eleventh newcomer                        | 7 of 16             | 12 of 16       |
+| eleventh newcomer                        | 7 of 16             | 13 of 16       |
 | twelfth newcomer                         | 13 of 16            | **16 of 16**   |
 
 A program takes about half a minute in this way, and up to three minutes. I had looked at these mistakes for the repair, so the numbers say little about others.
-A call that is shown is certain: the Machine ran it. None was shown in 67 right programs of the last two, counting the versions of a program. "No call that was tried goes wrong" says much less: some 200 small calls and changes of them went well.
+
+### A thirteenth newcomer
+
+So a thirteenth wrote ten programs and put two mistakes in each, without seeing the checker: binary numbers, run-length encoding, an agenda, a stock of goods, a search tree,
+line breaking, the towers of Hanoi, bowling, minesweeper and a lift. The programs end in `0`, so no example gives a mistake away.
+
+| Twenty mistakes that were never looked at | expected | first run    | after repairs |
+| ----------------------------------------- | -------- | ------------ | ------------- |
+| shown with a call, in 5 seconds           | 15       | **14 of 20** | 16 of 20      |
+| right programs of which a call is shown   | 0        | 0 of 10      | 0 of 10       |
+
+The calls are often the smallest that there is: `first_gap[1, 2, ((0, 1), ())]`. What is still missed needs a rare case: twelve strikes in a row, or nine mines in a square.
+
+Of the ten right programs, **three were proved whole at the first run, as they were written**: adding binary numbers gives their sum, selling goods loses neither pieces nor worth, and a game of bowling has at most
+300 points (that one says only ranges). The other seven showed five gaps, which are repaired:
+
+- A sorted list of pairs was not proved to be a type if it was written in the most usual way: `sorted[rest]; if (rest = ()) then { xs } else { first <= rest[0]; xs }`. That `rest[0]` is a number holds only where
+  there is one, and a promise said only what always holds. My own examples had `int[rest[0]]` there, a detour that I had got used to. Three of the ten programs failed for it. Now a type that calls itself can promise
+  something apart for a value with items.
+- A function that isn't covered, such as one with references, was never run. Now it is, on the Machine, to look for a call that goes wrong.
+- The checker looked into calls up to three steps from a known value, and the run-length encoding needed four. Now **it is proved whole too, as it was written**: decoding gives the list back.
+- A count with a type of its own, `n: number(xs)`, could not be used in the type of the result. Now it can. The note for authors had recommended just this.
+- Two messages named a reason from an earlier and weaker attempt. They name that of the best attempt now.
+
+What is left mostly needs a fact that only induction gives, so the author has to state it. I tried that for two of the programs:
+
+- **The agenda is then proved whole**: booking a meeting keeps the agenda in order and adds its length to the busy time, and the first gap is free. It took one line that says which meeting comes first after
+  booking, and a small recursive function that says that what is over before the first meeting is in the way of none.
+- The search tree is not. Its order has to be said with the largest and the smallest key, and with what `put` does to these. Each is proved of a tree, but all of it together for `put` is too many cases:
+  the search didn't end in 200 seconds.
+
+The other four I left as they are.
+
+A function that takes another function, and isn't covered, is not tried: the Machine's function types accept any value, so a number in place of a function would look like a mistake of the author.
+
+A call that is shown is certain: the Machine ran it. None was shown in 77 right programs of the last three newcomers, counting the versions of a program. "No call that was tried goes wrong" says much less: some 200 small calls and changes of them went well.
 
 ### Right programs, made at random
 

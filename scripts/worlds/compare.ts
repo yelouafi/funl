@@ -9,7 +9,7 @@ import { isTimeOver, run } from "./core.ts";
 import type { Claim, Count, Relation, Term, Value } from "./core.ts";
 import { alone } from "./groups.ts";
 import type { Layout } from "./groups.ts";
-import { bind, namesIn, scopeOf, scopes, without } from "./meaning.ts";
+import { bind, isMadeType, namesIn, scopeOf, scopes, without } from "./meaning.ts";
 import type { Conditions, Definition, Scope } from "./meaning.ts";
 import { mainName } from "./translate.ts";
 import { notConfirmed } from "./prove.ts";
@@ -302,8 +302,6 @@ const samples: readonly Value[] = [
 const few: readonly Value[] = [0n, 1n, 2n, 3n];
 /** What a type accepts is known for its layout, whatever is added to it. */
 const accepted = new WeakMap<Layout, readonly Value[]>();
-/** Where the value is that a type is asked about: last, or first in one that is made. */
-const isMadeType = (name: string): boolean => name.includes("<");
 const layouts = new WeakMap<Relation, Layout>();
 /** The layout of a function that is proved to give back what it is given, as a type does. */
 function typeLayout(relation: Relation): Layout | null {
@@ -508,6 +506,7 @@ function spelledOut(of: Term, claims: Conditions): Value | null {
   });
   return items.length === Number(size) ? items : null;
 }
+const mostSmallest = 4;
 /** One of each list in turn, and each value once. */
 function inTurn(some: readonly Value[], others: readonly Value[]): readonly Value[] {
   const seen = new Set<string>();
@@ -534,7 +533,11 @@ export function samplesForEach(
     const isAccepted = (value: Value) =>
       own.some((needs) => needs.every((claim) => holds(claim, [value], accepted)));
     const likely = spelledOut(place(at), near);
-    const others = inTurn(values.filter(isAccepted), made.filter(isAccepted));
+    const all = inTurn(values.filter(isAccepted), made.filter(isAccepted));
+    // Much goes wrong for the smallest already, such as (), and then that is the call to show.
+    const lengthOf = (value: Value): number => valueText(value).length;
+    const smallest = [...all].sort((one, other) => lengthOf(one) - lengthOf(other));
+    const others = inTurn(smallest.slice(0, mostSmallest), all);
     return likely === null || !isAccepted(likely) ? others : inTurn([likely], others);
   });
 }

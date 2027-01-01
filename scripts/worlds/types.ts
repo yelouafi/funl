@@ -549,6 +549,12 @@ function ownType(type: Static, given: Reading): Reading {
   const own = type.kind === "closure" ? given.typeOf(type, given.depth) : ownDefinition(type);
   if (own === null) throw new Unsupported("this type");
   const { by, arity, lambda, captured, numbers } = own;
+  // `(n: nat)` is `n := nat[…]`, and it takes the scope to see that this is what was given.
+  // The same text may give something else in another scope, or where a name hides `nat`. So this
+  // is a guess for each type that is made, and `proveTypes` refuses a type for which it is wrong.
+  const scope = closureOf(type)?.scope;
+  if (arity === 1 && scope !== undefined && returnsArgument(lambda, undefined, scope))
+    seemsToReturn.add(lambda);
   // The relation accepts nothing if one of these is a tuple. The function might.
   if (!numbers.every((term) => isNumber(term, given.claims)))
     throw new Unsupported("a type that depends on a value that may be no integer");
@@ -593,17 +599,30 @@ function ownDefinition(type: Static): OwnType | null {
  * argument, or the tuple of all their arguments, however they are written: `(int[h], list[t])` for a list `(h, t)`.
  */
 export const provedToReturn = new WeakSet<Lambda>();
+/** Functions that seem to, if one looks at the types of their parameters as well. */
+const seemsToReturn = new WeakSet<Lambda>();
 /**
  * Whether every way through a function seems to end with all that it is given
  * or, if `which` says so, with the argument at that place or with any argument.
  * This only says what is worth trying: `prove.ts` checks that it is so.
  */
-export function returnsArgument(lambda: Lambda, which?: number | "any"): boolean {
-  if (provedToReturn.has(lambda) && (which === undefined || argumentNames(lambda).length === 1))
-    return true;
+export function returnsArgument(lambda: Lambda, which?: number | "any", scope?: Scope): boolean {
+  const isKnown = provedToReturn.has(lambda) || seemsToReturn.has(lambda);
+  if (isKnown && (which === undefined || argumentNames(lambda).length === 1)) return true;
   const parameter = parameterName(lambda);
   // Only of several arguments the parameter is a tuple with a name for each.
   const isEach = which !== undefined && argumentNames(lambda).length > 1;
+  const isTest = (callee: Expression): boolean => {
+    if (callee.kind === "builtin")
+      return ["int", "char", "string", "tuple", "any"].includes(callee.name);
+    const meaning = callee.kind === "variable" ? scope?.get(callee.name) : undefined;
+    return (
+      typeof meaning === "object" &&
+      meaning.kind === "definition" &&
+      meaning.assumed.length === 0 &&
+      returnsArgument(meaning.lambda)
+    );
+  };
   const ends = (body: Expression, names: ReadonlySet<string>): boolean => {
     switch (body.kind) {
       case "variable":
@@ -626,11 +645,7 @@ export function returnsArgument(lambda: Lambda, which?: number | "any"): boolean
         return ends(second, new Set(known));
       }
       case "apply":
-        return (
-          body.callee.kind === "builtin" &&
-          ["int", "char", "string", "tuple", "any"].includes(body.callee.name) &&
-          ends(body.argument, names)
-        );
+        return isTest(body.callee) && ends(body.argument, names);
       case "if": {
         // What the condition declares is another name in what follows it.
         const inside = new Set(names);

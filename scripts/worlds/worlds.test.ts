@@ -7,7 +7,7 @@ import { explain } from "./explain.ts";
 import { atMost, constant, integer, place } from "./claims.ts";
 import type { Claim } from "./core.ts";
 import { misreadings } from "./misread.ts";
-import { proveProgram } from "./prove.ts";
+import { isFine, proveProgram } from "./prove.ts";
 
 const split = `for (i: int; z := xs[i]; i > 0) { z }`;
 const append = `app(xs: any, ys: any)<iterates> :=
@@ -755,7 +755,7 @@ const wrong: Readonly<Record<string, readonly [string, string]>> = {
      f(s: stock, key: nat, wanted: nat)<decides>: stock := {
        (if (exists r { r = one { x: s; x[0] = key; x } }) then { r[1] } else { 0 }) >= wanted;
        for (r: s) { if (r[0] = key) then { (key, r[1] - wanted) } else { r } } }; 0`,
-    "f[((0, 1), (0, 0)), 0, 1] gets stuck",
+    "f[((1, 1), (1, 0)), 1, 1] gets stuck",
   ],
   "forgets the last month": [
     `nat(x: int)<decides> := { x >= 0; x };
@@ -1276,6 +1276,97 @@ describe("the proved checker", () => {
     } finally {
       limitSearch(Infinity);
     }
+  }, 60_000);
+
+  it("shows a call that goes wrong of a function that is not covered", () => {
+    const source = `small(n: int)<decides> := { 0 <= n; n <= 9; n };
+      cell(n: small): int := { r := alloc(n); write(r, 2); if (n > 3) then { read(r)[0] } else { read(r) } };
+      letter(c: small): int := if (c = 7) then { 'a' } else { c };
+      fine(n: small): int := { r := alloc(n); read(r) };
+      letter(7)`;
+    const proofs = proveProgram(source);
+    const text = proofs.map((proof) => explain(source, proof, proofs)).join("\n");
+    expect(text).toMatch(/^cell: WRONG: cell\[[4-9]\] gets stuck$/m);
+    expect(text).toMatch(/^letter: WRONG: letter\[7\] gets stuck$/m);
+    expect(text).toMatch(
+      /^fine: not covered on its own: .*\n.*\n {2}no call that was tried goes wrong$/m,
+    );
+    expect(text).toMatch(/^the program: WRONG: it gets stuck$/m);
+  }, 60_000);
+  it("doesn't give a number to a function that takes a function", () => {
+    // The Machine's function types accept any value, so they don't tell what was meant.
+    const source = `apply(f: type{(:int) => :int}, x: int): any := { s := "a"; f(x) };
+      step := type{(:int) => :int};
+      named(f: step, x: int): any := { s := "a"; f(x) };
+      made(t: any) := (f: any => { g := step[f]; g });
+      hidden(f: made(0), x: int): any := { s := "a"; f(x) };
+      of(t: type, x: int): any := { s := "a"; t[x] };
+      wrong(x: int): any := { s := "a"; x[0] };
+      apply((k: int => k + 1), 2)`;
+    const proofs = proveProgram(source);
+    const text = proofs.map((proof) => explain(source, proof, proofs)).join("\n");
+    expect(text.match(/^.*: WRONG/gm)).toEqual(["wrong: WRONG"]);
+  }, 60_000);
+  it("shows a call that goes wrong where a condition can't be asked about", () => {
+    const source = `half(n: int, k: int where (n = k + k; n > 1)): int := if (k = 1) then { 0[0] } else { k }; 0`;
+    limitSearch(0.001);
+    try {
+      const proofs = proveProgram(source);
+      limitSearch(60);
+      const text = proofs.map((proof) => explain(source, proof, proofs)).join("\n");
+      expect(text).toMatch(/^half: WRONG: half\[2, 1\] gets stuck$/m);
+    } finally {
+      limitSearch(Infinity);
+    }
+  }, 60_000);
+
+  it.each([
+    "if (u = ()) then { t } else { d < u[0]; t }",
+    "if (u[0]) then { d < u[0]; t } else { t }",
+    "if (u[0] > d) then { t } else { u = (); t }",
+    "if (u = ()) then { t } else { exists e, v { u = (e, v); d < e }; t }",
+  ])(
+    "proves a sorted list of pairs to be a type: %s",
+    (order) => {
+      const source = `tower(t: any)<decides> := if (t = ()) then { t } else {
+        exists d, u { t = (d, u); int[d]; tower[u]; ${order} } };
+      top(t: tower where t[0]): int := t[0]; 0`;
+      expect(proveProgram(source).filter(({ outcome }) => outcome.kind !== "proved")).toEqual([]);
+    },
+    60_000,
+  );
+  it("takes a count with a type of its own into the type of the result", () => {
+    const source = `nat(n: int)<decides> := { n >= 0; n };
+      ints(xs: any)<decides> := if (xs = ()) then { xs } else { exists h, r { xs = (h, r); int[h]; ints[r]; xs } };
+      size(xs: ints): nat := if (xs = ()) then { 0 } else { 1 + size(xs[1]) };
+      number(xs: any) := ((n: nat)<decides> => { ints[xs]; size(xs) = n; n });
+      long(n: any) := ((xs: ints)<decides> => { size(xs) = n; xs });
+      copy(xs: ints, n: number(xs)): long(n) :=
+        if (xs = ()) then { xs } else { (0, copy(xs[1], n - 1)) }; 0`;
+    expect(proveProgram(source).filter((proof) => !isFine(proof))).toEqual([]);
+  }, 60_000);
+  it("isn't misled by a name for something else than the type that it hides", () => {
+    // f((), 0) has 1 for n. The type gives back what nat gives, but this nat adds one.
+    const source = `nat(n: int)<decides> := { n >= 0; n };
+      ints(xs: any)<decides> := if (xs = ()) then { xs } else { exists h, r { xs = (h, r); int[h]; ints[r]; xs } };
+      size(xs: ints): int := if (xs = ()) then { 0 } else { 1 + size(xs[1]) };
+      next(a: any) := ((n: int)<decides> => {
+        ints[a]; size(a) <= n; exists nat { nat = (x: int => x + 1); nat[n] } });
+      f(xs: ints, n: next(xs)): int := if (n = 1) then { 0[0] } else { n }; 0`;
+    const proof = proveProgram(source).find(({ name }) => name === "f");
+    expect(proof?.outcome.kind).not.toBe("proved");
+  }, 60_000);
+  it("gives the reason of a measure that works, not that another one doesn't", () => {
+    const source = `ints(xs: any)<decides> :=
+        if (xs = ()) then { xs } else { exists h, r { xs = (h, r); int[h]; ints[r]; xs } };
+      put(k: int, xs: ints): int :=
+        if (xs = ()) then { k } else { if (xs[0] = k) then { 0[0] } else { put(k + 1, xs[1]) } }; 0`;
+    const proofs = proveProgram(source);
+    const text = proofs.map((proof) => explain(source, proof, proofs)).join("\n");
+    expect(text).toMatch(
+      /^put: WRONG: .*\n.*`if \(xs\[0\] = k\) then \{ 0\[0\] \}.*\n {2}something used as a tuple/m,
+    );
+    expect(text).not.toContain("gets smaller at every");
   }, 60_000);
 
   it("says that a function is proved only because it accepts no call", () => {

@@ -213,10 +213,11 @@ export function findCall(
   const accepted = acceptedIn(source, definition, code);
   // The core language runs much faster, and the Machine has the last word.
   const quickly = acceptedIn(source, definition, code, true);
-  const accepts = definition.accepts.map((needs) =>
+  const isRead = definition.accepts.length > 0 || arity === 0;
+  const accepts = (isRead ? definition.accepts : [[]]).map((needs) =>
     needs.filter((claim) => canTell(definition, code, claim)),
   );
-  const areAllTold = accepts.flat().length === definition.accepts.flat().length;
+  const areAllTold = isRead && accepts.flat().length === definition.accepts.flat().length;
   const isAccepted = (args: readonly Value[], by = accepted) =>
     accepts.some((needs) => needs.every((claim) => holds(claim, args, by))) &&
     (areAllTold || !rejectedByTypes(source, definition, args));
@@ -237,9 +238,11 @@ export function findCall(
   };
   const tried: (readonly Value[])[] = [];
   const result = (finding: Finding | null) => ({ finding, tried: tried.length });
-  for (const args of rowsFrom(samplesForEach({ ...definition, accepts }, code, quickly, near))) {
+  const samples = samplesForEach({ ...definition, accepts }, code, quickly, near);
+  const collectedBy = performance.now() + timeToCollect;
+  for (const args of rowsFrom(samples)) {
     // Without time no type accepts anything, and there may be millions of rows.
-    if (tried.length >= most || isTimeOver()) break;
+    if (tried.length >= most || isTimeOver() || performance.now() > collectedBy) break;
     if (isAccepted(args)) tried.push(args);
   }
   // The shortest call that goes wrong says most.
@@ -287,6 +290,8 @@ export function findCall(
   }
   return result(firstWrong(shortest.filter((args) => !suspects.has(args))) ?? endless);
 }
+/** For finding arguments that the types accept. Running the calls needs time too. */
+const timeToCollect = 10_000;
 /** So many calls are given as much time as a program. */
 const mostPatience = 2;
 const isTooDeep = (run: Run): boolean => "stopped" in run && run.stopped === "TooDeep";

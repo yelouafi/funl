@@ -22,6 +22,8 @@ import {
   matchesOf,
   moveScope,
   namesIn,
+  isFunction,
+  isMadeType,
   onlyTypes,
   nameIn,
   numbersOf,
@@ -43,6 +45,7 @@ import type {
   Places,
   Scope,
   Static,
+  Refused,
   Translated,
   Value,
 } from "./meaning.ts";
@@ -1316,7 +1319,8 @@ function rangeFor(
   return first;
 }
 function one({ name, lambda }: Function, scope: Scope, context: Context): Translated {
-  return attempt({ name, lambda }, context, () => {
+  let read: readonly Conditions[] = [];
+  const made = attempt({ name, lambda }, context, () => {
     scopes.set(lambda, scope);
     const { functions, backwards, typeOf } = context;
     const arity = argumentNames(lambda).length;
@@ -1330,6 +1334,7 @@ function one({ name, lambda }: Function, scope: Scope, context: Context): Transl
     const accepts = readings.map(({ claims }) =>
       isRead ? context.misread(claims, arity) : claims,
     );
+    if (assumed.length === 0) read = accepts;
     if (hasFunctionRange(lambda, scope)) throw new Unsupported(givesFunction);
     const gives = rangeFor(lambda, scope, readings, place(arity));
     // A type that is not taken apart is called, so that the call says of a
@@ -1361,6 +1366,50 @@ function one({ name, lambda }: Function, scope: Scope, context: Context): Transl
       assumed,
     };
   });
+  return made.kind === "refused" ? { ...made, accepts: read } : made;
+}
+/**
+ * Whether a type asks for a function, here or in a function that it uses. The Machine takes any
+ * value for one, so it can't tell which arguments the author meant.
+ */
+function asksForFunction(type: Expression, scope: Scope, seen = new Set<Lambda>()): boolean {
+  if (type.kind === "builtin") return type.name === "type";
+  if (type.kind === "lambda" && type.declared?.contract === true) return true;
+  const parts = subexpressions(type);
+  if (parts.some((part) => asksForFunction(part, scope, seen))) return true;
+  return [...freeVariables(type)].some((name) => {
+    const used = scope.get(name);
+    if (used === undefined || !isFunction(used) || !("lambda" in used) || seen.has(used.lambda))
+      return false;
+    seen.add(used.lambda);
+    const inside = used.kind === "closure" ? used.scope : scopes.get(used.lambda);
+    return asksForFunction(used.lambda, inside ?? scope, seen);
+  });
+}
+/**
+ * A function that is not covered, with only what it takes to run it on the Machine. So a call that goes
+ * wrong can be found, although nothing can be proved. One that is made while another runs has no scope
+ * in the program.
+ */
+export function onlyToRun({ name, lambda, accepts = [] }: Refused): Definition | undefined {
+  const scope = scopes.get(lambda);
+  if (scope === undefined || isMadeType(name) || lambda.parameter.kind !== "name") return undefined;
+  const types = onlyTypes(lambda);
+  if (asksForFunction(types, scope)) return undefined;
+  scopes.set(types, scope);
+  const nothingRead = {
+    kind: "definition",
+    arity: argumentNames(lambda).length,
+    recursive: false,
+    opaque: true,
+    body: { kind: "yes" },
+    helpers: [],
+    gives: [],
+    assumed: [],
+  } as const;
+  const own: Definition = { ...nothingRead, name, lambda, accepts, count: countOf(lambda) };
+  if (name === mainName) return own;
+  return { ...own, types: { ...own, name: `${name}'s types`, lambda: types, count: "decides" } };
 }
 function withTypes(made: Translated, scope: Scope, context: Context): Translated {
   if (made.kind === "refused" || made.name === mainName) return made;

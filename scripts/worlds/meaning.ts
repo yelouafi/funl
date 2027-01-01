@@ -30,7 +30,7 @@ export interface Definition {
   readonly body: Goal;
   /** The loops of the body, each after those it calls. */
   readonly helpers: readonly Helper[];
-  /** What the parameters' types accept: any one of these. */
+  /** What the parameters' types accept: any one of these. There is none if they weren't read. */
   readonly accepts: readonly Conditions[];
   /** Prove it for any arguments, although its parameters accept fewer. */
   readonly takesAnything?: boolean;
@@ -85,6 +85,8 @@ export interface Refused {
   readonly name: string;
   readonly lambda: Lambda;
   readonly unsupported: string;
+  /** What its parameters' types accept, if the reason is elsewhere. */
+  readonly accepts?: readonly Conditions[];
   readonly at?: SourceRange | undefined;
 }
 export type Translated = Definition | Refused;
@@ -148,6 +150,8 @@ export function scopeOf(lambda: Lambda): Scope {
   return scope;
 }
 
+/** Whether another function makes this one, as `list<int>`. What it is asked about comes first then, not last. */
+export const isMadeType = (name: string): boolean => name.includes("<");
 export function parameterName({ parameter }: Lambda): string {
   if (parameter.kind !== "name") throw new Unsupported("a pattern as parameter");
   return parameter.name;
