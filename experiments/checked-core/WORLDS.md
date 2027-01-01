@@ -1152,8 +1152,8 @@ The agent says that it would use it "for small, pure list and tree code with a p
 With both, their four final programs are proved whole again, each in one run from nothing, in 217 to 276 seconds on a busy machine. As first written they are still not: 11 of 13, 8 of 13, 10 of 11 and 3 of 5.
 
 **A false WRONG was found in the review after that**, and it too had been in the versions before. To see that a call goes wrong, it is run with only the program's functions. In `limit := double(5); f(n: int): int := n + limit` the value of `limit` was left out of that run, and so was all
-that came after a `var`. Then `f(0)` got stuck for want of `limit`, and f was called WRONG. Of 1,572 versions of the agents' programs only one had that, as the others have only functions and plain numbers at the top level, which is why no test had shown it. Now such a call isn't run, a value that is the same wherever it is computed is
-known to the checker, and what comes after a `var` is listed as not covered, where it wasn't mentioned at all.
+that came after a `var`. Then `f(0)` got stuck for want of `limit`, and f was called WRONG. Of 1,572 versions of the agents' programs only one had that, as the others have only functions and plain numbers at the top level, which is why no test had shown it. Now such a call isn't run, a value is known to the
+checker if it is made of numbers, tuples, arithmetic and calls `f(x)`, and what comes after a `var` is listed as not covered, where it wasn't mentioned at all.
 
 A limit that the author pointed out: "for every k" is a parameter here, so what is proved of `union(k, a, b)` is about that k. That the result doesn't depend on k is plain to see where k is only passed along, but nothing states or proves it.
 
@@ -1190,8 +1190,8 @@ Not covered, and reported as such:
   that is passed to one,
 - a function picked while the program runs,
 - tuple types such as `(int, int)`, and `check<fails>`,
-- names of functions that are used before their definition at the top level, a name whose value isn't the same wherever it is computed,
-  as `x := (1 | 2)`, with the functions that use it, all that comes after a `var`, and local
+- names of functions that are used before their definition at the top level, a name whose value has a choice, a loop or a call
+  that may fail in it, as `x := (1 | 2)` or `x := half[4]`, with the functions that use it, all that comes after a `var`, and local
   functions with functions as arguments,
 - a loop that gives an outer name its value, and a search after something that may or
   may not be known,

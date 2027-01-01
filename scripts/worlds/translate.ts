@@ -839,6 +839,8 @@ function fromContract(
   return { ...plain, arity, accepts, count: countOf(wrapper), gives, wrapper };
 }
 
+/** Added to the name of a function after a `var`, if another one before it has the same. */
+export const afterVar = " (after a var)";
 /** The name of what a program does after its definitions. */
 export const mainName = "(program)";
 /** A top-level match of a name that nothing before it matches. */
@@ -942,7 +944,9 @@ export function translate(
   if (rest.kind === "var")
     for (const { name, lambda } of functionsAfter(rest.body)) {
       const unsupported = "what is defined after a var";
-      groups.push([{ kind: "refused", name, lambda, unsupported }]);
+      // It may have the name of a function before it, which is another one.
+      const shown = definers.has(name) ? `${name}${afterVar}` : name;
+      groups.push([{ kind: "refused", name: shown, lambda, unsupported }]);
     }
 
   const others = statements.filter((_, at) => !defined.has(at));

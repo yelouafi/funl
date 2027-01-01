@@ -8,7 +8,7 @@ import { explain, neverAnswers, titleOf } from "./worlds/explain.ts";
 import { memoryIn } from "./worlds/memory.ts";
 import { isFine, notConfirmed, proveProgram } from "./worlds/prove.ts";
 import type { Proof } from "./worlds/prove.ts";
-import { mainName } from "./worlds/translate.ts";
+import { afterVar, mainName } from "./worlds/translate.ts";
 
 /** One slow function should not take the results of the others with it. */
 const [file, limit = "300"] = process.argv.slice(2);
@@ -93,7 +93,7 @@ for (const proof of proofs) {
 }
 // What gives a function is checked where it is used. Entries that the checker made, such as
 // `list<bit>`, aren't counted, nor is the program itself.
-const isWritten = ({ name }: Proof): boolean => /^\w+$/.test(name);
+const isWritten = ({ name }: Proof): boolean => /^\w+$/.test(name.replace(afterVar, ""));
 const checked = proofs.filter(
   (proof) => isWritten(proof) && (proof.outcome.kind === "proved" || !isFine(proof)),
 );

@@ -1676,6 +1676,15 @@ describe("the proved checker", () => {
       h: { what: "what is defined after a var" },
     });
   });
+  it("lists a function after a var apart from one of the same name", () => {
+    const source =
+      "f(n: int): int := n; exists z { var c := 0; z = 3; f(n: int): int := n - 1; f(2) }";
+    expect(proveProgram(source).map(({ name, outcome }) => [name, outcome.kind])).toEqual([
+      ["f", "proved"],
+      ["f (after a var)", "unsupported"],
+      [mainName, "unsupported"],
+    ]);
+  });
   it("knows a value that only other values use", () => {
     const source = `
       double(n: int): int := n + n;
