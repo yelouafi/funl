@@ -205,11 +205,13 @@ Approved (docs/departures.md, "Clean worlds"), from Design B of
    known captures. The step hypothesis takes no other ("The hypotheses of a
    declaration"), so nothing is recorded for it.
 
-`WorldOutcome.unclean` lists the conditions a world fails. Every world
-counts but one discharged with no wait: a world discharged after a wait (a
-range "stuck for good" on a skolem, where `+` on a tuple skolem waits and a
-tuple goes on) is not shown to stand for no argument. How a world that is
-not clean is read (`readWorlds`, `report`):
+`WorldOutcome.unclean` lists the conditions a world fails. Every world counts
+but one discharged with no wait: a world discharged after a wait (a range
+"stuck for good" on a skolem, where `+` on a tuple skolem waits and a tuple
+goes on) is not shown to stand for no argument. A discharge with no wait is
+taken to stand for none, which is wrong where the Machine [skips a
+fork](verify-forks.md) that the world entered. How a world that is not clean is
+read (`readWorlds`, `report`):
 
 - one that passed its check, failed in the parameter's matches, or was
   discharged after a wait: inconclusive, with the conditions as reasons
@@ -344,15 +346,15 @@ argument takes ("An example for every finding").
 ## Reading the worlds
 
 When no world is running, each is read (`readWorlds` in `src/verify.ts`):
-failed in the parameter's matches, it is no call; its check passed, it is
-fine; its check saw a count the effect does not allow, it is a violation;
-stuck, it is a stuck finding or inconclusive (below); discharged, it stands
-for no argument; abandoned (a budget, a step not modelled), it makes the
-verdict inconclusive. Each of these readings needs the world to be clean
-("Clean worlds"): one that is not proves nothing, and what it finds stands
-only with a run that shows it. A finding shows the path condition of a world
-as its counterexample, and as culprits the sources of the failing (for
-"several results", succeeding) steps.
+failed in the parameter's matches, it is no call; its check passed, it is fine;
+its check saw a count the effect does not allow, it is a violation; stuck, it
+is a stuck finding or inconclusive (below); discharged, it is taken to stand
+for no argument ([not always so](verify-forks.md)); abandoned (a budget, a step
+not modelled), it makes the verdict inconclusive. Each of these readings needs
+the world to be clean ("Clean worlds"): one that is not proves nothing, and
+what it finds stands only with a run that shows it. A finding shows the path
+condition of a world as its counterexample, and as culprits the sources of the
+failing (for "several results", succeeding) steps.
 
 **A check with the wrong count is stuck**, as in Essential Verse, whose
 rewriter has no rule for it. The rest of its branch runs on, and a failure
@@ -557,6 +559,11 @@ world left stuck with such a step waiting says nothing. The step is no
 barrier to later choices: whatever holds it back is earlier work, which holds
 them back too.
 
+This audit misses one behaviour. A fork inside the body can fail the caller's
+branch, because the check ahead of the fork sees the caller's later work. The
+step taken for the call goes on instead
+([example](verify-forks.md#a-fork-the-verifier-cannot-see)).
+
 ### Why taking a recursive call by its own declaration is not circular
 
 **Gap in this argument.** The induction below needs the last case, “It is
@@ -589,14 +596,15 @@ four things happens to it:
   behind earlier work. The matches run for real in the world, and the step
   taken for the call waits wherever a fork waits, so the world is stuck with
   that step waiting: inconclusive, not proved.
-- It is cut: other work fails its branch, and the world too.
+- It is cut: other work fails its branch, and the world too. This is the
+  case that does not hold.
 
-So, up to its recursive calls, ρ takes the steps of one world: the worlds
-split on every question the body asks of the argument and of each result,
-and one has ρ's answers. If the function is proved, that world passed its
-check or failed in the matches, and is not stuck; so ρ has a count the effect
-allows and is not stuck. That is P of ρ. P is used only of strictly shorter
-runs, and never to conclude that a run ends.
+If it held, then up to its recursive calls ρ would take the steps of one world:
+the worlds split on every question the body asks of the argument and of each
+result, and one has ρ's answers. If the function is proved, that world passed
+its check or failed in the matches, and is not stuck; so ρ has a count the
+effect allows and is not stuck. That is P of ρ. P is used only of strictly
+shorter runs, and never to conclude that a run ends.
 
 What the argument takes from elsewhere: that the step taken for a call and
 the call's own work agree on when they wait (argued in "The audit of skolem
@@ -876,7 +884,8 @@ witnesses with no mismatch, and leaves 11 worlds, each because its path takes
 a call by declaration. The grid holds 185 functions (the shared `nat` and
 `three` once per row among them) to 8,506 runs, of which 8,497 finish, with
 no violation and no stuck run; the rest are recursion from far arguments, cut
-by a smaller step budget.
+by a smaller step budget. The [fork examples](verify-forks.md), which do break
+their effect or get stuck, are not among these rows.
 
 ## Three-way comparison
 
@@ -1207,9 +1216,10 @@ count is stuck, all as theirs.
   tests proved functions from a fixed corpus and 150 generated programs
   on the oracle's arguments. The four expected failures about forks are
   separate from that sweep.
-- Tuples of unknown length, on the
-  branch `verify-unknown-length`, can be rebuilt on clean worlds: with every
-  outer variable a `for` body mentions known, its rounds are a pure map.
+- **Tuples of unknown length** are on the branch `verify-unknown-length`. The
+  plan is to rebuild them on clean worlds: with every outer variable a `for`
+  body mentions known, its rounds are a pure map. The gap at forks applies
+  there too.
 
 ## The analysis (`src/infer.ts`)
 

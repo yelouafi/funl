@@ -262,7 +262,7 @@ describe("clean worlds over the guide and the debugger's examples", () => {
       source: snippet.source,
       unfold: snippet.unfoldRecursion === true,
     }));
-    expect(proved(fromGuide)).toBe(70);
+    expect(proved(fromGuide)).toBe(72);
     expect(proved(catalog.map((example) => ({ source: example.source })))).toBe(26);
   }, 60_000);
 });
@@ -309,6 +309,11 @@ describe("clean worlds: a concrete fork can disappear before a range discharges 
   it("tries the next alternative after the first branch fails", () => {
     expect(ran(fallback, "f[1]")).toBe("complete (1,)");
     expect(ran(stuck, "f[1]")).toBe("stuck");
+  });
+
+  // An expected failure passes on any throw, so check here that f has a report.
+  it.each([visible, hidden, fallback, stuck])("reports on f in %s", (source) => {
+    expect(() => reportOf(source, "f")).not.toThrow();
   });
 
   it.fails.each([visible, hidden, fallback, stuck])("must not prove f in %s", (source) => {

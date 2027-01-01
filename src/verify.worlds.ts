@@ -397,8 +397,12 @@ function waitsForever(branch: Branch): boolean {
  * the range's checks ask of it holds here. Where the range has no result for
  * this world's result (it fails, or is stuck for good, as `n >= 0` on a
  * result that is not an integer), no finished run of the callee returned it,
- * and the world is discharged. A range with several results, or one that
- * still waits, is not modelled.
+ * and the world is discharged. That discharge only rules out runs where the
+ * call returns. A run may also end without it, because the Machine skipped
+ * the fork that leads to the call, or cut the call at a fork inside it. So
+ * the discharge can hide a run that breaks the claim, and give a false proof
+ * (docs/verify-forks.md). A range with several results, or one that still
+ * waits, is not modelled.
  */
 export function assumedInto(
   state: SearchState,

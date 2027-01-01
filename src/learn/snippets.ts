@@ -466,6 +466,14 @@ f[2]`,
     ["1", "1"],
     { inconclusive: ["g", "f"] },
   ),
+  // A known false proof (docs/verify-forks.md): no diagnostic and nothing
+  // inconclusive means both functions are proved, though f[0] gives nothing.
+  verifySkippedFork: snippet(
+    `empty(r: any)<fails> := fail;
+f(x: int)<succeeds>: empty := { (f[x] | 1); x = 0; x = 1 };
+all{ f[0] }`,
+    ["()"],
+  ),
   verifyReference: snippet(`var c := 5;\nf(x: int)<succeeds> := { c > 3; x };\nf[1]`, ["1"], {
     inconclusive: ["f"],
   }),
