@@ -634,7 +634,12 @@ export function returnsArgument(lambda: Lambda, which?: number | "any", scope?: 
         if (first.kind !== "equal" || first.left.kind !== "variable") return ends(second, names);
         const { left, right } = first;
         const known = [...names];
-        if (ends(right, names)) known.push(left.name);
+        // `x = (y = e)` gives both names the value of e, as `type{u: int where …}` does.
+        const named = [left.name];
+        let value = right;
+        for (; value.kind === "equal" && value.left.kind === "variable"; value = value.right)
+          named.push(value.left.name);
+        if (ends(value, names)) known.push(...named);
         // `(a, b)` as the pattern of the parameter names each argument.
         if (isEach && left.name === parameter && right.kind === "tuple")
           known.push(

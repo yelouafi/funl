@@ -3,7 +3,7 @@
 // node scripts/worlds-corpus.ts [--all] [--examples]
 import { snippets } from "../src/learn/snippets.ts";
 import { catalog } from "../src/ui/catalog.ts";
-import { compare } from "./worlds/compare.ts";
+import { compare, compareUntested } from "./worlds/compare.ts";
 import {
   byReviewer,
   dependent,
@@ -45,12 +45,17 @@ const sources = process.argv.includes("--examples") ? examples : taught;
 const seen = new Set<string>();
 const totals = { proved: 0, refused: 0, unsupported: 0 };
 let runs = 0;
+let untestedRuns = 0;
 let problems = 0;
 for (const { name, source } of sources) {
   // Some checks of functions that can't be proved never come to an end.
   limitSearch(60);
   const proofs = proveProgram(source);
   limitSearch(Infinity);
+  const untested = compareUntested(source, proofs);
+  untestedRuns += untested.runs;
+  problems += untested.problems.length;
+  for (const problem of untested.problems.slice(0, 3)) console.log(`PROBLEM ${name}: ${problem}`);
   for (const proof of proofs) {
     const { definition, outcome } = proof;
     const key =
@@ -72,5 +77,5 @@ for (const { name, source } of sources) {
     else if (showAll) console.log(`${name} ${proof.name}: proved`);
   }
 }
-console.log({ ...totals, runs, problems });
+console.log({ ...totals, runs, untestedRuns, problems });
 if (problems > 0) process.exitCode = 1;

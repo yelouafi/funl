@@ -7,17 +7,86 @@ Proof.
   rewrite (nth_indep _ _ (nth 0 vs nowhere)) by now rewrite map_length,seq_length.
   rewrite (map_nth (fun k => nth k vs nowhere)). now rewrite seq_nth.
 Qed.
+Section Written.
+Variable en : env.
+Notation number e := (num (eval en e)).
+Lemma insert_mono order a m : mono_val en (insert order a m) = number a * mono_val en m.
+Proof.
+  induction m as [|b m IH]; cbn [insert]; [reflexivity|]. destruct (order a b); try reflexivity.
+  unfold mono_val in *; cbn [fold_right]. rewrite IH. ring.
+Qed.
+Lemma sorted_mono order m : mono_val en (sorted order m) = mono_val en m.
+Proof.
+  unfold sorted. induction m as [|a m IH]; cbn [fold_right]; [reflexivity|]. rewrite insert_mono,IH. reflexivity.
+Qed.
+Lemma insert_terms order t ts : terms_val en (insert order t ts) = fst t * mono_val en (snd t) + terms_val en ts.
+Proof.
+  induction ts as [|s ts IH]; cbn [insert]; [reflexivity|]. destruct (order t s); try reflexivity.
+  unfold terms_val in *; cbn [fold_right]. rewrite IH. ring.
+Qed.
+Lemma sorted_terms order ts : terms_val en (sorted order ts) = terms_val en ts.
+Proof.
+  unfold sorted. induction ts as [|t ts IH]; cbn [fold_right]; [reflexivity|]. rewrite insert_terms,IH. reflexivity.
+Qed.
+Lemma sorted_inside order ts : terms_val en (map (fun t => (fst t,sorted order (snd t))) ts) = terms_val en ts.
+Proof.
+  induction ts as [|t ts IH]; cbn [map]; [reflexivity|]. unfold terms_val in *; cbn [fold_right fst snd]. now rewrite IH,sorted_mono.
+Qed.
+Lemma product_val m : number (product m) = mono_val en m.
+Proof.
+  destruct m as [|a m]; [reflexivity|]. unfold product.
+  assert (G: forall m e, number (fold_left (fun e b => Op Mul e b) m e) = number e * mono_val en m).
+  { clear. intros m. induction m as [|b m IH]; intros e; cbn [fold_left]; [unfold mono_val; cbn; ring|].
+    rewrite IH. unfold mono_val; cbn [fold_right eval num compute]. ring. }
+  rewrite G. reflexivity.
+Qed.
+Lemma times_number_val c m : number (times_number c m) = c * mono_val en m.
+Proof.
+  unfold times_number. destruct (Z.eqb_spec c 1) as [->|]; [rewrite product_val; ring|].
+  cbn [eval num compute]. now rewrite product_val.
+Qed.
+Lemma plus_number_val e z : number (plus_number e z) = number e + z.
+Proof.
+  unfold plus_number. destruct (Z.eqb_spec z 0) as [->|]; [ring|]. destruct (z <? 0); cbn [eval num compute]; ring.
+Qed.
+Lemma added_val ts : forall e, number (fold_left (fun e t => Op Add e (times_number (fst t) (snd t))) ts e) = number e + terms_val en ts.
+Proof.
+  induction ts as [|t ts IH]; intros e; cbn [fold_left]; [unfold terms_val; cbn; ring|]. rewrite IH.
+  cbn [eval num compute]. rewrite times_number_val. unfold terms_val; cbn [fold_right]. ring.
+Qed.
+Lemma taken_val ts : forall e, number (fold_left (fun e t => Op Sub e (times_number (- fst t) (snd t))) ts e) = number e + terms_val en ts.
+Proof.
+  induction ts as [|t ts IH]; intros e; cbn [fold_left]; [unfold terms_val; cbn; ring|]. rewrite IH.
+  cbn [eval num compute]. rewrite times_number_val. unfold terms_val; cbn [fold_right]. ring.
+Qed.
+Lemma partition_terms f ts : terms_val en (fst (partition f ts)) + terms_val en (snd (partition f ts)) = terms_val en ts.
+Proof.
+  induction ts as [|t ts IH]; cbn [partition]; [reflexivity|]. destruct (partition f ts) as [a b]. cbn [fst snd] in IH.
+  unfold terms_val in *. destruct (f t); cbn [fst snd fold_right]; rewrite <-IH; ring.
+Qed.
+Lemma written_val p : number (written p) = poly_val en p.
+Proof.
+  unfold written,poly_val. set (ts := sorted _ _).
+  assert (T: terms_val en ts = terms_val en (snd p)) by (unfold ts; now rewrite sorted_terms,sorted_inside).
+  rewrite <-T,<-(partition_terms (fun t => 0 <? fst t) ts). destruct (partition _ ts) as [[|t more] less]; cbn [fst snd]; cbv zeta.
+  - rewrite taken_val. unfold terms_val at 2; cbn. ring.
+  - rewrite plus_number_val,taken_val,added_val,times_number_val. unfold terms_val at 3; cbn [fold_right]. unfold terms_val. ring.
+Qed.
+End Written.
 Lemma shortest_sound en w e : sat en w -> is_int (eval en e) = true -> eval en (shortest w e) = eval en e.
 Proof.
   intros S I. pose proof (linear_val en e) as L. unfold shortest.
-  destruct (linear e) as [z ts]. unfold poly_val,terms_val in L; cbn [fst snd] in L.
   assert (G: forall x, is_int (eval en x) = true -> num (eval en x) = num (eval en e) -> eval en x = eval en e).
   { intros x X N. destruct (eval en x),(eval en e); try discriminate. cbn in N. now rewrite N. }
-  destruct ts as [|[c m] ts].
-  - replace (match z with 0%Z | _ => Const z end) with (Const z) by now destruct z. apply G; auto. cbn in *. lia.
+  assert (O: forall p, poly_val en p = num (eval en e) ->
+      eval en (match written p with Op o a b => Op o a b | _ => e end) = eval en e).
+  { intros p P. pose proof (written_val en p) as W. destruct (written p); auto. apply G; [reflexivity|]. now rewrite W. }
+  destruct (linear e) as [z ts]. destruct ts as [|[c m] ts].
+  - replace (match z with 0%Z | _ => Const z end) with (Const z) by now destruct z. apply G; auto.
+    unfold poly_val,terms_val in L; cbn in *. lia.
   - destruct z; auto. destruct c as [|[]|]; auto. destruct m as [|x [|]]; auto. destruct ts; auto.
     destruct (surely_int w x) as [[]|] eqn:X; auto. apply (surely_int_sound _ _ _ _ S) in X.
-    unfold mono_val in L; cbn [fold_right fst snd] in L. apply G; auto. lia.
+    unfold poly_val,terms_val,mono_val in L; cbn [fold_right fst snd] in L. apply G; auto. lia.
 Qed.
 Lemma join_sound en b : is_int (eval en b) = false -> forall a, eval en (join a b) = Tup (items (eval en a) ++ items (eval en b)).
 Proof.

@@ -1,8 +1,9 @@
 // Check a funl program with the proved checker.
-// node scripts/worlds.ts FILE [SECONDS], or - to read the program from standard input
+// node scripts/worlds.ts FILE [SECONDS] [--run], or - to read the program from standard input
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { ParseError, ScopeError } from "../src/source.ts";
+import { runUntested } from "./worlds/compare.ts";
 import { forgetAnswers, isSearchStopped, limitSearch, rememberIn } from "./worlds/core.ts";
 import { explain, neverAnswers, titleOf } from "./worlds/explain.ts";
 import { memoryIn } from "./worlds/memory.ts";
@@ -11,10 +12,11 @@ import type { Proof } from "./worlds/prove.ts";
 import { afterVar, mainName } from "./worlds/translate.ts";
 
 /** One slow function should not take the results of the others with it. */
-const [file, limit = "300"] = process.argv.slice(2);
+const isToRun = process.argv.includes("--run");
+const [file, limit = "300"] = process.argv.slice(2).filter((each) => each !== "--run");
 const seconds = Number(limit);
 if (file === undefined || !(seconds > 0)) {
-  console.error("node scripts/worlds.ts FILE [SECONDS]");
+  console.error("node scripts/worlds.ts FILE [SECONDS] [--run]");
   process.exit(2);
 }
 limitSearch(seconds);
@@ -117,3 +119,14 @@ console.log(
   `${provedCount} of ${checked.length} functions and types proved${isMainProved ? "" : ", but not the program itself"}. What is proved is what is listed, and says nothing of what was meant.`,
 );
 if (!proofs.every(isFine)) process.exitCode = 1;
+if (isToRun) {
+  // What is not proved may need the tests, so then the program is only run as it is written.
+  const run = main?.outcome.kind === "proved" ? runUntested(source, proofs, seconds) : null;
+  if (run === null) console.log("Not run, as the program itself is not proved.");
+  else if ("stopped" in run)
+    console.log(`The run stopped after ${run.steps} steps: ${run.stopped}.`);
+  else {
+    const answers = run.answers.length === 0 ? "no answer" : run.answers.join(" | ");
+    console.log(`Run without needless tests, in ${run.steps} steps: ${answers}`);
+  }
+}

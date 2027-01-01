@@ -14,14 +14,6 @@ Fixpoint heft e : Z :=
   | Part a b | Join a b | Op _ a b => 1 + heft a + heft b
   | Res _ args _ _ => 2 + sum (map (fun x => match x with Some a => heft a | None => 0 end) args)
   end%Z.
-(* 1 + i - 1 is i, if i is an integer. A call that is one step further, and one
-   back, is then seen to be the same call. *)
-Definition shortest w e :=
-  match linear e with
-  | (z,[]) => Const z
-  | (0%Z,[(1%Z,[x])]) => match surely_int w x with Some true => x | _ => e end
-  | _ => e
-  end.
 (* The items that are written out come first: [((a,) + xs) + ys] is [(a,) + (xs + ys)]. *)
 Fixpoint join a b :=
   match a,b with
@@ -71,6 +63,41 @@ Fixpoint in_order (a b:exp) {struct a} : comparison :=
   | Res f xs i m,Res g ys j n =>
       then_by (target_order f g) (then_by (some xs ys) (then_by (Nat.compare m n) (index_order i j)))
   | _,_ => Nat.compare (kind_of a) (kind_of b)
+  end.
+(* Sums and products of the same value are written alike, so that the same call is seen to be
+   the same: [n + m - 1] also where it was [(n - 1) + m], and [a*b] where it was [b*a]. What is
+   added comes first, then what is taken away, and then the number. *)
+Fixpoint insert {A} (order:A -> A -> comparison) (x:A) (xs:list A) : list A :=
+  match xs with
+  | [] => [x]
+  | y::rest => match order x y with Gt => y::insert order x rest | _ => x::xs end
+  end.
+Definition sorted {A} (order:A -> A -> comparison) (xs:list A) : list A := fold_right (insert order) [] xs.
+Fixpoint factors_order (m n:list exp) : comparison :=
+  match m,n with
+  | [],[] => Datatypes.Eq | [],_ => Lt | _,[] => Gt
+  | a::m,b::n => then_by (in_order a b) (factors_order m n)
+  end.
+Definition product (m:list exp) : exp :=
+  match m with [] => Const 1 | a::rest => fold_left (fun e b => Op Mul e b) rest a end.
+Definition times_number (c:Z) m := if (c =? 1)%Z then product m else Op Mul (Const c) (product m).
+Definition plus_number e (z:Z) :=
+  if (z =? 0)%Z then e else if (z <? 0)%Z then Op Sub e (Const (- z)) else Op Add e (Const z).
+Definition written (p:poly) : exp :=
+  let terms := sorted (fun s t => factors_order (snd s) (snd t)) (map (fun t => (fst t,sorted in_order (snd t))) (snd p)) in
+  let (more,less) := partition (fun t => (0 <? fst t)%Z) terms in
+  let without e := fold_left (fun e t => Op Sub e (times_number (- fst t) (snd t))) less e in
+  match more with
+  | [] => without (Const (fst p))
+  | t::rest => plus_number (without (fold_left (fun e t => Op Add e (times_number (fst t) (snd t))) rest
+                                      (times_number (fst t) (snd t)))) (fst p)
+  end.
+(* 1 + i - 1 is i, if i is an integer. *)
+Definition shortest w e :=
+  match linear e with
+  | (z,[]) => Const z
+  | (0%Z,[(1%Z,[x])]) => match surely_int w x with Some true => x | _ => e end
+  | p => match written p with Op o a b => Op o a b | _ => e end
   end.
 (* A value with its heft, which tells most values apart at once. The first of a rule is to be
    written as the second. *)

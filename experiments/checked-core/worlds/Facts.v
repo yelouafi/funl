@@ -435,10 +435,29 @@ Definition sides_apart w (f:claim) : list (poly * poly) :=
 Definition apart (rows:list row_of_numbers) (sides:list row_of_numbers * list row_of_numbers) :=
   if refute (fst sides) rows then tidy (snd sides) rows
   else if refute (snd sides) rows then tidy (fst sides) rows else rows.
+Definition equations (w:world) : list poly :=
+  flat_map (fun f => match f with (Eq a b,true) => [combine (linear a) (-1) (linear b)] | _ => [] end) w.
+(* From p = 0 follows r*p = 0. If r*n is mentioned, and n is a part of p, then that
+   says something of r*n: with [x = a*b] also [k*x] is [k*a*b]. *)
+Fixpoint leave_out (n m:list exp) : option (list exp) :=
+  match n with
+  | [] => Some m
+  | a::rest => match drop_one a m with Some m => leave_out rest m | None => None end
+  end.
+Definition scaled (eqs ps:list poly) : list poly :=
+  firstn 60 (flat_map (fun m => match m with
+    | _::_::_ => flat_map (fun p:poly => flat_map (fun t => match snd t with
+        | [] => []
+        | n => match leave_out n m with
+               | Some (a::r) => [times_term 1 (a::r) p; times_term (-1) (a::r) p]
+               | _ => [] end
+        end) (snd p)) eqs
+    | _ => [] end) (monomials ps)).
 Definition known_facts w (extra:list poly) :=
   let ps := extra ++ flat_map stated w in
   let more := always w ps in
-  ps ++ more ++ always w more ++ squares ps ++ products ps.
+  let once := scaled (equations w) ps in
+  ps ++ more ++ always w more ++ squares ps ++ products ps ++ once ++ scaled (equations w) once.
 (* Nearly all that is known has nothing to do with what is asked, so that is
    left out before anything slow is done. *)
 Definition contradicts w extra :=
@@ -467,8 +486,6 @@ Definition same_form w a b :=
    very often, so there is no search for a contradiction: at most two known
    equations are used, or two known bounds such as [m <= n] and [n <= m]. *)
 Definition is_zero (p:poly) := match p with (0%Z,[]) => true | _ => false end.
-Definition equations (w:world) : list poly :=
-  flat_map (fun f => match f with (Eq a b,true) => [combine (linear a) (-1) (linear b)] | _ => [] end) w.
 Definition touch (p q:poly) :=
   existsb (fun s => existsb (fun t => mono_eqb (snd s) (snd t)) (snd q)) (snd p).
 Fixpoint vanishes n (eqs:list poly) (d:poly) : bool :=

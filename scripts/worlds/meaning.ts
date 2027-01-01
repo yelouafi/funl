@@ -432,7 +432,8 @@ export function moveScope({ lambda, scope }: Closure, places: Places): Scope {
 /**
  * The places from outside that a function computes with or compares by name.
  * If they are no integers it may get stuck. Others may be missing here: that
- * only makes it harder to prove that the function ends for every value.
+ * only makes it harder to prove that the function ends for every value. So are
+ * those that the function tests itself before all else, as in `nat[n]; u < n`.
  */
 export function numbersOf(closure: Closure): readonly number[] {
   const found = new Set<number>();
@@ -455,7 +456,22 @@ export function numbersOf(closure: Closure): readonly number[] {
       if (typeof meaning === "object" && meaning.kind === "closure") visitFunction(meaning);
   };
   visitFunction(closure);
+  const { lambda, scope } = closure;
+  for (const name of testedFirst(lambda)) {
+    const meaning = scope.get(name);
+    if (typeof meaning === "number") found.delete(meaning);
+  }
   return [...found];
+}
+function testedFirst({ body, declared }: Lambda): readonly string[] {
+  const names: string[] = [];
+  let { rest } = bodySpine(body, declared?.domain ?? 0);
+  while (rest.kind === "sequence" && rest.first.kind === "apply") {
+    const name = nameIn(rest.first.argument);
+    if (name !== null) names.push(name);
+    rest = rest.second;
+  }
+  return names;
 }
 export const nameIn = (value: unknown): string | null =>
   typeof value === "object" &&

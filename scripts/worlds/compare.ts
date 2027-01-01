@@ -5,6 +5,7 @@ import { Machine } from "../../src/index.ts";
 import { DEPTH_LIMIT_MESSAGE } from "../../src/machine.ts";
 import type { Atom, Expression } from "../../src/index.ts";
 import { parse } from "../../src/index.ts";
+import { withoutTests } from "./erase.ts";
 import { equal, integer, length, moveClaim, part, place, same, upTo } from "./claims.ts";
 import { isTimeOver, run } from "./core.ts";
 import type { Claim, Count, Relation, Term, Value } from "./core.ts";
@@ -671,6 +672,68 @@ export function compare(source: string, proof: Proof, most = 200): Comparison {
       const all = fitting.flatMap(({ gives, found }) => [...gives, ...found]);
       if (!all.every((claim) => holds(claim, places, accepted)))
         problems.push(`${call}: a promised fact fails for ${valueText(each)}`);
+    }
+  }
+  return { runs, problems, unfinished };
+}
+
+/** The names of the functions that are proved as they are written, for every call. */
+const provedIn = (proofs: readonly Proof[]): ReadonlySet<string> =>
+  new Set(
+    proofs
+      .filter(
+        ({ outcome, definition }) => outcome.kind === "proved" && definition?.special === undefined,
+      )
+      .map(({ name }) => name),
+  );
+/** The answers of a proved program, by a run without the tests that the proofs make needless. */
+export const runUntested = (
+  source: string,
+  proofs: readonly Proof[],
+  seconds: number,
+): Run & Counted =>
+  runInTime(withoutTests(parse(source), provedIn(proofs)), Infinity, seconds * 1000);
+/**
+ * Run the proved functions on small arguments once more without the tests that their proofs make
+ * needless, as `f[x]` and, where that has one answer, as `f(x)`. Say where an answer differs.
+ */
+export function compareUntested(source: string, proofs: readonly Proof[], most = 30): Comparison {
+  const problems: string[] = [];
+  const unfinished: string[] = [];
+  let runs = 0;
+  const written = proofs.filter(({ definition }) => definition?.special === undefined);
+  const proved = provedIn(proofs);
+  for (const proof of written) {
+    const { name, definition } = proof;
+    if (!proved.has(name) || definition === undefined || definition.assumed.length > 0) continue;
+    const program = parse(source);
+    const programFor = (args: readonly Value[], isSure: boolean): Expression => {
+      if (name === mainName) return program;
+      const call = callOf(definition, args);
+      const main: Expression = isSure ? { kind: "check", effect: "succeeds", body: call } : call;
+      return withMain(program, main, scopeWith(definition));
+    };
+    const accepted = acceptedIn(source, definition, proof.code, true);
+    let tried = 0;
+    let own = 0;
+    for (const args of rowsFrom(samplesForEach(definition, proof.code, accepted))) {
+      if (own >= (name === mainName ? 1 : most) || tried++ >= most * rowsForEach) break;
+      const { steps: _, ...before } = runInTime(programFor(args, false), 10_000, mostTime);
+      if (isGivenUp(before)) continue;
+      own++;
+      runs++;
+      // A rejected argument fails, so only a call with an answer says something of `f(x)`.
+      const ways = "answers" in before && before.answers.length === 1 ? [false, true] : [false];
+      for (const isSure of ways) {
+        const untested = withoutTests(programFor(args, isSure), proved);
+        const { steps: __, ...after } = runInTime(untested, 10_000, mostTime);
+        const call = `${name}${isSure ? "(" : "["}${args.map(valueText).join(", ")}${isSure ? ")" : "]"}`;
+        if (isGivenUp(after)) unfinished.push(call);
+        else if (JSON.stringify(before) !== JSON.stringify(after))
+          problems.push(
+            `${call}: ${JSON.stringify(before)}, but ${JSON.stringify(after)} without its tests`,
+          );
+      }
     }
   }
   return { runs, problems, unfinished };

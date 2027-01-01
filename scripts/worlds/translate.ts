@@ -1595,7 +1595,8 @@ function oneMade({ name, of, closure, captured }: Made, context: Context): Trans
       opaque: true,
       ...lower(name, body, result, several, testsIn(context), new Set([name]), backwards),
       accepts: readings.map(({ claims }) => context.misread(claims, arity)),
-      count: countOf(lambda),
+      // `type{u: int where …}` declares no effect, and has no answer for what it doesn't accept.
+      count: lambda.declared === undefined ? "decides" : countOf(lambda),
       gives: rangeFor(lambda, scope, readings, place(result)),
       assumed: [],
       special: { kind: "made", of, captured },

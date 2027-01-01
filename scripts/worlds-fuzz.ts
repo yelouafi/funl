@@ -2,7 +2,7 @@
 // Machine: that a call ends, how many answers it has and which.
 // node scripts/worlds-fuzz.ts [seed] [programs] [--types | --values | --tests | --ordinary | --misread | --loops] [--hurried]
 import { parse } from "../src/index.ts";
-import { compare } from "./worlds/compare.ts";
+import { compare, compareUntested } from "./worlds/compare.ts";
 import {
   dependent,
   dependentUnseen,
@@ -325,6 +325,7 @@ const totalsInHurry = { functions: 0, wrong: 0 };
 const reasons = new Map<string, number>();
 let invalid = 0;
 let runs = 0;
+let untestedRuns = 0;
 let unexplained = 0;
 let unfinished = 0;
 let misreadTypes = 0;
@@ -389,6 +390,9 @@ for (let at = 0; at < wanted; at++) {
     }
     limitSearch(Infinity);
   }
+  const untested = compareUntested(source, proofs, callsToCompare);
+  untestedRuns += untested.runs;
+  for (const problem of untested.problems.slice(0, 1)) report(`${problem}\n${source}`);
   for (const proof of proofs.filter(({ name }) => !given.includes(name))) {
     const { outcome, definition: defined, name } = proof;
     totals[outcome.kind]++;
@@ -415,7 +419,16 @@ for (let at = 0; at < wanted; at++) {
 console.log(Object.fromEntries([...reasons].sort((a, b) => b[1] - a[1])));
 if (withMisreading) console.log({ misreadTypes });
 if (isHurried) console.log("without time for proofs", totalsInHurry);
-console.log({ seed, ...totals, unexplained, unfinished, invalid, runs, problems: problems.length });
+console.log({
+  seed,
+  ...totals,
+  unexplained,
+  unfinished,
+  invalid,
+  runs,
+  untestedRuns,
+  problems: problems.length,
+});
 const seconds = (time: number) => (time / 1000).toFixed(1);
 console.log(
   `proving ${seconds(proving)} s of ${seconds(performance.now() - began)} s, slowest ${seconds(slowest)} s`,

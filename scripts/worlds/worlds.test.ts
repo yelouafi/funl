@@ -4,16 +4,20 @@ import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import { Machine, parse } from "../../src/index.ts";
 import { ScopeError } from "../../src/source.ts";
-import { compare } from "./compare.ts";
+import { compare, machineRun, runUntested } from "./compare.ts";
 import { approveAll, forgetAnswers, limitSearch, rememberIn } from "./core.ts";
+import { functionsIn, withoutTests } from "./erase.ts";
 import { explain } from "./explain.ts";
+import { withGuards } from "./guarded.ts";
 import { atMost, constant, integer, place } from "./claims.ts";
 import type { Claim } from "./core.ts";
 import { memoryIn } from "./memory.ts";
 import type { Memory } from "./memory.ts";
 import { misreadings } from "./misread.ts";
 import { isFine, notConfirmed, proveProgram } from "./prove.ts";
+import { programForErasing } from "./randomErased.ts";
 import { mainName } from "./translate.ts";
+import { randomFrom } from "./variants.ts";
 
 const split = `for (i: int; z := xs[i]; i > 0) { z }`;
 const append = `app(xs: any, ys: any)<iterates> :=
@@ -57,8 +61,36 @@ const noRests: Readonly<Record<string, string>> = {
   "a condition on other values": "r := all { i: int; i > 0; a = b; xs[i] }; r[1]",
   "an item that is also the zero": "r := all { i: int; z: int; z = 0; i > z; xs[i] = z }; r[1]",
 };
+/** Powers and sums of numbers, and lists of these. */
+const powers = `nat(n: int)<decides> := { n >= 0; n };
+  numbers(xs: any)<decides> :=
+    if (xs = ()) then { xs } else { exists h, r { xs = (h, r); int[h]; numbers[r]; xs } };
+  power(b: int, n: nat): int := if (n = 0) then { 1 } else { b * power(b, n - 1) };
+  upto(n: nat): nat := if (n = 0) then { 0 } else { n + upto(n - 1) };
+  scale(k: int, xs: numbers): numbers :=
+    if (xs = ()) then { () } else { (k * xs[0], scale(k, xs[1])) };
+  total(xs: numbers): int := if (xs = ()) then { 0 } else { xs[0] + total(xs[1]) };
+  product(xs: numbers): int := if (xs = ()) then { 1 } else { xs[0] * product(xs[1]) };
+  join(xs: numbers, ys: numbers): numbers :=
+    if (xs = ()) then { ys } else { (xs[0], join(xs[1], ys)) };`;
 /** Programs of which every function is proved. */
 const proved: Readonly<Record<string, string>> = {
+  "that a power of a sum is a product": `${powers}
+    sums(b: int, n: nat, m: nat): type{u: int where power(b, n + m) = power(b, n) * power(b, m)} :=
+      if (n = 0) then { 0 } else { sums(b, n - 1, m) }; 0`,
+  "the sum of the first numbers": `${powers}
+    is(n: nat): type{u: int where 2 * upto(n) = n * (n + 1)} := if (n = 0) then { 0 } else { is(n - 1) }; 0`,
+  "that a factor can be taken out of a sum": `${powers}
+    out(k: int, xs: numbers): type{u: int where total(scale(k, xs)) = k * total(xs)} :=
+      if (xs = ()) then { 0 } else { out(k, xs[1]) }; 0`,
+  "the product of a join": `${powers}
+    of(xs: numbers, ys: numbers): type{u: int where product(join(xs, ys)) = product(xs) * product(ys)} :=
+      if (xs = ()) then { 0 } else { of(xs[1], ys) }; 0`,
+  "types that rely on what the parameters before them accept": `${powers}
+    between(n: nat, m: type{u: nat where u > upto(n)}, k: type{u: nat where (u > n; u < m)}):
+      type{u: nat where (u >= n; u < m)} := k;
+    says(n: nat) := ((u: int)<decides> => { u = upto(n); u });
+    it(n: nat): says(n) := upto(n); 0`,
   "all items but the first, and what is nearly that": `${rests} rest((1, 2, 3))`,
   "that a sum stays the same, whatever part of a list is changed": `${sums}
     same(bs: list(block)): as_large(bs) := bs;
@@ -1703,5 +1735,152 @@ describe("the proved checker", () => {
       7`;
     const kinds = proveProgram(source).map((proof) => [proof.name, isFine(proof)]);
     expect(Object.fromEntries(kinds)).toMatchObject({ half: true, f: false, [mainName]: false });
+  });
+  describe("runs a proved program without the tests that its proof makes needless", () => {
+    /** The answers as written, and without the tests, and how many steps each takes. */
+    const runs = (source: string) => {
+      const proofs = proveProgram(source);
+      expect(proofs.every(isFine)).toBe(true);
+      const main = proofs.find(({ name }) => name === mainName);
+      if (main?.definition === undefined) throw new Error("The program has no last expression.");
+      const { steps: before, ...written } = machineRun(source, main.definition, [], 1_000_000);
+      const { steps: after, ...untested } = runUntested(source, proofs, 60);
+      return { written, untested, before, after };
+    };
+    const same = (source: string, answers: readonly string[]) => {
+      const { written, untested } = runs(source);
+      expect(written).toEqual({ answers });
+      expect(untested).toEqual({ answers });
+    };
+    it("leaves out a lemma and the types of a list", { timeout: 60_000 }, () => {
+      const source = `${ints}
+        total(xs: ints): int := if (xs = ()) then { 0 } else { xs[0] + total(xs[1]) };
+        same_total(xs: any) := ((ys: ints)<decides> => { ints[xs]; total(ys) = total(xs); ys });
+        put(x: int, xs: ints): same_total((x, xs)) :=
+          if (xs = ()) then { (x, ()) } else { if (x <= xs[0]) then { (x, xs) } else { (xs[0], put(x, xs[1])) } };
+        sort(xs: ints): same_total(xs) := if (xs = ()) then { () } else { put(xs[0], sort(xs[1])) };
+        sort((5, (3, (4, (1, ())))))`;
+      const { written, untested, before, after } = runs(source);
+      expect(untested).toEqual(written);
+      expect(after * 10).toBeLessThan(before);
+    });
+    it("keeps a type that gives back another value than it is given", () => {
+      same("twice(n: int): int := n * 2; f(x: twice): int := x; f(3)", ["6"]);
+      same("twice(n: int): int := n * 2; f(x: int): twice := x; f(3)", ["6"]);
+      same("next(n: int): int := n + 1; same(n: next): int := n; f(x: same): int := x; f(3)", [
+        "4",
+      ]);
+      const branch = "low(n: int): int := if (n > 2) then { 2 } else { n }; f(x: low): int := x;";
+      same(`${branch} (f(1), f(9))`, ["(1, 2)"]);
+    });
+    it("keeps the tests of a call that fails by them", () => {
+      const source = `
+        half(n: int where n > 0): int := n - 1;
+        f(n: int): int := if (m := half[n]) then { m } else { 7 };
+        (f(3), f(0))`;
+      same(source, ["(2, 7)"]);
+    });
+    it("keeps a call that may fail, though nobody uses its value", () => {
+      const source = `
+        half(n: int where n > 0): int := n - 1;
+        f(n: int): int := if (m := half[n]) then { 1 } else { 7 };
+        (f(3), f(0))`;
+      same(source, ["(1, 7)"]);
+    });
+    it("keeps a value that only the branch after a condition uses", () => {
+      const source = `
+        next(n: int): int := n + 1;
+        f(n: int): int := if (m := next(n); n > 0) then { m } else { 7 };
+        all_next(xs: tuple): tuple := for (x := xs[i:int]; m := next(i)) { m };
+        (f(3), f(0), all_next((5, 5)))`;
+      same(source, ["(4, 7, (1, 2))"]);
+    });
+    it("keeps a value that is used before the step that gives it", () => {
+      const source = `
+        next(n: int): int := n + 1;
+        f(n: int): int := exists m, k { k = m + 1; m = next(n); k };
+        f(3)`;
+      same(source, ["5"]);
+    });
+    it("gives the same answers for random programs", { timeout: 60_000 }, () => {
+      // No proof is needed: a run as written that isn't stuck accepts the arguments of each `f(x)`.
+      const random = randomFrom(4);
+      let compared = 0;
+      while (compared < 400) {
+        const program = parse(programForErasing(random));
+        const written = new Machine(program).run(20_000);
+        if (written.status !== "complete") continue;
+        compared++;
+        const untested = new Machine(withoutTests(program, functionsIn(program))).run(20_000);
+        const textsOf = ({ answers }: typeof written) => answers.map(({ text }) => text);
+        expect([untested.status, textsOf(untested)]).toEqual(["complete", textsOf(written)]);
+        const guarded = new Machine(withGuards(program)).run(20_000);
+        expect([guarded.status, textsOf(guarded)]).toEqual(["complete", textsOf(written)]);
+      }
+    });
+    it("knows which function a name means where a type is written", () => {
+      const source = `
+        mk(k: int) := ((x: int) => x);
+        other(k: int) := ((x: int) => x + k);
+        f(p: int where (mk := other)): mk(1) := p;
+        f(5)`;
+      same(source, ["6"]);
+    });
+    /** As if all functions were proved, for programs that the checker doesn't prove yet. */
+    const withAllTaken = (source: string) => {
+      const program = parse(source);
+      const { status, answers } = new Machine(withoutTests(program, functionsIn(program))).run(
+        9_000,
+      );
+      return { status, answers: answers.map(({ text }) => text) };
+    };
+    it("starts a function only once its argument has a value", () => {
+      const head = "f(p: int): int := ({ p < 1; 20 } | { p >= 1; 30 });";
+      expect(withAllTaken(`${head} y: int; r := f(y); y = (2 | 0); r`)).toEqual({
+        status: "complete",
+        answers: ["30", "20"],
+      });
+    });
+    it("leaves a program alone that declares a name twice", () => {
+      const source =
+        "f(n: int): int := n * n; exists z { z = 3; f(n: int): int := n - 1; f(0 - 2) }";
+      expect(withAllTaken(source)).toEqual({ status: "complete", answers: ["-3"] });
+    });
+    it("lets a recursion go deeper than the Machine lets checks nest", { timeout: 60_000 }, () => {
+      const source = `nat(n: int)<decides> := { n >= 0; n };
+        count(n: nat): nat := if (n = 0) then { 0 } else { 1 + count(n - 1) };
+        count(400)`;
+      const { written, untested } = runs(source);
+      expect(written).toEqual({ stopped: "nested too deep" });
+      expect(untested).toEqual({ answers: ["400"] });
+    });
+    it("keeps all answers, and their order", () => {
+      same(
+        "pick(n: int)<iterates>: int := (n | n + 1 | n); f(n: int): tuple := all { pick[n] }; f(2)",
+        ["(2, 3, 2)"],
+      );
+    });
+    it("keeps what a later step needs", () => {
+      const source = `
+        pos(n: int)<decides> := { n > 0; n };
+        f(n: pos, m: int where (k := m + n; k > 0)): int := { u := n + 1; if (v := u - 1; v > 1) then { v + k } else { u } };
+        (f(1, 2), f(3, 2))`;
+      same(source, ["(2, 8)"]);
+    });
+    it("leaves a name alone that hides a function", () => {
+      const source = `
+        g(n: int): int := n + 1;
+        f(n: int): int := { h := g(n); exists g { g = (7, 8); g[0] + h } };
+        f(1)`;
+      same(source, ["9"]);
+    });
+    it("lets a call with an unknown argument find its value", () => {
+      const source = `
+        single(x: any)<decides> := { x = 1; x };
+        f(n: single)<decides>: int := n;
+        g(n: int)<decides>: int := exists x { f[x]; x + n };
+        g[2]`;
+      same(source, ["3"]);
+    });
   });
 });

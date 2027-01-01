@@ -73,6 +73,7 @@ import {
   splits,
   allOf,
 } from "./guesses.ts";
+import { withGuards } from "./guarded.ts";
 import type { KnownType } from "./guesses.ts";
 import type { Helper } from "./loops.ts";
 import { callsIn, equalPlaces, goalsIn, lookups, numbersIn, returningIn, steps } from "./loops.ts";
@@ -1724,7 +1725,7 @@ export function proveProgram(
   misread?: Misread,
   searched: (proof: Proof) => void = () => {},
 ): readonly Proof[] {
-  const program = parse(source);
+  const program = withGuards(parse(source));
   // The Machine runs no program with a name that nothing binds, so there is nothing to prove.
   validateScope(program);
   const proofs = searchRounds(program, misread, searched);

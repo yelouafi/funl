@@ -1,0 +1,119 @@
+// What a program is made of, and which of its types give back what they accept.
+import type { Atom, Expression } from "../../src/index.ts";
+
+export type Lambda = Extract<Atom, { readonly kind: "lambda" }>;
+
+/** The program's definitions of functions, its other names and statements, and its last expression. */
+export interface Parts {
+  readonly names: readonly string[];
+  readonly functions: ReadonlyMap<string, Lambda>;
+  readonly others: readonly Expression[];
+  readonly last: Expression;
+}
+export function partsOf(program: Expression): Parts {
+  const names: string[] = [];
+  const functions = new Map<string, Lambda>();
+  const others: Expression[] = [];
+  let rest = program;
+  for (;;) {
+    if (rest.kind === "exists") {
+      names.push(rest.name);
+      rest = rest.body;
+    } else if (rest.kind === "sequence") {
+      const { first } = rest;
+      const isNew =
+        first.kind === "equal" && first.left.kind === "variable" && !functions.has(first.left.name);
+      if (isNew && first.left.kind === "variable" && first.right.kind === "lambda")
+        functions.set(first.left.name, first.right);
+      else others.push(first);
+      rest = rest.second;
+    } else return { names, functions, others, last: rest };
+  }
+}
+
+/**
+ * To ask whether a type gives back the value that it accepts, and not another. `types` are the
+ * functions that names mean where the type stands. The answers are kept.
+ */
+export function givesBack(): (type: Atom, types: ReadonlyMap<string, Lambda>) => boolean {
+  const givingBack = new Map<Lambda, boolean>();
+  const isGivenBack = (type: Atom, types: ReadonlyMap<string, Lambda>): boolean => {
+    if (type.kind === "builtin") return ["int", "any", "tuple"].includes(type.name);
+    const lambda = type.kind === "variable" ? types.get(type.name) : type;
+    if (lambda?.kind !== "lambda" || lambda.parameter.kind !== "name") return false;
+    const found = givingBack.get(lambda);
+    if (found !== undefined) return found;
+    // By induction on the call: one inside of it may be taken to give back its argument.
+    givingBack.set(lambda, true);
+    const { name } = lambda.parameter;
+    const result = isSame(
+      lambda.body,
+      new Set([name]),
+      new Map([...types].filter(([own]) => own !== name)),
+    );
+    // If not, then what was found with that is open again.
+    if (!result) for (const [each, was] of givingBack) if (was) givingBack.delete(each);
+    givingBack.set(lambda, result);
+    return result;
+  };
+  /** Whether an expression, if it has a value, has that of these names. They grow on the way. */
+  function isSame(
+    expression: Expression,
+    same: Set<string>,
+    types: ReadonlyMap<string, Lambda>,
+  ): boolean {
+    switch (expression.kind) {
+      case "fail":
+        return true;
+      case "variable":
+        return same.has(expression.name);
+      case "exists": {
+        const { name, body } = expression;
+        same.delete(name);
+        return isSame(body, same, new Map([...types].filter(([own]) => own !== name)));
+      }
+      case "sequence": {
+        const { first, second } = expression;
+        // `x = (y = e)` gives both names the value of e.
+        const named: string[] = [];
+        let value = first;
+        for (; value.kind === "equal" && value.left.kind === "variable"; value = value.right)
+          named.push(value.left.name);
+        if (isSame(value, new Set(same), types)) for (const name of named) same.add(name);
+        else if (value.kind === "variable" && named.some((name) => same.has(name)))
+          same.add(value.name);
+        return isSame(second, same, types);
+      }
+      case "apply":
+        return isSame(expression.argument, same, types) && isGivenBack(expression.callee, types);
+      case "check":
+      case "ascription":
+        return isSame(expression.body, same, types);
+      case "choice":
+        return (
+          isSame(expression.left, new Set(same), types) &&
+          isSame(expression.right, new Set(same), types)
+        );
+      case "if": {
+        const { thenBody, elseBody } = expression;
+        // Names of the condition may hide others in the branch.
+        const inner = new Set(same);
+        const hidden = new Map(types);
+        for (const name of namesOf(expression.condition)) {
+          inner.delete(name);
+          hidden.delete(name);
+        }
+        return isSame(thenBody, inner, hidden) && isSame(elseBody, new Set(same), types);
+      }
+      default:
+        return false;
+    }
+  }
+  return isGivenBack;
+}
+
+/** The names that a condition declares for the branch after it. */
+export const namesOf = (condition: Expression): readonly string[] => {
+  if (condition.kind === "exists") return [condition.name, ...namesOf(condition.body)];
+  return condition.kind === "sequence" ? namesOf(condition.second) : [];
+};

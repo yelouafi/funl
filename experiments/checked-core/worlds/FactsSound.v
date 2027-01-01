@@ -544,10 +544,26 @@ Proof.
   unfold one_holds. cbn [fst snd].
   destruct (Z.lt_ge_cases (num (eval en a)) (num (eval en b))); [left|right]; apply row_of_holds; rewrite less_val; lia.
 Qed.
+Lemma equations_zero w : sat en w -> Forall (fun e => poly_val e = 0) (equations w).
+Proof.
+  induction w as [|[q b] w IH]; intros S; [constructor|]. unfold sat in S. cbn [forallb] in S. apply andb_true_iff in S as [F S].
+  specialize (IH S). unfold equations in *. cbn [flat_map]. destruct q; try exact IH. destruct b; [|exact IH].
+  constructor; [|exact IH]. unfold fact_holds in F. cbn [fst snd holds] in F. apply eqb_prop,val_eqb_true in F.
+  pose proof (at_most_val b0 a) as V. unfold at_most in V. rewrite V,F. lia.
+Qed.
+Lemma scaled_valid eqs ps : Forall (fun e => poly_val e = 0) eqs -> valid (scaled eqs ps).
+Proof.
+  intros E. apply firstn_valid. unfold valid. apply Forall_forall. intros q H.
+  apply in_flat_map in H as (m&_&H). destruct m as [|x [|y m]]; try destruct H.
+  apply in_flat_map in H as (p&P&H). rewrite Forall_forall in E. specialize (E _ P).
+  apply in_flat_map in H as ([c n]&_&H). cbn [snd] in H. destruct n as [|b n]; [destruct H|].
+  destruct (leave_out (b::n) (x::y::m)) as [[|a r]|]; try destruct H as [<-|[<-|[]]]; try destruct H; rewrite times_term_val,E; lia.
+Qed.
 Lemma known_facts_valid w extra : sat en w -> valid extra -> valid (known_facts w extra).
 Proof.
   intros S V. assert (P: valid (extra ++ flat_map stated w)) by (apply valid_app; auto using stated_valid).
-  unfold known_facts. repeat (apply valid_app; [solve [auto using always_valid,squares_valid,products_valid]|]). now apply products_valid.
+  unfold known_facts. repeat (apply valid_app; [solve [auto using always_valid,squares_valid,products_valid,scaled_valid,equations_zero]|]).
+  auto using scaled_valid,equations_zero.
 Qed.
 Local Transparent contradicts.
 Lemma Forall_filter {A} (P:A -> Prop) f l : Forall P l -> Forall P (filter f l).
@@ -578,13 +594,6 @@ Proof.
   apply (surely_int_sound _ _ _ S) in A1. apply (surely_int_sound _ _ _ S) in A2.
   pose proof (at_most_val b a) as V. unfold at_most in V. destruct (combine _ _ _) as [c ts]. destruct c; try discriminate. destruct ts; [|discriminate].
   unfold poly_val in V. cbn in V. destruct (eval en a),(eval en b); try discriminate. cbn [num] in V. f_equal. lia.
-Qed.
-Lemma equations_zero w : sat en w -> Forall (fun e => poly_val e = 0) (equations w).
-Proof.
-  induction w as [|[q b] w IH]; intros S; [constructor|]. unfold sat in S. cbn [forallb] in S. apply andb_true_iff in S as [F S].
-  specialize (IH S). unfold equations in *. cbn [flat_map]. destruct q; try exact IH. destruct b; [|exact IH].
-  constructor; [|exact IH]. unfold fact_holds in F. cbn [fst snd holds] in F. apply eqb_prop,val_eqb_true in F.
-  pose proof (at_most_val b0 a) as V. unfold at_most in V. rewrite V,F. lia.
 Qed.
 Lemma vanishes_zero n eqs : Forall (fun e => poly_val e = 0) eqs -> forall d, vanishes n eqs d = true -> poly_val d = 0.
 Proof.

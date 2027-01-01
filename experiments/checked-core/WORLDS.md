@@ -93,6 +93,8 @@ counts its calls in a reference doesn't, and then the program that passes it is 
 | Coq, extraction, js_of_ocaml                                                      | yes     | anything                                  |
 | Translation from funl                                                             | **yes** | something is proved about another program |
 | Joining relations that call each other (`groups.ts`), and printing (`explain.ts`) | yes     | the sentence says more than was proved    |
+| Testing parameters once more in types (`guarded.ts`)                              | yes     | something is proved about another program |
+| Leaving out needless tests (`erase.ts`), for `--run` only                         | yes     | a run gives another answer                |
 | Reading a type as claims (`types.ts`), see below for functions as parameters      | no      | a function isn't proved                   |
 | Guesses of facts and measures                                                     | no      | a function isn't proved                   |
 | Search for useful consequences                                                    | no      | a function isn't proved                   |
@@ -1127,7 +1129,7 @@ What didn't help: to keep functions closed that the statement doesn't mention, a
 
 Some programs of these and of the next author are in [`examples`](examples), to run and to change: [a compiler](examples/compiler.verse) to a stack machine whose code is proved to leave exactly the value of every expression, [a cart](examples/cart.verse), [a line with a cursor](examples/cursor.verse), [a bill](examples/bill.verse), and
 [results](examples/results.verse) that are split in two and woven together again. Such types have a price when the program runs: the Machine tests them at every call, and types that compute much make that slow. `calculate((3, (1, 2, 3), (2, 10, 4)))`
-takes 270,000 steps, which is 18 seconds or more, while the proof for all expressions takes three minutes. A proof makes these tests needless, but nothing leaves them out yet. How to write such programs is in [AUTHORS.md](AUTHORS.md).
+takes 270,000 steps, which is 18 seconds or more, while the proof for all expressions takes three minutes. A proof makes these tests needless, and [a run can leave them out](#a-run-without-needless-tests). How to write such programs is in [AUTHORS.md](AUTHORS.md).
 
 ### A third author, with what the first two taught
 
@@ -1156,6 +1158,44 @@ that came after a `var`. Then `f(0)` got stuck for want of `limit`, and f was ca
 checker if it is made of numbers, tuples, arithmetic and calls `f(x)`, and what comes after a `var` is listed as not covered, where it wasn't mentioned at all.
 
 A limit that the author pointed out: "for every k" is a parameter here, so what is proved of `union(k, a, b)` is about that k. That the result doesn't depend on k is plain to see where k is only passed along, but nothing states or proves it.
+
+### A run without needless tests
+
+`npm run prove -- FILE --run` runs a program after it is proved, without what the proof makes needless ([`erase.ts`](../../scripts/worlds/erase.ts)):
+
+- In a proved program `f(x)` never gets an argument that is rejected, so it calls a version of `f` that doesn't test its parameters.
+- `f[x]` may fail because x is rejected, and the program can see that, so its version tests them.
+- No version tests its result by the declared type, unless the type gives back another value than it is given, as `twice(n: int): int := n * 2` does.
+- A call `f(x)` whose value nobody uses is left out. That is all that is left of a lemma.
+- `f(x)` is `check<succeeds>{f[x]}`, and the check goes too, if x has a value by then. The Machine lets checks nest about 190 deep, so without them a recursion can go deeper.
+
+| Program                                 | steps as written | without needless tests |
+| --------------------------------------- | ---------------- | ---------------------- |
+| `calculate((3, (1, 2, 3), (2, 10, 4)))` | 268,886          | 13,529                 |
+| 3,452 small calls in 90 programs        | 1.45 million     | 0.62 million           |
+
+So it is 20 times less where types compute much, and little where they only say `int`: for half of the 90 programs less than 1.6 times. I had expected under 1,500 steps for the first, and at least ten times less for most. What is left there is `exec[c, s]`, which tests the rest of the code again at each instruction.
+That these tests succeed is not known from the proof, which only says that the call may fail.
+
+The proof in Coq says nothing of this step. It is tested, by running programs in both ways, and that was wrong twice:
+
+- 23,000 such runs of proved programs found no difference. But changing the code on purpose showed that some mistakes went unnoticed, and a test written for one of those found a real one, a name from a condition that was lost in the branch after it.
+  Since then [random programs](../../scripts/worlds/randomErased.ts) are made for what may go wrong here.
+- A reviewer then found a proved program with the answer 6 that gave 5: `f(p: int where (mk := other)): mk(1) := p`, where `mk` was taken for the function of that name outside. They also showed that I was wrong to write here that unknown arguments need no care. In
+  `y: int; r := f(y); y = (2 | 0); r` the answers came in another order, as f started before y had a value. The random programs had neither. Now they have both, and find both mistakes if I put them back.
+
+### Facts about products, and types that use parameters
+
+"Most facts about products aren't found" stood here for a long time. Measured with twelve of them, five were proved as written, and I had expected that. For the others three causes were missing, and each was small:
+
+- **An equation multiplied by something.** From `x = a * b` follows `k * x = k * a * b`, if `k * x` is mentioned. The checker only used equations as they are.
+- **One form for each sum.** `f(n - 1 + m)` and `f(n + m - 1)` weren't seen to be the same call, with or without products. Now what a call is given is written in one way, sorted.
+- **A type that uses a parameter.** `tri_is(n: nat): type{u: int where 2 * tri(n) = n * (n + 1)}` was refused, as a type has to end for every n, and this one gets stuck for −1. One had to repeat `nat[n]` in it. Now that is [done for the author](../../scripts/worlds/guarded.ts):
+  such a type first tests the parameters that it mentions. It changes nothing for a run, as n was accepted by then.
+
+The first two are in Coq, and the proofs hold. With all three, the twelve are proved as first written: powers of sums, sums of squares, a factor taken out of a sum, the product of a join. They are no evidence for other programs, as I looked at them while I repaired this.
+
+The third one matters more than I expected. Nearly every fact that an author stated here needed a type of its own with the tests written down again, and the [text for authors](AUTHORS.md) explained at length how to do that. Now the fact stands where the result is declared.
 
 ### Right programs, made at random
 
@@ -1218,7 +1258,7 @@ Not proved, though right:
 - what neighbours in a list have to do with each other, such as `xs[i] < xs[i + 1]` for all i, if the list is made with `+`. With a
   list of pairs, `(1, (2, (3, ())))`, a recursive type can say that, and it is proved,
 - what a loop over a tuple that is written out gives item by item: that `ys[2]` is `n + 3` for `ys := for (x: (1, 2, 3)) { x + n }`,
-- most facts about products. That `x * x`, `(x - y) * (x - y)` and `(x + 1) * (y + 1) - x * y` (for
+- many inequalities between products, and what is about divisors. That `x * x`, `(x - y) * (x - y)` and `(x + 1) * (y + 1) - x * y` (for
   natural x and y) aren't negative is found, and that of `x * y * z`, but not that of `(x + 2 * y) * (x + 2 * y)`,
 - facts that need several lemmas at once about long expressions, such as what two transfers do to a third account. Each is proved alone, and together they take too long,
 - what calls a function that is reported WRONG or not proved, also where
@@ -1237,6 +1277,7 @@ for a call that goes wrong.
 ```sh
 npm run prove -- FILE [SECONDS]       # searched for 300 seconds, then up to 60 for the text on each function
 npm run prove -- FILE                 # again: goes on from what it has found
+npm run prove -- FILE --run           # and runs the program, without needless tests
 npm run prove -- FILE 5               # mostly to look for calls that go wrong
 node scripts/worlds-corpus.ts --all   # the guide and the catalogue
 node scripts/worlds-corpus.ts --examples   # the ordinary and the unseen programs

@@ -11,6 +11,9 @@ Start with `5` seconds while there may be mistakes. Give 300 or more when you wa
 second run goes on from where the first one stopped, and after a change only what it touches is asked again. Nothing relies on that file:
 what is proved is always approved again at the end, so you can delete it at any time.
 
+With `--run` at the end, a program that is proved is run as well, without the tests that the proof makes needless. Types and lemmas then cost
+little or nothing, so let them say as much as you want.
+
 ## Say what a function does
 
 A type is a function that succeeds for the values that it accepts, so it can run your own functions:
@@ -19,12 +22,15 @@ A type is a function that succeeds for the values that it accepts, so it can run
 ints(xs: any)<decides> := if (xs = ()) then { xs } else { exists h, r { xs = (h, r); int[h]; ints[r]; xs } };
 total(xs: ints): int := if (xs = ()) then { 0 } else { xs[0] + total(xs[1]) };
 
-same_total(xs: any) := ((ys: ints)<decides> => { ints[xs]; total(ys) = total(xs); ys });
-add_last(xs: ints, x: int): same_total((x, xs)) :=
+add_last(xs: ints, x: int): type{ys: ints where total(ys) = x + total(xs)} :=
   if (xs = ()) then { (x, ()) } else { (xs[0], add_last(xs[1], x)) };
 ```
 
-`add_last` is now proved to lose no number. If it did, you would get a call that shows it.
+`add_last` is now proved to lose no number. If it did, you would get a call that shows it. What comes after `where` may use the parameters and
+any function that comes before. Several conditions go in parentheses: `where (a; b)`.
+
+If more than one function promises the same, give the type a name: `same_total(xs: ints) := ((ys: ints)<decides> => { total(ys) = total(xs); ys })`,
+and then `reverse(xs: ints): same_total(xs)`.
 
 ## When something is not proved
 
@@ -43,8 +49,8 @@ Ask yourself why that is so. If it needs a fact about a whole list, or about all
 where it is needed**. Here `waiting` joins two lists, and the fact is that joining `()` at the end changes nothing:
 
 ```text
-nobody_after(xs: any) := ((u: int)<decides> => { ints[xs]; append(xs, ()) = xs; u });
-append_nothing(xs: ints): nobody_after(xs) := if (xs = ()) then { 0 } else { append_nothing(xs[1]) };
+append_nothing(xs: ints): type{u: int where append(xs, ()) = xs} :=
+  if (xs = ()) then { 0 } else { append_nothing(xs[1]) };
 ```
 
 Nobody needs the result, which is any number. The function calls itself for the rest, and that is the induction. In `leave`, the call
@@ -58,9 +64,8 @@ item by item, and each step says what the next one needs:
 ```text
 glue(xs: ints, ys: ints): ints := if (xs = ()) then { ys } else { (xs[0], glue(xs[1], ys)) };
 
-three_is(xs: any, ys: any, zs: any) := ((both: ints)<decides> => { ints[xs]; ints[ys]; ints[zs];
-  both = glue(glue(xs, ys), zs); both = glue(xs, glue(ys, zs)); both });
-three(xs: ints, ys: ints, zs: ints): three_is(xs, ys, zs) :=
+three(xs: ints, ys: ints, zs: ints):
+    type{both: ints where (both = glue(glue(xs, ys), zs); both = glue(xs, glue(ys, zs)))} :=
   if (xs = ()) then { glue(ys, zs) } else { (xs[0], three(xs[1], ys, zs)) };
 ```
 
@@ -99,5 +104,6 @@ More about types that depend on other values is in [WORLDS.md](WORLDS.md#saying-
 
 ## What it can't do
 
-References, characters and strings aren't covered. Most facts about products aren't found. Numbers added up over many cases, such as
+References, characters and strings aren't covered. Of facts about products those are found that come from equations, such as
+`power(b, n + m) = power(b, n) * power(b, m)`, but few inequalities and little about divisors. Numbers added up over many cases, such as
 four pegs in six colours, soon take too long. More is in [WORLDS.md](WORLDS.md#what-it-covers).
