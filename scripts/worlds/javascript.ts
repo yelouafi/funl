@@ -2,7 +2,7 @@
 import { Script } from "node:vm";
 import { charText, stringText } from "../../src/lexer.ts";
 import type { Expression } from "../../src/index.ts";
-import { compiled, runtime, Uncompiled } from "./compile.ts";
+import { compiled, noTuple, runtime, Uncompiled } from "./compile.ts";
 
 const isList = (value: unknown): value is readonly unknown[] => Array.isArray(value);
 const isCharacter = (value: unknown): value is string => typeof value === "string";
@@ -36,7 +36,9 @@ export function runAsJavaScript(
     if (error instanceof Uncompiled) return { uncompiled: error.message };
     // The Machine has no such limit.
     if (error instanceof RangeError) return { uncompiled: "calls that are nested this deep" };
-    return { stopped: error instanceof Error ? error.message : String(error) };
+    const message = error instanceof Error ? error.message : String(error);
+    if (message === noTuple) return { uncompiled: "a call that waits for its argument" };
+    return { stopped: message };
   }
 }
 

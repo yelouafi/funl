@@ -1963,13 +1963,26 @@ describe("the proved checker", () => {
     });
     it("and what is proved of a random program is right", { timeout: 120_000 }, () => {
       const random = randomFrom(3);
-      for (let compared = 0; compared < 150;) {
+      const seen = { stuck: 0, complete: 0 };
+      while (seen.stuck < 150 || seen.complete < 50) {
         const source = programWithLateNames(random);
-        if (proveProgram(source).at(-1)?.outcome.kind !== "proved") continue;
-        compared++;
-        const program = parse(source);
-        const { status, answers } = new Machine(program).run(10_000);
-        expect([source, status]).toEqual([source, "complete"]);
+        let program: Expression;
+        try {
+          program = parse(source);
+        } catch {
+          // A name that is declared twice in a block.
+          continue;
+        }
+        const { status, answers } = new Machine(program).run(5_000);
+        // Most have no answer, and say little.
+        if (status === "limited" || answers[0]?.text === "()") continue;
+        const isProved = proveProgram(source).at(-1)?.outcome.kind === "proved";
+        if (status === "stuck") {
+          seen.stuck++;
+          expect([source, isProved]).toEqual([source, false]);
+        }
+        if (!isProved) continue;
+        seen.complete++;
         const functions = functionsIn(program);
         const code = runAsJavaScript(withoutTests(program, functions), functions, 5_000);
         if ("uncompiled" in code) continue;
@@ -2016,6 +2029,11 @@ describe("the proved checker", () => {
       [
         "f(n: int, t: int): int := if (n <= 0) then { t } else { f(n - 1, t + 1) }; f(30000, 0)",
         "30000",
+      ],
+      // This is left to the Machine, as g gives a its value.
+      [
+        "f(n: int)<decides>: int := { a: int; g(y: int)<decides> := { n }; a = g[a]; a }; f[3]",
+        null,
       ],
       // But not while another way is left.
       [

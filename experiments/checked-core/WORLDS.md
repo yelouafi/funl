@@ -1386,7 +1386,7 @@ No reader and no random program had come upon it in all that time, as nobody wri
 
 ### When the checker is wrong
 
-The proof in Coq is of the core language, and all of this was before it. So the parts that read and rewrite a program are where a false proof can still come from, and each new convenience adds to them. I have found six ways to one in these parts within two days, after days of quiet tests, so I don't say that there is no seventh.
+The proof in Coq is of the core language, and all of this was before it. So the parts that read and rewrite a program are where a false proof can still come from, and each new convenience adds to them. Eight were found in these parts within two days, after days of quiet tests, so I don't say that there is no ninth.
 
 What helps is that the Machine knows nothing of all this. The tool now also runs each proved program as it is written, for 20,000 steps, and compares the answers with those of the run without tests:
 

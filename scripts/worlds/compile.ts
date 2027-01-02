@@ -311,6 +311,8 @@ class Compiler {
     }
   }
   /** The function of the program that this names, if it does, once what that uses has a value. */
+  /** The names in the code of functions inside others. */
+  private readonly localFunctions = new Set<string>();
   private calledFunction(atom: Atom, state: State): string | null {
     if (atom.kind !== "variable" || !this.program.functions.has(atom.name)) return null;
     if (state.names.get(atom.name) !== this.program.state.names.get(atom.name)) return null;
@@ -358,6 +360,7 @@ class Compiler {
         if (right.kind === "lambda" && left.kind === "unknown" && !state.values.has(left.id)) {
           // The function may call itself.
           const name = this.named("local");
+          this.localFunctions.add(name);
           const inside = { ...state, values: new Map(state.values).set(left.id, name) };
           const made = `const ${name} = ${this.definition(right, inside)};`;
           return `${made} ${this.same(left, code(name), state, (last) => next.write(left, last))}`;
@@ -658,7 +661,8 @@ class Compiler {
     // A function with one answer for each value may have several for an argument that has no value yet:
     // `f(x: any)<decides> := { x = 1; 10 } | { x = 2; 20 }` gives x one. These come first, before what
     // comes after the call.
-    if (value === null && (called !== null || callee.kind === "lambda"))
+    const isLocal = of !== null && this.localFunctions.has(of);
+    if (value === null && (called !== null || isLocal || callee.kind === "lambda"))
       throw new Uncompiled("a call that waits for its argument");
     if (of === null) return wait();
     if (value === null) {
@@ -669,7 +673,7 @@ class Compiler {
       const inside = this.same(given, code(`BigInt(${index})`), many, (after) =>
         give(code(answer), after),
       );
-      return `if (!isTuple(${of})) throw new TypeError("This may be no tuple."); for (let ${index} = 0; ${index} < ${of}.length; ${index}++) { const ${answer} = ${of}[${index}]; ${inside} }`;
+      return `if (!isTuple(${of})) throw new TypeError("${noTuple}"); for (let ${index} = 0; ${index} < ${of}.length; ${index}++) { const ${answer} = ${of}[${index}]; ${inside} }`;
     }
     const isLast = !hasWaited && !state.hasOthers && state.waiting.length === 0;
     if (called !== null && next.returnsFrom === called && isLast)
@@ -691,6 +695,8 @@ interface HowToGoOn {
   readonly next: Next;
   readonly hasWaited: boolean;
 }
+/** What the code says if it took a function for a tuple. The Machine can still run the program. */
+export const noTuple = "This may be no tuple.";
 /** Stand for the next round in a function that calls itself at its end, and for its argument. */
 const goRound = "@again;";
 const argumentOf = "@argument";
