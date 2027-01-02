@@ -124,10 +124,29 @@ function askedIn(step: Expression, isTuple: (callee: Atom) => boolean): readonly
     }
     case "equal": {
       const asked = askedIn(step.right, isTuple);
-      return asked.length === 0 ? [] : [...namesIn(step.left), ...asked];
+      return isGiven(step.right, asked) ? [...namesIn(step.left), ...asked] : asked;
     }
+    // `$1 = { i = int[i']; xs[i] }`: all steps of a block are done as well.
+    case "exists":
+      return askedIn(step.body, isTuple).filter((name) => name !== step.name);
+    case "sequence":
+      return [...askedIn(step.first, isTuple), ...askedIn(step.second, isTuple)];
     default:
       return [];
+  }
+}
+/** Whether what a step gives has a value, if these names have. */
+function isGiven(step: Expression, asked: readonly string[]): boolean {
+  switch (step.kind) {
+    case "variable":
+    case "tuple":
+      return isKnown(step, new Set(asked));
+    case "exists":
+      return isGiven(step.body, asked);
+    case "sequence":
+      return isGiven(step.second, asked);
+    default:
+      return asked.length > 0;
   }
 }
 const without = (names: Names, name: string): Names =>

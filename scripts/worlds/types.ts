@@ -27,7 +27,7 @@ import {
   integer,
   length,
   moveClaim,
-  outside,
+  moveTerm,
   outsideBy,
   place,
   same,
@@ -760,7 +760,14 @@ function everyItem(
   if (item === null) throw new Unsupported("this type");
   const [whole, ...others] = read(item.tuple, scope, known);
   if (whole === undefined || others.length > 0) throw new Unsupported("this type");
-  const outer = [...known.known].map(([name, term]) => [name, outside(term)] as const);
+  const used = freeVariables(body);
+  const outer = [...known.known].flatMap(([name, term]) => {
+    const moved = moveTerm(term, (at) => place(at + 1));
+    if (moved !== null) return [[name, moved] as const];
+    // It is what a call gives, as in `n := size(xs[0]); for (x: xs) { size(x) = n }`.
+    if (used.has(name)) throw new Unsupported("this type");
+    return [];
+  });
   const names = new Map([...outer, [item.name, place(0)] as const]);
   // A for that is matched against a value names each item of it. Items may each have
   // another alternative, so what is said of all of them has to be one thing.

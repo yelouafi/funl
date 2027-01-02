@@ -841,8 +841,6 @@ const ordinaryNeeds: Readonly<Record<string, string>> = {
     0`,
 };
 const untrueMade: Readonly<Record<string, string>> = {
-  "gives a value to a name outside its loop": `
-    f(xs: tuple)<decides> := { exists y { r := for (x: xs) { y = x; x }; y = 1; r } }; 0`,
   "takes a type that depends on any value": `
     upto(n: any) := ((x: any)<decides> => { if (x = ()) then { x } else {
       exists h, r { x = (h, r); int[h] <= n; upto[n][r]; x } } });
@@ -945,6 +943,55 @@ const wrong: Readonly<Record<string, readonly [string, string]>> = {
   "may give no answer": ["f(x: int): int := { x > 0; x }; f[1]", "f[0] gives no answer"],
 };
 
+/** Steps that programs of others take, each of which was missing once. */
+const everyday: Readonly<Record<string, string>> = {
+  "a name of a type in a pair from a list": `array(t: type) := ((a: tuple)<decides> => for (x: a) { t[x] });
+line := type{(:string, :int)};
+f(c: array[line]): tuple := for ((n: string, _) = c[i: int]) { n };
+g(c: array[line]): tuple := for (x: c; n := x[0]; string[n]) { n };
+h(c: array[line])<decides>: tuple := { (n: string, _) = c[0]; n };
+0`,
+  "a name of a type before its value": `g(c: string): string := c;
+h(c: tuple)<decides>: tuple := { n := (x: string); x = c; n };
+k(c: tuple)<decides>: tuple := { (n: string, m: string) = c; n };
+h["ab"]`,
+  "loops over a list that is written out": `g(n: int): type{t: tuple where (t[2] = n + 3)} := for (x: (1, 2, 3)) { x + n };
+h(n: int): type{t: tuple where (t[0] = 2)} := for (x: (1, 2, 3); x > 1) { x };
+k(n: int): int := { var v := 0; for (x: (1, 2, 3)) { set v = v + x }; v };
+(g(1), h(1), k(1))`,
+  "a search through a list that is written out": `low := "abc"; up := "ABC"; f(c: char): char := if (low[i: int] = c) then { up[i] } else { c }; f('a')`,
+  "a name of a type in a condition": `ps := (("a", "b"), ("c", "d")); f(k: string): string := if ((name: string, k) = ps[i: int]) then { name } else { k }; f("b")`,
+  "constants in loops with vars": `side(d: int)<decides> := { 0 <= d <= 3; d };
+t := (1, 2, 3, 4);
+a(d: side, xs: string): int := { var s := 0; for (x: xs) { set s = s + t[d] }; s };
+b(t: side, xs: string): int := { var s := 0; for (x: xs) { set s = s + t }; s };
+c(d: side, xs: string): int := { t := d + 1; var s := 0; for (x: xs) { set s = s + t }; s };
+u := 7;
+e(d: side, xs: string): int := { var s := 0; for (x: xs; u := 3) { set s = s + u }; s + u };
+(a(1, "ab"), b(1, "ab"), c(1, "ab"), e(1, "ab"))`,
+  "vars that stay in a range": `nat(n: int)<decides> := { n >= 0; n };
+side(d: int)<decides> := { 0 <= d <= 3; d };
+turns(s: side, xs: string): int := { var d := s; for (x: xs) { set d = if (d = 3) then { 0 } else { d + 1 } }; d };
+drop(s: nat, xs: string): int := { var d := s; for (x: xs) { set d = d - 1 }; d };
+both(s: nat, xs: string, t: side): int := { var d := s; var e := t; for (x: xs) { set d = d - 1; set e = if (e = 0) then { 3 } else { e - 1 } }; (5, 6, 7, 8)[e] + d };
+0`,
+  "a pair made from a var in a loop": `f(k: int): tuple := { var n := k; for (c: (5, 2, 1)) { (q: int, r: int) = (n, c); set n = q - r; r } }; f(1)`,
+  "a call with a var, and a pair, in a loop": `g(n: int): tuple := (n, n);
+f(k: int): int := { var n := k; for (c: (5, 2, 1)) { (q: int, r: int) = g(n); set n = q - r }; n }; f(1)`,
+  "loops whose conditions read a var": `pick(xs: tuple, most: int): tuple := { var left := most; for (x: xs; int[x]; x <= left) { set left = left - x; x } };
+size(t: tuple): int := { var n := 0; for (:t) { set n = n + 1 }; n };
+widest(ts: tuple): int := { var w := 0; for (t: ts; tuple[t]; n := size(t); n > w) { set w = n }; w };
+untilNo(s: string): string := { var go := 1; for (c: s; go = 1) { if (c = '.') then { set go = 0 } else { () }; c } };
+(pick((3, 9, 4, 2, 1), 10), widest(((1, 2), (), (3, 4, 5), (6,))), untilNo("ab.cd"))`,
+  "a call in a condition after a test": `size(t: tuple): int := 3;
+g(ts: tuple): tuple := for (t: ts; tuple[t]; n := size(t)) { n };
+h(ts: tuple): tuple := for (ts[i: int] = (t: tuple); n := size(t)) { n };
+k(ts: tuple): tuple := for (t: ts; u := tuple[t]; n := size(u)) { n };
+0`,
+  "choices that may find nothing": `f(g: string, r: int): tuple := for (d := (-2 | -1 | 0 | 1 | 2); g[r + d] = '*') { d };
+0`,
+};
+
 /** Programs that the translation once took for others: none may be proved wrongly. */
 const subtle: Readonly<Record<string, string>> = {
   "an index bound by a later choice": `g(a: int, b: int): int :=
@@ -969,6 +1016,36 @@ const subtle: Readonly<Record<string, string>> = {
   "a number compared with a function": `inc(x: int): int := x + 1;
     g(p: int): int := { p = inc; 7 };
     h(p: int): int := if (p = int) then { 1 } else { 0 - 7 }; 0`,
+  "a name that gets its value beside a loop": `f(xs: tuple)<decides> := { exists y { r := for (x: xs) { y = x; x }; y = 1; r } };
+g(xs: tuple)<decides> := { exists y { r := for (x: xs) { y = x; x }; r } };
+h(xs: tuple)<decides> := { exists y { r := for (x: xs; y = x) { x }; y = 1; r } };
+k(xs: tuple, m: int)<decides> := { exists y { r := for (x: xs) { y := 2; x }; y = m; r } }; 0`,
+  "tests before the search that gives the value": `small(x: int)<decides> := if (x < 3) then { x } else { fail };
+pair(n: int)<iterates>: any := (n | (n, n) | (2, 1));
+one1(n: int): any := (n, n);
+a(xs: tuple): tuple := all { exists i, n { small[n]; n = xs[i]; n } };
+b(xs: tuple): tuple := all { exists i, n { string[n]; n = xs[i]; n } };
+c(m: int): tuple := all { exists n, k { small[n]; (n, k) = pair(m); n } };
+d(m: int): tuple := all { exists n, k { int[n]; (n, k) = pair(m); n } };
+e(m: int): tuple := all { exists n, k { small[n]; (n, k) = one1(m); n } };
+g(xs: tuple, m: int): tuple := all { exists i, n, x { small[n]; x = xs[i]; n = m; x } };
+h(xs: tuple, m: int): tuple := all { exists i, n, x { if (n = 1) then { 1 } else { 2 }; x = xs[i]; n = m; x } };
+k(xs: tuple, m: int): tuple := all { exists i, n, x { for (y: n) { if (y = 1) then { 1 } else { 2 } }; x = xs[i]; n = x; x } };
+l(xs: tuple, m: int): tuple := all { exists i, n, x { for (y: n) { y }; x = xs[i]; n = x; x } };
+0`,
+  "tests by a type before the search": `small(x: int)<decides> := if (x < 3) then { x } else { fail };
+f(xs: tuple): tuple := for ((n: small, k) = xs[i: int]) { n };
+g(xs: tuple): tuple := for (xs[i: int] = (n: small, k)) { n };
+h(xs: tuple): tuple := all { exists i, n { small[n]; n = xs[i]; n } };
+k(xs: tuple): tuple := all { exists i, n { string[n]; n = xs[i]; n } };
+0`,
+  "tests of text before the search": `b(xs: tuple): tuple := all { exists i, n { string[n]; n = xs[i]; n } };
+c(xs: tuple): tuple := all { exists i, n, x { string[n]; x = xs[i]; n = x; x } };
+d(xs: tuple): tuple := all { exists i, n, x { int[n]; x = xs[i]; n = x; x } };
+0`,
+  "a loop whose condition reads what it sets": `f(a: int): int := { var n := 1; for (x := (1 | 2 | 3); x > n) { set n = n + x }; n };
+g(a: int): int := { var n := 1; for (x: (1 , 2 , 3); x > n) { set n = n + x }; n };
+(f(1), g(1))`,
 };
 
 const backwards = (statements: string): string => `
@@ -1012,6 +1089,28 @@ describe("the proved checker", () => {
     const compared = proveProgram(source).map((proof) => compare(source, proof, 60));
     expect(compared.flatMap(({ problems }) => problems)).toEqual([]);
     expect(compared.flatMap(({ unfinished }) => unfinished)).toEqual([]);
+  });
+
+  it.each(Object.entries(everyday))("proves all of %s", { timeout: 60_000 }, (_, source) => {
+    const proofs = proveProgram(source);
+    const open = proofs.filter(({ outcome }) => outcome.kind !== "proved").map(({ name }) => name);
+    expect(open.filter((name) => name !== "array")).toEqual([]);
+    expect(proofs.flatMap((proof) => compare(source, proof, 60).problems)).toEqual([]);
+  });
+  // Of 40 programs by an author who knew only the language. See WORLDS.md.
+  it.each(["p02", "p04", "p05", "p07", "p09", "p18", "p21", "p22", "p25", "p34", "p36", "p38"])(
+    "proves the whole of the foreign program %s",
+    { timeout: 120_000 },
+    (name) => {
+      const source = readFileSync(new URL(`foreign/${name}.verse`, import.meta.url), "utf8");
+      const main = proveProgram(source).find((proof) => proof.name === mainName);
+      expect(main?.outcome.kind).toBe("proved");
+    },
+  );
+  it("has an answer for a type that speaks of a call's result", { timeout: 60_000 }, () => {
+    const source = readFileSync(new URL("foreign/p14.verse", import.meta.url), "utf8");
+    const proof = proveProgram(source).find(({ name }) => name === "transpose");
+    expect(proof?.outcome.kind).toBe("refused");
   });
 
   it("does not prove a tuple that contains itself", () => {
@@ -1324,11 +1423,9 @@ describe("the proved checker", () => {
     for (const proof of proveProgram(source))
       expect(compare(source, proof, 10).problems).toEqual([]);
   }, 60_000);
-  it("gives up on a function for which the search goes too deep", { timeout: 60_000 }, () => {
-    const source = `nat(x: int)<decides> := { x >= 0; x };
-      g(p0: nat, p1: tuple) := { if (p1 = ()) then { for (v3i: int; v3 := (1, 2)[v3i]; exists v4, v4t { p1 = (v4, v4t) }) { v3 } } else { (for (v7: p1) { p0 } | for (v8: (1,)) { p0 }) } };
-      h(p0: int)<iterates> := { if (v9 := int[p0]) then { (if (v11 := int[v9]) then { for (v12i: int; v12 := ()[v12i]; exists v13, v13t { (3, (), 1) = (v13, v13t) }) { 0 } } else { g[v9, (3, (), 1)] }) } else { g[(v17 := int[p0]; p0), h[p0 - 1]] } }; 0`;
-    const last = proveProgram(source).find(({ name }) => name === "h");
+  it("gives up on a function with a number that is too large for the search", () => {
+    const source = "f(x: int): int := x + 9007199254740993123; 0";
+    const last = proveProgram(source).find(({ name }) => name === "f");
     expect(last?.outcome).toEqual({
       kind: "unsupported",
       what: "it takes too long to find a proof",
@@ -2321,7 +2418,6 @@ describe("the proved checker", () => {
     it.each([
       "a := (1 | 2); var n := 0; x := (1 | 2 | 3); set n = n + x; n",
       "var c := 0; next() := { set c = c + 1; c }; (next(), next())",
-      "var n := 1; for (x := (1 | 2 | 3); x > n) { set n = n + x }; n",
       "xs := (1, 2); var n := 0; i: int; x := xs[i]; set n = n + x; n",
     ])("leaves one alone that takes turns, or is used elsewhere: %s", (source) => {
       expect(mentionsReferences(withoutVars(parse(source)))).toBe(true);

@@ -48,6 +48,12 @@ export function programWithVars(below: Random): string {
       plain,
       plain,
       () => (mayFail ? `up[${simple(here)}]` : plain()),
+      () => {
+        const [first, second] = [fresh(), fresh()];
+        const type = pick("int", "nat", "small");
+        const pair = `(${simple(here)}, ${value(here)})`;
+        return `{ (${first}: ${type}, ${second}: int) = ${pair}; ${first} - ${second} }`;
+      },
       () => `(if (${condition(here, depth - 1)}) then { ${inner()} } else { ${inner()} })`,
       () => {
         const item = fresh();
@@ -56,6 +62,10 @@ export function programWithVars(below: Random): string {
           `${item}: ${list(here)}`,
           `${item} := (${value(here)} | ${value(here)})`,
           `${item}: ${list(here)}; ${item} > ${below(3)}`,
+          // What the condition reads may be set by the loop.
+          `${item}: ${list(here)}; ${test(inside)}`,
+          `${item}: ${list(here)}; ${test(here)}; ${test(inside)}`,
+          `${item} := (${value(here)} | ${value(here)}); ${test(inside)}`,
         );
         // Of a loop's result only some item is used, as sums need numbers.
         const loop = `for (${range}) { ${block(inside, depth - 1, mayFail)} }`;
@@ -121,6 +131,8 @@ export function programWithVars(below: Random): string {
   };
   return `
     up(a: int): int := a + 7; two(a: int)<iterates>: int := (a | a + 1);
+    nat(a: int)<decides> := { a >= 0; a };
+    small(a: int)<decides> := if (a < 3) then { a } else { fail };
     item(a: int)<decides>: int := (3, 4)[a];
     h(a: int)<decides>: int := { var t := 1; b := (3, 4)[a]; set t = t + b; t };
     f(n: int): any := ${body(false)};

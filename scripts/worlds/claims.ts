@@ -176,8 +176,7 @@ function withHole(term: Term, found: Term[]): Term | null {
   }
 }
 /** What a claim says of the one value that it is about, or null if there are more. */
-function propertyOf(claim: Claim): Claim | null {
-  const found: Term[] = [];
+function propertyOf(claim: Claim, found: Term[] = []): Claim | null {
   const terms = (all: readonly Term[]): readonly Term[] =>
     all.flatMap((term) => withHole(term, found) ?? []);
   const isOne = (): boolean => distinct(found).length === 1;
@@ -199,6 +198,7 @@ function propertyOf(claim: Claim): Claim | null {
       return args.length === claim.args.length && isOne() ? { ...claim, args } : null;
     }
     case "each":
+      found.push(claim.of);
       // The item may only be compared with itself and with constants.
       return moveClaim(claim.item, (at) => (at === 0 ? place(0) : null)) === null
         ? null
@@ -218,6 +218,13 @@ export const propertiesIn = (claims: readonly Claim[]): readonly Claim[] =>
       ...(claim.kind === "each" ? propertiesIn([claim.item]) : []),
     ]),
   );
+/** What is claimed of this value, and of nothing else, as if it were place 0. */
+export const propertiesOf = (value: Term, claims: readonly Claim[]): readonly Claim[] =>
+  claims.flatMap((claim) => {
+    const found: Term[] = [];
+    const property = propertyOf(claim, found);
+    return property !== null && found.every((each) => same(each, value)) ? [property] : [];
+  });
 /** Whether a claim is about a value as a number. A tuple counts as 0 there, so that says nothing. */
 export function isOfNumber(claim: Claim, value: Term): boolean {
   const isIn = (term: Term): boolean =>

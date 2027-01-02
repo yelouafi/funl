@@ -69,6 +69,13 @@ export function wholeTuple(condition: Expression): { tuple: Atom; name: string }
     : { tuple: right.callee, name: item };
 }
 
+/** The argument of a function itself, and what is never there: these stand for values in `valueOf`. */
+const whole = "";
+const none = "none";
+const itemAt = (at: number, length: number): string => `.${at}/${length}`;
+/** The value of one of two branches, if that is the same. */
+const either = (one: string | null, other: string | null): string | null =>
+  one === other || other === none ? one : one === none ? other : null;
 /**
  * To ask whether a type gives back the value that it accepts, and not another. `types` are the
  * functions that names mean where the type stands. The answers are kept.
@@ -85,31 +92,41 @@ export function givesBack(): (type: Atom, types: ReadonlyMap<string, Lambda>) =>
     // By induction on the call: one inside of it may be taken to give back its argument.
     givingBack.set(lambda, true);
     const { name } = lambda.parameter;
-    const result = isSame(
-      lambda.body,
-      new Set([name]),
-      new Map([...types].filter(([own]) => own !== name)),
-    );
+    const hidden = new Map([...types].filter(([own]) => own !== name));
+    const value = valueOf(lambda.body, new Map([[name, whole]]), hidden);
+    const result = value === whole || value === none;
     // If not, then what was found with that is open again.
     if (!result) for (const [each, was] of givingBack) if (was) givingBack.delete(each);
     givingBack.set(lambda, result);
     return result;
   };
-  /** Whether an expression, if it has a value, has that of these names. They grow on the way. */
-  function isSame(
+  /**
+   * Which part of the argument an expression has as its value, if it has one: all of it, or an item of a
+   * part. Null if that isn't known. `values` says it of names, and grows on the way.
+   */
+  function valueOf(
     expression: Expression,
-    same: Set<string>,
+    values: Map<string, string>,
     types: ReadonlyMap<string, Lambda>,
-  ): boolean {
+  ): string | null {
     switch (expression.kind) {
       case "fail":
-        return true;
+        return none;
       case "variable":
-        return same.has(expression.name);
+        return values.get(expression.name) ?? null;
+      case "tuple": {
+        // `(a, b)` is e again after `e = (a, b)`.
+        const { items } = expression;
+        const parts = items.map((item) => valueOf(item, values, types));
+        const [first] = parts;
+        const of = first?.slice(0, -itemAt(0, items.length).length) ?? null;
+        const isWhole = parts.every((part, at) => part === `${of}${itemAt(at, items.length)}`);
+        return of !== null && isWhole ? of : null;
+      }
       case "exists": {
         const { name, body } = expression;
-        same.delete(name);
-        return isSame(body, same, new Map([...types].filter(([own]) => own !== name)));
+        values.delete(name);
+        return valueOf(body, values, new Map([...types].filter(([own]) => own !== name)));
       }
       case "sequence": {
         const { first, second } = expression;
@@ -118,46 +135,54 @@ export function givesBack(): (type: Atom, types: ReadonlyMap<string, Lambda>) =>
         let value = first;
         for (; value.kind === "equal" && value.left.kind === "variable"; value = value.right)
           named.push(value.left.name);
-        if (isSame(value, new Set(same), types)) for (const name of named) same.add(name);
-        else if (value.kind === "variable" && named.some((name) => same.has(name)))
-          same.add(value.name);
-        return isSame(second, same, types);
+        const found = valueOf(value, new Map(values), types);
+        const before = named.flatMap((name) => values.get(name) ?? [])[0];
+        if (found !== null) for (const name of named) values.set(name, found);
+        else if (before !== undefined && value.kind === "variable") values.set(value.name, before);
+        else if (before !== undefined && value.kind === "tuple")
+          for (const [at, item] of value.items.entries())
+            if (item.kind === "variable" && !values.has(item.name))
+              values.set(item.name, `${before}${itemAt(at, value.items.length)}`);
+        return valueOf(second, values, types);
       }
       case "apply":
-        return isSame(expression.argument, same, types) && isGivenBack(expression.callee, types);
+        return isGivenBack(expression.callee, types)
+          ? valueOf(expression.argument, values, types)
+          : null;
       case "check":
       case "ascription":
-        return isSame(expression.body, same, types);
+        return valueOf(expression.body, values, types);
       case "choice":
-        return (
-          isSame(expression.left, new Set(same), types) &&
-          isSame(expression.right, new Set(same), types)
+        return either(
+          valueOf(expression.left, new Map(values), types),
+          valueOf(expression.right, new Map(values), types),
         );
       case "for": {
         // `for (x: xs) { t[x] }` gives xs, if t gives back each item.
         const items = wholeTuple(expression.condition);
         const { body, input } = expression;
-        if (items === null || items.tuple.kind !== "variable" || !same.has(items.tuple.name))
-          return false;
+        if (items === null || items.tuple.kind !== "variable") return null;
         const hidden = new Map(types);
         for (const name of namesOf(expression.condition)) hidden.delete(name);
-        const inner = new Set([items.name]);
+        const inner = new Map([[items.name, whole]]);
+        const given = valueOf(body, inner, hidden);
         // Matched against a value, a loop gives what it calls an item here.
-        return isSame(body, inner, hidden) && (input === undefined || inner.has(input.item));
+        const isItem = given === whole && (input === undefined || inner.get(input.item) === whole);
+        return isItem ? (values.get(items.tuple.name) ?? null) : null;
       }
       case "if": {
         const { thenBody, elseBody } = expression;
         // Names of the condition may hide others in the branch.
-        const inner = new Set(same);
+        const inner = new Map(values);
         const hidden = new Map(types);
         for (const name of namesOf(expression.condition)) {
           inner.delete(name);
           hidden.delete(name);
         }
-        return isSame(thenBody, inner, hidden) && isSame(elseBody, new Set(same), types);
+        return either(valueOf(thenBody, inner, hidden), valueOf(elseBody, new Map(values), types));
       }
       default:
-        return false;
+        return null;
     }
   }
   return isGivenBack;
@@ -187,6 +212,12 @@ export function withParts(
     }
     case "equal":
       return { ...expression, right: change(expression.right) };
+    case "set":
+      return { ...expression, value: change(expression.value) };
+    case "var": {
+      const value = change(expression.value);
+      return { ...expression, value, body: change(expression.body) };
+    }
     case "choice": {
       const left = change(expression.left);
       return { ...expression, left, right: change(expression.right) };
@@ -200,9 +231,6 @@ export function withParts(
       const condition = change(expression.condition);
       return { ...expression, condition, body: change(expression.body) };
     }
-    case "var":
-    case "set":
-      return { ...expression, value: change(expression.value) };
     default:
       // The others have only atoms in them.
       return expression;

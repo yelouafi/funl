@@ -65,6 +65,8 @@ type Step =
       readonly condition: Goal;
       readonly thenGoal: Goal;
       readonly elseGoal: Goal;
+      /** Nobody wrote this `if`: it is how a test such as `tuple` is put. */
+      readonly isTest?: true;
     }
   | {
       readonly kind: "once";

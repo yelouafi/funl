@@ -25,6 +25,8 @@ import {
   textOf,
   upTo,
   propertiesIn,
+  propertiesOf,
+  has,
   aTuple,
   character,
 } from "./claims.ts";
@@ -78,7 +80,7 @@ import {
   allOf,
 } from "./guesses.ts";
 import { withGuards } from "./guarded.ts";
-import { loopOf, withoutVars } from "./vars.ts";
+import { loopOf, withNarrowVars, withoutVars } from "./vars.ts";
 import { mentionsLetters } from "./letters.ts";
 import type { KnownType } from "./guesses.ts";
 import type { Helper } from "./loops.ts";
@@ -955,7 +957,11 @@ function testedBy(
  * that it is in, and what the call gives that its result comes from. In
  * `one { best[s] | moves[s] }` there are two such calls, and what only one gives is refused.
  */
-function inherited({ helper, definition, body, inputs }: Member, library: Library): Conditions {
+function inherited(
+  { helper, definition, body, inputs }: Member,
+  relied: Conditions,
+  library: Library,
+): Conditions {
   if (helper === undefined) return [];
   if (helper.item !== undefined) return [];
   // A search such as `one { t: plan; t[0] = name; t }` gives an index as well as t.
@@ -1012,6 +1018,7 @@ function inherited({ helper, definition, body, inputs }: Member, library: Librar
     ...givenAt(isResult, place(inputs), place),
     ...ofItems,
     ...rows,
+    ...carriedOver(helper, goals, relied),
     ...keysOf(goals, inputs),
   ]);
 }
@@ -1028,6 +1035,61 @@ function keysOf(goals: readonly Goal[], inputs: number): Conditions {
     const isKey = equalPlaces(goal.result, goals);
     const key: Term = { kind: "part", tuple: place(inputs), index: constant(index) };
     return upTo(inputs).flatMap((input) => (isKey.has(input) ? [equal(key, place(input))] : []));
+  });
+}
+/** Every value that this one is made of, two tuples deep, and the places that hold it. */
+function fieldsOf(root: number, goals: readonly Goal[]) {
+  const literals = new Map(
+    goals.flatMap((goal) => (goal.kind === "literal" ? [[goal.place, goal.value] as const] : [])),
+  );
+  const fields = (
+    places: ReadonlySet<number>,
+    value: Term,
+    deep: number,
+  ): readonly { readonly places: ReadonlySet<number>; readonly value: Term }[] => {
+    if (deep === 0) return [{ places, value }];
+    const inside = goals.flatMap((goal) => {
+      if (goal.kind === "pack" && places.has(goal.place))
+        return goal.items.map((item, at) => [item, at] as const);
+      const index = goal.kind === "item" ? literals.get(goal.index) : undefined;
+      if (goal.kind !== "item" || index === undefined || !places.has(goal.tuple)) return [];
+      return [[goal.result, Number(index)] as const];
+    });
+    return [
+      { places, value },
+      ...inside.flatMap(([item, at]) =>
+        fields(equalPlaces(item, goals), part(value, at), deep - 1),
+      ),
+    ];
+  };
+  return fields(equalPlaces(root, goals), place(0), 2);
+}
+/**
+ * What is so of a part of an item, where the loop puts that part into an item of its result: q and p are
+ * numbers in `for ((_, q, p) = cart[i: int]) { (q, p) }`.
+ */
+function carriedOver(helper: Helper, goals: readonly Goal[], relied: Conditions): Conditions {
+  const { tuple, inputs } = helper;
+  if (tuple === null) return [];
+  const known = relied.flatMap((claim) =>
+    claim.kind === "each" && same(claim.of, place(tuple)) ? [claim.item] : [],
+  );
+  const from = goals.flatMap((goal) =>
+    goal.kind === "item" && equalPlaces(tuple, goals).has(goal.tuple)
+      ? fieldsOf(goal.result, goals)
+      : [],
+  );
+  const to = goals.flatMap((goal) => (goal.kind === "for" ? fieldsOf(goal.item, goals) : []));
+  return to.flatMap(({ places, value }) => {
+    const isNumber = goals.some((goal) => goal.kind === "number" && places.has(goal.place));
+    const sources = from.filter((each) => [...each.places].some((at) => places.has(at)));
+    const claims = [
+      ...(isNumber ? [integer(value)] : []),
+      ...sources.flatMap((each) =>
+        propertiesOf(each.value, known).map((property) => has(value, property)),
+      ),
+    ];
+    return claims.map((claim) => each(place(inputs), claim));
   });
 }
 /** What a loop such as `for (x: xs) { (x[0], x[1]) }` makes: here the length of an item is 2. */
@@ -1294,7 +1356,7 @@ function proveGroup(
       const found = withGuesses
         ? distinct([
             ...helperGuesses(helper, relied, types, hoped, properties),
-            ...inherited(member, library),
+            ...inherited(member, relied, library),
             // What is declared of the item says as much, with fewer facts.
             ...(item !== undefined && hoped.length === 0
               ? testedBy(holding(member.body), member.inputs, library)
@@ -1802,7 +1864,13 @@ export function proveProgram(
   // The Machine runs no program with a name that nothing binds, so there is nothing to prove.
   validateScope(program);
   useLetters(mentionsLetters(program));
-  const proofs = searchRounds(program, misread, searched);
+  let proofs = searchRounds(program, misread, searched);
+  const others =
+    typeof source === "string" && unprovedOf(proofs) > 0 ? withNarrowVars(parse(source)) : [];
+  for (const other of others) {
+    if (unprovedOf(proofs) === 0 || isTimeOver()) break;
+    proofs = bestOf(proofs, searchRounds(withGuards(other), misread, searched));
+  }
   // The longest code has most of the others in it, so that goes first.
   const approval = new Map(
     [...proofs]

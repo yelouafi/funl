@@ -3,7 +3,7 @@
  * numbers, or what one of the program's types accepts. All of this is a guess from how the program is
  * written. The made functions test their arguments, so if one is wrong, then nothing is proved by it.
  */
-import { bodySpine, subexpressions } from "../../src/ast.ts";
+import { bodySpine, freeVariables, subexpressions } from "../../src/ast.ts";
 import type { Atom, Expression } from "../../src/index.ts";
 import { givesBack, typeFrom, wholeTuple } from "./program.ts";
 import type { Lambda } from "./program.ts";
@@ -15,6 +15,7 @@ export type Shape =
   | { readonly kind: "any"; readonly isMixed?: true }
   /** Of no value so far, as the items of `()`. */
   | { readonly kind: "none" }
+  | { readonly kind: "function"; readonly takes: Shape; readonly gives: Shape }
   | { readonly kind: "list"; readonly item: Shape }
   | { readonly kind: "tuple"; readonly items: readonly Shape[] }
   /** What this type of the program accepts. */
@@ -46,7 +47,7 @@ function cut(shape: Shape, depth = deepest): Shape {
 }
 const joinAll = (shapes: readonly Shape[]): Shape => shapes.reduce(join, none);
 /** What an item of it is, whichever it is. */
-function itemOf(shape: Shape): Shape {
+export function itemOf(shape: Shape): Shape {
   const of = meant(shape);
   if (of.kind === "list") return of.item;
   return of.kind === "tuple" ? joinAll(of.items) : of.kind === "none" ? none : any;
@@ -109,7 +110,11 @@ function plus(one: Shape, other: Shape): Shape {
 }
 
 /** What a value is, if the names and vars are of these shapes. */
-export function ofAtom(atom: Atom, shapes: Shapes): Shape {
+export function ofAtom(
+  atom: Atom,
+  shapes: Shapes,
+  ofFunction: (atom: Atom) => Shape = () => any,
+): Shape {
   switch (atom.kind) {
     case "integer":
       return atom.value >= 0n ? nat : int;
@@ -118,70 +123,134 @@ export function ofAtom(atom: Atom, shapes: Shapes): Shape {
     case "tuple":
       return atom.items.length === 0
         ? list(none)
-        : { kind: "tuple", items: atom.items.map((item) => ofAtom(item, shapes)) };
+        : { kind: "tuple", items: atom.items.map((item) => ofAtom(item, shapes, ofFunction)) };
     case "variable":
-      return shapes.get(atom.name) ?? any;
+      return shapes.get(atom.name) ?? ofFunction(atom);
     case "current":
       return shapes.get(atom.name) ?? none;
     default:
-      return any;
+      return ofFunction(atom);
   }
+}
+
+/** What a function takes and what it gives. A type takes and gives the same. */
+type FunctionShape = Extract<Shape, { readonly kind: "function" }>;
+const functionOf = (takes: Shape, gives: Shape): FunctionShape => ({
+  kind: "function",
+  takes,
+  gives,
+});
+const ofBuiltin: ReadonlyMap<string, Shape> = new Map([
+  ["int", int],
+  ["char", char],
+  ["string", list(char)],
+  ["tuple", list(any)],
+]);
+
+/**
+ * A var that starts with a number of a declared type, and is set to other numbers, may be any number
+ * then. Of those that are in `stays` the guess is that they have that type all the time, as the side that
+ * a robot faces, which is 0 to 3 after each turn. All vars like that are added to `left`.
+ */
+export interface VarTypes {
+  readonly stays: ReadonlySet<string>;
+  readonly left: Set<string>;
 }
 
 /** Finds the shapes of all names in a function. The names of the program have to be apart. */
 export class Shaper {
   private readonly functions: Functions;
   private readonly isGivenBack = givesBack();
-  private readonly known = new Map<Lambda, Shape>();
-  constructor(functions: Functions) {
+  private readonly known = new Map<Lambda, FunctionShape>();
+  /** The same for functions inside of others, where it depends on the shapes of the names that they use. */
+  private readonly knownInside = new WeakMap<Lambda, Map<string, FunctionShape>>();
+  readonly varTypes: VarTypes;
+  private readonly constants: ReadonlyMap<string, Atom>;
+  constructor(functions: Functions, constants: ReadonlyMap<string, Atom>, varTypes: VarTypes) {
+    this.constants = constants;
     this.functions = functions;
+    this.varTypes = varTypes;
   }
 
-  /** What a type accepts. `locals` are the functions that the type may mention besides the program's. */
-  ofType(type: Atom, locals: Functions = new Map()): Shape {
-    if (type.kind === "builtin")
-      switch (type.name) {
-        case "int":
-          return int;
-        case "char":
-          return char;
-        case "string":
-          return list(char);
-        case "tuple":
-          return list(any);
-        default:
-          return any;
-      }
-    const name = type.kind === "variable" ? type.name : undefined;
-    const lambda =
-      name === undefined ? type : (this.functions.get(name) ?? locals.get(name) ?? type);
-    if (lambda.kind !== "lambda" || lambda.parameter.kind !== "name") return any;
-    const before = this.known.get(lambda);
-    if (before !== undefined) return before;
-    const isOutside = name !== undefined && this.functions.get(name) === lambda;
-    const isType = isOutside && isPlain(name) && this.isGivenBack(type, this.functions);
+  /** Whether this is a function or a constant of the program, if no other name hides it. */
+  has(name: string): boolean {
+    return this.functions.has(name) || this.constants.has(name);
+  }
+  private shapesOfConstants: Map<string, Shape> | null = null;
+  private constantShapes(): Shapes {
+    if (this.shapesOfConstants !== null) return this.shapesOfConstants;
+    // A constant mentions only those before it.
+    const shapes = new Map<string, Shape>();
+    for (const [name, value] of this.constants) shapes.set(name, ofAtom(value, shapes));
+    this.shapesOfConstants = shapes;
+    return shapes;
+  }
+  /** What a function takes and gives, where the names around it are of these shapes. */
+  ofFunction(callee: Atom, around: Shapes): Shape {
+    if (callee.kind === "builtin") {
+      const of = ofBuiltin.get(callee.name) ?? any;
+      return functionOf(of, of);
+    }
+    if (callee.kind === "variable") {
+      const lambda = around.has(callee.name) ? undefined : this.functions.get(callee.name);
+      const constant = around.has(callee.name) ? undefined : this.constants.get(callee.name);
+      if (constant !== undefined) return ofAtom(constant, this.constantShapes());
+      if (lambda === undefined) return around.get(callee.name) ?? any;
+      return this.known.get(lambda) ?? this.ofProgram(callee.name, lambda);
+    }
+    return callee.kind === "lambda" ? this.ofLocal(callee, around) : any;
+  }
+  /** A function of the program itself. */
+  private ofProgram(name: string, lambda: Lambda): FunctionShape {
+    const isType = isPlain(name) && this.isGivenBack(lambda, this.functions);
     const named = (of: Shape): Shape => (isType ? { kind: "named", type: name, of } : of);
     // In itself it is just that type.
-    this.known.set(lambda, named(any));
-    const found = this.inFunction(lambda).get(lambda.parameter.name) ?? any;
-    const shape = named(cut(found));
+    this.known.set(lambda, functionOf(named(any), named(any)));
+    const { takes, gives } = this.applied(lambda, any, new Map());
+    const shape = functionOf(named(takes), named(isType ? takes : gives));
     this.known.set(lambda, shape);
     return shape;
   }
-  /** What a function gives, if that is declared or if it is a type. */
-  private ofResult(callee: Atom, locals: Functions): Shape {
-    if (callee.kind === "builtin") return this.ofType(callee);
-    const lambda =
-      callee.kind === "variable"
-        ? (this.functions.get(callee.name) ?? locals.get(callee.name))
-        : callee;
-    if (lambda?.kind !== "lambda") return any;
-    const declared = declaredRange(lambda);
-    if (declared !== null) return this.ofType(declared, locals);
-    return this.isGivenBack(callee, new Map([...this.functions, ...locals]))
-      ? this.ofType(callee, locals)
-      : any;
+  private ofLocal(lambda: Lambda, around: Shapes): FunctionShape {
+    const used = [...freeVariables(lambda)].map((name) => [name, around.get(name) ?? null]);
+    const key = JSON.stringify(used);
+    const before = this.knownInside.get(lambda) ?? new Map<string, FunctionShape>();
+    this.knownInside.set(lambda, before);
+    const known = before.get(key);
+    if (known !== undefined) return known;
+    before.set(key, functionOf(any, any));
+    const shape = this.applied(lambda, any, around);
+    before.set(key, shape);
+    return shape;
   }
+  /** The same for an argument of this shape: what `array[line]` gives depends on that. */
+  private applied(lambda: Lambda, argument: Shape, around: Shapes): FunctionShape {
+    if (lambda.parameter.kind !== "name") return functionOf(any, any);
+    const { name } = lambda.parameter;
+    const { shapes, gives } = this.within(lambda.body, new Map(around).set(name, argument));
+    return functionOf(cut(shapes.get(name) ?? any), cut(gives));
+  }
+  /** What a call gives. Calls inside of calls are followed this deep. */
+  private nested = 0;
+  ofCall(callee: Atom, argument: Shape, around: Shapes): Shape {
+    if (callee.kind === "builtin" && callee.name === "type") return argument;
+    const of = this.ofFunction(callee, around);
+    if (of.kind !== "function") return any;
+    // `int[n]` says less of n than what is known, if that is a nat.
+    if (callee.kind === "builtin" && isInteger(of.gives) && isInteger(meant(argument)))
+      return argument;
+    const lambda =
+      callee.kind === "variable" && !around.has(callee.name)
+        ? this.functions.get(callee.name)
+        : undefined;
+    if (isClear(of.gives) || argument.kind !== "function" || lambda === undefined) return of.gives;
+    if (this.nested >= deepest) return of.gives;
+    this.nested++;
+    const { gives } = this.applied(lambda, argument, new Map());
+    this.nested--;
+    return gives;
+  }
+
   /** The shapes of the parameters, the names and the vars of a function. */
   inFunction(lambda: Lambda): Shapes {
     const shapes = this.inside(lambda.body);
@@ -192,20 +261,30 @@ export class Shaper {
     // where it was clearly something else before.
     const found = shapes.get(last.name) ?? any;
     if (isClear(found) || isMixed(found)) return shapes;
-    return new Map(shapes).set(last.name, this.ofType(declared));
+    const type = this.ofFunction(declared, shapes);
+    return new Map(shapes).set(last.name, type.kind === "function" ? type.takes : any);
   }
   /** The same for steps that are no function. */
   inside(body: Expression): Shapes {
-    const locals = functionsIn(body);
+    return this.within(body, new Map()).shapes;
+  }
+  /** What an expression gives, where the names around it have these shapes. */
+  gives(expression: Expression, shapes: Shapes): Shape {
+    return new Visit(new Map(shapes), new Map(), this).visit(expression);
+  }
+  private within(
+    body: Expression,
+    around: Shapes,
+  ): { readonly shapes: Shapes; readonly gives: Shape } {
     let vars = new Map<string, Shape>();
     for (let round = 0; ; round++) {
-      const shapes = new Map<string, Shape>(vars);
+      const shapes = new Map<string, Shape>([...around, ...vars]);
       const sets = new Map(vars);
-      const visit = new Visit(shapes, sets, (type) => this.ofType(type, locals));
-      visit.results = (callee) => this.ofResult(callee, locals);
+      const visit = new Visit(shapes, sets, this);
+      let gives: Shape = any;
       // What is learnt of xs after `xs = tuple[xs']` is so of xs' as well, and so on.
       for (let pass = 0, before = ""; pass < mostPasses; pass++) {
-        visit.visit(body);
+        gives = visit.visit(body);
         const now = JSON.stringify([...shapes]);
         if (now === before) break;
         before = now;
@@ -214,7 +293,7 @@ export class Shaper {
       if (isDone || round === mostRounds) {
         for (const [name, shape] of vars)
           if (!isClear(shape) && !isTuple(shape) && isCounted(name, body)) shapes.set(name, int);
-        return shapes;
+        return { shapes, gives };
       }
       vars = sets;
     }
@@ -229,19 +308,24 @@ class Visit {
   private readonly shapes: Map<string, Shape>;
   /** What the vars were set to. */
   private readonly sets: Map<string, Shape>;
-  private readonly types: (type: Atom) => Shape;
-  results: (callee: Atom) => Shape = () => any;
-  constructor(shapes: Map<string, Shape>, sets: Map<string, Shape>, types: (type: Atom) => Shape) {
+  private readonly shaper: Shaper;
+  constructor(shapes: Map<string, Shape>, sets: Map<string, Shape>, shaper: Shaper) {
     this.shapes = shapes;
     this.sets = sets;
-    this.types = types;
+    this.shaper = shaper;
   }
   private ofAtom(atom: Atom): Shape {
-    return ofAtom(atom, this.shapes);
+    return ofAtom(atom, this.shapes, (each) => this.shaper.ofFunction(each, this.shapes));
+  }
+  /** What a type accepts. */
+  private types(type: Atom): Shape {
+    const of = this.shaper.ofFunction(type, this.shapes);
+    return of.kind === "function" ? of.takes : any;
   }
   /** It is known that this value is of this shape. */
   private learn(atom: Atom, shape: Shape): void {
-    if (atom.kind === "variable")
+    // A function of the program is what it is.
+    if (atom.kind === "variable" && (this.shapes.has(atom.name) || !this.shaper.has(atom.name)))
       this.shapes.set(atom.name, meet(this.shapes.get(atom.name) ?? any, shape));
     if (atom.kind !== "tuple") return;
     const of = meant(shape);
@@ -249,7 +333,13 @@ class Visit {
       this.learn(item, of.kind === "tuple" ? (of.items[at] ?? any) : itemOf(of));
   }
   private setTo(name: string, shape: Shape): void {
-    this.sets.set(name, cut(join(this.sets.get(name) ?? none, shape)));
+    const before = this.sets.get(name) ?? none;
+    const isLeft = before.kind === "named" && shape.kind !== "none" && !isSame(before, shape);
+    const isNumber = isInteger(meant(before)) && isInteger(meant(shape));
+    const { stays, left } = this.shaper.varTypes;
+    const isStill = isLeft && isNumber && stays.has(name);
+    if (isLeft && isNumber) left.add(name);
+    this.sets.set(name, isStill ? before : cut(join(before, shape)));
   }
   /** What is learnt in a branch of a name from outside isn't so after it. */
   private apart(part: () => Shape): Shape {
@@ -287,10 +377,9 @@ class Visit {
             ? (whole.items[at] ?? any)
             : itemOf(whole);
         }
-        const shape = this.results(callee);
-        const isTest = part.typeCheck === true || callee.kind === "builtin";
-        if (isTest || (shape.kind === "named" && "name" in callee && shape.type === callee.name))
-          this.learn(argument, this.types(callee));
+        const shape = this.shaper.ofCall(callee, this.ofAtom(argument), this.shapes);
+        // If the call has an answer, the function takes this argument.
+        this.learn(argument, this.types(callee));
         return shape;
       }
       case "ofType":
@@ -355,12 +444,18 @@ class Visit {
 /** Whether the parser reads it as a name. */
 const isPlain = (name: string): boolean => /^[A-Za-z_]\w*$/.test(name);
 /** Whether all of it is known. */
-const isClear = (shape: Shape): boolean =>
-  shape.kind === "list"
-    ? isClear(shape.item)
-    : shape.kind === "tuple"
-      ? shape.items.every(isClear)
-      : shape.kind !== "any" && shape.kind !== "none";
+export function isClear(shape: Shape): boolean {
+  switch (shape.kind) {
+    case "list":
+      return isClear(shape.item);
+    case "tuple":
+      return shape.items.every(isClear);
+    case "function":
+      return isClear(shape.takes) && isClear(shape.gives);
+    default:
+      return shape.kind !== "any" && shape.kind !== "none";
+  }
+}
 /** The value that this gives, if it is written there. */
 function lastOf(part: Expression): Atom | null {
   switch (part.kind) {
@@ -399,17 +494,6 @@ function declaredRange(lambda: Lambda): Atom | null {
     rest = rest.kind === "exists" ? rest.body : rest.second;
   return rest.kind === "ascription" ? rest.type : null;
 }
-/** The functions that get a name in here. */
-function functionsIn(body: Expression): Functions {
-  const found = new Map<string, Lambda>();
-  const visit = (part: Expression): void => {
-    if (part.kind === "equal" && part.left.kind === "variable" && part.right.kind === "lambda")
-      found.set(part.left.name, part.right);
-    subexpressions(part).forEach(visit);
-  };
-  visit(body);
-  return found;
-}
 /** Whether this var is counted with. Of `a + b` that isn't clear, as tuples are joined like that. */
 const isCounted = (name: string, expression: Expression): boolean =>
   ((expression.kind === "compare" ||
@@ -429,27 +513,46 @@ export const listOfAll = (shapes: readonly Shape[]): Shape => {
 };
 /** The type that accepts what is of this shape. */
 export function typeOf(shape: Shape): Atom {
-  const builtin = (name: "int" | "char" | "any" | "tuple" | "string"): Atom => ({
-    kind: "builtin",
-    name,
-  });
+  const text = typeText(shape);
+  if (text.startsWith("type{")) return typeFrom(text);
+  if (shape.kind === "named") return { kind: "variable", name: shape.type };
+  return { kind: "builtin", name: builtinOf(shape) };
+}
+/** The type for shapes that need no more than that. */
+function builtinOf(shape: Shape): "int" | "char" | "any" | "tuple" | "string" {
+  switch (shape.kind) {
+    case "int":
+    case "char":
+      return shape.kind;
+    case "list":
+      return shape.item.kind === "char" ? "string" : "tuple";
+    default:
+      return "any";
+  }
+}
+function typeText(shape: Shape, depth = 0): string {
   switch (shape.kind) {
     case "nat":
-      return typeFrom("type{i: int where i >= 0}");
+      return "type{i: int where i >= 0}";
     case "int":
     case "char":
     case "any":
-      return builtin(shape.kind);
     case "none":
-      return builtin("any");
+    case "function":
+      return builtinOf(shape);
     case "named":
-      return { kind: "variable", name: shape.type };
-    case "list":
-      if (shape.item.kind === "char") return builtin("string");
-      if (testsOf(shape.item, "item0").length === 0) return builtin("tuple");
-      return typeFrom(`type{items: tuple where ${testsOf(shape, "items").at(-1) ?? "0"}}`);
-    case "tuple":
-      return typeFrom(`type{items: tuple where ${testsOf(shape, "items").at(-1) ?? "0"}}`);
+      return shape.type;
+    case "list": {
+      if (shape.item.kind === "char" || testsOf(shape.item, "item").length === 0)
+        return builtinOf(shape);
+      const name = `items${depth}`;
+      return `type{${name}: tuple where ${testsOf(shape, name, depth).at(-1) ?? "0"}}`;
+    }
+    case "tuple": {
+      if (shape.items.length === 0) return "type{items: tuple where items = ()}";
+      const items = shape.items.map((item) => `:${typeText(item, depth + 1)}`);
+      return `type{(${items.join(", ")}${items.length === 1 ? "," : ""})}`;
+    }
   }
 }
 /** The steps that test a name. */
@@ -457,14 +560,13 @@ function testsOf(shape: Shape, name: string, depth = 0): readonly string[] {
   switch (shape.kind) {
     case "any":
     case "none":
+    case "function":
       return [];
     case "int":
     case "char":
       return [`${shape.kind}[${name}]`];
     case "nat":
       return [`int[${name}]`, `${name} >= 0`];
-    case "named":
-      return [`${shape.type}[${name}]`];
     case "list": {
       // Written as programs write it, as that is what a declared type asks for.
       if (shape.item.kind === "char") return [`string[${name}]`];
@@ -473,13 +575,8 @@ function testsOf(shape: Shape, name: string, depth = 0): readonly string[] {
       const loop = `for (${item}: ${name}) { ${tests.join("; ")} }`;
       return [`tuple[${name}]`, ...(tests.length === 0 ? [] : [loop])];
     }
-    case "tuple": {
-      if (shape.items.length === 0) return [`${name} = ()`];
-      const parts = shape.items.map((_, at) => `part${depth}_${at}`);
-      const tests = shape.items.flatMap((item, at) => testsOf(item, parts[at] ?? "", depth + 1));
-      const comma = parts.length === 1 ? "," : "";
-      const steps = [`${name} = (${parts.join(", ")}${comma})`, ...tests];
-      return [`exists ${parts.join(", ")} { ${steps.join("; ")} }`];
-    }
+    case "named":
+    case "tuple":
+      return [`${typeText(shape, depth)}[${name}]`];
   }
 }

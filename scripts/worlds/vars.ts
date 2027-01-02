@@ -26,10 +26,11 @@ import {
 import type { Atom, Expression } from "../../src/index.ts";
 import { isKnown, knownAfter, knownAfterCondition } from "./known.ts";
 import { mayFail } from "./mayFail.ts";
-import { asList, listOfAll, ofAtom, Shaper, typeOf } from "./shapes.ts";
-import type { Shape, Shapes } from "./shapes.ts";
+import { asList, isClear, itemOf, listOfAll, ofAtom, Shaper, typeOf } from "./shapes.ts";
+import type { Shape, Shapes, VarTypes } from "./shapes.ts";
 import { startedWithoutValue } from "./started.ts";
 import { namesApart } from "./apart.ts";
+import { valuesFirst } from "./patterns.ts";
 import { namesOf, typeFrom, wholeTuple } from "./program.ts";
 import type { Lambda } from "./program.ts";
 
@@ -74,36 +75,52 @@ const packed = (atoms: readonly Atom[]): Atom => {
 };
 const namesInAtom = (atom: Atom): readonly string[] =>
   atom.kind === "variable" ? [atom.name] : [];
-/** `(p: t, q: u)<effect> => body`, as the parser writes it. */
+const accepts = (type: Atom, name: string): Expression => ({
+  kind: "apply",
+  callee: type,
+  argument: variable(name),
+  typeCheck: true,
+});
+/** `(p: t, q: u)<effect>: range => body`, as the parser writes it. */
 function functionOf(
   parameters: readonly { readonly name: string; readonly type: Atom }[],
   body: Expression,
   effect: "succeeds" | "decides",
+  range: Atom | null,
 ): Lambda {
   const given = parameters.map(({ name }) => `${name}'`);
   const matches = parameters.map(({ name, type }) =>
-    equation(variable(name), {
-      kind: "apply",
-      callee: type,
-      argument: variable(`${name}'`),
-      typeCheck: true,
-    }),
+    equation(variable(name), accepts(type, `${name}'`)),
   );
   const names = parameters.map(({ name }) => name);
+  const domain = parameters.length + 2;
   return {
     kind: "lambda",
     parameter: { kind: "name", name: "'whole" },
     body: exists(
-      [...names, ...given, "'again"],
+      [...names, ...given, "'again", "'result"],
       sequence(
         equation(variable("'whole"), tuple(given.map(variable))),
         ...matches,
         equation(variable("'again"), tuple(names.map(variable))),
-        body,
+        range === null ? body : within(range, body, effect),
       ),
     ),
-    declared: { effect, domain: parameters.length + 2 },
+    declared: { effect, domain },
+    ...(range === null
+      ? {}
+      : { range: { input: "'range", check: accepts(range, "'range"), domain } }),
   };
+}
+
+function within(type: Atom, body: Expression, effect: "succeeds" | "decides"): Expression {
+  const result = variable("'result");
+  const tested: Expression = {
+    kind: "check",
+    effect: "succeeds",
+    body: accepts(type, "'result"),
+  };
+  return { kind: "ascription", type, effect, body: sequence(equation(result, body), tested) };
 }
 
 /** The function that a loop is in, by the name of the function that was made for the loop. */
@@ -143,6 +160,34 @@ export function definitionsIn(program: Expression): ReadonlyMap<string, Lambda> 
   }
 }
 
+/** The names of the program for values that are written out, such as a table. Every function knows them. */
+function constantsIn(program: Expression): ReadonlyMap<string, Atom> {
+  const constants = new Map<string, Atom>();
+  const constant = (value: Expression): Atom | null => {
+    switch (value.kind) {
+      case "integer":
+      case "char":
+        return value;
+      case "variable":
+        return constants.has(value.name) ? value : null;
+      case "tuple":
+        return value.items.every((item) => constant(item) !== null) ? value : null;
+      default:
+        return null;
+    }
+  };
+  for (let rest = program; ;) {
+    if (rest.kind === "exists") rest = rest.body;
+    else if (rest.kind === "sequence") {
+      const { first } = rest;
+      const value = first.kind === "equal" ? constant(first.right) : null;
+      if (first.kind === "equal" && first.left.kind === "variable" && value !== null)
+        constants.set(first.left.name, value);
+      rest = rest.second;
+    } else return constants;
+  }
+}
+
 /** Names and functions for what is made. */
 class Maker {
   private made = 0;
@@ -151,11 +196,18 @@ class Maker {
   readonly names: string[] = [];
   readonly functions: ReadonlyMap<string, Lambda>;
   readonly shaper: Shaper;
+  readonly constants: ReadonlyMap<string, Atom>;
   private readonly keeps: Keeps;
-  constructor(functions: ReadonlyMap<string, Lambda>, keeps: Keeps) {
+  constructor(
+    program: Expression,
+    functions: ReadonlyMap<string, Lambda>,
+    keeps: Keeps,
+    varTypes: VarTypes,
+  ) {
     this.functions = functions;
     this.keeps = keeps;
-    this.shaper = new Shaper(functions);
+    this.constants = constantsIn(program);
+    this.shaper = new Shaper(functions, this.constants, varTypes);
   }
   fresh(name: string): string {
     return `${name}'${++this.made}`;
@@ -451,15 +503,12 @@ class Body {
     return { ...expression, ...own, condition, body };
   }
   /** First all that the condition finds, and then a round for each of these. */
-  private loopThatSets(
-    expression: Loop,
-    here: Here,
-    set: readonly string[],
-    isUsed: boolean,
-  ): Done {
-    if (expression.input !== undefined) throw new Stays("a loop that is compared with a value");
-    if (reads(expression.condition, set) || setIn(expression.condition, here.vars).length > 0)
-      throw new Stays("a loop whose condition depends on what it sets");
+  private loopThatSets(written: Loop, here: Here, set: readonly string[], isUsed: boolean): Done {
+    if (written.input !== undefined) throw new Stays("a loop that is compared with a value");
+    if (setIn(written.condition, here.vars).length > 0)
+      throw new Stays("a loop whose condition sets something");
+    const isAsking = reads(written.condition, set);
+    const expression = isAsking ? this.askingInside(written, here, set, isUsed) : written;
     const { condition, here: after } = this.condition(expression.condition, here, "many");
     const used = freeVariables(expression.body);
     const found = namesOf(condition).filter((name) => used.has(name));
@@ -472,10 +521,98 @@ class Body {
     const shape = isWhole
       ? this.shapeOf(items)
       : listOfAll(names.map((name) => this.shapeOf(variable(name))));
-    const round = this.round(expression.body, after, set, isUsed, names, asList(shape));
+    const round = this.round(expression.body, after, set, isUsed, names, asList(shape), isAsking);
     const states = set.map((name) => valueOf(name, here));
     const done = this.unboxed(round.call(items, integer(0n), states), here, set, isUsed);
     return isWhole ? done : { ...done, made: sequence(collected, done.made) };
+  }
+  /**
+   * `for (x: xs; n > 0) { set n = n - x }` asks for n before each round. So that is the loop
+   * `for (x: xs) { if (n > 0) then { … } else { () } }`, as long as `n > 0` has one answer at most. If the
+   * result is used, then each round gives `(result,)` or `()` here, to be joined.
+   */
+  private askingInside(
+    expression: Loop,
+    here: Here,
+    set: readonly string[],
+    isUsed: boolean,
+  ): Loop {
+    const names: string[] = [];
+    const steps: Expression[] = [];
+    for (let rest: Expression | null = expression.condition; rest !== null;) {
+      if (rest.kind === "exists") {
+        names.push(rest.name);
+        rest = rest.body;
+      } else {
+        steps.push(rest.kind === "sequence" ? rest.first : rest);
+        rest = rest.kind === "sequence" ? rest.second : null;
+      }
+    }
+    const from = steps.findIndex((step) => reads(step, set));
+    const searches = steps.slice(0, from);
+    const [search, ...searchedToo] = searches;
+    if (search === undefined) throw new Stays("a loop that only asks for what it sets");
+    const searched = searches.reduce<ReadonlySet<string>>(
+      (all, step) => new Set([...all, ...freeVariables(step)]),
+      new Set(),
+    );
+    const isSearched = (name: string): boolean => searched.has(name);
+    const condition = exists(names.filter(isSearched), sequence(search, ...searchedToo));
+    let known: ReadonlySet<string> = knownAfterCondition(condition, here.known);
+    const asked = steps.slice(from).map((step) => {
+      const one = this.withOneAnswerAtMost(step, { ...here, known });
+      known = afterStep(step, known);
+      return one;
+    });
+    const [first, ...others] = asked;
+    if (first === undefined) return expression;
+    const item = this.fresh("item");
+    const body: Expression = {
+      kind: "if",
+      condition: exists(
+        names.filter((name) => !isSearched(name)),
+        sequence(first, ...others),
+      ),
+      thenBody: isUsed
+        ? exists(namesInAtom(item), sequence(equation(item, expression.body), tuple([item])))
+        : sequence(expression.body, tuple([])),
+      elseBody: tuple([]),
+    };
+    return { ...expression, condition, body };
+  }
+  /** A step of a condition, where each call claims to have one answer at most. */
+  private withOneAnswerAtMost(step: Expression, here: Here): Expression {
+    switch (step.kind) {
+      case "equal":
+        return { ...step, right: this.withOneAnswerAtMost(step.right, here) };
+      case "apply":
+        return this.withOneAnswer(step, step.callee, step.argument, here);
+      case "check":
+      case "integer":
+      case "char":
+      case "variable":
+      case "tuple":
+      case "current":
+      case "compare":
+      case "arithmetic":
+      case "for":
+      case "all":
+      case "one":
+        return step;
+      case "exists":
+        return { ...step, body: this.withOneAnswerAtMost(step.body, here) };
+      case "sequence": {
+        const first = this.withOneAnswerAtMost(step.first, here);
+        const known = afterStep(step.first, here.known);
+        return {
+          ...step,
+          first,
+          second: this.withOneAnswerAtMost(step.second, { ...here, known }),
+        };
+      }
+      default:
+        throw new Stays("a loop that may find several answers after it asks for what it sets");
+    }
   }
   /** Make the function that does this for each item, and say how it is called. */
   private round(
@@ -485,6 +622,8 @@ class Body {
     isUsed: boolean,
     found: readonly string[],
     items: Shape,
+    /** Whether a round gives the items of the result that come from it, as `(x,)` or `()`. */
+    givesItems: boolean,
   ): { readonly call: (items: Atom, at: Atom, states: readonly Atom[]) => Expression } {
     const { maker } = this;
     const fresh = (name: string): Atom => this.fresh(name);
@@ -500,7 +639,11 @@ class Body {
     // What the loop uses from outside. The functions of the program are there anyway.
     const own = [...found, ...given.flatMap(namesInAtom)];
     const outer = [...freeVariables(body)].filter(
-      (name) => !maker.functions.has(name) && !maker.names.includes(name) && !own.includes(name),
+      (name) =>
+        !maker.functions.has(name) &&
+        !maker.constants.has(name) &&
+        !maker.names.includes(name) &&
+        !own.includes(name),
     );
     const isSure = !mayFail(expression);
     const typesOf = (names: readonly Atom[]): readonly Atom[] =>
@@ -531,7 +674,7 @@ class Body {
           equation(tuple([value, ...states]), body),
           equation(next, sum(index, integer(1n))),
           equation(tuple([values, ...last]), call(list, next, states)),
-          equation(all, sum(tuple([value]), values)),
+          equation(all, sum(givesItems ? value : tuple([value]), values)),
           tuple([all, ...last]),
         ]
       : [
@@ -547,6 +690,7 @@ class Body {
       thenBody: exists(isUsed ? declared : declared.slice(1, 2 + set.length), sequence(...steps)),
       elseBody: isUsed ? tuple([tuple([]), ...given]) : packed(given),
     };
+    const range = this.rangeOf(expression, set, given, isUsed, givesItems);
     const typed = [...outer.map(variable), list, index, ...given];
     const types = typesOf(typed);
     const parameters = typed.flatMap((atom, at) =>
@@ -556,8 +700,31 @@ class Body {
       })),
     );
     for (const name of namesInAtom(callee))
-      maker.add(name, functionOf(parameters, made, isSure ? "succeeds" : "decides"));
+      maker.add(name, functionOf(parameters, made, isSure ? "succeeds" : "decides", range));
     return { call };
+  }
+  /**
+   * What the function for a loop gives, where that isn't easily found by trying: a list of records, or a
+   * var that is guessed to keep its type. Null if nobody has to say it.
+   */
+  private rangeOf(
+    body: Expression,
+    set: readonly string[],
+    states: readonly Atom[],
+    isUsed: boolean,
+    givesItems: boolean,
+  ): Atom | null {
+    const { shaper } = this.maker;
+    const gives = isUsed ? shaper.gives(body, this.shapes) : null;
+    const item = gives !== null && givesItems ? itemOf(gives) : gives;
+    const isRecord = item !== null && (item.kind === "tuple" || item.kind === "named");
+    if (!(isRecord && isClear(item)) && !set.some((name) => shaper.varTypes.stays.has(name)))
+      return null;
+    const shapes = states.map((name) => this.shapeOf(name));
+    const items: readonly Shape[] =
+      item === null ? shapes : [asList({ kind: "list", item }), ...shapes];
+    const [only] = items;
+    return typeOf(items.length === 1 && only !== undefined ? only : { kind: "tuple", items });
   }
   /**
    * A call beside a var, which may have one answer at most: in the Machine a var keeps what it was set to
@@ -575,6 +742,25 @@ class Body {
   }
 }
 
+/** The program once more for each guess of which vars keep the type that they start with. */
+export function withNarrowVars(written: Expression): readonly Expression[] {
+  const left = new Set<string>();
+  withoutVars(written, { stays: new Set(), left });
+  const names = [...left];
+  // All of them first. With more than these only that is tried.
+  const some =
+    names.length > mostNarrow ? [names] : subsetsOf(names).filter(({ length }) => length > 0);
+  return [...some]
+    .sort((one, other) => other.length - one.length)
+    .map((stays) => withoutVars(written, { stays: new Set(stays), left }));
+}
+const mostNarrow = 3;
+const subsetsOf = (names: readonly string[]): readonly (readonly string[])[] =>
+  names.reduce<readonly (readonly string[])[]>(
+    (all, name) => [...all, ...all.map((each) => [...each, name])],
+    [[]],
+  );
+
 /** What has to keep its vars. */
 interface Keeps {
   readonly functions: Set<string>;
@@ -583,14 +769,19 @@ interface Keeps {
   /** The program's own steps. */
   program: boolean;
 }
-export function withoutVars(written: Expression): Expression {
-  const program = namesApart(written);
-  if (!mentionsReferences(program)) return program;
+/** The program without its vars. For `varTypes` see there. */
+export function withoutVars(
+  written: Expression,
+  varTypes: VarTypes = { stays: new Set(), left: new Set() },
+): Expression {
+  const apart = namesApart(written);
+  if (!mentionsReferences(apart)) return apart;
+  const program = valuesFirst(apart, definitionsIn(apart));
   const functions = definitionsIn(program);
   const keeps: Keeps = { functions: new Set(), locals: false, program: false };
   const attempt = (): Expression => {
     const isAll = !keeps.program;
-    const maker = new Maker(functions, keeps);
+    const maker = new Maker(program, functions, keeps, varTypes);
     const body = new Body(maker, "program", maker.shaper.inside(program));
     /** The program's own steps. If one of its vars has to stay, then only its functions change. */
     const inProgram = (part: Expression, here: Here): Expression => {

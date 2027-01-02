@@ -39,6 +39,8 @@ export interface Started {
 /** The functions of a program, and its other steps with the last one. */
 function stepsOf(program: Expression) {
   const functions = new Map<string, Lambda>();
+  /** What the other names are, as in `numbers := array[int]`. */
+  const values = new Map<string, Expression>();
   const steps: Expression[] = [];
   let rest = program;
   for (;;) {
@@ -50,18 +52,31 @@ function stepsOf(program: Expression) {
       const { first } = rest;
       if (first.kind === "equal" && first.left.kind === "variable" && first.right.kind === "lambda")
         functions.set(first.left.name, first.right);
-      else steps.push(first);
+      else {
+        steps.push(first);
+        if (first.kind === "equal" && first.left.kind === "variable")
+          values.set(first.left.name, first.right);
+      }
       rest = rest.second;
-    } else return { functions, steps: [...steps, rest] };
+    } else return { functions, values, steps: [...steps, rest] };
   }
 }
 
+/** What an expression gives at its end. */
+function lastOf(body: Expression | undefined): Expression | undefined {
+  let last = body;
+  while (last?.kind === "exists" || last?.kind === "sequence")
+    last = last.kind === "exists" ? last.body : last.second;
+  return last;
+}
+/** How many calls are followed to say what a call gives. */
+const mostCalls = 8;
 export function startedWithoutValue(program: Expression): Started {
-  const { functions, steps } = stepsOf(program);
+  const { functions, values, steps } = stepsOf(program);
   const isGivenBack = givesBack();
   const started = new Set<string>();
-  /** Functions inside of others, as far as they were seen. No two names are alike. */
-  const locals = new Map<string, Lambda>();
+  /** What is known of names inside of functions. No two names are alike. */
+  const locals = new Map<string, Expression>(values);
   let isLocal = false;
   const start = (name: string): void => {
     if (functions.has(name)) started.add(name);
@@ -129,8 +144,22 @@ export function startedWithoutValue(program: Expression): Started {
     if (callee.kind !== "variable" || functions.has(callee.name)) return false;
     return here.tuples.has(callee.name) && here.known.has(callee.name);
   };
+  /** The function that is called. It may come from a call as well: `array[int]` gives one. */
+  const meaningOf = (callee: Expression, calls = mostCalls): Lambda | null => {
+    if (calls === 0) return null;
+    if (callee.kind === "lambda") return callee;
+    if (callee.kind === "exists" || callee.kind === "check")
+      return meaningOf(callee.body, calls - 1);
+    if (callee.kind === "variable") {
+      const value = functions.get(callee.name) ?? locals.get(callee.name);
+      return value === undefined ? null : meaningOf(value, calls - 1);
+    }
+    if (callee.kind !== "apply") return null;
+    const last = lastOf(meaningOf(callee.callee, calls - 1)?.body);
+    return last?.kind === "lambda" ? last : null;
+  };
   /** Whether this surely gives a tuple, if it gives anything. */
-  const givesTuple = (part: Expression): boolean => {
+  const givesTuple = (part: Expression, calls = mostCalls): boolean => {
     switch (part.kind) {
       case "tuple":
       case "for":
@@ -138,22 +167,23 @@ export function startedWithoutValue(program: Expression): Started {
         return true;
       case "apply": {
         const { callee } = part;
-        if (part.typeCheck === true) return isTuple(callee);
+        if (part.typeCheck === true && isTuple(callee)) return true;
+        const lambda = meaningOf(callee);
+        if (lambda === null || calls === 0) return false;
         // What a function declares of its result is tested at each call.
-        const name = callee.kind === "variable" ? callee.name : "";
-        const lambda = functions.get(name) ?? locals.get(name);
-        return lambda?.range !== undefined && givesTuple(lambda.range.check);
+        const { range } = lambda;
+        return givesTuple(range === undefined ? lambda.body : range.check, calls - 1);
       }
       case "equal":
-        return givesTuple(part.right);
+        return givesTuple(part.right, calls);
       case "exists":
       case "check":
       case "ascription":
-        return givesTuple(part.body);
+        return givesTuple(part.body, calls);
       case "sequence":
-        return givesTuple(part.second);
+        return givesTuple(part.second, calls);
       case "if":
-        return givesTuple(part.thenBody) && givesTuple(part.elseBody);
+        return givesTuple(part.thenBody, calls) && givesTuple(part.elseBody, calls);
       default:
         return false;
     }
@@ -203,7 +233,7 @@ export function startedWithoutValue(program: Expression): Started {
         return null;
       case "equal": {
         const { left, right } = part;
-        if (left.kind === "variable" && right.kind === "lambda") locals.set(left.name, right);
+        if (left.kind === "variable") locals.set(left.name, right);
         inAtom(left, here);
         const after = visit(right, here);
         // `xs = (h, r)` takes xs apart.

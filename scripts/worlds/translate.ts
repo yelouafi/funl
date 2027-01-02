@@ -11,8 +11,19 @@ import { hasLetters } from "./core.ts";
 import type { Count, Goal, Origin, Term } from "./core.ts";
 import { outsideBy, same } from "./claims.ts";
 import { connected } from "./groups.ts";
-import { all, callsIn, joined, lower, marked, move, placesIn, sizeOf, unguarded } from "./loops.ts";
-import type { Backwards, Tests } from "./loops.ts";
+import {
+  all,
+  callsIn,
+  joined,
+  lower,
+  marked,
+  move,
+  placesIn,
+  settledBy,
+  sizeOf,
+  unguarded,
+} from "./loops.ts";
+import type { Backwards, CallOrder, Orders, Tests } from "./loops.ts";
 import {
   alike,
   argumentNames,
@@ -61,6 +72,7 @@ import {
 } from "./types.ts";
 import type { TypeOf } from "./types.ts";
 import { wholeTuple } from "./program.ts";
+import { holdsChoices, isOrderless } from "./orderless.ts";
 import { locating, Unsupported } from "./unsupported.ts";
 
 export type { Definition, Translated } from "./meaning.ts";
@@ -139,28 +151,6 @@ function givingItems(expression: Expression): Expression {
   if (tested?.kind === "variable" && tested.name === items.name) return expression;
   const item: Expression = { kind: "variable", name: items.name };
   return { ...expression, body: { kind: "sequence", first: body, second: item } };
-}
-
-/** The places that surely have a value once this goal has ended with nothing waiting. */
-function settledBy(goal: Goal): readonly number[] {
-  switch (goal.kind) {
-    case "and":
-      return goal.goals.flatMap(settledBy);
-    case "same":
-    case "literal":
-    case "letter":
-    case "pack":
-    case "arithmetic":
-    case "at most":
-    case "below":
-    case "number":
-    case "character":
-    case "item":
-    case "tail":
-      return [...placesIn(goal)];
-    default:
-      return [];
-  }
 }
 
 class Translator {
@@ -701,6 +691,7 @@ class Translator {
           condition,
           thenGoal: no,
           elseGoal: yes,
+          isTest: true,
         });
         // What is no integer may be a character.
         const others = hasLetters() ? [unless({ kind: "character", place })] : [];
@@ -747,7 +738,8 @@ class Translator {
     const { places } = this.capturing(argumentNames(closure.lambda).length);
     const { lambda } = closure;
     const name = this.context.madeBefore({ lambda, scope: moveScope(closure, places) });
-    return name !== null && this.context.asTypes.has(name);
+    const { asTypes, runAnyway } = this.context;
+    return name !== null && asTypes.has(name) && !runAnyway.has(name);
   }
   private callMade(closure: Closure, argument: number, target: number): Goal {
     const arity = argumentNames(closure.lambda).length;
@@ -1360,6 +1352,7 @@ function together(
     functions,
     before,
     special,
+    usable,
     callsItself: new Set(),
     runAnyway: new Set(),
     asTypes: new Set(),
@@ -1466,6 +1459,8 @@ interface Context {
   readonly backwards: Backwards;
   /** The versions of functions that this group needed so far. */
   readonly special: readonly Wanted[];
+  /** Those, and the ones that earlier groups made. */
+  readonly usable: () => readonly Wanted[];
   /** Functions without a name that were found to call themselves. */
   readonly callsItself: Set<Lambda>;
   /** Functions that are called with nothing known, as in `one { c: colour; c > 1; c }`. */
@@ -1567,6 +1562,22 @@ function testsIn({ functions, before, special }: Context): Tests {
   }
   return tests;
 }
+/** See `orderless.ts`. */
+function ordersIn({ functions, before, usable }: Context): Orders {
+  const orders = new Map<string, CallOrder>();
+  const look = (name: string, lambda: Lambda, scope: Scope): void => {
+    if (countOf(lambda) === "iterates") orders.set(name, "may choose");
+    else if (isOrderless(lambda, scope))
+      orders.set(name, holdsChoices(lambda, scope) ? "holds choices" : "free");
+  };
+  for (const { name, lambda } of [...before, ...functions]) {
+    const scope = scopes.get(lambda);
+    if (scope !== undefined) look(name, lambda, scope);
+  }
+  for (const each of usable())
+    if (each.kind === "made") look(each.name, each.closure.lambda, each.closure.scope);
+  return orders;
+}
 /** What a declared range says, which has to be the same for each reading of the parameters. */
 function rangeFor(
   lambda: Lambda,
@@ -1622,7 +1633,16 @@ function one({ name, lambda }: Function, scope: Scope, context: Context): Transl
     const recursive = functions.length > 1 || callsIn(body).has(name);
     const group = new Set(recursive ? functions.map((each) => each.name) : []);
     const several = severalIn(context, assumed);
-    const lowered = lower(name, body, arity, several, testsIn(context), group, backwards);
+    const lowered = lower(
+      name,
+      body,
+      arity,
+      several,
+      testsIn(context),
+      ordersIn(context),
+      group,
+      backwards,
+    );
     return {
       kind: "definition",
       name,
@@ -1742,7 +1762,16 @@ function oneGiven({ name, of, given, captured }: WithFunctions, context: Context
       ...rest,
       name,
       arity: result,
-      ...lower(name, body, result, several, testsIn(context), new Set([name]), context.backwards),
+      ...lower(
+        name,
+        body,
+        result,
+        several,
+        testsIn(context),
+        ordersIn(context),
+        new Set([name]),
+        context.backwards,
+      ),
       accepts: readings.map(({ claims }) => context.misread(claims, arity)),
       gives: rangeFor(lambda, scope, readings, place(result)),
       assumed: [],
@@ -1786,7 +1815,16 @@ function oneMade({ name, of, closure, captured }: Made, context: Context): Trans
       arity: result,
       recursive: callsIn(body).has(name),
       opaque: true,
-      ...lower(name, body, result, several, testsIn(context), new Set([name]), backwards),
+      ...lower(
+        name,
+        body,
+        result,
+        several,
+        testsIn(context),
+        ordersIn(context),
+        new Set([name]),
+        backwards,
+      ),
       accepts: readings.map(({ claims }) => context.misread(claims, arity)),
       // `type{u: int where …}` declares no effect, and has no answer for what it doesn't accept.
       count: lambda.declared === undefined ? "decides" : countOf(lambda),
@@ -1841,6 +1879,7 @@ function oneBackwards(
         given.length,
         several,
         testsIn(context),
+        ordersIn(context),
         group,
         context.backwards,
         ahead,

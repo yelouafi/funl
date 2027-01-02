@@ -81,7 +81,11 @@ export function namesApart(program: Expression): Expression {
       case "lambda": {
         const before = known.get(atom);
         const free = freeVariables(atom);
-        const of = JSON.stringify([...renamed].filter(([name]) => free.has(name)));
+        const of = JSON.stringify(
+          [...renamed]
+            .filter(([name]) => free.has(name))
+            .sort(([one], [other]) => one.localeCompare(other)),
+        );
         if (before?.of === of && before.is.kind === "lambda") return before.is;
         const is = inLambda(atom, renamed);
         known.set(atom, { of, is });
