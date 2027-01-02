@@ -44,7 +44,7 @@ function kindOfSum(left: Kind | undefined, right: Kind | undefined): Kind | unde
 export function kindOfAll(values: readonly Expression[], kinds: Kinds): Kind | undefined {
   const others = values.filter((value) => !isEmpty(value));
   const found = new Set(others.map((value) => kindOf(value, kinds)));
-  const [kind = "tuple"] = found;
+  const [kind] = found;
   if ([...found].every(isTuple)) return found.size === 1 ? kind : "tuple";
   return found.size === 1 && others.length === values.length ? kind : undefined;
 }
@@ -160,8 +160,15 @@ function firstOf<Item, Found>(
   return undefined;
 }
 /** The same for all names that are given a value inside of this, if no two of them are alike. */
-export const kindsInside = (body: Expression, kinds: Kinds): Kinds =>
-  subexpressions(body).reduce((found, part) => kindsInside(part, found), kindsAfter(body, kinds));
+export function kindsInside(body: Expression, kinds: Kinds): Kinds {
+  // A var mostly stays of the kind that it has at first.
+  const first = body.kind === "var" ? kindOf(body.value, kinds) : undefined;
+  const before =
+    body.kind === "var" && first !== undefined
+      ? new Map(kinds).set(body.name, first)
+      : kindsAfter(body, kinds);
+  return subexpressions(body).reduce((found, part) => kindsInside(part, found), before);
+}
 /** Of which kinds the names are that a condition gives a value, as far as that is easy to see. */
 export function kindsAfter(condition: Expression, kinds: Kinds): Kinds {
   if (condition.kind === "exists") return kindsAfter(condition.body, kinds);

@@ -93,17 +93,25 @@ export function moduleOf(
     const call = `${exported.get(version) ?? ""}(${given})`;
     return `const ${name}$ = (${names.join(", ")}) => ${isSingle ? `to(${call})` : `[...${call}].map(to)`};`;
   });
+  // A module has one thing called so, and a function of the program goes first.
+  const hasDefault = entries.some(({ name }) => name === "default");
+  const exports = [
+    "char",
+    ...entries.map(({ name }) => `${name}$ as ${name}`),
+    ...(hasDefault ? [] : ["first as default"]),
+  ];
   return [
     "// Made from a proved program. Its functions take and give integers, as numbers or bigints, texts as",
-    '// strings, single characters as char("a"), and arrays. They give undefined for what they reject, and',
-    "// if they have no answer.",
+    '// strings, single characters as char("a"), and arrays. The empty text is [], the empty array.',
+    "// They give undefined if they reject something or have no answer, and an array of their answers if",
+    "// they may have several.",
     runtime.trim(),
     conversion.trim(),
     body,
     // The functions may use values of the program.
     "const [first] = [...main()].slice(0, 1).map(to);",
     ...functions,
-    `export { ${["char", ...entries.map(({ name }) => `${name}$ as ${name}`), "first as default"].join(", ")} };`,
+    `export { ${exports.join(", ")} };`,
     "",
   ].join("\n");
 }

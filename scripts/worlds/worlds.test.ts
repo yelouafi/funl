@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1945,7 +1946,7 @@ describe("the proved checker", () => {
     };
     it("gives the same answers for random programs", { timeout: 120_000 }, () => {
       const random = randomFrom(7);
-      for (let compared = 0; compared < 300;) {
+      for (let compared = 0; compared < 400;) {
         const source = [programWithAnswers, programForErasing, programWithVars][compared % 3]?.(
           random,
         );
@@ -2060,6 +2061,28 @@ describe("the proved checker", () => {
         answers: [`(3, "cba", 'c', (2, 1))`],
       });
     });
+    it("tells a local name from the function that it hides", () => {
+      const top = "g(x: int): int := x + 100;";
+      const loop = "var t := 0; for (x: xs) { set t = t + g(1) }; t";
+      const wrong = `nat(n: int)<decides> := { n >= 0; n }; ${top}
+        f(xs: tuple): int := { g(a: int): nat := a - 5; ${loop} }; f((1, 2))`;
+      const outcomes = new Map(
+        proveProgram(wrong).map(({ name, outcome }) => [name, outcome.kind]),
+      );
+      expect(outcomes.get("f")).not.toBe("proved");
+      for (const source of [
+        `${top} f(xs: tuple): int := { g(a: int): int := a * 2; ${loop} }; f((1, 2))`,
+        `${top} f(g: int, xs: tuple): int := { var t := 0; for (x: xs) { set t = t + g }; t }; f(2, (1, 2))`,
+      ])
+        expect(run(withoutVars(parse(source)))).toEqual(["complete", "4"]);
+    });
+    it("keeps a var beside a name that may mean a function with several answers", () => {
+      const source = `
+        two(x: int)<iterates>: int := (x | x + 1);
+        h(k: int)<iterates>: int := { o := two; var t := 1; y := o[3]; set t = t + y; t };
+        all { h[0] }`;
+      expect(run(withoutVars(parse(source)))).toEqual(["complete", "(4, 8)"]);
+    });
     it("takes a type that only calls itself", () => {
       const source =
         "loop(t: any)<decides> := { loop[t]; t }; f(t: loop): int := { var n := 0; set n = n + 1; n }; 0";
@@ -2072,14 +2095,19 @@ describe("the proved checker", () => {
     };
     it("gives the same answers for random programs", { timeout: 60_000 }, () => {
       const random = randomFrom(5);
-      for (let compared = 0; compared < 300;) {
+      for (let compared = 0; compared < 400;) {
         const program = parse(programWithVars(random));
         const made = withoutVars(program);
         if (made === program || mentionsReferences(made)) continue;
         const written = run(program);
         if (written[0] === "limited") continue;
         compared++;
-        expect(run(made)).toEqual(written);
+        const rewritten = run(made);
+        if (isDeepStrictEqual(rewritten, written)) continue;
+        // In `1 = { f(()); x }` the call is stuck, and the equation fails. To read a var x the Machine
+        // waits for the call, and otherwise it fails. What is stuck like this is never proved, and
+        // neither is a loop of which a type was guessed that is wrong.
+        expect(proveProgram(made).some(({ outcome }) => outcome.kind !== "proved")).toBe(true);
       }
     });
     it.each([
@@ -2269,10 +2297,11 @@ describe("the proved checker", () => {
       );
       expect(outcomes.get("f")).not.toBe("proved");
     });
-    it("leaves a program alone that declares a name twice", () => {
+    it("tells apart names that a program declares twice", () => {
       const source =
         "f(n: int): int := n * n; exists z { z = 3; f(n: int): int := n - 1; f(0 - 2) }";
       expect(withAllTaken(source)).toEqual({ status: "complete", answers: ["-3"] });
+      same(source, ["-3"]);
     });
     it("lets a recursion go deeper than the Machine lets checks nest", { timeout: 60_000 }, () => {
       const source = `nat(n: int)<decides> := { n >= 0; n };

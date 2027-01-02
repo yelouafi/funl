@@ -4,12 +4,17 @@ import type { Random } from "./variants.ts";
  * Random programs with vars, to run as they are and as `vars.ts` rewrites them: sets in conditions,
  * in branches, in loops and in loops in those, in `one`, and in a value that something else uses,
  * parts that fail after a set, and choices where only the first answer counts or, rarely, where not.
+ * Inside of a function some names are also those of the program's functions, and `up` may mean `two`,
+ * which has several answers.
  */
 export function programWithVars(below: Random): string {
   const pick = <T>(first: T, ...others: readonly T[]): T =>
     others[below(others.length + 1) - 1] ?? first;
   let made = 0;
-  const fresh = (): string => `n${made++}`;
+  /** The names of functions that may be given to something else here. */
+  let hidden: string[] = [];
+  const fresh = (): string => (below(3) === 0 ? hidden.pop() : undefined) ?? `n${made++}`;
+  let isInside = false;
   interface Names {
     readonly vars: readonly string[];
     readonly names: readonly string[];
@@ -17,7 +22,13 @@ export function programWithVars(below: Random): string {
   const simple = ({ vars, names }: Names): string =>
     pick(String(below(4)), ...vars, ...vars, ...names);
   const value = (here: Names): string =>
-    pick(simple(here), `${simple(here)} ${pick("+", "-", "*")} ${simple(here)}`);
+    pick(
+      simple(here),
+      simple(here),
+      `${simple(here)} ${pick("+", "-", "*")} ${simple(here)}`,
+      `${simple(here)} ${pick("+", "-", "*")} ${simple(here)}`,
+      `up(${simple(here)})`,
+    );
   const test = (here: Names): string =>
     pick(
       `${simple(here)} ${pick("<", ">", "<=")} ${simple(here)}`,
@@ -36,6 +47,7 @@ export function programWithVars(below: Random): string {
     return pick(
       plain,
       plain,
+      () => (mayFail ? `up[${simple(here)}]` : plain()),
       () => `(if (${condition(here, depth - 1)}) then { ${inner()} } else { ${inner()} })`,
       () => {
         const item = fresh();
@@ -69,7 +81,17 @@ export function programWithVars(below: Random): string {
       const name = fresh();
       const inside = { vars, names };
       if (mayFail && below(5) === 0) lines.push(test(inside));
-      else if (below(5) === 0) {
+      else if (isInside && below(mayFail ? 6 : 12) === 0) {
+        lines.push(
+          pick(
+            "up := two",
+            `up(a: int): int := a * ${simple(inside)}`,
+            `up := two; ${name} := up[${simple(inside)}]; set ${vars[0] ?? "x"} = ${name}`,
+          ),
+        );
+        // A name is declared once in a function.
+        isInside = false;
+      } else if (below(5) === 0) {
         lines.push(`var ${name} := ${part(inside, depth, mayFail)}`);
         vars = [...vars, name];
       } else if (below(3) === 0) lines.push(part(inside, depth, mayFail));
@@ -82,11 +104,17 @@ export function programWithVars(below: Random): string {
   }
   const body = (fails: boolean): string => {
     const here = { vars: ["x", "y"], names: ["n"] };
-    return `{ var x := n; var y := ${below(3)}; r := { ${block(here, 2, fails)} }; (r, x, y) }`;
+    hidden = pick(["f", "g"], ["g", "f"]);
+    isInside = true;
+    const text = `{ var x := n; var y := ${below(3)}; r := { ${block(here, 2, fails)} }; (r, x, y) }`;
+    hidden = [];
+    isInside = false;
+    return text;
   };
   return `
+    up(a: int): int := a + 7; two(a: int)<iterates>: int := (a | a + 1);
     f(n: int): any := ${body(false)};
-    g(n: int)<decides>: any := ${body(true)};
+    g(n: int)<${pick("decides", "iterates")}>: any := ${body(true)};
     n := ${below(4)}; ${below(6) === 0 ? "k := (1 | 2);" : ""} var x := 0; var y := 1;
     r := { ${block({ vars: ["x", "y"], names: ["n"] }, 2, true)} };
     (f(1), f(4), all { g[0] }, all { g[3] }, r, x, y)`;

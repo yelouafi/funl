@@ -1354,8 +1354,11 @@ mk(idt: any) := ((x: int)<decides> => idt[x]);
 says(q: mk(half)) := ((u: int)<decides> => { u = q; u });
 ```
 
-`idt` is a parameter inside of `mk`, and there was also a function `idt` in the program, that gives back its argument. The rewriter took the one for the other, and so tested `mk(half)[q]` again for a q that `half` had already changed. That fails, a condition seemed never to hold, and the branch that goes wrong was left out. **It is the second time for this very mistake**: `erase.ts` had it before, and was fixed
-there alone. Both now use one function. The random programs had no such name, and with one in them they find the mistake in both places when it is put back: in 26 of 1,200 programs.
+`idt` is a parameter inside of `mk`, and there was also a function `idt` in the program, that gives back its argument. The rewriter took the one for the other, and so tested `mk(half)[q]` again for a q that `half` had already changed. That fails, a condition seemed never to hold, and the branch that goes wrong was left out. `erase.ts` had had this very mistake before, and was fixed there alone. So I asked for every other place where a name is looked up in this way, and there were **two more, both in `vars.ts`**, one of them again with a false proof.
+
+Four times the same mistake, in three files, is no matter of care. Each part that rewrites a program asked which function a name is, and each had its own way to know which names are hidden. Now one pass comes before them all, [`apart.ts`](../../scripts/worlds/apart.ts): a local name that is also one of the program's own gets another name, such as `idt''1`. After that a name means one thing, and there is nothing to get wrong. The random programs had no such names, which is why they had been quiet. They have them now, and find each of the mistakes when it is put back.
+
+Something else came out of it: `o := two; y := o[3]`, where `two` may have several answers, was taken for a call with one answer when it stood beside a var. That had nothing to do with names. Where such a function is used as a value, the var now stays, and the function isn't covered.
 
 The proof in Coq is of the core language, and this was before it. So the parts that rewrite a program are where a false proof can still come from, and each new convenience adds to them.
 

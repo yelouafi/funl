@@ -9,6 +9,7 @@
  */
 import { bodySpine, exists, freeVariables, patternNames, sequence } from "../../src/ast.ts";
 import type { Atom, Expression } from "../../src/index.ts";
+import { namesApart } from "./apart.ts";
 import { givesBack, partsOf, typeGivenBy } from "./program.ts";
 import type { Lambda } from "./program.ts";
 
@@ -49,10 +50,9 @@ function testedBy(match: Expression): Tested | null {
   });
   return { callee: second.callee, maker: making, of };
 }
-export function withGuards(program: Expression): Expression {
-  const { names, functions } = partsOf(program);
-  // A name that is declared again further in means something else from there on.
-  if (new Set(names).size < names.length) return program;
+export function withGuards(written: Expression): Expression {
+  const program = namesApart(written);
+  const { functions } = partsOf(program);
   const isGivenBack = givesBack();
 
   /** The tests of the parameters that this type mentions, or that their tests mention, in order. */

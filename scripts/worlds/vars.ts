@@ -40,6 +40,7 @@ import {
   mayFail,
   typeOfKind,
 } from "./kinds.ts";
+import { namesApart } from "./apart.ts";
 import type { Kind, Kinds } from "./kinds.ts";
 import { givesBack, namesOf, typeFrom } from "./program.ts";
 import type { Lambda } from "./program.ts";
@@ -145,12 +146,6 @@ const valueOf = (name: string, { vars }: Pick<Here, "vars">): Atom => {
   if (value === undefined) throw new Stays("a var of another function");
   return value;
 };
-/** The names that the program itself declares. */
-function namesIn(program: Expression): readonly string[] {
-  if (program.kind === "sequence") return namesIn(program.second);
-  if (program.kind !== "exists" && program.kind !== "var") return [];
-  return [program.name, ...namesIn(program.body)];
-}
 /** The functions of a program, also those that come after a var. */
 export function definitionsIn(program: Expression): ReadonlyMap<string, Lambda> {
   const functions = new Map<string, Lambda>();
@@ -176,8 +171,10 @@ class Maker {
   private readonly isGivenBack = givesBack();
   /** Of which kind the results of the program's functions are. */
   readonly resultKinds = new Map<string, Kind>();
-  constructor(functions: ReadonlyMap<string, Lambda>) {
+  readonly hasManyAsValue: boolean;
+  constructor(functions: ReadonlyMap<string, Lambda>, hasManyAsValue: boolean) {
     this.functions = functions;
+    this.hasManyAsValue = hasManyAsValue;
     for (const [name, lambda] of functions) {
       const kind = kindOfResults(lambda, functions);
       if (kind !== undefined) this.resultKinds.set(itemOf(name), kind);
@@ -602,19 +599,37 @@ class Body {
   private oneAnswer(callee: Atom, argument: Atom, { known }: Here): void {
     if (callee.kind === "builtin") return;
     const lambda = callee.kind === "variable" ? this.maker.functions.get(callee.name) : callee;
-    if (lambda?.kind === "lambda" && lambda.declared?.effect !== "iterates") return;
-    if (lambda !== undefined || !isKnown(argument, known)) throw new Stays("a search beside a var");
+    const hasOne =
+      lambda?.kind === "lambda"
+        ? !isMany(lambda)
+        : !this.maker.hasManyAsValue && isKnown(argument, known);
+    if (!hasOne) throw new Stays("a search beside a var");
   }
 }
 
-export function withoutVars(program: Expression): Expression {
+const isMany = (lambda: Lambda): boolean => lambda.declared?.effect === "iterates";
+/** Whether a function that may have several answers is used other than to call it, so that any name may mean it. */
+function hasManyAsValue(program: Expression, functions: ReadonlyMap<string, Lambda>): boolean {
+  const own = new Set<Expression>(functions.values());
+  const visit = (part: Expression): boolean => {
+    if (part.kind === "variable") {
+      const lambda = functions.get(part.name);
+      return lambda !== undefined && isMany(lambda);
+    }
+    if (part.kind === "lambda" && isMany(part) && !own.has(part)) return true;
+    if (part.kind === "equal") return (!isFunction(part) && visit(part.left)) || visit(part.right);
+    if (part.kind !== "apply") return subexpressions(part).some(visit);
+    return (part.callee.kind !== "variable" && visit(part.callee)) || visit(part.argument);
+  };
+  return visit(program);
+}
+
+export function withoutVars(written: Expression): Expression {
+  const program = namesApart(written);
   if (!mentionsReferences(program)) return program;
-  // A name that is declared again means something else from there on.
-  const names = namesIn(program);
-  if (new Set(names).size < names.length) return program;
   const functions = definitionsIn(program);
   const attempt = (isAll: boolean): Expression => {
-    const maker = new Maker(functions);
+    const maker = new Maker(functions, hasManyAsValue(program, functions));
     const body = new Body(maker, "program", new Map());
     /** The program's own steps. If one of its vars has to stay, then only its functions change. */
     const inProgram = (part: Expression, here: Here): Expression => {

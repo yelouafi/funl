@@ -12,6 +12,7 @@
  */
 import { bodySpine, exists, freeVariables, patternNames, variable } from "../../src/ast.ts";
 import type { Expression } from "../../src/index.ts";
+import { namesApart } from "./apart.ts";
 import { givesBack, namesOf, partsOf, typeGivenBy } from "./program.ts";
 import { isKnown, knownAfter, knownAfterCondition } from "./known.ts";
 import type { Lambda } from "./program.ts";
@@ -57,14 +58,12 @@ export const functionsIn = (program: Expression): Names =>
  * For each function in `entries` there is a version `f'asked`, for calls from elsewhere.
  */
 export function withoutTests(
-  program: Expression,
+  written: Expression,
   proved: Names,
   accepted: ReadonlySet<Expression> = new Set(),
   entries: readonly string[] = [],
 ): Expression {
-  const { names, functions, others, last } = partsOf(program);
-  // A name that is declared again further in means something else from there on.
-  if (new Set(names).size < names.length) return program;
+  const { names, functions, others, last } = partsOf(namesApart(written));
   const callable = new Set([...functions.keys()].filter((name) => proved.has(name)));
   const made = new Map<string, Lambda>();
   const unmade: (() => void)[] = [];
