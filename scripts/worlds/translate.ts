@@ -141,6 +141,28 @@ function givingItems(expression: Expression): Expression {
   return { ...expression, body: { kind: "sequence", first: body, second: item } };
 }
 
+/** The places that surely have a value once this goal has ended with nothing waiting. */
+function settledBy(goal: Goal): readonly number[] {
+  switch (goal.kind) {
+    case "and":
+      return goal.goals.flatMap(settledBy);
+    case "same":
+    case "literal":
+    case "letter":
+    case "pack":
+    case "arithmetic":
+    case "at most":
+    case "below":
+    case "number":
+    case "character":
+    case "item":
+    case "tail":
+      return [...placesIn(goal)];
+    default:
+      return [];
+  }
+}
+
 class Translator {
   private next: number;
   private fixed: ReadonlyMap<number, Fixed> = new Map();
@@ -171,7 +193,11 @@ class Translator {
   }
 
   private fresh(): number {
-    return this.next++;
+    const place = this.next++;
+    // Places are used again after a part that is translated twice.
+    this.unused.delete(place);
+    this.settled.delete(place);
+    return place;
   }
   /** Every place that was a function, or had one in it, at some time. */
   private readonly functions = new Set<number>();
@@ -192,6 +218,49 @@ class Translator {
     const known = this.fixed.get(place);
     if (known === undefined) return false;
     return known.kind !== "tuple" || known.places.some((item) => this.hasFunction(item));
+  }
+  /** Places of results that nobody uses. */
+  private readonly unused = new Set<number>();
+  private ignored(): number {
+    const place = this.fresh();
+    this.unused.add(place);
+    return place;
+  }
+  /** Places that surely have a value here, as a condition before this has ended. */
+  private readonly settled = new Set<number>();
+  /**
+   * A condition ends with nothing waiting. So in what runs after it, all that its own steps mention has a
+   * value. Of a call, a choice or an inner condition that isn't known.
+   */
+  private afterCondition<Result>(condition: Goal, part: () => Result): Result {
+    const added = settledBy(condition).filter((place) => !this.settled.has(place));
+    for (const place of added) this.settled.add(place);
+    const result = part();
+    for (const place of added) this.settled.delete(place);
+    return result;
+  }
+  /**
+   * What `left <= right` gives is left, but only once both have a value. In `u: int; 3 = (u <= 4)` the
+   * equation waits for the comparison, and that for u, so it gives u no value. That is how the core
+   * adds, so this is `left + 0 * right`.
+   */
+  private comparedValue(
+    atoms: { readonly left: Atom; readonly right: Atom },
+    left: number,
+    right: number,
+    result: number,
+  ): readonly Goal[] {
+    if (this.unused.has(result)) return [];
+    const hasValue = (atom: Atom, place: number) =>
+      atom.kind === "integer" || this.settled.has(place);
+    if (hasValue(atoms.left, left) && hasValue(atoms.right, right))
+      return [this.same(result, left)];
+    const [zero, nothing] = [this.fresh(), this.fresh()];
+    return [
+      { kind: "literal", place: zero, value: 0n },
+      { kind: "arithmetic", operator: "*", left: zero, right, result: nothing },
+      { kind: "arithmetic", operator: "+", left, right: nothing, result },
+    ];
   }
   /** Names that `exists` has made and nothing has mentioned so far. */
   private readonly untouched = new Set<number>();
@@ -279,11 +348,11 @@ class Translator {
     if (condition.kind === "exists")
       return this.condition(condition.body, bind(scope, condition.name, this.fresh()));
     if (condition.kind === "sequence") {
-      const first = this.define(condition.first, this.fresh(), scope);
+      const first = this.define(condition.first, this.ignored(), scope);
       const [second, inside] = this.condition(condition.second, scope);
       return [all([first, second]), inside];
     }
-    return [this.define(condition, this.fresh(), scope), scope];
+    return [this.define(condition, this.ignored(), scope), scope];
   }
 
   private same(left: number, right: number): Goal {
@@ -355,7 +424,7 @@ class Translator {
       }
       case "sequence":
         return all([
-          this.define(givingItems(expression.first), this.fresh(), scope),
+          this.define(givingItems(expression.first), this.ignored(), scope),
           this.define(expression.second, target, scope),
         ]);
       case "equal": {
@@ -383,7 +452,7 @@ class Translator {
         return all([
           ...goals,
           comparison(expression.operator, left, right),
-          this.same(target, left),
+          ...this.comparedValue(expression, left, right, target),
         ]);
       }
       case "if": {
@@ -391,7 +460,9 @@ class Translator {
         return this.aside(() => {
           const { fixed } = this;
           const [condition, inside] = this.many(() => this.condition(expression.condition, scope));
-          const thenGoal = this.aside(() => this.define(expression.thenBody, target, inside));
+          const thenGoal = this.afterCondition(condition, () =>
+            this.aside(() => this.define(expression.thenBody, target, inside)),
+          );
           // The condition says nothing where it fails.
           this.fixed = fixed;
           const elseGoal = this.aside(() => this.define(expression.elseBody, target, scope));
@@ -433,10 +504,11 @@ class Translator {
           const [condition, inside] = this.many(() => this.condition(expression.condition, scope));
           const item = this.fresh();
           // Matched against a value, each round gives one item of it.
-          const goal =
+          const goal = this.afterCondition(condition, () =>
             input === undefined
               ? this.define(expression.body, item, inside)
-              : this.define(expression.body, this.fresh(), bind(inside, input.item, item));
+              : this.define(expression.body, this.fresh(), bind(inside, input.item, item)),
+          );
           return { kind: "for", own, condition, goal: this.collected(item, goal), item, whole };
         });
         return input === undefined ? loop : all([...goals, loop, this.same(target, whole)]);

@@ -605,8 +605,7 @@ class Body {
   }
   /**
    * A call beside a var, which may have one answer at most: in the Machine a var keeps what it was set to
-   * for an answer that didn't last. That is what an effect says of a function of the program. Of what
-   * a local name means it isn't known, so there it is claimed, and has to be proved.
+   * for an answer that didn't last. That can't be told from here, so it is claimed, and has to be proved.
    */
   private withOneAnswer(
     call: Expression,
@@ -616,10 +615,7 @@ class Body {
   ): Expression {
     if (callee.kind === "builtin") return call;
     if (!isKnown(argument, known)) throw new Stays("a search beside a var");
-    const lambda = callee.kind === "variable" ? this.maker.functions.get(callee.name) : undefined;
-    if (lambda === undefined) return { kind: "check", effect: "decides", body: call };
-    if (lambda.declared?.effect === "iterates") throw new Stays("a search beside a var");
-    return call;
+    return { kind: "check", effect: "decides", body: call };
   }
 }
 

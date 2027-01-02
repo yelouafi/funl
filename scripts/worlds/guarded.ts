@@ -3,7 +3,7 @@
  *
  * `f(n: nat): type{u: int where p(n) = u}` is checked as if it were
  * `f(n: nat): type{u: int where (nat[n]; p(n) = u)}`. Nothing changes for a run, as the type is only
- * asked once `nat` has accepted n. But a type has to end for every value, also where n is no nat,
+ * asked once `nat` has accepted n (and a made type with several answers isn't covered). But a type has to end for every value, also where n is no nat,
  * and nobody should have to write the tests down again for that. The same goes for the type that a
  * function gives, as in `says(n: nat) := ((u: int)<decides> => { p(n) = u; u })`.
  */

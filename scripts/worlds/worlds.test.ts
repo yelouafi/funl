@@ -20,6 +20,7 @@ import { isFine, notConfirmed, proveProgram } from "./prove.ts";
 import { programForErasing } from "./randomErased.ts";
 import { programWithVars } from "./randomVars.ts";
 import { programWithAnswers } from "./randomAnswers.ts";
+import { programWithLateNames } from "./randomLate.ts";
 import { runAsJavaScript } from "./javascript.ts";
 import { withoutVars } from "./vars.ts";
 import { mentionsReferences, validateScope } from "../../src/ast.ts";
@@ -1938,6 +1939,44 @@ describe("the proved checker", () => {
     const kinds = proveProgram(source).map((proof) => [proof.name, isFine(proof)]);
     expect(Object.fromEntries(kinds)).toMatchObject({ half: true, f: false, [mainName]: false });
   });
+  describe("proves nothing of a name that gets its value too late", () => {
+    it.each([
+      "u: int; 3 = (u <= 4); u",
+      "a: int; b: int; a = (3 <= b); b = a; b",
+      "less(x: any)<decides> := x <= 4; u: int; 3 = less[u]; u",
+      "low := type{u: int where u >= 3; u <= 4}; low[3]",
+      "item(i: int)<decides>: type{u: int where u >= 3; u <= 4} := (3, 4)[i]; item[0]",
+    ])("%s", (source) => {
+      expect(new Machine(parse(source)).run(1_000).status).toBe("stuck");
+      expect(proveProgram(source).at(-1)?.outcome.kind).not.toBe("proved");
+    });
+    it.each([
+      "u: int; u = 3; 3 = (u <= 4); u",
+      "low := type{u: int where u >= 3, u <= 4}; low[3]",
+      // The item of a loop has a value, so this loop is known to give the items.
+      `digits(xs: tuple)<decides> := for (x: xs) { 0 <= int[x]; x <= 9 };
+       at(xs: digits, i: int)<decides>: type{d: int where d <= 9} := xs[i];
+       at[(1, 2, 3), 0]`,
+    ])("but all of this: %s", (source) => {
+      expect(new Machine(parse(source)).run(1_000).status).toBe("complete");
+      expect(proveProgram(source).every(isFine)).toBe(true);
+    });
+    it("and what is proved of a random program is right", { timeout: 120_000 }, () => {
+      const random = randomFrom(3);
+      for (let compared = 0; compared < 150;) {
+        const source = programWithLateNames(random);
+        if (proveProgram(source).at(-1)?.outcome.kind !== "proved") continue;
+        compared++;
+        const program = parse(source);
+        const { status, answers } = new Machine(program).run(10_000);
+        expect([source, status]).toEqual([source, "complete"]);
+        const functions = functionsIn(program);
+        const code = runAsJavaScript(withoutTests(program, functions), functions, 5_000);
+        if ("uncompiled" in code) continue;
+        expect([source, code]).toEqual([source, { answers: answers.map(({ text }) => text) }]);
+      }
+    });
+  });
   describe("writes a proved program as JavaScript", () => {
     const asCode = (source: string) => {
       const program = withoutVars(parse(source));
@@ -2088,8 +2127,19 @@ describe("the proved checker", () => {
       ],
       [
         "an argument without a value",
-        `item(i: int)<decides>: type{u: int where u >= 3; u <= 4} := (3, 4)[i];
+        `item(i: int)<decides>: type{u: int where u >= 3, u <= 4} := (3, 4)[i];
          h(k: int)<iterates>: low := { var t := 1; i: int; j := item[i]; set t = t + j; t };`,
+      ],
+      [
+        "a function of the program that has several answers and doesn't say so",
+        `two(x: int) := (x | x + 1);
+         h(k: int)<iterates>: low := { var t := 1; y := two[3]; set t = t + y; t };`,
+      ],
+      [
+        "a type in a local name, which takes no item and gives no value",
+        `item(i: int)<decides>: type{u: int where u >= 3, u <= 4} := (3, 4)[i];
+         g(k: int)<decides>: low := { var t := 1; y := item[k]; set t = t + y; t };
+         h(n: int)<iterates>: int := { t := int; j: int; z := t[j]; g[j] };`,
       ],
       [
         "a function that is called before its parameter has a value",

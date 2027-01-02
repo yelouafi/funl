@@ -147,6 +147,10 @@ More about types that depend on other values is in [WORLDS.md](WORLDS.md#saying-
   are proved alone, but not together, run the whole program again: what was found is kept.
 - The type of a function can't use that function itself. State such a fact as a function that comes after it.
 
+Conditions of a type are separated by commas, or grouped: `type{n: int where n >= 3, n <= 4}` or `type{n: int where (n >= 3; n <= 4)}`. Without the brackets `;` ends the `where`, and such a type gets stuck.
+
+If the tool says `THE CHECKER IS WRONG`, it is: the program was proved and doesn't run like that. Please keep that program.
+
 ## What it can't do
 
 References (`alloc`, `read`, `write`) and vars that several functions share aren't covered. Hand what they hold from function to function instead, as in

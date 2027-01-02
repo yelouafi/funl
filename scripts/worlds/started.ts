@@ -60,16 +60,12 @@ export function startedWithoutValue(program: Expression): Started {
   const isGivenBack = givesBack();
   const started = new Set<string>();
   let isLocal = false;
-  /** Whether some name other than that of its definition means a function. If not, `xs[i]` takes an item. */
-  let hasValues = false;
   const start = (name: string): void => {
     if (functions.has(name)) started.add(name);
   };
   /** A value. If it is a function, then any local name may mean it. */
   const inAtom = (atom: Atom, here: Here): void => {
     if (atom.kind === "tuple") for (const item of atom.items) inAtom(item, here);
-    if (atom.kind === "lambda" || (atom.kind === "variable" && functions.has(atom.name)))
-      hasValues = true;
     if (atom.kind === "lambda") inFunction(atom, here, isLocal);
     if (atom.kind === "variable" && isLocal) start(atom.name);
   };
@@ -128,7 +124,7 @@ export function startedWithoutValue(program: Expression): Started {
   const takesItem = (callee: Atom, here: Here): boolean => {
     if (callee.kind === "tuple") return isValue(callee, here);
     if (callee.kind !== "variable" || functions.has(callee.name)) return false;
-    return here.known.has(callee.name) && (!hasValues || here.tuples.has(callee.name));
+    return here.tuples.has(callee.name) && here.known.has(callee.name);
   };
   /** Whether this surely gives a tuple, if it gives anything. */
   const givesTuple = (part: Expression): boolean => {
@@ -242,7 +238,7 @@ export function startedWithoutValue(program: Expression): Started {
     return { ...second, isSure: second.isSure && first !== null };
   };
   const defined: Here = { known: new Set(functions.keys()), tuples: new Set() };
-  const size = (): number => started.size + Number(isLocal) + Number(hasValues);
+  const size = (): number => started.size + Number(isLocal);
   // What is found makes more calls doubtful, so this goes on until nothing is new.
   for (let before = -1; before < size();) {
     before = size();

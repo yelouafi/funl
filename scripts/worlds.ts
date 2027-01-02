@@ -4,7 +4,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { ParseError, ScopeError } from "../src/source.ts";
-import { moduleFor, runFast } from "./worlds/compare.ts";
+import type { Run } from "./worlds/compare.ts";
+import { contradictionIn, moduleFor, runFast } from "./worlds/compare.ts";
 import { Uncompiled } from "./worlds/compile.ts";
 import { forgetAnswers, isSearchStopped, limitSearch, rememberIn } from "./worlds/core.ts";
 import { explain, neverAnswers, titleOf } from "./worlds/explain.ts";
@@ -130,10 +131,19 @@ console.log(
   `${provedCount} of ${checked.length} functions and types proved${isMainProved ? "" : ", but not the program itself"}. What is proved is what is listed, and says nothing of what was meant.`,
 );
 if (!proofs.every(isFine)) process.exitCode = 1;
+/** The program is run as written too. If that goes another way, the checker has a fault. */
+function findContradiction(run?: Run): boolean {
+  const found = main?.outcome.kind === "proved" ? contradictionIn(source, run) : null;
+  if (found === null) return false;
+  console.log(`THE CHECKER IS WRONG: ${found}. Don't rely on any proof of this program.`);
+  process.exitCode = 1;
+  return true;
+}
 // What is not proved may need the tests, so nothing of it is run without them.
-if ((options.run || options.js !== undefined) && main?.outcome.kind !== "proved")
-  console.log("Nothing is run or written, as the program itself is not proved.");
-else {
+if (main?.outcome.kind !== "proved") {
+  if (options.run || options.js !== undefined)
+    console.log("Nothing is run or written, as the program itself is not proved.");
+} else if (!findContradiction()) {
   limitSearch(seconds);
   if (options.run) {
     const run = runFast(source, proofs, seconds, options.thorough);
@@ -141,6 +151,7 @@ else {
     else {
       const answers = run.answers.length === 0 ? "no answer" : run.answers.join(" | ");
       console.log(`Run without needless tests, ${run.how}: ${answers}`);
+      findContradiction(run);
     }
   }
   if (options.js !== undefined) {

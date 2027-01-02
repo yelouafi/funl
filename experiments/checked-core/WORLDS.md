@@ -1369,9 +1369,32 @@ Without the var each answer starts from 1. So no step beside a var may have seve
 - **How many answers has a call?** The checker can count them. The rewritten program claims it, as `check<decides>{o[3]}`, and with the rest that has to be proved.
 - **Has each parameter a value?** That is no matter of one function, so [`started.ts`](../../scripts/worlds/started.ts) looks at all calls of the program, from the outermost inwards. A function that may be started too early keeps its vars, and isn't covered.
 
-The lesson is the same in both halves of this section. A second case like the first one means that the question is asked in the wrong place.
+I left an exception in each of them, and the reviewer found a false proof with each. Calls of the program's own functions made no claim, as these are checked anyway. But a function that is WRONG on its own can be called by one that is proved. And `t[j]` was taken for an item of a tuple if the program passes no function around, while `t := int` makes it a call. Both exceptions were there to keep right programs, and none needed them.
 
-The proof in Coq is of the core language, and this was before it. So the parts that rewrite a program are where a false proof can still come from, and each new convenience adds to them.
+### An equation that waits
+
+Looking at one of those programs I found an older and plainer mistake, with no var in it. It was there from the day that this layer could read funl:
+
+```text
+low := type{u: int where u >= 3; u <= 4}; low[3]       proved, and stuck on the Machine
+u: int; 3 = (u <= 4); u                                the same in one line
+```
+
+`u <= 4` gives u, so I had translated the second line as `3 = u` and `u <= 4`, and then u is 3. In the Machine the comparison gives nothing before u has a value, and u gets none. (`where a; b` groups as `(… where a); b`, so the type does the same. Write `where a, b` or `where (a; b)`.) What a comparison gives is now translated as `left + 0 * right`, which waits in the same way, but for where both sides surely have a value.
+
+No reader and no random program had come upon it in all that time, as nobody writes an equation with an unknown inside of a comparison. I did, by leaving out two brackets. There are [random programs](../../scripts/worlds/randomLate.ts) for names that get their value late now: the old version is wrong on 17 of 276 proved programs, and the new one on none of 2,032.
+
+### When the checker is wrong
+
+The proof in Coq is of the core language, and all of this was before it. So the parts that read and rewrite a program are where a false proof can still come from, and each new convenience adds to them. I have found six ways to one in these parts within two days, after days of quiet tests, so I don't say that there is no seventh.
+
+What helps is that the Machine knows nothing of all this. The tool now also runs each proved program as it is written, for 20,000 steps, and compares the answers with those of the run without tests:
+
+```text
+THE CHECKER IS WRONG: the program gets stuck on the Machine. Don't rely on any proof of this program.
+```
+
+It says so for each of these mistakes when I put it back. That covers the calls that the program makes, and not others.
 
 ### Right programs, made at random
 

@@ -187,6 +187,23 @@ function runInTime(main: Expression, steps: number, time: number): Run & Counted
   }
 }
 /**
+ * What contradicts that the program is proved: run as it is written, it gets stuck, or the run without
+ * tests has other answers. The proof is of a translated program, and the translation isn't proved. A
+ * run that is given up says nothing.
+ */
+export function contradictionIn(source: string, fast?: Run): string | null {
+  const { steps: _, ...written } = runInTime(parse(source), 20_000, mostTime);
+  if ("stopped" in written)
+    return isGivenUp(written) ? null : "the program gets stuck on the Machine";
+  if (fast === undefined || "stopped" in fast) return null;
+  const textOf = (answers: readonly string[]) =>
+    answers.join(" | ").replaceAll(/<function [^>]*>/g, "<function>");
+  const [expected, found] = [textOf(written.answers), textOf(fast.answers)];
+  return expected === found
+    ? null
+    : `the Machine gives ${expected || "no answer"}, and not ${found}`;
+}
+/**
  * Whether the types of the parameters may reject these values: the Machine finds that they do, or
  * doesn't get to an end. Only a call that the types are known to accept can be called wrong.
  */
