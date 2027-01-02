@@ -31,6 +31,8 @@ export function programWithLateNames(below: Random): string {
       "few",
       "either",
       "pair",
+      "small",
+      "string",
       hasLateType ? "late" : "int",
     );
   const within = (own: readonly string[], part: () => string): string => {
@@ -80,6 +82,40 @@ export function programWithLateNames(below: Random): string {
         return `{ k: int; ${own} := ${list()}[k]; ${within(["k", own], less)} }`;
       },
       () => `(${list()} + ${list()})[${pick("0", "2", atom())}]`,
+      // A pattern tests its names before the value that it takes apart is known.
+      () => {
+        const own = [`p${depth}`, `q${depth}`];
+        const pattern = `(${own.map((each) => `${each}: ${type()}`).join(", ")})`;
+        const rows = `((${atom()}, ${atom()}), ${list()})`;
+        const first = within(own, less);
+        const last = within(own, less);
+        return pick(
+          `{ ${pattern} = ${pick(list(), `pair[${atom()}]`, `(${atom()}, ${less()})`)}; ${last} }`,
+          `size(for (${pattern} = ${rows}[j: int]; ${first}) { ${last} })`,
+          `size(for (${rows}[j: int] = ${pattern}) { ${last} })`,
+          `(if (${pattern} = ${rows}[j: int]) then { ${last} } else { ${atom()} })`,
+        );
+      },
+      // A test before the search, or before the choice, that gives its value.
+      () => {
+        const own = `v${depth}`;
+        const test = pick(
+          `${asked()}[${own}]`,
+          `(if (${own} = ${atom()}) then { 1 } else { 2 })`,
+          `for (s: ${own}) { s }`,
+          `${own} <= ${atom()}`,
+        );
+        const given = pick(
+          `${list()}[j: int]`,
+          `(${atom()} | ${atom()})`,
+          `either[${atom()}]`,
+          atom(),
+          `next(${atom()})`,
+        );
+        return `size(all { ${own}: any; ${test}; ${pick("", `${list()}[l: int]; `)}${own} = ${given}; ${own} })`;
+      },
+      () =>
+        `size(for (d := (-1 | 0 | 1); ${list()}[${atom()} + d] ${pick("=", "<=")} ${atom()}) { ${atom()} })`,
       () => {
         const own = `g${depth}`;
         const body = within(["y"], less);
@@ -88,7 +124,17 @@ export function programWithLateNames(below: Random): string {
     )();
   };
   const type = (): string =>
-    pick("int", "int", "int", "any", "low", "few", hasLateType ? "late" : "kind");
+    pick(
+      "int",
+      "int",
+      "int",
+      "any",
+      "low",
+      "few",
+      "small",
+      "string",
+      hasLateType ? "late" : "kind",
+    );
   const step = (depth: number): string => {
     const side = pick(atom(), pick("a", ...names), pick("a", ...names), pick("a", ...names));
     return pick(
@@ -107,6 +153,7 @@ export function programWithLateNames(below: Random): string {
   };
   return `
     low(x: int)<decides> := { x <= 4; x };
+    small(x: int)<decides> := if (x < 3) then { x } else { fail };
     kind := type{u: int where u <= 3};
     less(x: any)<decides> := x <= 2;
     over(x: any)<decides> := 2 > x;

@@ -72,8 +72,14 @@ function proofsOf(program: string): readonly Proof[] {
   try {
     return proveProgram(program, undefined, showProgress);
   } catch (error) {
-    if (!(error instanceof ParseError || error instanceof ScopeError)) throw error;
-    console.error(error.message);
+    // The parser and the rewriters go down one level for each step of a body. Nothing is approved by then.
+    const isTooDeep = error instanceof RangeError && /call stack/.test(error.message);
+    if (!(isTooDeep || error instanceof ParseError || error instanceof ScopeError)) throw error;
+    console.error(
+      isTooDeep
+        ? "Not covered: a function with so many steps, or nested so deep. Nothing is proved."
+        : error.message,
+    );
     process.exit(2);
   }
 }

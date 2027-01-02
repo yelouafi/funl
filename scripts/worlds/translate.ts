@@ -23,6 +23,7 @@ import {
   sizeOf,
   unguarded,
 } from "./loops.ts";
+import { isTable } from "./tables.ts";
 import type { Backwards, CallOrder, Orders, Tests } from "./loops.ts";
 import {
   alike,
@@ -658,6 +659,8 @@ class Translator {
     const known = this.fixed.get(tuple);
     if (known?.kind !== "tuple" || this.mayHaveMany || this.hasFunction(tuple)) return null;
     if (known.places.length > mostRows) return null;
+    // With no item this is still a choice: the Machine waits with it until it may choose.
+    if (known.places.length === 0) return { kind: "or", left: no, right: no };
     return known.places
       .map((item, at) =>
         this.aside(() =>
@@ -1649,7 +1652,7 @@ function one({ name, lambda }: Function, scope: Scope, context: Context): Transl
       lambda,
       arity,
       recursive,
-      opaque: recursive || lambda.range !== undefined,
+      opaque: recursive || lambda.range !== undefined || isTable(name),
       ...lowered,
       accepts,
       count: countOf(lambda),

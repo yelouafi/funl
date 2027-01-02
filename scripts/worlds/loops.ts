@@ -459,41 +459,75 @@ function holdsLater(goal: Goal, orders: Orders): boolean {
       return false;
   }
 }
-/** Whether this may have several answers. */
-const mayChoose = (goal: Goal, known: Known, orders: Orders): boolean =>
-  goal.kind === "item"
-    ? !known.has(goal.index)
-    : goal.kind === "call"
-      ? typeof goal.take === "object" || orders.get(goal.callee) === "may choose"
-      : !isSingle(goal);
+/** Whether this, or what it comes to, may have several answers. What is checked is a search of its own. */
+function mayChoose(goal: Goal, known: Known, orders: Orders): boolean {
+  const inside = (each: Goal, before = known): boolean => mayChoose(each, before, orders);
+  switch (goal.kind) {
+    case "item":
+      return !known.has(goal.index);
+    case "call":
+      return typeof goal.take === "object" || orders.get(goal.callee) === "may choose";
+    // Also if only one of them, or none, can have an answer, as in `()[i: int]`.
+    case "or":
+      return true;
+    case "and": {
+      const before = flow(goal.goals, known).known;
+      return goal.goals.some((each) => inside(each, before));
+    }
+    case "if":
+      return inside(goal.thenGoal, knownAfter(goal.condition, known)) || inside(goal.elseGoal);
+    case "for":
+      return inside(goal.goal, knownAfter(goal.condition, known));
+    default:
+      return false;
+  }
+}
 /**
  * The goals with each that has to wait moved to where it can run. In `(name: string, k) = xs[i: int]`
  * the test of the name is written before the search that gives it a value. Only what has one answer at
- * most is moved, so the answers stay in order. As in the Machine, a search waits for an earlier `if`.
+ * most is moved, so the answers stay in order. As in the Machine, a search waits for an earlier `if`, and
+ * `xs[i]` is a search for good if i has no value where it comes first.
  */
 function whenKnown(goals: readonly Goal[], before: Known, orders: Orders): readonly Goal[] {
   if (!goals.some((goal) => hasToWait(goal, before, orders))) return goals;
   const ordered: Goal[] = [];
-  let waiting: readonly Goal[] = [];
+  let waiting: readonly { readonly goal: Goal; readonly chooses: boolean }[] = [];
   const known = (): Known => knownWithSearches(ordered, before);
-  const waits = (goal: Goal, earlier: readonly Goal[]): boolean =>
-    hasToWait(goal, known(), orders) ||
-    (earlier.some((each) => holdsLater(each, orders)) && mayChoose(goal, known(), orders));
+  const isHeld = (earlier: typeof waiting): boolean =>
+    earlier.some(({ goal }) => holdsLater(goal, orders));
   for (const goal of goals) {
-    if (waits(goal, waiting)) {
-      waiting = [...waiting, goal];
+    const chooses = mayChoose(goal, known(), orders);
+    if (hasToWait(goal, known(), orders) || (chooses && isHeld(waiting))) {
+      waiting = [...waiting, { goal, chooses }];
       continue;
     }
     ordered.push(goal);
     for (;;) {
-      const ready = waiting.findIndex((each, at) => !waits(each, waiting.slice(0, at)));
+      const ready = waiting.findIndex(
+        (each, at) =>
+          !hasToWait(each.goal, known(), orders) && !(each.chooses && isHeld(waiting.slice(0, at))),
+      );
       const next = waiting[ready];
       if (next === undefined) break;
-      ordered.push(next);
+      ordered.push(next.goal);
       waiting = waiting.filter((_, at) => at !== ready);
     }
   }
-  return [...ordered, ...waiting];
+  // The Machine would be stuck with that search, even one that finds nothing.
+  if (waiting.some(({ chooses }, at) => chooses && isHeld(waiting.slice(0, at))))
+    throw new Unsupported("a search after an `if` that waits for a value");
+  return [...ordered, ...waiting.map(({ goal }) => goal)];
+}
+/** Those of these goals that only give a value to a place which has none yet, so they can't fail. */
+function definitionsIn(goals: readonly Goal[], before: Known): readonly Goal[] {
+  const defined = new Set(before);
+  return goals.filter((goal) => {
+    if (goal.kind !== "pack" && goal.kind !== "literal" && goal.kind !== "letter") return false;
+    const places = equalPlaces(goal.place, goals);
+    const isNew = ![...places].some((place) => defined.has(place));
+    for (const place of places) defined.add(place);
+    return isNew;
+  });
 }
 /** What is known after these goals, where a search through a tuple has found an item by then. */
 function knownWithSearches(goals: readonly Goal[], before: Known): Known {
@@ -738,6 +772,8 @@ interface Shared {
 /** Rewrites the goals of one relation. */
 class Lowering {
   private next: number;
+  /** Whether these goals are for one item of a table, and run beside those for the others. */
+  private isInAlternative = false;
   private readonly owner: string;
   private readonly parameters: readonly (number | undefined)[];
   private readonly shared: Shared;
@@ -919,6 +955,14 @@ class Lowering {
     if (every !== null) return every;
     const plan = planFor(goals, known);
     if (this.givesSeveral(goals)) return this.collectAnswers(goals, use, whole, own, known);
+    // Each choice that may find nothing makes two cases of each one before, as with
+    // `d := (-1 | 0 | 1); xs[i + d] = '*'`. So each is a helper of its own.
+    const ways = waysOf(goals);
+    const isLookup = goals.some(({ kind }) => kind === "item");
+    const isEach =
+      plan.kind !== "search" && ways <= mostListed && (isLookup ? ways > 1 : ways > mostFiltered);
+    if (isEach && !goals.every((goal) => isShape(goal) || goal.kind === "or"))
+      return this.collectEach(goals, use, whole, own, known);
     if (plan.kind === "plain" && isSearchOfMany(goals))
       return this.collectAnswers(goals, use, whole, own, known);
     switch (plan.kind) {
@@ -929,13 +973,7 @@ class Lowering {
         return { kind: "for", own, condition: goal, goal: body, item: use.item, whole };
       }
       case "split": {
-        // Each choice that may find nothing makes two cases of each one before. So if there are many,
-        // then each is a helper of its own.
-        const ways = waysOf(goals);
-        if (ways > mostFiltered && !goals.every((goal) => isShape(goal) || goal.kind === "or"))
-          return ways > mostListed
-            ? this.collectAnswers(goals, use, whole, own, known)
-            : this.collectEach(goals, use, whole, own, known);
+        if (ways > mostListed) return this.collectAnswers(goals, use, whole, own, known);
         // all{ a | b } is all{ a } joined to all{ b }.
         const [left, right] = [this.fresh(), this.fresh()];
         const branch = (goal: Goal, part: number) =>
@@ -964,15 +1002,23 @@ class Lowering {
         const isFew = isAll || (ways !== null && ways.goals.length <= mostFiltered);
         const isListed = ways !== null && ways.goals.length <= mostListed;
         if (isListed && (isFew || ways.ready.every(isShape))) {
+          // What only says what the table is comes once, before. All else belongs to the loop, as `n = 3`
+          // does in `for (n = 3; x: (5, 6)) { x }`: if it fails, then the loop gives ().
+          const shared = isFew && !this.isInAlternative ? definitionsIn(ways.ready, known) : [];
+          const inside = knownAfter(all(shared), known);
+          const left = ways.ready.filter((goal) => !shared.includes(goal));
+          const before = this.isInAlternative;
+          this.isInAlternative = true;
           const parts = ways.goals.map((each) => {
             const part = this.fresh();
             const goal = isFew
-              ? this.collect(each, use, part, own, ways.inside)
+              ? this.collect([...left, ...each], use, part, own, inside)
               : this.collectAnswers([...ways.ready, ...each], use, part, own, known);
             return { part, goal };
           });
+          this.isInAlternative = before;
           return all([
-            ...(isFew ? [this.sequence(ways.ready, known)] : []),
+            ...shared,
             ...parts.map(({ goal }) => goal),
             ...this.joinedAll(
               parts.map(({ part }) => part),
@@ -1143,7 +1189,9 @@ class Lowering {
   ): Goal {
     const at = goals.findIndex((goal) => goal.kind === "or");
     const either = goals[at];
-    if (either?.kind !== "or") return this.collectAnswers(goals, use, whole, own, known);
+    // What is found by a search before a choice comes first.
+    if (either?.kind !== "or" || planFor(goals, known).kind === "search")
+      return this.collectAnswers(goals, use, whole, own, known);
     const [left, right] = [this.fresh(), this.fresh()];
     const branch = (goal: Goal, part: number) =>
       this.collectEach(replace(goals, at, steps(goal)), use, part, own, known);

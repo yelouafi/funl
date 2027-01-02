@@ -64,6 +64,7 @@ import type { Body, Layout, Links } from "./groups.ts";
 import {
   aboutItem,
   aboutParts,
+  aboutTable,
   aboutWritten,
   betweenNumbers,
   byEmptiness,
@@ -71,6 +72,7 @@ import {
   helperGuesses,
   indexNeeds,
   measures,
+  towards,
   partsOf,
   ofTypes,
   possibleNeeds,
@@ -80,6 +82,7 @@ import {
   allOf,
 } from "./guesses.ts";
 import { withGuards } from "./guarded.ts";
+import { isTable, withTables } from "./tables.ts";
 import { loopOf, withNarrowVars, withoutVars } from "./vars.ts";
 import { mentionsLetters } from "./letters.ts";
 import type { KnownType } from "./guesses.ts";
@@ -1115,8 +1118,10 @@ function choices<T>(lists: readonly (readonly T[])[], most: number): readonly (r
 }
 /** With more numbers in a program there would be too much to try. */
 const mostNumbers = 5;
+const isCallOf = (goal: Goal, name: string): boolean =>
+  goal.kind === "call" && goal.callee === name;
 const measuresOf = (
-  { arity, accepts, body }: Definition,
+  { name, arity, accepts, body }: Definition,
   library: Library,
 ): ReturnType<typeof measures> => {
   const numbers = [...new Set(numbersIn(body))];
@@ -1124,7 +1129,10 @@ const measuresOf = (
     const tuple = path.reduce<Term>((term, at) => part(term, Number(at)), place(of));
     return [tuple, place(index)] as const;
   });
-  return measures(arity, common(accepts), numbers.length > mostNumbers ? [] : numbers, looked);
+  const needs = common(accepts);
+  const some = numbers.length > mostNumbers ? [] : numbers;
+  const isTwice = everyStep(body, library).filter((goal) => isCallOf(goal, name)).length > 1;
+  return [...measures(arity, needs, some, looked), ...(isTwice ? towards(arity, needs, some) : [])];
 };
 /**
  * Measures for a group. A function and the loops in it get smaller together
@@ -1272,7 +1280,10 @@ function proveGroup(
                 // once more would only take time.
                 ...(takesAnything || gives.some(({ kind }) => kind === "accepted")
                   ? []
-                  : aboutWritten(result, writtenLength(member.body, arity), accepted)),
+                  : [
+                      ...aboutWritten(result, writtenLength(member.body, arity), accepted),
+                      ...aboutTable(result, member.body),
+                    ]),
                 ...betweenNumbers(result, numbersIn(member.body)),
                 // `rest(xs) := all { i: int; i > 0; xs[i] }`, and what gives back such a rest.
                 ...(goalsIn(member.body).some(({ kind }) => kind === "tail")
@@ -1357,6 +1368,13 @@ function proveGroup(
         ? distinct([
             ...helperGuesses(helper, relied, types, hoped, properties),
             ...inherited(member, relied, library),
+            ...(helper.result === "answers" && helper.parts === null
+              ? aboutWritten(
+                  place(member.inputs),
+                  writtenLength(member.body, member.inputs),
+                  relied,
+                )
+              : []),
             // What is declared of the item says as much, with fewer facts.
             ...(item !== undefined && hoped.length === 0
               ? testedBy(holding(member.body), member.inputs, library)
@@ -1848,6 +1866,8 @@ function withRest(proof: Proof, library: Library, known: ReadonlyMap<string, Def
 }
 
 export const tooLong = "it takes too long to find a proof";
+/** What the program with its tables as functions may take of the time. */
+const ofTables = 1 / 2;
 /** The largest program that was proved so far asked about 600. */
 const mostQuestions = 3_000;
 /**
@@ -1864,12 +1884,22 @@ export function proveProgram(
   // The Machine runs no program with a name that nothing binds, so there is nothing to prove.
   validateScope(program);
   useLetters(mentionsLetters(program));
-  let proofs = searchRounds(program, misread, searched);
-  const others =
-    typeof source === "string" && unprovedOf(proofs) > 0 ? withNarrowVars(parse(source)) : [];
-  for (const other of others) {
-    if (unprovedOf(proofs) === 0 || isTimeOver()) break;
-    proofs = bestOf(proofs, searchRounds(withGuards(other), misread, searched));
+  // To look a table up as what is known of its rows is much faster, so that comes first. Where it takes
+  // the values themselves, the program is tried as it is written.
+  const shorter = withTables(program);
+  let proofs: readonly Proof[] =
+    shorter === null
+      ? []
+      : withinShare(ofTables, () => searchRounds(shorter, misread, searched)).filter(
+          ({ name }) => !isTable(name),
+        );
+  const others = function* (): Generator<Expression> {
+    yield program;
+    if (typeof source === "string") yield* withNarrowVars(parse(source)).map(withGuards);
+  };
+  for (const other of others()) {
+    if (proofs.length > 0 && (unprovedOf(proofs) === 0 || isTimeOver())) break;
+    proofs = bestOf(proofs, searchRounds(other, misread, searched));
   }
   // The longest code has most of the others in it, so that goes first.
   const approval = new Map(

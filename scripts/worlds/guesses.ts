@@ -24,7 +24,8 @@ import {
   character,
 } from "./claims.ts";
 import { hasLetters } from "./core.ts";
-import type { Claim, Term } from "./core.ts";
+import type { Claim, Goal, Term } from "./core.ts";
+import { equalPlaces, goalsIn } from "./loops.ts";
 import type { Helper } from "./loops.ts";
 import type { Conditions } from "./meaning.ts";
 
@@ -185,6 +186,68 @@ export function aboutWritten(result: Term, count: number | null, needs: Conditio
   ];
 }
 const mostWritten = 4;
+/**
+ * What is so of every row of a table that a function writes out, such as `((1000, "M"), (900, "CM"), …)`: how
+ * long the table and the rows are, and what is in each column.
+ */
+export function aboutTable(result: Term, body: Goal): Conditions {
+  const goals = goalsIn(body);
+  const whole = result.kind === "place" ? valueAt(result.place, goals) : null;
+  if (whole === null || whole.kind !== "tuple" || whole.items.length <= mostWritten) return [];
+  const about = (of: Term, values: readonly (Written | null)[]): Conditions => {
+    const [first] = values;
+    if (first === undefined || first === null) return [];
+    const numbers = values.flatMap((value) => (value?.kind === "number" ? [value.value] : []));
+    if (numbers.length === values.length) return [integer(of), ...betweenNumbers(of, numbers)];
+    if (values.every((value) => value?.kind === "letter")) return [character(of)];
+    const rows = values.flatMap((value) => (value?.kind === "tuple" ? [value.items] : []));
+    if (rows.length < values.length) return [];
+    const items = rows.flat();
+    const isText = items.every((item) => item?.kind === "letter");
+    const width = rows[0]?.length ?? 0;
+    const isEven = rows.every((row) => row.length === width);
+    return [
+      ...aTuple(of),
+      ...(isText ? [each(of, character(place(0)))] : []),
+      ...(isEven ? [equal(length(of), constant(BigInt(width)))] : []),
+      ...(isEven && !isText && width <= mostWritten
+        ? upTo(width).flatMap((at) =>
+            about(
+              part(of, at),
+              rows.map((row) => row[at] ?? null),
+            ),
+          )
+        : []),
+    ];
+  };
+  return [
+    ...aTuple(result),
+    equal(length(result), constant(BigInt(whole.items.length))),
+    ...about(place(0), whole.items).map((claim) => each(result, claim)),
+  ];
+}
+const deepestValue = 4;
+/** A value that is written out, as far as it is. */
+type Written =
+  | { readonly kind: "number"; readonly value: bigint }
+  | { readonly kind: "letter" }
+  | { readonly kind: "tuple"; readonly items: readonly (Written | null)[] };
+function valueAt(at: number, goals: readonly Goal[], deep = 0): Written | null {
+  // An equation may say that a tuple is in itself, which has no answer.
+  if (deep >= deepestValue) return null;
+  const places = equalPlaces(at, goals);
+  for (const goal of goals) {
+    if (goal.kind === "literal" && places.has(goal.place))
+      return { kind: "number", value: goal.value };
+    if (goal.kind === "letter" && places.has(goal.place)) return { kind: "letter" };
+    if (goal.kind === "pack" && places.has(goal.place))
+      return {
+        kind: "tuple",
+        items: goal.items.map((item) => valueAt(item, goals, deep + 1)),
+      };
+  }
+  return null;
+}
 /** That a number is among those that the function is written with, as in `if … { 1 } else { 0 }`. */
 export function betweenNumbers(of: Term, numbers: readonly bigint[]): Conditions {
   const [first, ...others] = numbers;
@@ -193,7 +256,12 @@ export function betweenNumbers(of: Term, numbers: readonly bigint[]): Conditions
     others.reduce((a, b) => (b < a ? b : a), first),
     others.reduce((a, b) => (b > a ? b : a), first),
   ];
-  return [atMost(constant(least), of), atMost(of, constant(most))];
+  return [
+    atMost(constant(least), of),
+    atMost(of, constant(most)),
+    // `n < 26` is as good an index into an alphabet as it gets.
+    atMost(constant(most), of, false),
+  ];
 }
 
 /** The single values in the result of a helper. */
@@ -486,6 +554,34 @@ export function measures(
             .map(({ from, to }) => [rounds, minus(to, from)]),
         )),
   ];
+}
+/**
+ * For a number that is brought into a range from both sides, as by
+ * `if (n < 0) then { f[n + 26] } else { if (n >= 26) then { f[n - 26] } else { n } }`. Nothing linear gets
+ * smaller at both calls, but `n * (n - 25)` does, and n * n cancels out where it is compared.
+ */
+export function towards(
+  arity: number,
+  needs: Conditions,
+  numbers: readonly bigint[],
+): readonly (readonly Term[])[] {
+  const [integers] = split(arity, needs);
+  const parts = integerParts(needs);
+  const sums = integers.flatMap((left) =>
+    (parts.length > mostParts ? [] : parts).map((right) => plus(left, right)),
+  );
+  const ordered = [...numbers].sort((left, right) => (left < right ? -1 : 1));
+  const ranges = ordered.flatMap((low, at) =>
+    ordered
+      .slice(at + 1)
+      // With `n < low` and `n >= high`, or `n <= low` and `n > high`, or a mix of these.
+      .flatMap((high) =>
+        [low, low + 1n].flatMap((least) => [high - 1n, high].map((most) => [least, most] as const)),
+      ),
+  );
+  return [...integers, ...sums].flatMap((term) =>
+    ranges.map(([low, high]) => [times(minus(term, constant(low)), minus(term, constant(high)))]),
+  );
 }
 /** With more arguments than these, there would be too many pairs of rounds and a distance. */
 const mostOfRounds = 4;

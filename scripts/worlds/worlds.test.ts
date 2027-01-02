@@ -990,6 +990,32 @@ k(ts: tuple): tuple := for (t: ts; u := tuple[t]; n := size(u)) { n };
 0`,
   "choices that may find nothing": `f(g: string, r: int): tuple := for (d := (-2 | -1 | 0 | 1 | 2); g[r + d] = '*') { d };
 0`,
+  "two searches in an alphabet": `letters := "abcdefghijklmnopqrstuvwxyz";
+g(n: int): int := if (0 <= n < 26) then { n } else { 0 };
+m(t: string, by: int): string := for (c: t) { if (letters[i: int] = c) then { letters[g(i + by)] } else { c } };
+0`,
+  "rows of a long table": `table := ((1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"), (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I"));
+nat(n: int)<decides> := { 0 <= n; n };
+f(n: nat): string := if ((value: int, symbol: string) = table[i: int]; value <= n) then { symbol } else { "" };
+g(n: nat): string := if ((value: int, symbol: string) = table[i: int]; value <= n) then { symbol + g[n - value] } else { "" };
+h(n: nat): string := if (value := table[i: int][0]; value <= n) then { h[n - value] } else { "" };
+0`,
+  "nine choices that may find nothing": `f(g: string, r: int): tuple := for (d := (-4 | -3 | -2 | -1 | 0 | 1 | 2 | 3 | 4); g[r + d] = '*') { d };
+0`,
+  "a count of neighbours": `array(t: type) := ((a: tuple)<decides> => for (x: a) { t[x] });
+field := array[string];
+minesAround(grid: field, row: int, column: int): int := {
+  var count := 0;
+  for (dr := (-1 | 0 | 1); dc := (-1 | 0 | 1); grid[row + dr][column + dc] = '*') {
+    set count = count + 1
+  };
+  count
+};
+0`,
+  "a number that is brought into a range from both sides": `
+    wrap(n: int): int := if (n < 0) then { wrap[n + 26] } else { if (n >= 26) then { wrap[n - 26] } else { n } };
+    turn(n: int): int := if (n > 180) then { turn[n - 360] } else { if (n <= -180) then { turn[n + 360] } else { n } };
+    (wrap(-60), wrap(77), turn(900), turn(-900))`,
 };
 
 /** Programs that the translation once took for others: none may be proved wrongly. */
@@ -1046,6 +1072,37 @@ d(xs: tuple): tuple := all { exists i, n, x { int[n]; x = xs[i]; n = x; x } };
   "a loop whose condition reads what it sets": `f(a: int): int := { var n := 1; for (x := (1 | 2 | 3); x > n) { set n = n + x }; n };
 g(a: int): int := { var n := 1; for (x: (1 , 2 , 3); x > n) { set n = n + x }; n };
 (f(1), g(1))`,
+  "a search after a test that waits": `small(x: int)<decides> := if (x < 3) then { x } else { fail };
+over(x: any)<decides> := 2 > x;
+few := type{u: int where u >= 1, u <= 3};
+f1(n: int)<iterates>: any := { a: small; b: int; x := (5, 6)[b]; (1, 0) = (a, b); x };
+f2(n: int)<iterates>: any := { a: small; b: int; a = (1, 6)[b]; b = 0; a };
+f3(n: int)<iterates>: any := { a: small; b: int; a = (1, 6)[b]; (1, 0) = (a, b); a };
+f4(n: int)<iterates>: any := { a: small; b: int; a = (0, 6)[b]; (1, 0) = (a, b); a };
+f5(n: int)<iterates>: any := { a: int; if (a < 3) then { 1 } else { 2 }; b: int; a = (0, 6)[b]; a = 1; b = 0; a };
+f6(n: int)<decides>: any := { a: small; a = { all { v2: any; over[v2]; (5,6)[l: int]; v2 = ()[j: int]; v2 }; 0 }; 7 };
+f7(n: int)<decides>: any := { a: small; a = { all { ()[j: int] }; 0 }; 7 };
+f8(n: int)<decides>: any := { a: small; a = { all { exists v2 { (5,6)[l: int]; v2 = ()[j: int]; v2 } }; 0 }; 7 };
+f9(n: int)<iterates>: any := { a: small; b: int; c: any; a = { k: int; k2 := ()[k]; { (b, c) = (b, n); a } }; (a, b) };
+f10(n: int)<iterates>: any := { c: small; { k: int; k1 := ()[k]; k }; n };
+f11(n: int)<iterates>: any := { c: int; if (c < 3) then { 1 } else { 2 }; { k: int; k1 := ()[k]; k }; n };
+f12(n: int)<iterates>: any := { c: int; if (c < 3) then { 1 } else { 2 }; if (n < 3) then { k: int; k1 := ()[k]; k } else { 7 }; n };
+f13(n: int)<iterates>: any := { c: int; if (c < 3) then { 1 } else { 2 }; for (x: (1, 2)) { k: int; k1 := ()[k]; k }; n };
+f14(n: int)<iterates>: any := { c: int; if (c < 3) then { 1 } else { 2 }; if (n < 3) then { k: int; k1 := (1, 2)[k]; c = k1; k } else { 7 }; n };
+f15(n: int)<iterates>: any := { c: int; if (c < 3) then { 1 } else { 2 }; for (x: (1, 2)) { k: int; k1 := (1,)[k]; c = k1; k }; n };
+f16(n: int)<iterates>: any := { a: small; b: int; c: int; a = { all { b }[b] }; (1, 0) = (a, b); a = (a * c); 3 };
+f17(n: int)<iterates>: any := { a: small; b: int; c: int; a = { all { 0 }[b] }; (1, 0) = (a, b); a = (a * c); 3 };
+0`,
+  "steps beside a search in a list that is written out": `a(n: int): tuple := for (n = 3; x: (5,6)) { x };
+b(n: int): tuple := for (i: int; i = n; x := (5,6)[i]) { x };
+c(n: int): tuple := all { n = 3; (5,6)[i: int] };
+d(n: int): tuple := for (x: (5,6); y: (7,8)) { x + y + n };
+e(n: int): tuple := for (x: ((5,6),(7,8)); y: x) { y + n };
+g(n: int): tuple := for (x: ((5,6),(7,8)); y: x; y > n) { y };
+h(n: int): tuple := for (x: ((5,6),(),(7,8)); y := x[0]; z: (1, n); z = 1) { y };
+k(n: int): tuple := all { i: int; x := (5,6)[i]; j: int; y := ()[j]; x };
+l(n: int): tuple := all { exists x, y { (x, y) = (n, 2); (x, 2) = (3, y); (5,6)[i: int] } };
+0`,
 };
 
 const backwards = (statements: string): string => `
@@ -1098,13 +1155,38 @@ describe("the proved checker", () => {
     expect(proofs.flatMap((proof) => compare(source, proof, 60).problems)).toEqual([]);
   });
   // Of 40 programs by an author who knew only the language. See WORLDS.md.
-  it.each(["p02", "p04", "p05", "p07", "p09", "p18", "p21", "p22", "p25", "p34", "p36", "p38"])(
-    "proves the whole of the foreign program %s",
-    { timeout: 120_000 },
-    (name) => {
-      const source = readFileSync(new URL(`foreign/${name}.verse`, import.meta.url), "utf8");
-      const main = proveProgram(source).find((proof) => proof.name === mainName);
-      expect(main?.outcome.kind).toBe("proved");
+  it.each([
+    "p02",
+    "p04",
+    "p05",
+    "p07",
+    "p08",
+    "p09",
+    "p18",
+    "p21",
+    "p22",
+    "p23",
+    "p25",
+    "p31",
+    "p34",
+    "p36",
+    "p38",
+  ])("proves the whole of the foreign program %s", { timeout: 120_000 }, (name) => {
+    const source = readFileSync(new URL(`foreign/${name}.verse`, import.meta.url), "utf8");
+    const main = proveProgram(source).find((proof) => proof.name === mainName);
+    expect(main?.outcome.kind).toBe("proved");
+  });
+  it(
+    "uses what is in a long table where what is known of its rows isn't enough",
+    { timeout: 60_000 },
+    () => {
+      const numbers = Array.from({ length: 14 }, (_, at) => at * at).join(", ");
+      const source = `t := (${numbers}); f(n: int)<decides>: int := { n = 3; 1 }; g(a: int): int := f[t[2] - 1]; 0`;
+      expect(proveProgram(source).map(({ name, outcome }) => [name, outcome.kind])).toEqual([
+        ["f", "proved"],
+        ["g", "proved"],
+        [mainName, "proved"],
+      ]);
     },
   );
   it("has an answer for a type that speaks of a call's result", { timeout: 60_000 }, () => {
