@@ -48,13 +48,30 @@ export interface Entry {
   readonly isSingle: boolean;
 }
 const conversion = `
-/** Integers may be numbers or bigints, and a string is the tuple of its characters. */
+/** A single character. A string is a text, which is another value: the tuple of its characters. */
+class Character {
+  constructor(text) {
+    if (typeof text !== "string" || [...text].length !== 1) throw new TypeError("This is no single character: " + String(text));
+    this.text = text;
+    Object.freeze(this);
+  }
+  toString() { return this.text; }
+}
+const char = (text) => new Character(text);
+/** Integers may be numbers or bigints. */
 const from = (x) => {
+  if (x instanceof Character) return x.text;
   if (typeof x === "bigint") return x;
   if (Number.isSafeInteger(x)) return BigInt(x);
   if (typeof x === "string") return [...x];
   if (Array.isArray(x)) return x.map(from);
-  throw new TypeError("This is no integer, text or list: " + String(x));
+  throw new TypeError("This is no integer, character, text or list: " + String(x));
+};
+/** An answer, so that it can be given to the next function. */
+const to = (x) => {
+  if (isCharacter(x)) return char(x);
+  if (!isTuple(x)) return x;
+  return x.length > 0 && isText(x) ? x.join("") : x.map(to);
 };`;
 /**
  * A module with these functions. They test what they are given, as nothing is proved of their
@@ -74,18 +91,19 @@ export function moduleOf(
     const names = Array.from({ length: arity }, (_, at) => `x${at}`);
     const given = arity === 1 ? "from(x0)" : `from([${names.join(", ")}])`;
     const call = `${exported.get(version) ?? ""}(${given})`;
-    return `const ${name}$ = (${names.join(", ")}) => ${isSingle ? call : `[...${call}]`};`;
+    return `const ${name}$ = (${names.join(", ")}) => ${isSingle ? `to(${call})` : `[...${call}].map(to)`};`;
   });
   return [
-    "// Made from a proved program. Its functions take numbers, bigints, strings and arrays, and give",
-    "// bigints, arrays and characters. What is undefined was rejected, or has no answer.",
+    "// Made from a proved program. Its functions take and give integers, as numbers or bigints, texts as",
+    '// strings, single characters as char("a"), and arrays. They give undefined for what they reject, and',
+    "// if they have no answer.",
     runtime.trim(),
     conversion.trim(),
     body,
     // The functions may use values of the program.
-    "const [first] = main();",
+    "const [first] = [...main()].slice(0, 1).map(to);",
     ...functions,
-    `export { ${[...entries.map(({ name }) => `${name}$ as ${name}`), "first as default"].join(", ")} };`,
+    `export { ${["char", ...entries.map(({ name }) => `${name}$ as ${name}`), "first as default"].join(", ")} };`,
     "",
   ].join("\n");
 }

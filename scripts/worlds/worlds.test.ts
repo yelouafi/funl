@@ -2016,6 +2016,8 @@ describe("the proved checker", () => {
           if (d := ds[i]) then { number(ds, i + 1, 10 * n + d) } else { n };
         vowel(c: char)<decides>: char := one { c = ('a' | 'e' | 'i' | 'o' | 'u'); c };
         either(n: int)<iterates>: int := (n | 0 - n);
+        first(s: string)<decides>: char := s[0];
+        louder(s: string): string := s + "!";
         number((4, 2), 0, 0)`;
       const proofs = proveProgram(source);
       expect(proofs.map(({ outcome }) => outcome.kind)).not.toContain("refused");
@@ -2034,9 +2036,35 @@ describe("the proved checker", () => {
       expect(call("digits", "ab")).toBeUndefined();
       expect(call("either", 3)).toEqual([3n, -3n]);
       expect(() => call("digit", 1.5)).toThrow(TypeError);
+      // A text and a character are different values, and each answer can be passed on.
+      expect(call("louder", call("louder", "ab"))).toBe("ab!!");
+      expect(String(call("vowel", call("first", "ab")))).toBe("a");
+      expect(call("vowel", "a")).toBeUndefined();
+      expect(call("vowel", call("char", "b"))).toBeUndefined();
+      expect(() => call("char", "ab")).toThrow(TypeError);
     });
   });
   describe("rewrites vars that stay in one function", () => {
+    it("knows what a var holds from the types of functions, and of items", () => {
+      const source = `
+        one_if(c: char): int := if (c = 'a') then { 1 } else { 0 };
+        count(s: string): int := { var n := 0; for (c: s) { set n = n + one_if(c) }; n };
+        rev(s: string): string := { var r := ""; for (c: s) { set r = (c,) + r }; r };
+        last(s: string)<decides>: char := { var l := s[0]; for (c: s) { set l = c }; l };
+        nums := type{t: tuple where for (x: t) { int[x] }};
+        turned(s: nums): nums := { var r := (); for (c: s) { set r = (c,) + r }; r };
+        (count("banana"), rev("abc"), last["abc"], turned((1, 2)))`;
+      const proofs = proveProgram(source);
+      expect(proofs.filter(({ outcome }) => outcome.kind !== "proved")).toEqual([]);
+      expect(runUntested(source, proofs, 60, false)).toMatchObject({
+        answers: [`(3, "cba", 'c', (2, 1))`],
+      });
+    });
+    it("takes a type that only calls itself", () => {
+      const source =
+        "loop(t: any)<decides> := { loop[t]; t }; f(t: loop): int := { var n := 0; set n = n + 1; n }; 0";
+      expect(() => proveProgram(source)).not.toThrow();
+    });
     const run = (program: Expression) => {
       const { status, answers } = new Machine(program).run(20_000);
       // An unknown in an answer has another number in another program.
@@ -2222,6 +2250,24 @@ describe("the proved checker", () => {
         all { f[1] }`;
       const { answers } = new Machine(withGuards(parse(source))).run(9_000);
       expect(answers.map(({ text }) => text)).toEqual(["(1, 1)"]);
+    });
+    it("tests no parameter again if its type means something else where it is written", () => {
+      // Inside of mk, idt is not the function that gives back its argument.
+      const source = `
+        nat(n: int)<decides> := { n >= 0; n };
+        idt(x: any) := x;
+        half(x: int)<decides> := { x > 10; x - 10 };
+        mk(idt: any) := ((x: int)<decides> => idt[x]);
+        says(q: mk(half)) := ((u: int)<decides> => { u = q; u });
+        f(n: int): any := if (t := says[n][5]) then { 1 } else { 0 };
+        f(15)`;
+      const { answers } = new Machine(withGuards(parse(source))).run(9_000);
+      expect(answers.map(({ text }) => text)).toEqual(["1"]);
+      const wrong = source.replace(": any := if", ": nat := if").replace("{ 1 }", "{ 0 - 1 }");
+      const outcomes = new Map(
+        proveProgram(wrong).map(({ name, outcome }) => [name, outcome.kind]),
+      );
+      expect(outcomes.get("f")).not.toBe("proved");
     });
     it("leaves a program alone that declares a name twice", () => {
       const source =

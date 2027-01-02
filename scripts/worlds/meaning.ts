@@ -2,12 +2,12 @@
 // values of the core language, so each has to be known at this point.
 import { bodySpine, freeVariables } from "../../src/ast.ts";
 import type { BuiltinName } from "../../src/ast.ts";
-import { parse } from "../../src/index.ts";
 import type { Atom, Expression } from "../../src/index.ts";
 import type { SourceRange } from "../../src/source.ts";
 import { outsideBy, place as placeTerm } from "./claims.ts";
 import type { Claim, Count, Goal, Term } from "./core.ts";
 import type { Helper } from "./loops.ts";
+import { typeFrom } from "./program.ts";
 import { Unsupported } from "./unsupported.ts";
 
 export type Lambda = Extract<Atom, { readonly kind: "lambda" }>;
@@ -235,8 +235,7 @@ function tupleOf(items: readonly (Static | Items | Value | null)[]): Value | nul
 }
 /** The core has characters. A string is a tuple of these, and `string` is what anyone could write. */
 const stringType: Static = (() => {
-  const lambda = parse("type{s: tuple where for (c: s) { char[c] }}");
-  if (lambda.kind !== "lambda") throw new Error("A type is a function.");
+  const lambda = typeFrom("type{s: tuple where for (c: s) { char[c] }}");
   return { kind: "closure", lambda, scope: new Map() };
 })();
 function staticIn(

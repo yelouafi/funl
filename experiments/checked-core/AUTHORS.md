@@ -15,8 +15,8 @@ With `--run` at the end, a program that is proved is run as well, without the te
 little or nothing, so let them say as much as you want. A call `f[x]` still tests x, as it may fail because of that. `--thorough` proves
 the program once more to find the calls where it can't, and leaves out those tests too.
 
-`--js FILE` writes a JavaScript module with your proved functions. Numbers may be given as numbers or bigints, text as strings, and tuples as
-arrays. Answers are bigints, arrays and characters. What the types reject gives `undefined`, and a function with `<iterates>` gives an array of
+`--js FILE` writes a JavaScript module with your proved functions. Numbers may be given as numbers or bigints, and answers are bigints. A text is a
+string, a single character is `char("a")`, and any other tuple is an array. What the types reject gives `undefined`, and a function with `<iterates>` gives an array of
 its answers. Functions that take functions are left out. A function that calls itself as the last thing it does can go on for as long as it
 likes. Any other recursion throws a `RangeError` after some thousand calls inside each other.
 

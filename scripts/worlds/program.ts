@@ -1,4 +1,6 @@
 // What a program is made of, and which of its types give back what they accept.
+import { bodySpine, patternNames } from "../../src/ast.ts";
+import { parse } from "../../src/index.ts";
 import type { Atom, Expression } from "../../src/index.ts";
 
 export type Lambda = Extract<Atom, { readonly kind: "lambda" }>;
@@ -29,6 +31,27 @@ export function partsOf(program: Expression): Parts {
       rest = rest.second;
     } else return { names, functions, others, last: rest };
   }
+}
+
+/**
+ * The type that a call gives, if it is written at the end of the function that is called, as in
+ * `place(h: heap) := ((p: nat)<decides> => { … })`. `functions` are all of the program.
+ */
+export function typeGivenBy(
+  made: Expression,
+  types: ReadonlyMap<string, Lambda>,
+  functions: ReadonlyMap<string, Lambda>,
+): Lambda | null {
+  const call = made.kind === "check" ? made.body : made;
+  if (call.kind !== "apply" || call.callee.kind !== "variable") return null;
+  const lambda = types.get(call.callee.name);
+  if (lambda === undefined) return null;
+  const { names: own, rest: value } = bodySpine(lambda.body, lambda.declared?.domain ?? 0);
+  let rest = value;
+  const bound = [...own, ...patternNames(lambda.parameter)];
+  for (; rest.kind === "exists"; rest = rest.body) bound.push(rest.name);
+  // A name that hides a function here means another type than it does for the caller.
+  return rest.kind === "lambda" && !bound.some((name) => functions.has(name)) ? rest : null;
 }
 
 /**
@@ -157,4 +180,19 @@ export function withParts(
       // The others have only atoms in them.
       return expression;
   }
+}
+
+/** The places of this are in another text than the program's. */
+function withoutPlaces(expression: Expression): Expression {
+  const { source: _place, ...rest } =
+    expression.kind === "lambda"
+      ? { ...expression, body: withoutPlaces(expression.body) }
+      : withParts(expression, withoutPlaces);
+  return rest;
+}
+/** A type that isn't in the program, but written by the checker. */
+export function typeFrom(source: string): Lambda {
+  const type = withoutPlaces(parse(source));
+  if (type.kind !== "lambda") throw new Error("A type that is no function.");
+  return type;
 }

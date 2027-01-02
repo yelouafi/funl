@@ -1347,6 +1347,18 @@ Nothing in the checker stands in the way, then. I still don't rewrite `alloc` by
 
 This did show a gap that had nothing to do with references. A result type that mentions `q: place(h)` was refused, as a type has to end for every q, and the test of q was only said again for the author where its type was a name, such as `nat`. Now that is done for a call too.
 
+That small change made a false proof possible, and it was in this branch for an hour. The reviewer found it. In
+
+```text
+mk(idt: any) := ((x: int)<decides> => idt[x]);
+says(q: mk(half)) := ((u: int)<decides> => { u = q; u });
+```
+
+`idt` is a parameter inside of `mk`, and there was also a function `idt` in the program, that gives back its argument. The rewriter took the one for the other, and so tested `mk(half)[q]` again for a q that `half` had already changed. That fails, a condition seemed never to hold, and the branch that goes wrong was left out. **It is the second time for this very mistake**: `erase.ts` had it before, and was fixed
+there alone. Both now use one function. The random programs had no such name, and with one in them they find the mistake in both places when it is put back: in 26 of 1,200 programs.
+
+The proof in Coq is of the core language, and this was before it. So the parts that rewrite a program are where a false proof can still come from, and each new convenience adds to them.
+
 ### Right programs, made at random
 
 Newcomers are few, and each takes hours. So a [generator](../../scripts/worlds/randomOrdinary.ts) writes programs in their style that are

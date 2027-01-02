@@ -26,19 +26,22 @@ import {
 import type { Atom, Expression } from "../../src/index.ts";
 import { isKnown, knownAfter, knownAfterCondition } from "./known.ts";
 import {
+  allKinds,
   builtin,
   isCounted,
   itemOf,
-  kindOf,
+  kindOfAll,
   kindOfItems,
+  kindOfResults,
   kindOfType,
   kindsAfter,
+  kindsInside,
   listType,
   mayFail,
-  typeFrom,
+  typeOfKind,
 } from "./kinds.ts";
 import type { Kind, Kinds } from "./kinds.ts";
-import { givesBack, namesOf } from "./program.ts";
+import { givesBack, namesOf, typeFrom } from "./program.ts";
 import type { Lambda } from "./program.ts";
 import { wholeTuple } from "./types.ts";
 
@@ -171,8 +174,14 @@ class Maker {
   readonly names: string[] = [];
   readonly functions: ReadonlyMap<string, Lambda>;
   private readonly isGivenBack = givesBack();
+  /** Of which kind the results of the program's functions are. */
+  readonly resultKinds = new Map<string, Kind>();
   constructor(functions: ReadonlyMap<string, Lambda>) {
     this.functions = functions;
+    for (const [name, lambda] of functions) {
+      const kind = kindOfResults(lambda, functions);
+      if (kind !== undefined) this.resultKinds.set(itemOf(name), kind);
+    }
   }
   fresh(name: string): string {
     return `${name}'${++this.made}`;
@@ -193,7 +202,8 @@ class Maker {
     const { names, matches, rest } = bodySpine(lambda.body, lambda.declared?.domain ?? 0);
     const own = [...names, ...patternNames(lambda.parameter)];
     const types = new Map<string, Atom>();
-    const kinds = new Map<string, Kind>();
+    const kinds = new Map(this.resultKinds);
+    for (const name of own) kinds.delete(itemOf(name));
     for (const match of matches) {
       if (match.kind !== "equal" || match.left.kind !== "variable") continue;
       const { left, right } = match;
@@ -447,10 +457,12 @@ class Body {
     const values = [start, ...valuesFor(name, body)];
     // Only a guess: a loop tests it, and if it is wrong, then nothing is proved.
     const kinds = new Map(here.kinds);
-    if (isCounted(name, body)) kinds.set(name, "int");
-    for (const kind of ["int", "tuple"] as const)
-      if (values.every((each) => kindOf(each, new Map(here.kinds).set(name, kind)) === kind))
-        kinds.set(name, kind);
+    const found = allKinds.find((kind) => {
+      const inside = kindsInside(body, new Map(here.kinds).set(name, kind));
+      return kindOfAll(values, inside) === kind;
+    });
+    const kind = found ?? (isCounted(name, body) ? "int" : undefined);
+    if (kind !== undefined) kinds.set(name, kind);
     const vars = new Map(here.vars).set(name, own);
     return { first, here: { ...here, vars, kinds, known: afterStep(first, here.known) } };
   }
@@ -543,7 +555,7 @@ class Body {
         ...(listed === undefined || of === list ? [] : [test(listed, of)]),
         ...values.flatMap((value, which) => {
           const kind = kinds[which];
-          return kind === undefined ? [] : [test(builtin(kind), value)];
+          return kind === undefined ? [] : [test(typeOfKind(kind), value)];
         }),
       ];
       const [first, ...others] = [...tests, made];
@@ -580,9 +592,7 @@ class Body {
         type: listed ?? typeOf(items) ?? builtin("tuple"),
       })),
       ...namesInAtom(index).map((name) => ({ name, type: typeFrom("type{i: int where i >= 0}") })),
-      ...given
-        .flatMap(namesInAtom)
-        .map((name, at) => ({ name, type: builtin(kinds[at] ?? "any") })),
+      ...given.flatMap(namesInAtom).map((name, at) => ({ name, type: typeOfKind(kinds[at]) })),
     ];
     for (const name of namesInAtom(callee))
       maker.add(name, functionOf(parameters, made, isSure ? "succeeds" : "decides"));
@@ -642,7 +652,7 @@ export function withoutVars(program: Expression): Expression {
     };
     const made = inProgram(program, {
       vars: new Map(),
-      kinds: new Map(),
+      kinds: maker.resultKinds,
       known: new Set(functions.keys()),
       where: "single",
     });

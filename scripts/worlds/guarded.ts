@@ -9,7 +9,7 @@
  */
 import { bodySpine, exists, freeVariables, patternNames, sequence } from "../../src/ast.ts";
 import type { Atom, Expression } from "../../src/index.ts";
-import { givesBack, partsOf } from "./program.ts";
+import { givesBack, partsOf, typeGivenBy } from "./program.ts";
 import type { Lambda } from "./program.ts";
 
 /** `n = nat[n']` at the start of a function: `test` is then `nat[n]`. */
@@ -21,9 +21,9 @@ interface Parameter {
 
 /** The test of an argument by a type: `nat[n']`, or `exists t { t = place(h); t[p'] }` for `p: place(h)`. */
 interface Tested {
-  /** What tests it, and what gives that type, as `place`. */
+  /** What tests it, and the call that gives that type, as `place(h)`. */
   readonly callee: Atom;
-  readonly maker: Atom | null;
+  readonly maker: Expression | null;
   readonly of: (callee: Atom, argument?: Atom) => Expression;
 }
 function testedBy(match: Expression): Tested | null {
@@ -47,16 +47,8 @@ function testedBy(match: Expression): Tested | null {
     ...match,
     body: { kind: "sequence", first, second: { ...second, callee, argument } },
   });
-  return { callee: second.callee, maker: making.callee, of };
+  return { callee: second.callee, maker: making, of };
 }
-/** The type that a function gives, as `place` in `place(h: heap) := ((p: nat)<decides> => { … })`. */
-function typeGivenBy(maker: Atom, types: ReadonlyMap<string, Lambda>): Lambda | null {
-  const lambda = maker.kind === "variable" ? types.get(maker.name) : maker;
-  if (lambda?.kind !== "lambda") return null;
-  const { rest } = bodySpine(lambda.body, lambda.declared?.domain ?? 0);
-  return rest.kind === "lambda" ? rest : null;
-}
-
 export function withGuards(program: Expression): Expression {
   const { names, functions } = partsOf(program);
   // A name that is declared again further in means something else from there on.
@@ -102,7 +94,7 @@ export function withGuards(program: Expression): Expression {
       const type = callee.kind === "lambda" ? guarded(callee, parameters) : callee;
       const isAny = callee.kind === "builtin" && callee.name === "any";
       const named = callee.kind === "variable" ? types.get(callee.name) : callee;
-      const meaning = maker === null ? callee : typeGivenBy(maker, types);
+      const meaning = maker === null ? callee : typeGivenBy(maker, types, functions);
       const lambda = maker === null ? named : meaning;
       const isMany = lambda?.kind === "lambda" && lambda.declared?.effect === "iterates";
       if (!isAny && !isMany && meaning !== null && isGivenBack(meaning, types)) {

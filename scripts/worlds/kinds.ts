@@ -2,77 +2,136 @@
  * What the values of a var seem to be, for the function that `vars.ts` makes of a loop. All of this is
  * a guess: the function tests its arguments, so if one is wrong, then the program isn't proved.
  */
-import { subexpressions } from "../../src/ast.ts";
-import { parse } from "../../src/index.ts";
+import { bodySpine, subexpressions } from "../../src/ast.ts";
 import type { Atom, Expression } from "../../src/index.ts";
+import { typeFrom } from "./program.ts";
 import type { Lambda } from "./program.ts";
 import { wholeTuple } from "./types.ts";
 
 /** What a var is at all times, if that is easy to see. */
-export type Kind = "int" | "tuple";
+export const allKinds = ["int", "char", "numbers", "string", "tuple"] as const;
+export type Kind = (typeof allKinds)[number];
 export type Kinds = ReadonlyMap<string, Kind>;
-export const builtin = (name: "int" | "tuple" | "any"): Atom => ({ kind: "builtin", name });
-/** A type that is written here. */
-export function typeFrom(source: string): Atom {
-  const type = parse(source);
-  if (type.kind !== "lambda") throw new Error("A type that is no function.");
-  return type;
-}
-/** What the kind of a tuple's items is kept under. No name looks like this. */
+export const builtin = (name: Exclude<Kind, "numbers"> | "any"): Atom => ({
+  kind: "builtin",
+  name,
+});
+/** The test that x is of this kind. */
+const testOf = (kind: Kind | undefined, x: string): string =>
+  kind === "numbers" ? `tuple[${x}]; for (n: ${x}) { int[n] }` : `${kind ?? "any"}[${x}]`;
+/** What a value of this kind is accepted by. */
+export const typeOfKind = (kind: Kind | undefined): Atom =>
+  kind === "numbers"
+    ? typeFrom("type{xs: tuple where for (x: xs) { int[x] }}")
+    : builtin(kind ?? "any");
+/** What the items are of all tuples of this kind, and the other way around. */
+const kindOfItem = (kind: Kind | undefined): Kind | undefined =>
+  kind === "string" ? "char" : kind === "numbers" ? "int" : undefined;
+const listOf = (item: Kind | undefined): Kind =>
+  item === "char" ? "string" : item === "int" ? "numbers" : "tuple";
+const isTuple = (kind: Kind | undefined): boolean =>
+  kind === "tuple" || kindOfItem(kind) !== undefined;
+/** What the kind of a tuple's items, or of a function's results, is kept under. No name looks like this. */
 export const itemOf = (name: string): string => `${name}[]`;
+const isEmpty = (value: Expression): boolean => value.kind === "tuple" && value.items.length === 0;
+/** Of which kind two tuples are that are joined, or the sum of two numbers. */
+function kindOfSum(left: Kind | undefined, right: Kind | undefined): Kind | undefined {
+  if (left === right) return left;
+  if (isTuple(left) || isTuple(right)) return "tuple";
+  return left ?? right;
+}
+/** Of which kind all of these are. `()` is of each kind of tuples. */
+export function kindOfAll(values: readonly Expression[], kinds: Kinds): Kind | undefined {
+  const others = values.filter((value) => !isEmpty(value));
+  const found = new Set(others.map((value) => kindOf(value, kinds)));
+  const [kind = "tuple"] = found;
+  if ([...found].every(isTuple)) return found.size === 1 ? kind : "tuple";
+  return found.size === 1 && others.length === values.length ? kind : undefined;
+}
 /** Of which kind a value seems to be, if the vars and other names are of these kinds. */
 export function kindOf(expression: Expression, kinds: Kinds): Kind | undefined {
   switch (expression.kind) {
     case "integer":
       return "int";
-    case "tuple":
+    case "char":
+      return "char";
+    case "tuple": {
+      const found = new Set(expression.items.map((item) => kindOf(item, kinds)));
+      const [item] = found;
+      return found.size === 1 ? listOf(item) : "tuple";
+    }
     case "for":
+      return listOf(kindOf(expression.body, kindsAfter(expression.condition, kinds)));
     case "all":
       return "tuple";
     case "current":
     case "variable":
       return kinds.get(expression.name);
-    case "arithmetic":
-      return expression.operator === "+"
-        ? (kindOf(expression.left, kinds) ?? kindOf(expression.right, kinds))
-        : "int";
+    case "arithmetic": {
+      const { operator, left, right } = expression;
+      if (operator !== "+") return "int";
+      if (isEmpty(left)) return kindOf(right, kinds);
+      return isEmpty(right)
+        ? kindOf(left, kinds)
+        : kindOfSum(kindOf(left, kinds), kindOf(right, kinds));
+    }
     case "apply": {
       const { callee } = expression;
       if (callee.kind === "builtin") return kindOfType(callee);
-      return callee.kind === "variable" ? kinds.get(itemOf(callee.name)) : undefined;
+      if (callee.kind !== "variable" && callee.kind !== "current") return undefined;
+      const { name } = callee;
+      return kinds.get(itemOf(name)) ?? kindOfItem(kinds.get(name));
     }
     case "equal":
       return kindOf(expression.right, kinds);
-    case "choice": {
-      const kind = kindOf(expression.left, kinds);
-      return kind === kindOf(expression.right, kinds) ? kind : undefined;
-    }
+    case "choice":
+      return kindOfAll([expression.left, expression.right], kinds);
     case "exists":
     case "check":
       return kindOf(expression.body, kinds);
     case "sequence":
-      return kindOf(expression.second, kinds);
-    case "if": {
-      const kind = kindOf(expression.thenBody, kinds);
-      return kind === kindOf(expression.elseBody, kinds) ? kind : undefined;
-    }
+      return kindOf(expression.second, kindsAfter(expression.first, kinds));
+    case "if":
+      return kindOfAll([expression.thenBody, expression.elseBody], kinds);
     default:
       return undefined;
   }
 }
+/** What is left to look into inside of a type: not the type itself, as it may be recursive. */
+const functionsIn = (
+  type: Expression,
+  functions: ReadonlyMap<string, Lambda>,
+): ReadonlyMap<string, Lambda> =>
+  type.kind === "variable"
+    ? new Map([...functions].filter(([name]) => name !== type.name))
+    : functions;
 /** Of which kind the values are that a type accepts: `type{n: int where …}` starts with `int[u]`. */
-export function kindOfType(type: Atom, functions?: ReadonlyMap<string, Lambda>): Kind | undefined {
-  if (type.kind === "builtin")
-    return type.name === "int" ? "int" : type.name === "tuple" ? "tuple" : undefined;
-  const lambda = type.kind === "variable" ? functions?.get(type.name) : type;
+export function kindOfType(
+  type: Atom,
+  functions: ReadonlyMap<string, Lambda> = new Map(),
+): Kind | undefined {
+  if (type.kind === "builtin") return allKinds.find((kind) => kind === type.name);
+  const lambda = type.kind === "variable" ? functions.get(type.name) : type;
   if (lambda?.kind !== "lambda" || lambda.parameter.kind !== "name") return undefined;
-  return tested(lambda.body, lambda.parameter.name, functions);
+  const others = functionsIn(type, functions);
+  const kind = tested(lambda.body, lambda.parameter.name, others);
+  return kind === "tuple" ? listOf(kindOfItems(lambda, others)) : kind;
+}
+/** Of which kind a function's results are, if their type is declared. */
+export function kindOfResults(
+  lambda: Lambda,
+  functions: ReadonlyMap<string, Lambda>,
+): Kind | undefined {
+  let { rest } = bodySpine(lambda.body, lambda.declared?.domain ?? 0);
+  while (rest.kind === "exists" || rest.kind === "sequence")
+    rest = rest.kind === "exists" ? rest.body : rest.second;
+  return rest.kind === "ascription" ? kindOfType(rest.type, functions) : undefined;
 }
 /** Of which kind this says that a name is: `int[x]`. */
 function tested(
   part: Expression,
   name: string,
-  functions?: ReadonlyMap<string, Lambda>,
+  functions: ReadonlyMap<string, Lambda>,
 ): Kind | undefined {
   if (part.kind === "apply" && part.argument.kind === "variable" && part.argument.name === name)
     return kindOfType(part.callee, functions);
@@ -85,9 +144,10 @@ export function kindOfItems(
 ): Kind | undefined {
   const lambda = type.kind === "variable" ? functions.get(type.name) : type;
   if (lambda === undefined || lambda.kind === "builtin") return undefined;
+  const others = functionsIn(type, functions);
   const item = lambda.kind === "for" ? wholeTuple(lambda.condition)?.name : undefined;
-  if (lambda.kind === "for" && item !== undefined) return tested(lambda.body, item, functions);
-  return firstOf(subexpressions(lambda), (inner) => kindOfItems(inner, functions));
+  if (lambda.kind === "for" && item !== undefined) return tested(lambda.body, item, others);
+  return firstOf(subexpressions(lambda), (inner) => kindOfItems(inner, others));
 }
 function firstOf<Item, Found>(
   items: readonly Item[],
@@ -99,6 +159,9 @@ function firstOf<Item, Found>(
   }
   return undefined;
 }
+/** The same for all names that are given a value inside of this, if no two of them are alike. */
+export const kindsInside = (body: Expression, kinds: Kinds): Kinds =>
+  subexpressions(body).reduce((found, part) => kindsInside(part, found), kindsAfter(body, kinds));
 /** Of which kinds the names are that a condition gives a value, as far as that is easy to see. */
 export function kindsAfter(condition: Expression, kinds: Kinds): Kinds {
   if (condition.kind === "exists") return kindsAfter(condition.body, kinds);
@@ -112,7 +175,7 @@ export function kindsAfter(condition: Expression, kinds: Kinds): Kinds {
 export function listType(kinds: readonly (Kind | undefined)[]): Atom {
   if (kinds.length === 0) return builtin("tuple");
   const names = kinds.map((_, at) => `x${at}`);
-  const tests = kinds.map((kind, at) => `${kind ?? "any"}[x${at}]`).join("; ");
+  const tests = kinds.map((kind, at) => testOf(kind, `x${at}`)).join("; ");
   const body =
     kinds.length === 1
       ? tests.replaceAll("x0", "x")

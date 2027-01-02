@@ -20,6 +20,8 @@ const types = `
   first(x: single, y: int): int := x + y;
   given(x: any, y: int): single := x;
   mk(k: int) := ((n: int) => n);
+  less(n: int)<decides> := { n > 1; n - 2 };
+  by(pos: any) := ((n: int)<decides> => pos[n]);
   more(k: int) := ((n: int) => n + k);
   hidden(n: int where (mk := more)): mk(1) := n;
   sign(n: int): int := ({ n < 2; 0 - n } | { n >= 2; n });
@@ -38,7 +40,12 @@ export function programForErasing(below: Random): string {
       "low",
       "twice",
       "cut",
+      // A type that a function gives, also one with a parameter that hides the function pos.
+      "over(0)",
+      "by(less)",
+      "by(pos)",
       ...names.slice(0, 1).map((name) => `over(${name})`),
+      ...names.slice(0, 2).map((name) => `type{u: int where ${name} = ${name}}`),
     );
 
   /** An integer. */

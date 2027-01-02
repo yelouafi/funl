@@ -12,7 +12,7 @@
  */
 import { bodySpine, exists, freeVariables, patternNames, variable } from "../../src/ast.ts";
 import type { Expression } from "../../src/index.ts";
-import { givesBack, namesOf, partsOf } from "./program.ts";
+import { givesBack, namesOf, partsOf, typeGivenBy } from "./program.ts";
 import { isKnown, knownAfter, knownAfterCondition } from "./known.ts";
 import type { Lambda } from "./program.ts";
 
@@ -87,20 +87,6 @@ export function withoutTests(
   };
 
   const isGivenBack = givesBack();
-  /** The function that a call gives, if it is written at the end of the one that is called. */
-  const givenBy = (made: Expression, types: ReadonlyMap<string, Lambda>): Lambda | null => {
-    const call = made.kind === "check" ? made.body : made;
-    if (call.kind !== "apply" || call.callee.kind !== "variable") return null;
-    const lambda = types.get(call.callee.name);
-    if (lambda === undefined) return null;
-    const { names: own, rest: value } = bodySpine(lambda.body, lambda.declared?.domain ?? 0);
-    let rest = value;
-    const bound = [...own, ...patternNames(lambda.parameter)];
-    for (; rest.kind === "exists"; rest = rest.body) bound.push(rest.name);
-    // A name that hides a function here means another type than it does for the caller.
-    return rest.kind === "lambda" && !bound.some((name) => functions.has(name)) ? rest : null;
-  };
-
   /**
    * Rewrite an expression. `here` is what names mean here, and `live` are the names that are used
    * outside of it. Those that a condition declares may be among them, as the branch after it uses
@@ -265,7 +251,7 @@ export function withoutTests(
       const { first } = rest;
       const given =
         first.kind === "equal" && first.left.kind === "variable"
-          ? givenBy(first.right, types)
+          ? typeGivenBy(first.right, types, functions)
           : null;
       const inner = new Map(types);
       if (given !== null && first.kind === "equal" && first.left.kind === "variable")
