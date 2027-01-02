@@ -622,23 +622,80 @@ function isSingle(goal: Goal): boolean {
       return true;
   }
 }
+const orOf = (ways: readonly Goal[]): Goal =>
+  ways.reduceRight<Goal>((right, left) => ({ kind: "or", left, right }), { kind: "no" });
+/**
+ * In how many ways a condition can have no answer. Each way through its choices has a reason of its own
+ * then, so with 7 ways that compare three things each these are more than 2,000 worlds to look at. And
+ * there are none if one of the ways compares nothing.
+ */
+function worldsWithout(goals: readonly Goal[], known: Known): number {
+  const at = goals.findIndex((goal) => goal.kind === "or");
+  const either = goals[at];
+  if (either?.kind !== "or") return testsIn(goals, known);
+  const without = (goal: Goal): number => worldsWithout(replace(goals, at, steps(goal)), known);
+  return Math.min(mostWorlds + 1, without(either.left) * without(either.right));
+}
+/** How many of these goals may turn out false, about. */
+function testsIn(goals: readonly Goal[], before: Known): number {
+  const known = new Set(before);
+  const define = (place: number): number => {
+    const isTest = known.has(place);
+    known.add(place);
+    return Number(isTest);
+  };
+  return goals.reduce((tests, goal) => {
+    switch (goal.kind) {
+      case "same": {
+        const isTest = known.has(goal.left) && known.has(goal.right);
+        for (const place of [goal.left, goal.right]) known.add(place);
+        return tests + Number(isTest);
+      }
+      case "literal":
+      case "letter":
+        return tests + define(goal.place);
+      case "pack": {
+        // To compare a tuple is to compare its items.
+        const isNew = define(goal.place) === 0;
+        const compared = goal.items.reduce((sum, item) => sum + define(item), 0);
+        return isNew ? tests : tests + 1 + compared;
+      }
+      case "item": {
+        const isWritten = writtenItems(goals, goal.tuple) !== null;
+        return tests + define(goal.result) + Number(!isWritten);
+      }
+      case "yes":
+      case "called":
+      case "arithmetic":
+        return tests;
+      default:
+        return tests + 1;
+    }
+  }, 0);
+}
+/** With more worlds than this each way through a condition is a helper of its own. */
+const mostWorlds = 1_000;
+/** But not with so few ways: in a helper nobody knows what the values are that it is given. */
+const fewWays = 4;
+const isLookedAtApart = (goals: readonly Goal[], known: Known): boolean =>
+  choicesIn(all(goals)) > fewWays && worldsWithout(goals, known) > mostWorlds;
 /** How many ways there are through the choices of a goal: 12 for `(1 | 2 | 3), (1 | 2 | 3 | 4)`. */
-function waysThrough(goal: Goal): number {
+export function choicesIn(goal: Goal): number {
   switch (goal.kind) {
     case "or":
-      return waysThrough(goal.left) + waysThrough(goal.right);
+      return choicesIn(goal.left) + choicesIn(goal.right);
     case "and":
-      return goal.goals.reduce((ways, each) => ways * waysThrough(each), 1);
+      return goal.goals.reduce((ways, each) => ways * choicesIn(each), 1);
     case "if":
-      return Math.max(waysThrough(goal.thenGoal), waysThrough(goal.elseGoal));
+      return Math.max(choicesIn(goal.thenGoal), choicesIn(goal.elseGoal));
     default:
       return 1;
   }
 }
 /** Whether goals choose among many values and then test what they chose. */
 const isSearchOfMany = (goals: readonly Goal[]): boolean =>
-  goals.some((goal) => !isEquation(goal) && waysThrough(goal) === 1) &&
-  !isListed(waysThrough(all(goals)));
+  goals.some((goal) => !isEquation(goal) && choicesIn(goal) === 1) &&
+  !isListed(choicesIn(all(goals)));
 /** Goals before a search, apart from equations that wait for what it finds. */
 function divide(before: readonly Goal[], known: Known) {
   const { known: inside, waiting } = flow(before, known);
@@ -1205,12 +1262,23 @@ class Lowering {
       { kind: "arithmetic", operator: "+", left, right, result: whole },
     ]);
   }
-  /** A helper with the answers of a goal. */
-  private answers(goal: Goal, outputs: readonly number[], own: number, known: Known) {
+  /** A helper with the answers of a goal, which is lowered in there by `inside`. */
+  private answers(
+    goal: Goal,
+    outputs: readonly number[],
+    own: number,
+    known: Known,
+    inside: (
+      inner: Lowering,
+      goals: readonly Goal[],
+      to: (place: number) => number,
+      inputs: number,
+    ) => Goal = (inner, goals, _, inputs) => inner.sequence(goals, upTo(inputs)),
+  ) {
     const scope = this.scopeOf([goal], own, known, outputs);
     const { captured, inputs, rename } = scope;
     const { inner, to } = rename(inputs + 1);
-    const moved = inner.sequence(steps(move(goal, to)), upTo(inputs));
+    const moved = inside(inner, steps(move(goal, to)), to, inputs);
     const helper = {
       inputs,
       captured,
@@ -1264,6 +1332,38 @@ class Lowering {
     return [...goals, same(whole, left)];
   }
 
+  /** The first answer of goals with many ways through their choices, with a helper for each way. */
+  private firstOfEach(
+    goals: readonly Goal[],
+    outputs: readonly number[],
+    own: number,
+    known: Known,
+  ): Goal {
+    const at = goals.findIndex((goal) => goal.kind === "or");
+    const either = goals[at];
+    // What is found by a search before a choice comes first.
+    const isSplit = either?.kind === "or" && planFor(goals, known).kind !== "search";
+    const ways = (goal: Goal): readonly Goal[] => replace(goals, at, steps(goal));
+    const { callee, captured } = isSplit
+      ? this.answers(
+          { kind: "or", left: all(ways(either.left)), right: all(ways(either.right)) },
+          outputs,
+          own,
+          known,
+          (inner, [both], to, inputs) => {
+            if (both?.kind !== "or") throw new Error("A choice was taken apart.");
+            const branch = (goal: Goal): Goal =>
+              inner.firstOfEach(steps(goal), outputs.map(to), inputs + 1, upTo(inputs));
+            return { kind: "or", left: branch(both.left), right: branch(both.right) };
+          },
+        )
+      : this.answers(all(goals), outputs, own, known);
+    const first = this.fresh();
+    return all([
+      { kind: "call", callee, args: [...captured, first], take: "first" },
+      joined(first, outputs),
+    ]);
+  }
   /** The goals of a condition, of which only the first answer matters. */
   private condition(written: readonly Goal[], known: Known, own: number, reader: Goal): Goal {
     const goals = whenKnown(written, known, this.shared.orders);
@@ -1271,6 +1371,8 @@ class Lowering {
     const read = placesIn(reader);
     const outputsOf = (used: readonly Goal[]) =>
       [...placesIn(all(used))].filter((place) => read.has(place) && !known.has(place));
+    if (plan.kind !== "search" && isLookedAtApart(goals, known))
+      return this.firstOfEach(goals, outputsOf(goals), own, known);
     if (this.givesSeveral(goals)) {
       const outputs = outputsOf(goals);
       const { callee, captured } = this.answers(all(goals), outputs, own, known);
@@ -1293,13 +1395,11 @@ class Lowering {
         const listed = this.listed(goals, plan, known);
         if (listed !== null && listed.goals.length <= mostListed) {
           const { ready, inside } = listed;
+          const written = orOf(listed.goals.map(all));
+          if (isLookedAtApart([...ready, written], known))
+            return this.firstOfEach([...ready, written], outputsOf(goals), own, known);
           const ways = listed.goals.map((each) => this.condition(each, inside, own, reader));
-          const none: Goal = { kind: "no" };
-          const choice = ways.reduceRight<Goal>(
-            (right, left) => ({ kind: "or", left, right }),
-            none,
-          );
-          return all([this.sequence(ready, known), choice]);
+          return all([this.sequence(ready, known), orOf(ways)]);
         }
         if (!before.every(isEquation) || !known.has(plan.item.tuple)) {
           const { inside, waiting, ready } = divide(before, known);
@@ -1666,5 +1766,45 @@ export function lower(
     backwards,
     ahead,
   });
-  return { body: lowering.sequence(steps(body), known), helpers };
+  const lowered = lowering.sequence(steps(body), known);
+  // Places of the function itself stay, as its names are known by them.
+  const numbered = withoutGaps(name, lowered, next, helpers);
+  return helpers.reduce(
+    (made, helper, at) => {
+      const own = withoutGaps(helper.name, helper.body, helper.inputs + 1, made.helpers);
+      const helpers = own.helpers.map((each, other) =>
+        other === at ? { ...each, body: own.body } : each,
+      );
+      return { body: made.body, helpers };
+    },
+    { body: numbered.body, helpers: numbered.helpers },
+  );
+}
+/**
+ * The places from `first` on, numbered one after the other in the same order, here and where helpers say
+ * what they are given. Each search within another doubles the numbers, and the checker keeps a list as
+ * long as the highest. The order has to stay, as a construct has all places from `own` on for itself.
+ */
+function withoutGaps(
+  name: string,
+  body: Goal,
+  first: number,
+  helpers: readonly Helper[],
+): { readonly body: Goal; readonly helpers: readonly Helper[] } {
+  const used = new Set<number>();
+  move(body, (place) => {
+    used.add(place);
+    return place;
+  });
+  for (const { caller, captured } of helpers)
+    if (caller === name) for (const place of captured) used.add(place);
+  const ordered = [...used].filter((place) => place >= first).sort((a, b) => a - b);
+  const numbers = new Map(ordered.map((place, at) => [place, first + at]));
+  const to = (place: number): number => numbers.get(place) ?? place;
+  return {
+    body: move(body, to),
+    helpers: helpers.map((helper) =>
+      helper.caller === name ? { ...helper, captured: helper.captured.map(to) } : helper,
+    ),
+  };
 }

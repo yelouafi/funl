@@ -954,7 +954,11 @@ export function explain(source: string, proof: Proof, proofs: readonly Proof[]):
     const { cases, measure } = outcome;
     const said = `${title}: proved to end without getting stuck${emptyText(source, proof, definition, unprovedCallee(proof, proofs), proofs)}`;
     if (name === mainName) return said;
-    const smaller = measure.map((term) => termText(term, names)).join(", then ");
+    // From a case with a higher rank a call may go to one with a lower, and never back.
+    const side = cases.find(({ rank }) => rank === 0)?.needs.slice(-1) ?? [];
+    const ranked =
+      side.length === 0 ? [] : [`first by getting to ${wordsOf(side, names).join(" and ")}`];
+    const smaller = [...ranked, ...measure.map((term) => termText(term, names))].join(", then ");
     return [
       said,
       ...provedText(cases, names, definition),

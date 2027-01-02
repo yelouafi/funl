@@ -119,6 +119,8 @@ export interface Case {
   readonly gives: Conditions;
   /** The part of `gives` that nobody declared. */
   readonly found: Conditions;
+  /** A call may go from a case to one with a lower rank, whatever else gets smaller. */
+  readonly rank?: number;
 }
 export interface Refusal {
   readonly complaint: Complaint;
@@ -247,22 +249,31 @@ function check(library: Library, proposals: readonly Proposal[], depths: Depths)
   const promiseOf = (
     layout: Layout,
     measure: readonly Term[],
-    { needs, count, gives, found }: Case,
+    { needs, count, gives, found, rank }: Case,
   ): CorePromise => {
     const to = toLayout(layout);
+    const ranked = rank === undefined ? [] : [constant(BigInt(rank))];
     return {
       inputs: patternOf(inputCount(layout)),
       needs: [...isMeant(layout), ...moveAll(needs, to)],
       count,
       gives: moveAll([...gives, ...found], to),
-      measure: measure.flatMap((term) => moveTerm(term, to) ?? []),
+      measure: [...ranked, ...measure.flatMap((term) => moveTerm(term, to) ?? [])],
     };
   };
   const none: readonly Case[] = [];
   const isEnough = new Set<Case>();
   let current = proposals.map(({ rejected, ...proposal }, at) => {
     const layout = layouts[at] ?? alone(proposal.member);
-    const never = rejected.map((needs): Case => ({ needs, count: "never", gives: [], found: [] }));
+    const rank = Math.max(...proposal.cases.map((each) => each.rank ?? 0));
+    const isRanked = proposal.cases.some((each) => each.rank !== undefined);
+    const never = rejected.map((needs): Case => ({
+      needs,
+      count: "never",
+      gives: [],
+      found: [],
+      ...(isRanked ? { rank } : {}),
+    }));
     return { ...proposal, layout, never, passing: none };
   });
   const promisesNow = () =>
@@ -1205,6 +1216,11 @@ interface Split {
   readonly depths: Depths;
   /** Prove only what is declared, without any guesses. */
   readonly isBare?: true;
+  /**
+   * A number of which the side from 0 up is proved first. The other side may then hand over to it, as in
+   * `if (n < 0) then { "-" + show[0 - n] } else { … show[n / 10] … }`, where nothing gets smaller.
+   */
+  readonly side?: Term;
 }
 /** How deep types and calls are looked into, as a relation says it. */
 interface Depths {
@@ -1339,11 +1355,22 @@ function proveGroup(
           accepts.length > 1
             ? [...ofWays, ...ofItems, ...asType, ...declared]
             : [...ofWays, ...ofItems, ...inside, ...declared, ...asType];
+        const { side } = split;
+        const ranked =
+          side === undefined
+            ? cases
+            : [
+                ...accepts.map((each) => ({
+                  ...caseOf([...each, atMost(constant(0n), side)], count),
+                  rank: 0,
+                })),
+                ...cases.map((each) => ({ ...each, rank: 1 })),
+              ];
         const ways = rejections(accepts);
         const isTried =
           withGuesses && count !== "never" && ways !== null && ways.length <= mostRejections;
         const rejected = isTried ? ways : [];
-        return { member, cases, rejected, measure: measure[at] ?? [] };
+        return { member, cases: ranked, rejected, measure: measure[at] ?? [] };
       }
       const relied = needs.get(name) ?? [];
       const apart =
@@ -1570,6 +1597,10 @@ function proveTogether(
     const next = proveWith(definitions, before, { ...whole, ways: true });
     if (!failed(next)) return next;
   }
+  for (const side of sidesOf(definitions, first)) {
+    const next = proveWith(definitions, before, { ...whole, side });
+    if (!failed(next)) return next;
+  }
   if (definitions.some(({ helpers }) => helpers.length > 0))
     for (const loops of [0, 1] as const) {
       const next = proveWith(definitions, before, { ...whole, loops });
@@ -1624,6 +1655,19 @@ function proveTogether(
     }
   }
   return first;
+}
+/** The numbers of which each side may have to be proved for itself: see `Split`. */
+function sidesOf(definitions: readonly Definition[], { proofs }: Proved): readonly Term[] {
+  const [only, ...others] = definitions;
+  if (only === undefined || others.length > 0) return [];
+  if (only.takesAnything === true || only.accepts.length !== 1) return [];
+  const isEndless = proofs.some(
+    ({ outcome }) => outcome.kind === "refused" && outcome.complaint.reason === "NotSmaller",
+  );
+  const needs = common(only.accepts);
+  const has = (wanted: Claim): boolean => needs.some((claim) => same(claim, wanted));
+  const isOpen = (of: Term): boolean => has(integer(of)) && !has(atMost(constant(0n), of));
+  return isEndless ? upTo(only.arity).map(place).filter(isOpen) : [];
 }
 /**
  * To fail at one depth takes longer than to succeed at the next, so look at few cases of each first.

@@ -66,6 +66,12 @@ export function programWithVars(below: Random): string {
           `${item}: ${list(here)}; ${test(inside)}`,
           `${item}: ${list(here)}; ${test(here)}; ${test(inside)}`,
           `${item} := (${value(here)} | ${value(here)}); ${test(inside)}`,
+          // A constant of the program, and a part of a constant.
+          `${item}: row`,
+          `${item}: row; ${test(here)}; ${test(inside)}`,
+          `${item}: rows[${below(3)}]`,
+          `line: rows; ${item} := line[${below(3)}]`,
+          `(${item}: int, other: int) = rows[j: int]; ${test(inside)}`,
         );
         // Of a loop's result only some item is used, as sums need numbers.
         const loop = `for (${range}) { ${block(inside, depth - 1, mayFail)} }`;
@@ -135,6 +141,7 @@ export function programWithVars(below: Random): string {
     small(a: int)<decides> := if (a < 3) then { a } else { fail };
     item(a: int)<decides>: int := (3, 4)[a];
     h(a: int)<decides>: int := { var t := 1; b := (3, 4)[a]; set t = t + b; t };
+    row := (2, 0, 3); rows := ((1, 2), (4, 0), (3, 3));
     f(n: int): any := ${body(false)};
     g(n: int)<${pick("decides", "iterates")}>: any := ${body(true)};
     n := ${below(4)}; ${below(6) === 0 ? "k := (1 | 2);" : ""} var x := 0; var y := 1;

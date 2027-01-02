@@ -18,8 +18,9 @@ import { alone } from "./groups.ts";
 import type { Layout } from "./groups.ts";
 import { bind, isMadeType, namesIn, scopeOf, scopes, without } from "./meaning.ts";
 import type { Conditions, Definition, Scope } from "./meaning.ts";
+import { callsIn } from "./loops.ts";
 import { mainName } from "./translate.ts";
-import { notConfirmed } from "./prove.ts";
+import { notConfirmed, tooLong } from "./prove.ts";
 import type { Proof } from "./prove.ts";
 
 const atom = (value: Value): Atom => {
@@ -728,6 +729,40 @@ export function compare(source: string, proof: Proof, most = 200): Comparison {
     }
   }
   return { runs, problems, unfinished };
+}
+
+/**
+ * Where the core has answers for a call and the Machine has others, or is stuck. It is asked of what isn't
+ * proved too, as it is the translation that is wrong then, and a proof would be false. What calls a function
+ * that isn't covered is left out, as another body stands for that one.
+ */
+export function mistranslated(source: string, proof: Proof, most = 30): readonly string[] {
+  const { name, definition, code, layout, outcome } = proof;
+  if (definition === undefined || layout === undefined) return [];
+  if (outcome.kind === "unsupported" && outcome.what !== tooLong) return [];
+  const reached = new Set(code.slice(0, 1).map((relation) => relation.name));
+  for (const each of reached) {
+    const relation = code.find((other) => other.name === each);
+    if (relation === undefined) return [];
+    if (relation.body.kind === "no" && relation.promises.length === 0) return [];
+    for (const callee of callsIn(relation.body)) reached.add(callee);
+  }
+  if (definition.assumed.length > 0 || definition.special !== undefined) return [];
+  const problems: string[] = [];
+  let calls = name === mainName ? 1 : most;
+  for (const args of rowsOf(samplesFor(code), definition.arity)) {
+    if (calls-- <= 0) break;
+    const core = coreRun(proof, args);
+    if ("stopped" in core) continue;
+    const { steps: _, ...machine } = machineRun(source, definition, args);
+    if (isGivenUp(machine)) continue;
+    const expected = "answers" in machine ? machine.answers.join(" | ") : machine.stopped;
+    if (expected !== core.answers.join(" | ") || !("answers" in machine))
+      problems.push(
+        `${name}[${args.map(valueText).join(", ")}]: Machine ${expected}, core ${core.answers.join(" | ")}`,
+      );
+  }
+  return problems;
 }
 
 /** The names of the functions that are proved as they are written, for every call. */

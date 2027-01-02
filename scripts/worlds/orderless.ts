@@ -13,10 +13,16 @@ export function isOrderless(
   scope: Scope,
   running: readonly Lambda[] = [],
 ): boolean {
-  // Without a value to go by, a recursion may not end.
-  if (running.includes(lambda)) return false;
+  if (lambda.parameter.kind !== "name") return false;
+  const own = lambda.parameter.name;
   const inside = [...running, lambda];
-  const isFineCall = (callee: Atom, locals: ReadonlySet<string>): boolean => {
+  /**
+   * Without a value to go by, a recursion may not end. But behind an `if` or a loop that first asks for
+   * the parameter it doesn't even start.
+   */
+  const isEnding = (callee: Lambda, isGuarded: boolean): boolean =>
+    isGuarded || !inside.includes(callee);
+  const isFineCall = (callee: Atom, locals: ReadonlySet<string>, isGuarded: boolean): boolean => {
     if (callee.kind === "builtin") return callee.name !== "type";
     if (callee.kind === "lambda") return isOrderless(callee, scope, inside);
     if (callee.kind !== "variable" || locals.has(callee.name)) return false;
@@ -24,14 +30,20 @@ export function isOrderless(
     if (meaning === undefined || !isFunction(meaning)) return false;
     if (meaning.kind === "builtin") return true;
     const closure = closureOf(meaning);
-    return closure !== null && isOrderless(closure.lambda, closure.scope, inside);
+    if (closure === null || !isEnding(closure.lambda, isGuarded)) return false;
+    return inside.includes(closure.lambda) || isOrderless(closure.lambda, closure.scope, inside);
   };
   /**
    * `isEnclosed` is so in a loop or a condition: several answers don't show there, and a search through
    * a tuple ends, as it doesn't start before the tuple is known.
    */
-  const isFine = (part: Expression, locals: ReadonlySet<string>, isEnclosed: boolean): boolean => {
-    const go = (each: Expression): boolean => isFine(each, locals, isEnclosed);
+  const isFine = (
+    part: Expression,
+    locals: ReadonlySet<string>,
+    isEnclosed: boolean,
+    isGuarded: boolean,
+  ): boolean => {
+    const go = (each: Expression): boolean => isFine(each, locals, isEnclosed, isGuarded);
     switch (part.kind) {
       case "integer":
       case "char":
@@ -46,10 +58,12 @@ export function isOrderless(
       case "apply": {
         const { callee, argument } = part;
         const isItem = callee.kind === "variable" && locals.has(callee.name);
-        return isItem ? isEnclosed || argument.kind === "integer" : isFineCall(callee, locals);
+        return isItem
+          ? isEnclosed || argument.kind === "integer"
+          : isFineCall(callee, locals, isGuarded);
       }
       case "exists":
-        return isFine(part.body, new Set([...locals, part.name]), isEnclosed);
+        return isFine(part.body, new Set([...locals, part.name]), isEnclosed, isGuarded);
       case "sequence":
         return go(part.first) && go(part.second);
       case "equal":
@@ -57,14 +71,14 @@ export function isOrderless(
       case "check":
         return go(part.body);
       case "ascription":
-        return isFineCall(part.type, locals) && go(part.body);
+        return isFineCall(part.type, locals, isGuarded) && go(part.body);
       case "ofType":
-        return isFineCall(part.type, locals);
+        return isFineCall(part.type, locals, isGuarded);
       case "choice":
         return isEnclosed && go(part.left) && go(part.right);
       case "all":
       case "one":
-        return isFine(part.body, locals, true);
+        return isFine(part.body, locals, true, isGuarded);
       case "for":
       case "if": {
         const after = new Set(locals);
@@ -73,9 +87,13 @@ export function isOrderless(
           if (each.kind !== "exists" && each.kind !== "sequence") break;
           each = each.kind === "exists" ? each.body : each.second;
         }
-        if (!isFine(part.condition, locals, true)) return false;
-        if (part.kind === "for") return isFine(part.body, after, true);
-        return isFine(part.thenBody, after, isEnclosed) && go(part.elseBody);
+        if (!isFine(part.condition, locals, true, isGuarded)) return false;
+        const isLater = isGuarded || asksFirst(part.condition, parameters);
+        if (part.kind === "for") return isFine(part.body, after, true, isLater);
+        return (
+          isFine(part.thenBody, after, isEnclosed, isLater) &&
+          isFine(part.elseBody, locals, isEnclosed, isLater)
+        );
       }
       case "var":
       case "set":
@@ -83,8 +101,44 @@ export function isOrderless(
         return false;
     }
   };
-  const { parameter } = lambda;
-  return parameter.kind === "name" && isFine(lambda.body, new Set([parameter.name]), false);
+  const parameters = namesOfParameter(own, lambda.body);
+  return isFine(lambda.body, new Set([own]), false, false);
+}
+/** The names that the parameter has: in a parsed function `t := any[t']` comes first. */
+function namesOfParameter(own: string, body: Expression): ReadonlySet<string> {
+  const names = new Set([own]);
+  for (let rest = body; rest.kind === "exists" || rest.kind === "sequence";) {
+    if (rest.kind === "sequence") {
+      const { first } = rest;
+      if (first.kind !== "equal" || first.left.kind !== "variable") break;
+      const { right } = first;
+      const value =
+        right.kind === "apply" && right.callee.kind === "builtin" ? right.argument : right;
+      if (value.kind !== "variable" || !names.has(value.name)) break;
+      names.add(first.left.name);
+    }
+    rest = rest.kind === "exists" ? rest.body : rest.second;
+  }
+  return names;
+}
+/**
+ * Whether the first thing in a condition is to ask for one of these names, which come from outside. So
+ * nothing that follows, and no branch, is looked at before it has a value.
+ */
+function asksFirst(condition: Expression, names: ReadonlySet<string>): boolean {
+  const isAsked = (atom: Atom): boolean => atom.kind === "variable" && names.has(atom.name);
+  let first = condition;
+  while (first.kind === "exists" || first.kind === "sequence") {
+    if (first.kind === "exists" && names.has(first.name)) return false;
+    first = first.kind === "exists" ? first.body : first.first;
+  }
+  if (first.kind === "compare") return isAsked(first.left) || isAsked(first.right);
+  if (first.kind !== "equal") return false;
+  const { left, right } = first;
+  if (isAsked(left))
+    return right.kind === "tuple" || right.kind === "integer" || right.kind === "char";
+  // `x = xs[i]`, as in `x: xs`.
+  return right.kind === "apply" && isAsked(right.callee);
 }
 
 /**

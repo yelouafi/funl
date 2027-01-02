@@ -4,20 +4,21 @@
  * There `xs[k]` inside of h may have several answers, though k is a parameter. With a value for each
  * parameter it has one. That has to hold from the outermost call inwards, so this looks at all calls.
  */
-import { bodySpine, freeVariables, patternNames } from "../../src/ast.ts";
+import { freeVariables, patternNames } from "../../src/ast.ts";
 import type { Atom, Expression } from "../../src/index.ts";
 import { givesValue, isClosed, knownAfterCondition } from "./known.ts";
-import { givesBack } from "./program.ts";
 import type { Lambda } from "./program.ts";
+import { stepsOf, tuplesIn } from "./tuples.ts";
+import type { Levels } from "./tuples.ts";
 
 type Names = ReadonlySet<string>;
 const without = (names: Names, hidden: readonly string[]): Names =>
   new Set([...names].filter((name) => !hidden.includes(name)));
 
-/** What is known at some place: the names with a value, and those of which that is surely a tuple. */
+/** What is known at some place: the names with a value, and how far that is surely a tuple. */
 interface Here {
   readonly known: Names;
-  readonly tuples: Names;
+  readonly tuples: Levels;
 }
 const withValues = (here: Here, names: readonly string[]): Here => ({
   ...here,
@@ -27,7 +28,7 @@ const namesIn = (atom: Atom): readonly string[] =>
   atom.kind === "variable" ? [atom.name] : atom.kind === "tuple" ? atom.items.flatMap(namesIn) : [];
 const hiding = ({ known, tuples }: Here, hidden: readonly string[]): Here => ({
   known: without(known, hidden),
-  tuples: without(tuples, hidden),
+  tuples: new Map([...tuples].filter(([name]) => !hidden.includes(name))),
 });
 
 export interface Started {
@@ -36,47 +37,12 @@ export interface Started {
   /** Whether it may be so for a function that a local name means. */
   readonly isLocal: boolean;
 }
-/** The functions of a program, and its other steps with the last one. */
-function stepsOf(program: Expression) {
-  const functions = new Map<string, Lambda>();
-  /** What the other names are, as in `numbers := array[int]`. */
-  const values = new Map<string, Expression>();
-  const steps: Expression[] = [];
-  let rest = program;
-  for (;;) {
-    if (rest.kind === "exists") rest = rest.body;
-    else if (rest.kind === "var") {
-      steps.push(rest.value);
-      rest = rest.body;
-    } else if (rest.kind === "sequence") {
-      const { first } = rest;
-      if (first.kind === "equal" && first.left.kind === "variable" && first.right.kind === "lambda")
-        functions.set(first.left.name, first.right);
-      else {
-        steps.push(first);
-        if (first.kind === "equal" && first.left.kind === "variable")
-          values.set(first.left.name, first.right);
-      }
-      rest = rest.second;
-    } else return { functions, values, steps: [...steps, rest] };
-  }
-}
-
-/** What an expression gives at its end. */
-function lastOf(body: Expression | undefined): Expression | undefined {
-  let last = body;
-  while (last?.kind === "exists" || last?.kind === "sequence")
-    last = last.kind === "exists" ? last.body : last.second;
-  return last;
-}
-/** How many calls are followed to say what a call gives. */
-const mostCalls = 8;
 export function startedWithoutValue(program: Expression): Started {
   const { functions, values, steps } = stepsOf(program);
-  const isGivenBack = givesBack();
   const started = new Set<string>();
   /** What is known of names inside of functions. No two names are alike. */
   const locals = new Map<string, Expression>(values);
+  const { levelsOf } = tuplesIn(functions, locals);
   let isLocal = false;
   const start = (name: string): void => {
     if (functions.has(name)) started.add(name);
@@ -93,100 +59,11 @@ export function startedWithoutValue(program: Expression): Started {
     const known = isStarted ? inside.known : new Set([...inside.known, ...own]);
     visit(lambda.body, { ...inside, known });
   };
-  /** What a type says at once of each value that it accepts, whichever way is taken through it. */
-  const isTuple = (type: Atom, seen: readonly string[] = []): boolean => {
-    if (type.kind === "builtin") return type.name === "tuple" || type.name === "string";
-    if (type.kind === "variable" && seen.includes(type.name)) return false;
-    const lambda = type.kind === "variable" ? functions.get(type.name) : type;
-    if (lambda?.kind !== "lambda" || lambda.parameter.kind !== "name") return false;
-    if (!isGivenBack(lambda, functions)) return false;
-    const inner = type.kind === "variable" ? [...seen, type.name] : seen;
-    const names = new Set([lambda.parameter.name]);
-    for (const match of bodySpine(lambda.body, lambda.declared?.domain ?? 0).matches) {
-      if (match.kind !== "equal" || match.left.kind !== "variable") continue;
-      const { right } = match;
-      if (right.kind === "apply" && right.callee.kind === "builtin" && isOf(right.argument, names))
-        names.add(match.left.name);
-    }
-    return tests(lambda.body, names, inner);
-  };
-  const isOf = (atom: Atom, names: Names): boolean =>
-    atom.kind === "variable" && names.has(atom.name);
-  const tests = (part: Expression, names: Names, seen: readonly string[]): boolean => {
-    switch (part.kind) {
-      case "apply":
-        return isOf(part.argument, names) && isTuple(part.callee, seen);
-      case "equal":
-        return (
-          (isOf(part.left, names) && part.right.kind === "tuple") || tests(part.right, names, seen)
-        );
-      case "sequence":
-        return tests(part.first, names, seen) || tests(part.second, names, seen);
-      case "exists":
-        // Hidden, it is the name of something else.
-        return !names.has(part.name) || part.body.kind === "exists" || part.body.kind === "sequence"
-          ? tests(part.body, names, seen)
-          : false;
-      case "check":
-      case "ascription":
-        return tests(part.body, names, seen);
-      case "if": {
-        const isTested = tests(part.condition, names, seen) || tests(part.thenBody, names, seen);
-        return isTested && tests(part.elseBody, names, seen);
-      }
-      default:
-        return false;
-    }
-  };
   /** Whether `xs[i]` takes an item of a tuple here, so that i has a value after it, and what it gives. */
   const takesItem = (callee: Atom, here: Here): boolean => {
     if (callee.kind === "tuple") return isValue(callee, here);
     if (callee.kind !== "variable" || functions.has(callee.name)) return false;
     return here.tuples.has(callee.name) && here.known.has(callee.name);
-  };
-  /** The function that is called. It may come from a call as well: `array[int]` gives one. */
-  const meaningOf = (callee: Expression, calls = mostCalls): Lambda | null => {
-    if (calls === 0) return null;
-    if (callee.kind === "lambda") return callee;
-    if (callee.kind === "exists" || callee.kind === "check")
-      return meaningOf(callee.body, calls - 1);
-    if (callee.kind === "variable") {
-      const value = functions.get(callee.name) ?? locals.get(callee.name);
-      return value === undefined ? null : meaningOf(value, calls - 1);
-    }
-    if (callee.kind !== "apply") return null;
-    const last = lastOf(meaningOf(callee.callee, calls - 1)?.body);
-    return last?.kind === "lambda" ? last : null;
-  };
-  /** Whether this surely gives a tuple, if it gives anything. */
-  const givesTuple = (part: Expression, calls = mostCalls): boolean => {
-    switch (part.kind) {
-      case "tuple":
-      case "for":
-      case "all":
-        return true;
-      case "apply": {
-        const { callee } = part;
-        if (part.typeCheck === true && isTuple(callee)) return true;
-        const lambda = meaningOf(callee);
-        if (lambda === null || calls === 0) return false;
-        // What a function declares of its result is tested at each call.
-        const { range } = lambda;
-        return givesTuple(range === undefined ? lambda.body : range.check, calls - 1);
-      }
-      case "equal":
-        return givesTuple(part.right, calls);
-      case "exists":
-      case "check":
-      case "ascription":
-        return givesTuple(part.body, calls);
-      case "sequence":
-        return givesTuple(part.second, calls);
-      case "if":
-        return givesTuple(part.thenBody, calls) && givesTuple(part.elseBody, calls);
-      default:
-        return false;
-    }
   };
   const isValue = (atom: Atom, here: Here): boolean => {
     const { known } = here;
@@ -241,8 +118,9 @@ export function startedWithoutValue(program: Expression): Started {
         if (after === null)
           return isAtom && isValue(left, here) ? withValues(here, namesIn(right)) : null;
         const given = withValues(after, namesIn(left));
-        return left.kind === "variable" && givesTuple(right)
-          ? { ...given, tuples: new Set([...given.tuples, left.name]) }
+        const levels = levelsOf(right, here.tuples);
+        return left.kind === "variable" && levels > 0
+          ? { ...given, tuples: new Map(given.tuples).set(left.name, levels) }
           : given;
       }
       case "sequence": {
@@ -256,11 +134,10 @@ export function startedWithoutValue(program: Expression): Started {
         const after = visit(part.body, hiding(here, [part.name]));
         if (after === null) return null;
         const { known, tuples } = hiding(after, [part.name]);
-        const before = (names: Names): readonly string[] =>
-          names.has(part.name) ? [part.name] : [];
+        const levels = here.tuples.get(part.name);
         return {
-          known: new Set([...known, ...before(here.known)]),
-          tuples: new Set([...tuples, ...before(here.tuples)]),
+          known: new Set([...known, ...(here.known.has(part.name) ? [part.name] : [])]),
+          tuples: levels === undefined ? tuples : new Map(tuples).set(part.name, levels),
         };
       }
       case "choice":
@@ -303,7 +180,7 @@ export function startedWithoutValue(program: Expression): Started {
     const first = visit(condition.kind === "sequence" ? condition.first : condition, here) ?? here;
     return condition.kind === "sequence" ? visitCondition(condition.second, first) : first;
   };
-  const defined: Here = { known: new Set(functions.keys()), tuples: new Set() };
+  const defined: Here = { known: new Set(functions.keys()), tuples: new Map() };
   const size = (): number => started.size + Number(isLocal);
   // What is found makes more calls doubtful, so this goes on until nothing is new.
   for (let before = -1; before < size();) {

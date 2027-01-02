@@ -16,8 +16,19 @@ export function programWithLateNames(below: Random): string {
   let inner: readonly string[] = [];
   const name = (): string => pick("n", ...names, ...names, ...inner, ...inner);
   const atom = (): string => pick(name(), name(), name(), String(below(4)));
+  /** Whether this function has a table of its own, which becomes a constant of the program. */
+  const hasTable = below(3) === 0;
   const list = (): string =>
-    pick("(3, 1, 2)", "(2,)", "()", `(${atom()}, ${atom()})`, `(${atom()}, ${atom()})`, `"ab"`);
+    pick(
+      hasTable ? "t" : "()",
+      hasTable ? "t[0]" : "marks",
+      "(3, 1, 2)",
+      "(2,)",
+      "()",
+      `(${atom()}, ${atom()})`,
+      `(${atom()}, ${atom()})`,
+      `"ab"`,
+    );
   const asked = (): string =>
     pick(
       "int",
@@ -33,9 +44,12 @@ export function programWithLateNames(below: Random): string {
       "pair",
       "small",
       "string",
+      "marks",
+      "line",
+      "tree",
       hasLateType ? "late" : "int",
     );
-  const within = (own: readonly string[], part: () => string): string => {
+  const within = <T>(own: readonly string[], part: () => T): T => {
     const before = inner;
     inner = [...inner, ...own];
     const made = part();
@@ -96,6 +110,26 @@ export function programWithLateNames(below: Random): string {
           `(if (${pattern} = ${rows}[j: int]) then { ${last} } else { ${atom()} })`,
         );
       },
+      // So many ways through a condition that each of them is looked at for itself.
+      () => {
+        const own = [`v${depth}`, `w${depth}`, `z${depth}`];
+        const [v, w, z] = own;
+        const choices = [
+          `${v} := (0 | 1 | 2)`,
+          `${w} := ${pick("(1 | 2 | 3)", list(), `(${atom()} | ${atom()} | 3)`)}${pick("", "[j: int]")}`,
+          `${z} := (${atom()} | ${less()})`,
+        ];
+        const tests = within(own, () => [
+          `((1, 2), (2, 0), (0, 3))[${v}][${pick("0", "1", atom())}] = ${atom()}`,
+          `(${v}, ${atom()}, 1) = (${atom()}, ${w}, ${z})`,
+          `${w} ${pick("<", "<=", "=")} ${atom()}`,
+          step(0),
+        ]);
+        const steps = [...choices, ...tests.slice(below(3))];
+        if (below(3) === 0) steps.push(...steps.splice(below(3), 1));
+        const then = within(own, less);
+        return `(if (${steps.join("; ")}) then { ${then} } else { ${atom()} })`;
+      },
       // A test before the search, or before the choice, that gives its value.
       () => {
         const own = `v${depth}`;
@@ -133,6 +167,8 @@ export function programWithLateNames(below: Random): string {
       "few",
       "small",
       "string",
+      "line",
+      "tree",
       hasLateType ? "late" : "kind",
     );
   const step = (depth: number): string => {
@@ -149,6 +185,9 @@ export function programWithLateNames(below: Random): string {
   const body = (): string => {
     const declared = names.map((each) => `${each}: ${type()}`);
     const steps = Array.from({ length: 1 + below(3) }, () => step(1 + below(2)));
+    const table = `t := ${pick("((1, 2), (3, 0), (2, 2))", "((1, (2, 3)), (0, ()))", "(2, 0, 1)")}`;
+    // A step before it may have to wait for the table.
+    if (hasTable) steps.splice(below(4) === 0 ? 1 : 0, 0, table);
     return [...declared, ...steps, pick("n", atom(), `(${atom()}, ${atom()})`)].join("; ");
   };
   return `
@@ -158,6 +197,9 @@ export function programWithLateNames(below: Random): string {
     less(x: any)<decides> := x <= 2;
     over(x: any)<decides> := 2 > x;
     few := type{u: int where u >= 1, u <= 3};
+    marks := type{0 | 1 | 3};
+    line := type{(a: marks, b: few)};
+    tree := type{x: any where if (x = 0) then { x } else { (l: tree, r: int) = x }};
     ${hasLateType ? "late := type{u: int; u <= 3};" : ""}
     either(x: int)<iterates>: int := (x | x + 1);
     pair(x: any): tuple := (x, 1);

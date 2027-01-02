@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import { Machine, parse } from "../../src/index.ts";
 import { ScopeError } from "../../src/source.ts";
-import { compare, machineRun, moduleFor, runUntested } from "./compare.ts";
+import { compare, machineRun, mistranslated, moduleFor, runUntested } from "./compare.ts";
 import { approveAll, forgetAnswers, limitSearch, rememberIn } from "./core.ts";
 import { functionsIn, withoutTests } from "./erase.ts";
 import { explain } from "./explain.ts";
@@ -19,6 +19,7 @@ import { misreadings } from "./misread.ts";
 import { isFine, notConfirmed, proveProgram } from "./prove.ts";
 import { programForErasing } from "./randomErased.ts";
 import { programWithVars } from "./randomVars.ts";
+import { programWithWays } from "./randomWays.ts";
 import { programWithAnswers } from "./randomAnswers.ts";
 import { programWithLateNames } from "./randomLate.ts";
 import { runAsJavaScript } from "./javascript.ts";
@@ -1154,7 +1155,7 @@ describe("the proved checker", () => {
     expect(open.filter((name) => name !== "array")).toEqual([]);
     expect(proofs.flatMap((proof) => compare(source, proof, 60).problems)).toEqual([]);
   });
-  // Of 40 programs by an author who knew only the language. See WORLDS.md.
+  // Of twice 40 programs by authors who knew only the language. See WORLDS.md.
   it.each([
     "p02",
     "p04",
@@ -1171,6 +1172,15 @@ describe("the proved checker", () => {
     "p34",
     "p36",
     "p38",
+    "q04",
+    "q07",
+    "q08",
+    "q10",
+    "q21",
+    "q32",
+    "q34",
+    "q35",
+    "q40",
   ])("proves the whole of the foreign program %s", { timeout: 120_000 }, (name) => {
     const source = readFileSync(new URL(`foreign/${name}.verse`, import.meta.url), "utf8");
     const main = proveProgram(source).find((proof) => proof.name === mainName);
@@ -2182,6 +2192,54 @@ describe("the proved checker", () => {
         .filter((proof) => !isFine(proof))
         .map(({ name }) => name),
     ).toEqual([]);
+  });
+  it("knows a table of the program, or of a function, in each loop over it", () => {
+    const source = `
+      h(k: int): int := { var c := 0; for (x: (1, 2)) { set c = c + k }; c };
+      bs := ((50, 40), (20, 25)); nums := (5, 6);
+      a(n: int): tuple := for (b: bs) { h(b[0]) };
+      b(n: int): int := { var left := n; own := ((50, 40), (20, 25)); for (b: own) { set left = b[0] }; left };
+      c(n: int): tuple := for (b: bs; n > b[1]) { h(b[0]) };
+      d(n: int): int := { var c := 0; for (b: bs; n > b[1]) { set c = h(b[0]) }; c };
+      e(n: int): int := { own := ((90, 1), (0, 2)); if (b: own; n >= b[0]) then { b[1] } else { 0 } };
+      f(n: int): int := { var left := n; for (b: nums) { set left = b }; left };
+      0`;
+    expect(proveProgram(source).every(isFine)).toBe(true);
+  });
+  it("lets a function turn a negative number around before it counts down", () => {
+    const source = `
+      f(n: int): int := if (n < 0) then { f[0 - n] } else { if (n < 3) then { n } else { f[n - 2] } };
+      g(n: int, k: int): int := if (n < 0) then { g[0 - n, k + 1] } else { if (n < 3) then { k } else { g[n - 2, k] } };
+      (f(0 - 7), g(0 - 7, 0))`;
+    expect(proveProgram(source).every(isFine)).toBe(true);
+    // Here it is turned around again and again.
+    const forever = "f(n: int): int := if (n < 1) then { f[0 - n] } else { f[n - 2] }; 0";
+    expect(proveProgram(forever)[0]?.outcome.kind).not.toBe("proved");
+  });
+  describe("means the same in the core as on the Machine, be it proved or not", () => {
+    it.each([
+      ["conditions with many ways", programWithWays, 15],
+      ["names that get their value late", programWithLateNames, 60],
+      ["vars", programWithVars, 15],
+    ])("for random programs: %s", { timeout: 120_000 }, (_, make, wanted) => {
+      const random = randomFrom(11);
+      for (let done = 0; done < wanted;) {
+        const source = make(random);
+        try {
+          parse(source);
+        } catch {
+          // A name that is declared twice in a block.
+          continue;
+        }
+        done++;
+        limitSearch(1);
+        const proofs = proveProgram(source);
+        limitSearch(20);
+        const wrong = proofs.flatMap((proof) => mistranslated(source, proof, 20));
+        limitSearch(Infinity);
+        expect([source, wrong]).toEqual([source, []]);
+      }
+    });
   });
   it("comes to an end with an equation that leads to longer and longer ones", () => {
     const conditions = ["a + b = a + b + a", "a + b + a = a + b", "a + (1,) = (1,) + a + (1,)"];

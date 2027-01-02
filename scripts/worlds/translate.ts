@@ -12,6 +12,7 @@ import type { Count, Goal, Origin, Term } from "./core.ts";
 import { outsideBy, same } from "./claims.ts";
 import { connected } from "./groups.ts";
 import {
+  choicesIn,
   all,
   callsIn,
   joined,
@@ -1454,6 +1455,8 @@ function bodyOf(lambda: Lambda, translated: (levels: number) => Goal): Goal {
   runsNoDeeper.add(lambda);
   return bodyOf(lambda, translated);
 }
+/** A function with more ways through its choices is taken by its promise. */
+const mostChoices = 20;
 /** What is left of a program without its definitions: one function in every round of a search. */
 const mains = new WeakMap<Expression, Lambda>();
 interface Context {
@@ -1652,7 +1655,9 @@ function one({ name, lambda }: Function, scope: Scope, context: Context): Transl
       lambda,
       arity,
       recursive,
-      opaque: recursive || lambda.range !== undefined || isTable(name),
+      // Three rows of three marks, each 'x', 'o' or '.', have 27 * 27 * 27 ways through them.
+      opaque:
+        recursive || lambda.range !== undefined || isTable(name) || choicesIn(body) > mostChoices,
       ...lowered,
       accepts,
       count: countOf(lambda),

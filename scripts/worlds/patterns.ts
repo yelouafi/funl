@@ -7,7 +7,7 @@
  * is moved has one answer at most and sets nothing. So it can only matter if a test fails before the
  * value is done: then the rest of the value isn't looked at. It is here, and has to be proved to end.
  */
-import { freeVariables } from "../../src/ast.ts";
+import { freeVariables, subexpressions } from "../../src/ast.ts";
 import type { Atom, Expression } from "../../src/index.ts";
 import type { Meaning } from "./meaning.ts";
 import { holdsChoices, isOrderless } from "./orderless.ts";
@@ -25,8 +25,18 @@ export function valuesFirst(
   const isType = (callee: Atom): boolean => {
     if (callee.kind === "builtin") return true;
     const lambda = callee.kind === "variable" ? functions.get(callee.name) : undefined;
-    return lambda !== undefined && isOrderless(lambda, scope) && !holdsChoices(lambda, scope);
+    return lambda !== undefined && isOrderless(lambda, scope);
   };
+  /** Whether one of its tests may be an `if` that waits. Nothing may choose before such a one has run. */
+  const isHolding = (part: Expression): boolean => {
+    const { callee } = part.kind === "apply" ? part : { callee: null };
+    const lambda = callee?.kind === "variable" ? functions.get(callee.name) : undefined;
+    if (lambda !== undefined) return holdsChoices(lambda, scope);
+    return subexpressions(part).some(isHolding);
+  };
+  /** Whether this surely doesn't choose: it is there already, or a search of its own. */
+  const isChoiceless = ({ kind }: Expression): boolean =>
+    ["variable", "tuple", "integer", "char", "check", "all"].includes(kind);
   /** Whether this only takes a value apart and tests it. */
   const isPattern = (part: Expression): boolean => {
     switch (part.kind) {
@@ -94,6 +104,7 @@ export function valuesFirst(
     if (!isStep(first)) return null;
     if (isAlias(first, names)) return after(second, pattern, names, [...waiting, first]);
     if (![...freeVariables(first)].some((name) => names.has(name))) return null;
+    if (!isChoiceless(first.right) && isHolding(pattern.right)) return null;
     const built = { ...first, right: [...names].reduce(builtLast, first.right) };
     const moved = [...waiting, pattern].reduceRight<Expression>(
       (rest, step) => ({ kind: "sequence", first: step, second: rest }),

@@ -172,7 +172,21 @@ export function aboutParts(inputs: number, needs: Conditions, gives: Conditions)
     ...(before === null || after === null
       ? []
       : [atMost(after, before), atMost(before, after, false)]),
+    ...quotients(parts, integers),
   ];
+}
+/** That two numbers of a result are a quotient and what is left over, in one order or the other. */
+function quotients(parts: readonly Term[], integers: readonly Term[]): Conditions {
+  const [one, other, ...more] = parts;
+  if (one === undefined || other === undefined || more.length > 0) return [];
+  return integers.flatMap((whole) =>
+    integers
+      .filter((by) => by !== whole)
+      .flatMap((by) => [
+        equal(plus(times(one, by), other), whole),
+        equal(plus(times(other, by), one), whole),
+      ]),
+  );
 }
 
 /** What each part is of a result that a function always writes out with so many, as in `((t,) + v, n)`. */

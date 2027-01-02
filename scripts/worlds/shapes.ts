@@ -148,9 +148,10 @@ const ofBuiltin: ReadonlyMap<string, Shape> = new Map([
 ]);
 
 /**
- * A var that starts with a number of a declared type, and is set to other numbers, may be any number
- * then. Of those that are in `stays` the guess is that they have that type all the time, as the side that
- * a robot faces, which is 0 to 3 after each turn. All vars like that are added to `left`.
+ * A var that starts with a number of a declared type, or with one like 0, and is set to other numbers, may
+ * be any number then. Of those that are in `stays` the guess is that they have that type all the time, as
+ * the side that a robot faces, which is 0 to 3 after each turn, or a sum that never gets below 0. All vars
+ * like that are added to `left`.
  */
 export interface VarTypes {
   readonly stays: ReadonlySet<string>;
@@ -334,7 +335,8 @@ class Visit {
   }
   private setTo(name: string, shape: Shape): void {
     const before = this.sets.get(name) ?? none;
-    const isLeft = before.kind === "named" && shape.kind !== "none" && !isSame(before, shape);
+    const isNarrow = before.kind === "named" || isSame(before, nat);
+    const isLeft = isNarrow && shape.kind !== "none" && !isSame(before, shape);
     const isNumber = isInteger(meant(before)) && isInteger(meant(shape));
     const { stays, left } = this.shaper.varTypes;
     const isStill = isLeft && isNumber && stays.has(name);
