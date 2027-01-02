@@ -1382,7 +1382,9 @@ u: int; 3 = (u <= 4); u                                the same in one line
 
 `u <= 4` gives u, so I had translated the second line as `3 = u` and `u <= 4`, and then u is 3. In the Machine the comparison gives nothing before u has a value, and u gets none. (`where a; b` groups as `(… where a); b`, so the type does the same. Write `where a, b` or `where (a; b)`.) What a comparison gives is now translated as `left + 0 * right`, which waits in the same way, but for where both sides surely have a value.
 
-No reader and no random program had come upon it in all that time, as nobody writes an equation with an unknown inside of a comparison. I did, by leaving out two brackets. There are [random programs](../../scripts/worlds/randomLate.ts) for names that get their value late now: the old version is wrong on 17 of 276 proved programs, and the new one on none of 2,032.
+No reader and no random program had come upon it in all that time, as nobody writes an equation with an unknown inside of a comparison. I did, by leaving out two brackets. There are [random programs](../../scripts/worlds/randomLate.ts) for names that get their value late now, and the old version is wrong on 17 of 276 that it proved.
+
+Then I let them have every kind of step, in any order. At first that looked better than it was: 1,181 proved, no mistake, and hardly one of them had an answer at all. So the Machine picks now. Of 30,000 programs 8,291 get stuck there, and none of these is proved. 3,419 have answers, 1,727 of them are proved, and these run with the same answers, as JavaScript too where there is any.
 
 ### When the checker is wrong
 
