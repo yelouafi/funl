@@ -1,6 +1,6 @@
 // Random funl programs. Whatever is proved of them has to be true on the
 // Machine: that a call ends, how many answers it has and which.
-// node scripts/worlds-fuzz.ts [seed] [programs] [--types | --values | --tests | --ordinary | --misread | --loops] [--hurried]
+// node scripts/worlds-fuzz.ts [seed] [programs] [--types | --values | --tests | --letters | --ordinary | --misread | --loops] [--hurried]
 import { parse } from "../src/index.ts";
 import { compare, compareUntested } from "./worlds/compare.ts";
 import {
@@ -30,6 +30,8 @@ const withTypes = process.argv.includes("--types");
 const withValues = process.argv.includes("--values");
 /** Only types that are tests, and functions that take them. */
 const withTests = process.argv.includes("--tests");
+/** The same with characters among the values. */
+const withLetters = process.argv.includes("--letters");
 /** Only programs as people write them, which are right: what isn't proved is a gap. */
 const thatAreRight = process.argv.includes("--ordinary");
 /** Only loops that are, or nearly are, all items but the first. */
@@ -41,6 +43,8 @@ const withMisreading = process.argv.includes("--misread");
 
 /** Look for calls that go wrong as if there was no time for proofs. What is proved has none. */
 const isHurried = process.argv.includes("--hurried");
+/** Whether calls `f[x]` that are proved to give f what it accepts run without tests too. */
+const isThorough = process.argv.includes("--thorough");
 
 let state = seed * 7919;
 /** Mulberry32, so that a seed names a run. */
@@ -344,8 +348,8 @@ for (let at = 0; at < wanted; at++) {
       ? loopProgram({ chance, one })
       : thatAreRight
         ? ordinaryProgram({ chance, one })
-        : withTests
-          ? testProgram({ chance, one })
+        : withTests || withLetters
+          ? testProgram({ chance, one }, withLetters)
           : withValues
             ? valueProgram({ chance, one })
             : withTypes
@@ -390,7 +394,7 @@ for (let at = 0; at < wanted; at++) {
     }
     limitSearch(Infinity);
   }
-  const untested = compareUntested(source, proofs, callsToCompare);
+  const untested = compareUntested(source, proofs, callsToCompare, isThorough);
   untestedRuns += untested.runs;
   for (const problem of untested.problems.slice(0, 1)) report(`${problem}\n${source}`);
   for (const proof of proofs.filter(({ name }) => !given.includes(name))) {

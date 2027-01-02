@@ -6,11 +6,11 @@ Require Export Run.
 
 Fixpoint weight (v:val) : Z :=
   match v with
-  | Int _ => 1
+  | Int _ | Char _ => 1
   | Tup vs => 1 + (fix go vs := match vs with [] => 0 | v::rest => weight v + go rest end) vs
   end%Z.
-Definition num v := match v with Int z => z | Tup _ => 0%Z end.
-Definition items v := match v with Int _ => [] | Tup vs => vs end.
+Definition num v := match v with Int z => z | _ => 0%Z end.
+Definition items v := match v with Tup vs => vs | _ => [] end.
 Definition nowhere := Int 0.
 Definition at_index vs z := if (0 <=? z)%Z then nth (Z.to_nat z) vs nowhere else nowhere.
 
@@ -26,6 +26,7 @@ Fixpoint eval en (e:exp) : val :=
   match e with
   | Arg k => nth k (inputs_of en) nowhere
   | Const z => Int z
+  | Letter c => Char c
   | Tuple es => Tup (map (eval en) es)
   | Part e i => at_index (items (eval en e)) (num (eval en i))
   | Len e => Int (Z.of_nat (length (items (eval en e))))
@@ -35,10 +36,13 @@ Fixpoint eval en (e:exp) : val :=
   | Op o a b => Int (compute o (num (eval en a)) (num (eval en b)))
   | Res who args j k => place (nth_error (answers en who (map (option_map (eval en)) args)) (position en j)) k
   end.
-Definition is_int v := match v with Int _ => true | Tup _ => false end.
+Definition is_int v := match v with Int _ => true | _ => false end.
+Definition is_char v := match v with Char _ => true | _ => false end.
+Definition is_tuple v := match v with Tup _ => true | _ => false end.
 Fixpoint holds en q : bool :=
   match q with
   | IsInt e => is_int (eval en e)
+  | IsChar e => is_char (eval en e)
   | Le a b => (num (eval en a) <=? num (eval en b))%Z
   | Eq a b => val_eqb (eval en a) (eval en b)
   | Each e q t => forallb (fun v => Bool.eqb (holds (Env (v::inputs_of en) (answers en) (followed en) (kinds en)) q) t) (items (eval en e))
@@ -75,6 +79,7 @@ Fixpoint subst (f:nat -> exp) e : exp :=
   match e with
   | Arg k => f k
   | Const z => Const z
+  | Letter c => Letter c
   | Tuple es => Tuple (map (subst f) es)
   | Part e i => item_of (subst f e) (subst f i)
   | Len e => Len (subst f e) | Size e => Size (subst f e)
@@ -88,6 +93,7 @@ Definition under (f:nat -> exp) k := match k with 0 => Arg 0 | S k => subst (fun
 Fixpoint subst_query f q :=
   match q with
   | IsInt e => IsInt (subst f e)
+  | IsChar e => IsChar (subst f e)
   | Le a b => Le (subst f a) (subst f b)
   | Eq a b => Eq (subst f a) (subst f b)
   | Each e q t => Each (subst f e) (subst_query (under f) q) t
@@ -110,6 +116,7 @@ Fixpoint exp_eqb (a b:exp) : bool :=
   match a,b with
   | Arg i,Arg j => i =? j
   | Const x,Const y => (x =? y)%Z
+  | Letter c,Letter d => letter_eqb c d
   | Tuple xs,Tuple ys => (fix go xs ys := match xs,ys with
       | [],[] => true | x::xs,y::ys => exp_eqb x y && go xs ys | _,_ => false end) xs ys
   | Part x i,Part y j => exp_eqb i j && exp_eqb x y
@@ -125,7 +132,7 @@ Fixpoint exp_eqb (a b:exp) : bool :=
 Definition args_eqb xs ys := exp_eqb (Res Self xs First 0) (Res Self ys First 0).
 Fixpoint query_eqb p q :=
   match p,q with
-  | IsInt a,IsInt b => exp_eqb a b
+  | IsInt a,IsInt b | IsChar a,IsChar b => exp_eqb a b
   | Le a b,Le c d | Eq a b,Eq c d => exp_eqb a c && exp_eqb b d
   | Each a c s,Each b d t => exp_eqb a b && query_eqb c d && Bool.eqb s t
   | Has f xs i,Has g ys j => target_eqb f g && args_eqb xs ys && index_eqb i j
@@ -170,7 +177,7 @@ Definition times (p q:poly) : poly :=
 Fixpoint weigh e : poly :=
   match e with
   | Tuple es => fold_right (fun e p => combine (weigh e) 1 p) (constant 1) es
-  | Const _ | Op _ _ _ | Len _ | Size _ => constant 1
+  | Const _ | Letter _ | Op _ _ _ | Len _ | Size _ => constant 1
   | Join a b => combine (combine (weigh a) 1 (weigh b)) 1 (constant (-1))
   | _ => (0%Z,[(1%Z,[Size e])])
   end.
@@ -186,7 +193,7 @@ Fixpoint linear e : poly :=
   | Op Add a b => combine (linear a) 1 (linear b)
   | Op Sub a b => combine (linear a) (-1) (linear b)
   | Op Mul a b => times (linear a) (linear b)
-  | Tuple _ | Join _ _ | Rest _ => constant 0
+  | Letter _ | Tuple _ | Join _ _ | Rest _ => constant 0
   | Size e => weigh e
   | Len e => count_items e
   | _ => (0%Z,[(1%Z,[e])])
@@ -197,9 +204,26 @@ Definition less a b := combine (at_most a b) 1 (constant (-1)).
 Definition surely_int w e :=
   match e with
   | Const _ | Op _ _ _ | Len _ | Size _ => Some true
-  | Tuple _ | Join _ _ | Rest _ => Some false
-  | _ => recall w (IsInt e)
+  | Letter _ | Tuple _ | Join _ _ | Rest _ => Some false
+  | _ => match recall w (IsInt e) with
+         | None => if letters then match recall w (IsChar e) with Some true => Some false | _ => None end else None
+         | known => known end
   end.
+Definition surely_char w e :=
+  match e with
+  | Letter _ => Some true
+  | Const _ | Op _ _ _ | Len _ | Size _ | Tuple _ | Join _ _ | Rest _ => Some false
+  | _ => match recall w (IsChar e) with
+         | None => match recall w (IsInt e) with Some true => Some false | _ => None end
+         | known => known end
+  end.
+(* What is no integer is a tuple, if there are no characters. *)
+Definition surely_tuple w e :=
+  match surely_int w e with
+  | Some false => if letters then match surely_char w e with Some false => true | _ => false end else true
+  | _ => false
+  end.
+Definition a_tuple e : world := (IsInt e,false)::if letters then [(IsChar e,false)] else [].
 Definition both_int w a b :=
   match surely_int w a,surely_int w b with Some true,Some true => true | _,_ => false end.
 Definition stated (f:claim) : list poly :=
@@ -453,11 +477,60 @@ Definition scaled (eqs ps:list poly) : list poly :=
                | _ => [] end
         end) (snd p)) eqs
     | _ => [] end) (monomials ps)).
+(* Whether two expressions are equal by their form: [n + 2 - 2] is [n]. *)
+Definition same_form w a b :=
+  exp_eqb a b || both_int w a b && match combine (linear a) (-1) (linear b) with (0%Z,[]) => true | _ => false end.
+(* The same with what is known: if m is 0 then [m + n] is [n]. This is asked
+   very often, so there is no search for a contradiction: at most two known
+   equations are used, or two known bounds such as [m <= n] and [n <= m]. *)
+Definition is_zero (p:poly) := match p with (0%Z,[]) => true | _ => false end.
+Definition touch (p q:poly) :=
+  existsb (fun s => existsb (fun t => mono_eqb (snd s) (snd t)) (snd q)) (snd p).
+Fixpoint vanishes n (eqs:list poly) (d:poly) : bool :=
+  is_zero d ||
+  match n with
+  | O => false
+  | S n => existsb (fun e => touch d e && (vanishes n eqs (combine d (-1) e) || vanishes n eqs (combine d 1 e))) eqs
+  end.
+(* Whether a known bound says at once that [0 <= d]. *)
+Definition bounded (bounds:list poly) (d:poly) :=
+  existsb (fun p => touch d p && match combine d (-1) p with (c,[]) => (0 <=? c)%Z | _ => false end) bounds.
+(* What is needed of a world for this, as it is asked of many pairs. *)
+Record numbers := { zeros : list poly; bounds : list poly }.
+Definition numbers_in w := {| zeros := equations w; bounds := flat_map stated w |}.
+Definition same_number w known a b :=
+  exp_eqb a b ||
+  let d := combine (linear a) (-1) (linear b) in
+  match snd d with
+  | [] => (fst d =? 0)%Z && both_int w a b
+  | _ => both_int w a b &&
+      (vanishes 2 (zeros known) d || bounded (bounds known) d && bounded (bounds known) (combine (linear b) (-1) (linear a)))
+  end.
+(* Two calls of a function with the same arguments give the same, also where these are only known to be
+   the same: from n = h + m and h = 0 follows that f(n) is f(m). *)
+Definition twins (same:exp -> exp -> bool) a b : bool :=
+  match a,b with
+  | Res f xs i k,Res g ys j l => target_eqb f g && index_eqb i j && (k =? l) &&
+      (fix go xs ys := match xs,ys with
+       | [],[] => true | Some x::xs,Some y::ys => same x y && go xs ys
+       | None::xs,None::ys => go xs ys | _,_ => false end) xs ys
+  | _,_ => false
+  end.
+Definition twin w known := twins (fun a b => same_number w known a b || twins (same_number w known) a b).
+(* What is 0 as two of these calls are the same. *)
+Fixpoint alike w known (es:list exp) : list poly :=
+  match es with
+  | [] => []
+  | a::rest => flat_map (fun b => if twin w known a b then [combine (linear a) (-1) (linear b)] else []) rest ++ alike w known rest
+  end.
+Definition no_less_either (p:poly) := [p; combine (constant 0) (-1) p].
 Definition known_facts w (extra:list poly) :=
   let ps := extra ++ flat_map stated w in
   let more := always w ps in
-  let once := scaled (equations w) ps in
-  ps ++ more ++ always w more ++ squares ps ++ products ps ++ once ++ scaled (equations w) once.
+  let calls := alike w (numbers_in w) (unique (atoms ps)) in
+  let eqs := equations w ++ calls in
+  let once := scaled eqs ps in
+  ps ++ more ++ always w more ++ squares ps ++ products ps ++ flat_map no_less_either calls ++ once ++ scaled eqs once.
 (* Nearly all that is known has nothing to do with what is asked, so that is
    left out before anything slow is done. *)
 Definition contradicts w extra :=
@@ -479,29 +552,6 @@ Definition contradicts w extra :=
       let once := fold_left apart numbered rows in
       refute asked (fold_left apart numbered once)
   end.
-(* Whether two expressions are equal by their form: [n + 2 - 2] is [n]. *)
-Definition same_form w a b :=
-  exp_eqb a b || both_int w a b && match combine (linear a) (-1) (linear b) with (0%Z,[]) => true | _ => false end.
-(* The same with what is known: if m is 0 then [m + n] is [n]. This is asked
-   very often, so there is no search for a contradiction: at most two known
-   equations are used, or two known bounds such as [m <= n] and [n <= m]. *)
-Definition is_zero (p:poly) := match p with (0%Z,[]) => true | _ => false end.
-Definition touch (p q:poly) :=
-  existsb (fun s => existsb (fun t => mono_eqb (snd s) (snd t)) (snd q)) (snd p).
-Fixpoint vanishes n (eqs:list poly) (d:poly) : bool :=
-  is_zero d ||
-  match n with
-  | O => false
-  | S n => existsb (fun e => touch d e && (vanishes n eqs (combine d (-1) e) || vanishes n eqs (combine d 1 e))) eqs
-  end.
-(* Whether a known bound says at once that [0 <= d]. *)
-Definition bounded w (d:poly) :=
-  existsb (fun f => existsb (fun p => match combine d (-1) p with (c,[]) => (0 <=? c)%Z | _ => false end) (stated f)) w.
-Definition same_number w eqs a b :=
-  same_form w a b ||
-  both_int w a b &&
-    (vanishes 2 eqs (combine (linear a) (-1) (linear b))
-     || bounded w (combine (linear a) (-1) (linear b)) && bounded w (combine (linear b) (-1) (linear a))).
 Section Same.
 Variable same:exp -> exp -> bool.
 Fixpoint all_same es fs :=
@@ -529,12 +579,29 @@ Definition by_values w q : option bool :=
   | Eq a b => match known_value w a,known_value w b with Const x,Const y => Some (x =? y)%Z | _,_ => None end
   | _ => None
   end.
+(* The same for characters. One is no number and no tuple, and they are not ordered. *)
+Fixpoint said_letter (w:world) e : option letter :=
+  match w with
+  | [] => None
+  | (Eq a (Letter c),true)::rest | (Eq (Letter c) a,true)::rest => if exp_eqb a e then Some c else said_letter rest e
+  | _::rest => said_letter rest e
+  end.
+Definition known_letter w e := match e with Letter c => Some c | _ => said_letter w e end.
+Definition letters_say w a b : option bool :=
+  if letters then
+    match known_letter w a,known_letter w b with
+    | Some c,Some d => Some (letter_eqb c d)
+    | _,_ => match surely_char w a,surely_char w b with
+             | Some true,Some false | Some false,Some true => Some false | _,_ => None end
+    end
+  else None.
 Definition decide_plain w q : option bool :=
   match match recall w q with Some b => Some b | None => by_values w q end with
   | Some b => Some b
   | None =>
       match q with
       | IsInt e => surely_int w e
+      | IsChar e => surely_char w e
       | Le a b => if contradicts w [less b a] then Some true
                   else if contradicts w [at_most a b] then Some false else None
       | Eq a b =>
@@ -544,11 +611,13 @@ Definition decide_plain w q : option bool :=
           | Some true,Some true =>
               if contradicts w [at_most a b;at_most b a] then Some false
               else if contradicts w [less a b] && contradicts w [less b a] then Some true else None
-          | _,_ => recall w (Eq b a)
+          | _,_ =>
+              match letters_say w a b with Some b => Some b | None =>
+                if twin w (numbers_in w) a b then Some true else recall w (Eq b a) end
           end
       | Is t es =>
           match recall_type (same_form w) w t es with
-          | Some b => Some b | None => recall_type (same_number w (equations w)) w t es
+          | Some b => Some b | None => recall_type (same_number w (numbers_in w)) w t es
           end
       | Has _ _ _ | Each _ _ _ => None
       end
@@ -574,11 +643,11 @@ Fixpoint parts e : list (exp * exp) :=
   | Join a b | Op _ a b => parts a ++ parts b
   | Len a | Size a | Rest a => parts a
   | Tuple es => flat_map parts es
-  | Arg _ | Const _ | Res _ _ _ _ => []
+  | Arg _ | Const _ | Letter _ | Res _ _ _ _ => []
   end.
 Definition query_parts q :=
   match q with
-  | IsInt a | Each a _ _ => parts a
+  | IsInt a | IsChar a | Each a _ _ => parts a
   | Le a b | Eq a b => parts a ++ parts b
   | Has _ args _ => flat_map (fun a => match a with Some e => parts e | None => [] end) args
   | Is _ es => flat_map parts es
@@ -592,6 +661,7 @@ Fixpoint unique_parts (ps:list (exp * exp)) :=
 Definition swap a b e := if exp_eqb a e then b else e.
 Definition copies w a b : world :=
   match surely_int w a with Some t => [(IsInt b,t)] | None => [] end ++
+  (if letters then match surely_char w a with Some t => [(IsChar b,t)] | None => [] end else []) ++
   (Le (Len a) (Len b),true) :: (Le (Len b) (Len a),true) ::
   flat_map (fun f => match f with
     | (Each u q t,true) => if exp_eqb a u then [(Each b q t,true)] else []
@@ -715,6 +785,7 @@ Fixpoint filled_in w e : exp :=
 Definition filled_query w q : query :=
   match q with
   | IsInt a => IsInt (filled_in w a)
+  | IsChar a => IsChar (filled_in w a)
   | Le a b => Le (filled_in w a) (filled_in w b) | Eq a b => Eq (filled_in w a) (filled_in w b)
   | Each e c t => Each (filled_in w e) c t
   | Is t es => Is t (map (filled_in w) es)

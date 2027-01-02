@@ -7,7 +7,12 @@
 From Coq Require Export List ZArith Lia Bool Arith.
 Export ListNotations.
 
-Inductive val := Int (z:Z) | Tup (vs:list val).
+(* Whether programs have characters. Where they have none, no value is one, and nothing has to
+   be asked about that. Everything here is proved for both. *)
+Parameter letters : bool.
+Definition letter := {code:Z | letters = true}.
+Definition letter_eqb (c d:letter) := (proj1_sig c =? proj1_sig d)%Z.
+Inductive val := Int (z:Z) | Tup (vs:list val) | Char (c:letter).
 
 Inductive operator := Add | Sub | Mul.
 (* A relation that a goal can use: the one that is running, an earlier one,
@@ -20,7 +25,7 @@ Inductive target := Self | Earlier (i:nat) | Listed (who:target) | Headed (who:t
 Inductive index := First | Any (d:nat).
 (* A symbolic value. [Res] is a place of an answer of a call. *)
 Inductive exp :=
-| Arg (k:nat) | Const (z:Z) | Tuple (es:list exp)
+| Arg (k:nat) | Const (z:Z) | Letter (c:letter) | Tuple (es:list exp)
 | Part (e i:exp) | Len (e:exp) | Size (e:exp)
 | Join (a b:exp)                          (* the items of a, then those of b *)
 | Rest (e:exp)                            (* the items of e but the first *)
@@ -28,7 +33,7 @@ Inductive exp :=
 | Res (who:target) (args:list (option exp)) (j:index) (k:nat).
 (* What a run on symbols may need to know. *)
 Inductive query :=
-| IsInt (e:exp) | Le (a b:exp) | Eq (a b:exp)
+| IsInt (e:exp) | IsChar (e:exp) | Le (a b:exp) | Eq (a b:exp)
 (* Every item of e makes q true, or false. In q the item is [Arg 0], and
    what is [Arg k] outside is [Arg (S k)]. *)
 | Each (e:exp) (q:query) (truth:bool)
@@ -67,11 +72,13 @@ Fixpoint each {A B} (f:A -> out (list B)) (xs:list A) : out (list B) :=
 Inductive equation :=
 | Same (x y:nat)                        (* x = y *)
 | Lit (x:nat) (z:Z)                     (* x = z *)
+| Spell (x:nat) (c:letter)              (* x = c *)
 | Pack (x:nat) (items:list nat)         (* x = (a, b, ...) *)
 | Arith (o:operator) (x y z:nat)        (* z = x + y; + also joins tuples *)
 | AtMost (x y:nat)                      (* x <= y *)
 | Below (x y:nat)                       (* x < y *)
 | Number (x:nat)                        (* int[x] *)
+| Lettered (x:nat)                      (* char[x] *)
 | Item (x i y:nat)                      (* y = x[i] *)
 | Tail (x y:nat).                       (* y = all { i: int; i > 0; x[i] } *)
 (* The number m of a construct says where its own variables start. While
@@ -135,12 +142,12 @@ Definition free (s:frame X) fl i := known s i || (fl <=? i).
 Definition ready (s:frame X) fl e :=
   match e with
   | Same x y => (known s x && free s fl y) || (known s y && free s fl x)
-  | Lit x _ => free s fl x
+  | Lit x _ | Spell x _ => free s fl x
   | Pack x items => (known s x && forallb (free s fl) items)
                     || (forallb (known s) items && free s fl x)
   | Arith _ x y z => known s x && known s y && free s fl z
   | AtMost x y | Below x y => known s x && known s y
-  | Number x => known s x
+  | Number x | Lettered x => known s x
   | Item x i y => known s x && known s i && free s fl y
   | Tail x y => known s x && free s fl y
   end.

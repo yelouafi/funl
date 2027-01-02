@@ -1,13 +1,14 @@
 // Build, move and compare the claims of promises.
+import { hasLetters } from "./core.ts";
 import type { Claim, Term } from "./core.ts";
 
 export const place = (at: number): Term => ({ kind: "place", place: at });
 export const constant = (value: bigint): Term => ({ kind: "constant", value });
 export const size = (of: Term): Term => ({ kind: "size", of });
 export const length = (of: Term): Term => ({ kind: "length", of });
-export const part = (tuple: Term, at: number): Term => ({
+export const part = (whole: Term, at: number): Term => ({
   kind: "part",
-  tuple,
+  tuple: whole,
   index: constant(BigInt(at)),
 });
 const arithmetic =
@@ -29,6 +30,10 @@ export const equal = (left: Term, right: Term, truth = true): Claim => ({
   truth,
 });
 export const integer = (of: Term, truth = true): Claim => ({ kind: "integer", of, truth });
+export const character = (of: Term, truth = true): Claim => ({ kind: "character", of, truth });
+/** That a value is a tuple: no integer, and no character where the program has these. */
+export const aTuple = (of: Term): readonly Claim[] =>
+  hasLetters() ? [integer(of, false), character(of, false)] : [integer(of, false)];
 /** In `item`, place 0 is the item and place k + 1 is the outer place k. */
 export const each = (of: Term, item: Claim): Claim => ({ kind: "each", of, item, truth: true });
 /** How many lists deep a claim speaks: 2 for the items of the items. */
@@ -59,15 +64,16 @@ export function moveTerm(term: Term, to: Move): Term | null {
     case "place":
       return to(term.place);
     case "constant":
+    case "letter":
       return term;
     case "tuple": {
       const items = term.items.flatMap((item) => moveTerm(item, to) ?? []);
       return items.length < term.items.length ? null : { kind: "tuple", items };
     }
     case "part": {
-      const tuple = moveTerm(term.tuple, to);
+      const whole = moveTerm(term.tuple, to);
       const index = moveTerm(term.index, to);
-      return tuple === null || index === null ? null : { kind: "part", tuple, index };
+      return whole === null || index === null ? null : { kind: "part", tuple: whole, index };
     }
     case "length":
     case "size":
@@ -87,7 +93,8 @@ export function moveTerm(term: Term, to: Move): Term | null {
 }
 export function moveClaim(claim: Claim, to: Move): Claim | null {
   switch (claim.kind) {
-    case "integer": {
+    case "integer":
+    case "character": {
       const of = moveTerm(claim.of, to);
       return of === null ? null : { ...claim, of };
     }
@@ -149,6 +156,7 @@ function withHole(term: Term, found: Term[]): Term | null {
       found.push(term);
       return place(0);
     case "constant":
+    case "letter":
       return term;
     case "length":
     case "size":
@@ -174,7 +182,8 @@ function propertyOf(claim: Claim): Claim | null {
     all.flatMap((term) => withHole(term, found) ?? []);
   const isOne = (): boolean => distinct(found).length === 1;
   switch (claim.kind) {
-    case "integer": {
+    case "integer":
+    case "character": {
       const [of] = terms([claim.of]);
       return of !== undefined && isOne() ? { ...claim, of } : null;
     }
@@ -226,6 +235,7 @@ export function isOfNumber(claim: Claim, value: Term): boolean {
       );
     case "each":
       return isOfNumber(claim.item, outside(value));
+    case "character":
     case "accepted":
     case "answers":
       return false;

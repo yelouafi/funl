@@ -18,10 +18,14 @@ import type {
   Value,
 } from "./meaning.ts";
 import {
+  aTuple,
   atMost,
+  character,
   constant,
   each,
+  equal as isEqual,
   integer,
+  length,
   moveClaim,
   outside,
   outsideBy,
@@ -142,6 +146,8 @@ function readHere(expression: Expression, scope: Scope, known: Known): readonly 
     }
     case "integer":
       return [{ ...known, value: constant(expression.value) }];
+    case "char":
+      return [{ ...known, value: { kind: "letter", letter: { letter: expression.value } } }];
     case "tuple":
       return readAll(expression.items, scope, known).map(({ values, ...rest }) => ({
         ...rest,
@@ -221,24 +227,20 @@ const partOf = (tuple: Term, at: number): Term => ({
   index: constant(BigInt(at)),
 });
 /** That a value is a tuple with this many items. */
-const isOfLength = (whole: Term, items: number): readonly [Claim, Claim] => [
-  { kind: "integer", of: whole, truth: false },
-  {
-    kind: "equal",
-    left: { kind: "length", of: whole },
-    right: constant(BigInt(items)),
-    truth: true,
-  },
+const isOfLength = (whole: Term, items: number): readonly Claim[] => [
+  ...aTuple(whole),
+  hasLength(whole, items),
 ];
+const hasLength = (whole: Term, items: number): Claim =>
+  isEqual(length(whole), constant(BigInt(items)));
 /** t for `(t[0], t[1])`, if the length of t is said to be 2. */
 function wholeOfParts(items: readonly Term[], claims: Conditions): Term | null {
   const [first] = items;
   if (first?.kind !== "part") return null;
   const { tuple } = first;
-  const [, length] = isOfLength(tuple, items.length);
   const isWhole =
     items.every((item, at) => same(item, partOf(tuple, at))) &&
-    claims.some((claim) => same(claim, length));
+    claims.some((claim) => same(claim, hasLength(tuple, items.length)));
   return isWhole ? tuple : null;
 }
 /** The item of a tuple, and when there is one. */
@@ -251,7 +253,7 @@ function itemAt(tuple: Term, index: Term, known: Known): readonly Reading[] {
   }
   const isPlace = index.kind === "constant" && index.value >= 0n;
   const isThere = [
-    integer(tuple, false),
+    ...aTuple(tuple),
     ...(isPlace ? [] : [integer(index), atMost(constant(0n), index)]),
     atMost({ kind: "length", of: tuple }, index, false),
   ];
@@ -512,7 +514,9 @@ function accept(type: Static, argument: Atom, scope: Scope, known: Known): reado
         case "int":
           return [{ ...and(given, { kind: "integer", of: value, truth: true }), value }];
         case "tuple":
-          return [{ ...and(given, { kind: "integer", of: value, truth: false }), value }];
+          return [{ ...and(given, ...aTuple(value)), value }];
+        case "char":
+          return [{ ...and(given, character(value)), value }];
         case "any":
           return [given];
         default:
@@ -529,8 +533,13 @@ function accept(type: Static, argument: Atom, scope: Scope, known: Known): reado
     };
     try {
       const readings = read(lambda.body, closure.scope, inside);
-      if (given.single === true && readings.length > 1 && type.kind !== "self")
-        return [ownType(type, given)];
+      // Little is found from what is said of each item of each item, so then the type is named.
+      const isLoop = ({ claims }: Reading): boolean =>
+        given.depth > 0 &&
+        claims.some((claim) => claim.kind === "each" && !given.claims.includes(claim));
+      const isNamed = type.kind === "definition" || type.kind === "closure";
+      const isOne = given.single === true && readings.length > 1 && type.kind !== "self";
+      if (isOne || (isNamed && readings.some(isLoop))) return [ownType(type, given)];
       return readings.map(({ claims, value: result }) => ({ ...given, claims, value: result }));
     } catch (error) {
       if (!(error instanceof Unsupported)) throw error;
@@ -727,6 +736,12 @@ function compared(operator: "<" | "<=" | ">" | ">=", left: Term, right: Term): C
   }
 }
 
+/** What a loop gives that doesn't give the items back. Nobody may ask: see `and`. */
+const ofLoop: Term = {
+  kind: "result",
+  call: { callee: "for", args: [], answer: "first" },
+  place: 0,
+};
 /** `for (x: xs) { t[x] }`: xs is a tuple, and t accepts every item. */
 function everyItem(
   { condition, body, input }: Extract<Expression, { readonly kind: "for" }>,
@@ -751,15 +766,15 @@ function everyItem(
   const [only] = readings;
   if (only === undefined || readings.length > 1) throw new Unsupported("this type");
   const result = input === undefined ? only.value : only.known.get(input.item);
-  if (result?.kind !== "place" || result.place !== 0) throw new Unsupported("this type");
+  const isItem = result?.kind === "place" && result.place === 0;
   const { value } = whole;
   return {
-    ...and(whole, integer(value, false), ...only.claims.map((claim) => each(value, claim))),
-    value,
+    ...and(whole, ...aTuple(value), ...only.claims.map((claim) => each(value, claim))),
+    value: isItem ? value : ofLoop,
   };
 }
 /** The tuple and the name in a condition that is just `x: xs`. */
-function wholeTuple(condition: Expression): { tuple: Atom; name: string } | null {
+export function wholeTuple(condition: Expression): { tuple: Atom; name: string } | null {
   if (condition.kind !== "exists" || condition.body.kind !== "exists") return null;
   const { name: item, body: inner } = condition;
   const { name: index, body } = inner;

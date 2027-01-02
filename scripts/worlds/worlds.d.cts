@@ -1,3 +1,3 @@
 /** The checker compiled from experiments/checked-core/worlds; see glue.ml there. */
-declare const checker: { answer(request: string): string };
-export = checker;
+declare function load(programsHaveLetters: boolean): { answer(request: string): string };
+export = load;

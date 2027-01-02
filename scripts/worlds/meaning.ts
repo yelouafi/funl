@@ -2,6 +2,7 @@
 // values of the core language, so each has to be known at this point.
 import { bodySpine, freeVariables } from "../../src/ast.ts";
 import type { BuiltinName } from "../../src/ast.ts";
+import { parse } from "../../src/index.ts";
 import type { Atom, Expression } from "../../src/index.ts";
 import type { SourceRange } from "../../src/source.ts";
 import { outsideBy, place as placeTerm } from "./claims.ts";
@@ -232,6 +233,12 @@ function tupleOf(items: readonly (Static | Items | Value | null)[]): Value | nul
   const terms = values.map((value) => outsideBy(depth - value.depth, value.term));
   return { kind: "value", term: { kind: "tuple", items: terms }, depth };
 }
+/** The core has characters. A string is a tuple of these, and `string` is what anyone could write. */
+const stringType: Static = (() => {
+  const lambda = parse("type{s: tuple where for (c: s) { char[c] }}");
+  if (lambda.kind !== "lambda") throw new Error("A type is a function.");
+  return { kind: "closure", lambda, scope: new Map() };
+})();
 function staticIn(
   expression: Expression,
   scope: Scope,
@@ -241,7 +248,7 @@ function staticIn(
     case "lambda":
       return { kind: "closure", lambda: expression, scope };
     case "builtin":
-      return { kind: "builtin", name: expression.name };
+      return expression.name === "string" ? stringType : { kind: "builtin", name: expression.name };
     case "variable": {
       const meaning = scope.get(expression.name);
       if (meaning === undefined) return tuples.get(expression.name) ?? null;

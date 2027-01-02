@@ -46,7 +46,15 @@ Hypothesis S : sat en w.
 Lemma find_out_sound q b : find_out w q = Good b -> holds en q = b.
 Proof.
   unfold find_out. destruct (recall w q) eqn:E; [intros [= <-]; eapply recall_sound; eauto|].
-  destruct q; try discriminate. destruct (surely_int w e) eqn:I; [|discriminate]. intros [= <-]. exact (surely_int_sound _ _ _ _ S I).
+  destruct q; try discriminate.
+  - destruct (surely_int w e) eqn:I; [|discriminate]. intros [= <-]. exact (surely_int_sound _ _ _ _ S I).
+  - destruct (surely_char w e) eqn:I; [|discriminate]. intros [= <-]. exact (surely_char_sound _ _ _ _ S I).
+Qed.
+Lemma ask_tuple_sound e b : ask_tuple w e = Good b -> is_tuple (eval en e) = b.
+Proof.
+  unfold ask_tuple. intros H. apply bind_good in H as (i&I&H). apply find_out_sound in I. cbn [holds] in I. rewrite is_tuple_kinds,I.
+  destruct i; [now injection H as <-|]. destruct letters eqn:L; [|injection H as <-; now rewrite no_character].
+  apply bind_good in H as (c&C&H). apply find_out_sound in C. cbn [holds] in C. rewrite C. now injection H as <-.
 Qed.
 Lemma every_good {A} (f:A -> out bool) (P:A -> bool) xs b :
   (forall x c, In x xs -> f x = Good c -> P x = c) -> every f xs = Good b -> forallb P xs = b.
@@ -56,12 +64,12 @@ Proof.
   destruct c; [|simpl; congruence]. simpl. apply IH; auto. intros; apply H; auto. now right.
 Qed.
 Lemma has_length_sound e n b : has_length w e n = Good b ->
-  b = match eval en e with Tup vs => length vs =? n | Int _ => false end.
+  b = match eval en e with Tup vs => length vs =? n | _ => false end.
 Proof.
-  assert (G: (let* int := find_out w (IsInt e) in if int then Good false else find_out w (Eq (Len e) (Const (Z.of_nat n)))) = Good b ->
-    b = match eval en e with Tup vs => length vs =? n | Int _ => false end).
-  { intros H. apply bind_good in H as (i&I&H). apply find_out_sound in I. simpl in I.
-    destruct (eval en e) eqn:E; simpl in I; subst i; [congruence|]. apply find_out_sound in H. simpl in H. rewrite E in H.
+  assert (G: (let* fits := ask_tuple w e in if fits then find_out w (Eq (Len e) (Const (Z.of_nat n))) else Good false) = Good b ->
+    b = match eval en e with Tup vs => length vs =? n | _ => false end).
+  { intros H. apply bind_good in H as (i&I&H). apply ask_tuple_sound in I.
+    destruct (eval en e) eqn:E; cbn [is_tuple] in I; subst i; [congruence| |congruence]. apply find_out_sound in H. simpl in H. rewrite E in H.
     simpl in H. rewrite <-H. destruct (Nat.eqb_spec (length vs) n); destruct (Z.eqb_spec (Z.of_nat (length vs)) (Z.of_nat n)); auto; lia. }
   destruct e; auto. simpl. intros [= <-]. now rewrite map_length.
 Qed.
@@ -89,7 +97,7 @@ Proof.
         val_eqb (eval en (Tuple es)) (eval en e) = t).
     { clear H E. intros es e H. apply bind_good in H as (f&F&H). apply has_length_sound in F.
       destruct f.
-      - destruct (eval en e) as [|vs] eqn:E; [discriminate|]. symmetry in F. apply Nat.eqb_eq in F.
+      - destruct (eval en e) as [|vs|] eqn:E; [discriminate| |discriminate]. symmetry in F. apply Nat.eqb_eq in F.
         cbn [eval]. rewrite <-list_eq_nth by (now rewrite map_length). rewrite map_length.
         eapply every_good; [|exact H]. intros p c _ C. apply IHk in C. rewrite nth_item_eval,E in C.
         change nowhere with (eval en (Const 0)) at 1. now rewrite map_nth.
@@ -153,7 +161,7 @@ Proof.
   destruct (find_out w (IsInt a)) as [i|] eqn:A; [|left; exact I]. apply find_out_sound in A.
   destruct (find_out w (IsInt b)) as [j|] eqn:B; [|left; exact I]. apply find_out_sound in B. simpl in A,B. cbn [bind].
   destruct (i && j) eqn:IJ; [|left; exact I]. apply andb_true_iff in IJ as [-> ->].
-  subst. destruct (eval en a) eqn:EA; [|discriminate]. destruct (eval en b) eqn:EB; [|discriminate]. auto.
+  subst. destruct (eval en a) eqn:EA; [|discriminate..]. destruct (eval en b) eqn:EB; [|discriminate..]. auto.
 Qed.
 Lemma parts_related e vs n : eval en e = Tup vs -> length vs = n -> Forall2 den (map (nth_item e) (seq 0 n)) vs.
 Proof.
@@ -196,9 +204,10 @@ Proof.
   - pose proof (H x) as X. pose proof (H y) as Y. destruct (s x),(t x); simpl in X; try tauto; [now apply set_related'|].
     destruct (s y),(t y); simpl in Y; try tauto; [now apply set_related'|left; exact I].
   - now apply set_related'.
+  - now apply set_related'.
   - pose proof (H x) as X. destruct (s x) as [e|],(t x) as [v|]; simpl in X; try tauto.
     + destruct (has_length w e (length items)) as [f|] eqn:F; [|left; exact I]. apply has_length_sound in F. rewrite X in F. cbn [bind].
-      destruct v as [z|vs]; [subst; apply outs_good; constructor|]. subst f.
+      destruct v as [z|vs|c]; [subst; apply outs_good; constructor| |subst; apply outs_good; constructor]. subst f.
       destruct (Nat.eqb_spec (length vs) (length items)) as [L|L]; [|apply outs_good; constructor].
       apply set_all_related; auto. now apply parts_related.
     + pose proof (present_related _ _ (load_related _ _ _ items H)) as P.
@@ -209,9 +218,13 @@ Proof.
     destruct (t x) as [v|]; simpl in X; [|tauto]. destruct (t y) as [u|]; simpl in Y; [|tauto].
     destruct (find_out w (IsInt a)) as [i|] eqn:A; [|left; exact I]. apply find_out_sound in A.
     destruct (find_out w (IsInt b)) as [j|] eqn:B; [|left; exact I]. apply find_out_sound in B. cbn [holds] in A,B. rewrite X in A. rewrite Y in B. cbn [bind].
-    destruct v as [m|vs],u as [n|us]; cbn [is_int] in A,B; subst i j; try (left; exact I).
-    + apply set_related'; auto. now apply operate_eval.
-    + destruct o; try (left; exact I). apply set_related'; auto. rewrite join_sound; now rewrite ?X,Y.
+    destruct i,j; try (left; exact I).
+    { destruct v,u; try discriminate. apply set_related'; auto. now apply operate_eval. }
+    destruct o; try (left; exact I).
+    destruct (ask_tuple w a) as [i|] eqn:A'; [|left; exact I]. apply ask_tuple_sound in A'. rewrite X in A'.
+    destruct (ask_tuple w b) as [j|] eqn:B'; [|left; exact I]. apply ask_tuple_sound in B'. rewrite Y in B'. cbn [bind].
+    destruct v as [|vs|],u as [|us|]; cbn [is_tuple] in A',B'; subst i j; try (left; exact I).
+    + apply set_related'; auto. rewrite join_sound; now rewrite ?X,Y.
   - apply (integers_related s t x y _ (fun a b => Good (if (a <=? b)%Z then [t] else []))); auto. intros a b m n A B.
     destruct (find_out w (Le a b)) as [c|] eqn:C; [|left; exact I]. apply find_out_sound in C. simpl in C. rewrite A,B in C.
     simpl in C. rewrite C. apply outs_good. destruct c; auto.
@@ -222,11 +235,14 @@ Proof.
     destruct (find_out w (IsInt e)) as [c|] eqn:C; [|left; exact I]. apply find_out_sound in C. simpl in C. rewrite X in C.
     destruct v; simpl in C; subst c; apply outs_good; auto.
   - pose proof (H x) as X. destruct (s x) as [e|],(t x) as [v|]; simpl in X; try tauto; [|left; exact I].
+    destruct (find_out w (IsChar e)) as [c|] eqn:C; [|left; exact I]. apply find_out_sound in C. simpl in C. rewrite X in C.
+    destruct v; simpl in C; subst c; apply outs_good; auto.
+  - pose proof (H x) as X. destruct (s x) as [e|],(t x) as [v|]; simpl in X; try tauto; [|left; exact I].
     pose proof (H i) as J. destruct (s i) as [j|],(t i) as [n|]; simpl in J; try tauto; [|left; exact I].
-    destruct (find_out w (IsInt e)) as [c|] eqn:C; [|left; exact I]. apply find_out_sound in C. simpl in C. rewrite X in C. cbn [bind].
-    destruct v as [z|vs]; simpl in C; subst c; [left; exact I|].
+    destruct (ask_tuple w e) as [c|] eqn:C; [|left; exact I]. apply ask_tuple_sound in C. rewrite X in C. cbn [bind].
+    destruct v as [z|vs|]; cbn [is_tuple] in C; subst c; cbn [negb]; [left; exact I| |left; exact I].
     destruct (find_out w (IsInt j)) as [c|] eqn:C; [|left; exact I]. apply find_out_sound in C. simpl in C. rewrite J in C. cbn [bind].
-    destruct n as [z|us]; simpl in C; subst c; [|apply outs_good; constructor].
+    destruct n as [z|us|]; simpl in C; subst c; [|apply outs_good; constructor..].
     destruct (find_out w (Le (Const 0) j)) as [lo|] eqn:C; [|left; exact I]. apply find_out_sound in C. simpl in C. rewrite J in C. cbn [bind].
     destruct (find_out w (Le (Len e) j)) as [hi|] eqn:C'; [|left; exact I]. apply find_out_sound in C'. simpl in C'. rewrite J,X in C'. cbn [bind].
     simpl in C,C'. rewrite C. replace (z <? Z.of_nat (length vs))%Z with (negb hi)
@@ -234,8 +250,8 @@ Proof.
     destruct (lo && negb hi) eqn:B; [|apply outs_good; constructor]. apply andb_true_iff in B as [-> _].
     apply set_related'; auto. rewrite (item_at_eval _ _ _ J C). now rewrite X.
   - pose proof (H x) as X. destruct (s x) as [e|],(t x) as [v|]; simpl in X; try tauto; [|left; exact I].
-    destruct (find_out w (IsInt e)) as [c|] eqn:C; [|left; exact I]. apply find_out_sound in C. simpl in C. rewrite X in C. cbn [bind].
-    destruct v as [z|vs]; simpl in C; subst c; [left; exact I|].
+    destruct (ask_tuple w e) as [c|] eqn:C; [|left; exact I]. apply ask_tuple_sound in C. rewrite X in C. cbn [bind].
+    destruct v as [z|vs|]; cbn [is_tuple] in C; subst c; cbn [negb]; [left; exact I| |left; exact I].
     apply set_related'; auto. now rewrite neat_eval,rest_of_eval,X.
 Qed.
 

@@ -6,4 +6,7 @@ Require Import Check Search.
 Require Extraction.
 Require Import ExtrOcamlBasic.
 Extraction Language OCaml.
+(* Whether programs have characters is said where the checker is loaded: see build.sh. Nothing makes
+   a character in the other case, where Coq has none: see [letter] in glue.ml. *)
+Extract Constant letters => "Letters.are_there".
 Extraction "worlds.ml" run complaint approve_next true_after true_at.

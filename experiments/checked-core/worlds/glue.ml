@@ -46,8 +46,12 @@ let show_list f xs = "[" ^ String.concat " " (List.map f xs) ^ "]"
 let show_option f = function None -> "none" | Some x -> f x
 let show_bool b = if b then "true" else "false"
 
-let rec value = function Items xs -> Tup (List.map value xs) | x -> Int (z x)
-let rec show_value = function Int n -> show_z n | Tup vs -> show_list show_value vs
+(* A character is its number in Unicode. In Coq there is none where programs have no characters. *)
+let letter code = if Letters.are_there then z code else raise (Bad "a program without characters")
+let rec value = function
+  | Items xs -> Tup (List.map value xs) | Node [Word "letter"; c] -> Char (letter c) | x -> Int (z x)
+let rec show_value = function
+  | Int n -> show_z n | Char c -> "(letter " ^ show_z c ^ ")" | Tup vs -> show_list show_value vs
 let operator = function Word "+" -> Add | Word "-" -> Sub | Word "*" -> Mul | _ -> raise (Bad "an operator")
 let show_operator = function Add -> "+" | Sub -> "-" | Mul -> "*"
 let rec target = function
@@ -65,6 +69,7 @@ let which = function Word "first" -> First | d -> Any (nat d)
 let rec exp = function
   | Node [Word "arg"; k] -> Arg (nat k)
   | Node [Word "const"; n] -> Const (z n)
+  | Node [Word "letter"; c] -> Letter (letter c)
   | Node [Word "part"; e; i] -> Part (exp e, exp i)
   | Node [Word "len"; e] -> Len (exp e)
   | Node [Word "size"; e] -> Size (exp e)
@@ -77,6 +82,7 @@ let rec exp = function
 let rec show_exp = function
   | Arg k -> "(arg " ^ show_nat k ^ ")"
   | Const n -> "(const " ^ show_z n ^ ")"
+  | Letter c -> "(letter " ^ show_z c ^ ")"
   | Tuple es -> show_list show_exp es
   | Part (e, i) -> "(part " ^ show_exp e ^ " " ^ show_exp i ^ ")"
   | Len e -> "(len " ^ show_exp e ^ ")"
@@ -90,6 +96,7 @@ and show_call who args j =
   ^ (match j with First -> "first" | Any d -> show_nat d)
 let rec query = function
   | Node [Word "int"; e] -> IsInt (exp e)
+  | Node [Word "char"; e] -> IsChar (exp e)
   | Node [Word "le"; a; b] -> Le (exp a, exp b)
   | Node [Word "eq"; a; b] -> Eq0 (exp a, exp b)
   | Node [Word "each"; e; q; truth] -> Each (exp e, query q, bool truth)
@@ -99,6 +106,7 @@ let rec query = function
 let claim = function Node [q; truth] -> (query q, bool truth) | _ -> raise (Bad "a fact")
 let rec show_query = function
   | IsInt e -> "(int " ^ show_exp e ^ ")"
+  | IsChar e -> "(char " ^ show_exp e ^ ")"
   | Le (a, b) -> "(le " ^ show_exp a ^ " " ^ show_exp b ^ ")"
   | Eq0 (a, b) -> "(eq " ^ show_exp a ^ " " ^ show_exp b ^ ")"
   | Each (e, q, truth) -> "(each " ^ show_exp e ^ " " ^ show_query q ^ " " ^ show_bool truth ^ ")"
@@ -109,11 +117,13 @@ let show_claim (q, truth) = "(" ^ show_query q ^ " " ^ show_bool truth ^ ")"
 let equation = function
   | Node [Word "same"; x; y] -> Same (nat x, nat y)
   | Node [Word "lit"; x; n] -> Lit (nat x, z n)
+  | Node [Word "spell"; x; c] -> Spell (nat x, letter c)
   | Node [Word "pack"; x; xs] -> Pack (nat x, list nat xs)
   | Node [Word "arith"; o; x; y; r] -> Arith (operator o, nat x, nat y, nat r)
   | Node [Word "atmost"; x; y] -> AtMost (nat x, nat y)
   | Node [Word "below"; x; y] -> Below (nat x, nat y)
   | Node [Word "number"; x] -> Number (nat x)
+  | Node [Word "lettered"; x] -> Lettered (nat x)
   | Node [Word "item"; x; i; y] -> Item (nat x, nat i, nat y)
   | Node [Word "tail"; x; y] -> Tail (nat x, nat y)
   | _ -> raise (Bad "an equation")

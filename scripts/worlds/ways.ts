@@ -10,6 +10,8 @@ import {
   part,
   place,
   same,
+  aTuple,
+  character,
 } from "./claims.ts";
 import type { Claim, Goal, Term } from "./core.ts";
 import { equalPlaces, steps } from "./loops.ts";
@@ -44,6 +46,8 @@ export function termsOf(
   for (const goal of goals)
     if (goal.kind === "literal" && !(withArithmetic && isInput(goal.place)))
       learn(goal.place, constant(goal.value));
+    else if (goal.kind === "letter" && !isInput(goal.place))
+      learn(goal.place, { kind: "letter", letter: goal.letter });
   const numbers = new Map(
     goals.flatMap((goal) => (goal.kind === "literal" ? [[goal.place, goal.value] as const] : [])),
   );
@@ -121,7 +125,7 @@ export function waysThrough(
         const taken = walk(inOrder(last.thenGoal), [...known, ...condition], [...needs, ...news]);
         const left = news.flatMap((claim, which) =>
           // What is no number is a tuple, and the types say which.
-          claim.kind === "integer"
+          claim.kind === "integer" || claim.kind === "character"
             ? []
             : walk(inOrder(last.elseGoal), known, [
                 ...needs,
@@ -139,6 +143,7 @@ export function waysThrough(
 }
 const isAboutShape = (claim: Claim): boolean =>
   claim.kind === "integer" ||
+  claim.kind === "character" ||
   ((claim.kind === "at most" || claim.kind === "equal") && claim.left.kind === "length");
 const inOrder = (goal: Goal): readonly Goal[] =>
   goal.kind === "and"
@@ -164,6 +169,12 @@ function testsOf(goals: readonly Goal[], terms: ReadonlyMap<number, Term>): Cond
         addEqual(term, constant(goal.value));
         break;
       }
+      case "letter": {
+        const term = terms.get(goal.place);
+        if (term === undefined) return null;
+        addEqual(term, { kind: "letter", letter: goal.letter });
+        break;
+      }
       case "same":
       case "at most":
       case "below": {
@@ -179,10 +190,16 @@ function testsOf(goals: readonly Goal[], terms: ReadonlyMap<number, Term>): Cond
         tests.push(integer(of));
         break;
       }
+      case "character": {
+        const of = terms.get(goal.place);
+        if (of === undefined) return null;
+        tests.push(character(of));
+        break;
+      }
       case "item": {
         const [tuple, index] = [terms.get(goal.tuple), terms.get(goal.index)];
         if (tuple === undefined || index?.kind !== "constant") return null;
-        tests.push(integer(tuple, false), atMost(length(tuple), index, false));
+        tests.push(...aTuple(tuple), atMost(length(tuple), index, false));
         addEqual(
           terms.get(goal.result) ?? part(tuple, Number(index.value)),
           part(tuple, Number(index.value)),
@@ -192,10 +209,7 @@ function testsOf(goals: readonly Goal[], terms: ReadonlyMap<number, Term>): Cond
       case "pack": {
         const tuple = terms.get(goal.place);
         if (tuple === undefined) return null;
-        tests.push(
-          integer(tuple, false),
-          equal(length(tuple), constant(BigInt(goal.items.length))),
-        );
+        tests.push(...aTuple(tuple), equal(length(tuple), constant(BigInt(goal.items.length))));
         for (const [at, item] of goal.items.entries())
           addEqual(terms.get(item) ?? part(tuple, at), part(tuple, at));
         break;

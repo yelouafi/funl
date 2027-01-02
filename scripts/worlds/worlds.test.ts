@@ -4,18 +4,24 @@ import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import { Machine, parse } from "../../src/index.ts";
 import { ScopeError } from "../../src/source.ts";
-import { compare, machineRun, runUntested } from "./compare.ts";
+import { compare, machineRun, moduleFor, runUntested } from "./compare.ts";
 import { approveAll, forgetAnswers, limitSearch, rememberIn } from "./core.ts";
 import { functionsIn, withoutTests } from "./erase.ts";
 import { explain } from "./explain.ts";
 import { withGuards } from "./guarded.ts";
 import { atMost, constant, integer, place } from "./claims.ts";
+import type { Expression } from "../../src/index.ts";
 import type { Claim } from "./core.ts";
 import { memoryIn } from "./memory.ts";
 import type { Memory } from "./memory.ts";
 import { misreadings } from "./misread.ts";
 import { isFine, notConfirmed, proveProgram } from "./prove.ts";
 import { programForErasing } from "./randomErased.ts";
+import { programWithVars } from "./randomVars.ts";
+import { programWithAnswers } from "./randomAnswers.ts";
+import { runAsJavaScript } from "./javascript.ts";
+import { withoutVars } from "./vars.ts";
+import { mentionsReferences, validateScope } from "../../src/ast.ts";
 import { mainName } from "./translate.ts";
 import { randomFrom } from "./variants.ts";
 
@@ -75,6 +81,111 @@ const powers = `nat(n: int)<decides> := { n >= 0; n };
     if (xs = ()) then { ys } else { (xs[0], join(xs[1], ys)) };`;
 /** Programs of which every function is proved. */
 const proved: Readonly<Record<string, string>> = {
+  "a var that counts in a loop": `
+    ints := type{xs: tuple where for (x: xs) { int[x] }};
+    nat := type{n: int where n >= 0};
+    count(xs: ints, k: int): nat := {
+      var n := 0;
+      for (x: xs) { if (x = k) then { set n = n + 1 } else { () } };
+      n };
+    count((1, 2, 1), 1)`,
+  "vars that are set one after the other, and in branches": `
+    nat := type{n: int where n >= 0};
+    swap(a: int, b: int): type{r: tuple where r = (b, a)} := {
+      var x := a; var y := b;
+      t := x; set x = y; set y = t;
+      (x, y) };
+    clamp(n: int, low: int, high: int where low <= high): type{r: int where (low <= r; r <= high)} := {
+      var r := n;
+      if (r < low) then { set r = low } else { () };
+      if (r > high) then { set r = high } else { () };
+      r };
+    (swap(1, 2), clamp(7, 1, 5))`,
+  "a loop that sets a var and gives a value each time": `
+    nat := type{n: int where n >= 0};
+    ints := type{xs: tuple where for (x: xs) { int[x] }};
+    sums(xs: ints): ints := { var t := 0; for (x: xs) { set t = t + x; t } };
+    index_of(xs: ints, k: int)<decides>: nat := {
+      var at := 0;
+      for (x: xs; x = k) { set at = at + 1 };
+      at > 0; at };
+    sums((1, 2, 3))`,
+  "a var that is set in a loop in a loop": `
+    grid(w: int, h: int where (w >= 0; h >= 0)): tuple := {
+      var cells := ();
+      for (y := upto[h]) { for (x := upto[w]) { set cells = cells + ((x, y),) } };
+      cells };
+    upto(n: int where n >= 0)<iterates>: int := { n > 0; (n - 1 | upto[n - 1]) };
+    grid(2, 3)`,
+  "the program's own vars": `
+    double(n: int): int := n * 2;
+    var total := 0; var seen := ();
+    for (x := (1 | 2 | 3)) { set total = total + double(x); set seen = seen + (x,) };
+    if (total > 5) then { set total = 0 } else { set seen = () };
+    (total, seen)`,
+  "a recursive function that gives a number and a list": `
+    nat := type{n: int where n >= 0};
+    walk(n: nat, t: int) := if (n = 0) then { ((), t) } else {
+      exists v, u { (v, u) = walk(n - 1, t + n); ((t,) + v, u) } };
+    use(n: nat): int := { exists v, t { (v, t) = walk(n, 0); t + 1 } }; 0`,
+  "what counts, compares and joins characters": `
+    size(s: string): type{n: int where n >= 0} := count(s, 0);
+    count(s: string, i: int where i >= 0): type{n: int where n >= i} :=
+      if (s[i]) then { count(s, i + 1) } else { i };
+    greet(name: string): string := "hello " + name;
+    first(s: string)<decides>: char := s[0];
+    is_vowel(c: char)<decides>: char := { c = ('a' | 'e' | 'i' | 'o' | 'u'); c };
+    same(c: char, d: char): int := if (c = d) then { 1 } else { 0 };
+    size("abc")`,
+  "whether brackets match": `
+    chars(s: any)<decides> := if (s = ()) then { s } else { exists h, r { s = (h, r); char[h]; chars[r]; s } };
+    nat := type{n: int where n >= 0};
+    depth_after(s: chars, d: nat)<decides>: nat :=
+      if (s = ()) then { d }
+      else { if (s[0] = '(') then { depth_after[s[1], d + 1] }
+      else { if (s[0] = ')') then { d > 0; depth_after[s[1], d - 1] }
+      else { depth_after[s[1], d] } } };
+    balanced(s: chars): int := if (depth_after[s, 0] = 0) then { 1 } else { 0 };
+    balanced(('(', (')', ())))`,
+  "a search for a character in a table that is written out": `
+    nat := type{n: int where n >= 0};
+    digit := type{d: int where (0 <= d; d <= 9)};
+    digits := ('0', '1', '2', '3', '4', '5', '6', '7', '8', '9');
+    value(c: char)<decides>: digit := { exists d { digits[d] = c; d } };
+    show_digit(d: digit): char := digits[d];
+    chars(s: any)<decides> := if (s = ()) then { s } else { exists h, r { s = (h, r); char[h]; chars[r]; s } };
+    read_digits(s: chars, so_far: nat)<decides>: nat := if (s = ()) then { so_far } else { read_digits[s[1], 10 * so_far + value[s[0]]] };
+    read_digits[('4', ('2', ())), 0]`,
+  "a list of texts with names": `
+    command := type{c: string where c = ("get" | "set" | "quit")};
+    reply(c: command): string := if (c = "get") then { "value" } else { if (c = "set") then { "ok" } else { "bye" } };
+    key := type{k: string where k[0]};
+    entries := type{es: tuple where for (e: es) { exists k, v { e = (k, v); key[k]; string[v] } }};
+    find(es: entries, k: key)<decides>: string := one { exists i { es[i][0] = k; es[i][1] } };
+    get(es: entries, k: key): string := if (v := find[es, k]) then { v } else { "none" };
+    shout(s: string): string := s + "!";
+    upper(c: char): char := case_of(c);
+    case_of(c: char): char := if (c = 'a') then { 'A' } else { if (c = 'b') then { 'B' } else { c } };
+    upper_all(s: string): string := for (c: s) { upper(c) };
+    get((("a", "x"), ("b", "y")), "b")`,
+  "a list whose type takes its items apart": `
+    text := type{s: tuple where for (c: s) { int[c] }};
+    pairs := type{es: tuple where for (e: es) { exists k, v { e = (k, v); text[k]; text[v] } }};
+    second(es: pairs, i: int)<decides>: text := es[i][1];
+    found(c: int)<decides>: int := { (5, 6, 7)[i:int] = c; i };
+    second[(((1,), (2,)),), 0]`,
+  "what sorting keeps, for every number, beside the function": `
+    ints(xs: any)<decides> :=
+      if (xs = ()) then { xs } else { exists h, r { xs = (h, r); int[h]; ints[r]; xs } };
+    often(k: int, xs: ints): int :=
+      if (xs = ()) then { 0 } else { (if (xs[0] = k) then { 1 } else { 0 }) + often(k, xs[1]) };
+    put(x: int, xs: ints): ints := if (xs = ()) then { (x, ()) } else {
+      if (x <= xs[0]) then { (x, xs) } else { (xs[0], put(x, xs[1])) } };
+    sort(xs: ints): ints := if (xs = ()) then { () } else { put(xs[0], sort(xs[1])) };
+    put_keeps(k: int, x: int, xs: ints): type{u: int where often(k, put(x, xs)) = often(k, (x, xs))} :=
+      if (xs = ()) then { 0 } else { put_keeps(k, x, xs[1]) };
+    sort_keeps(k: int, xs: ints): type{u: int where often(k, sort(xs)) = often(k, xs)} :=
+      if (xs = ()) then { 0 } else { sort_keeps(k, xs[1]); put_keeps(k, xs[0], sort(xs[1])) }; 0`,
   "that a power of a sum is a product": `${powers}
     sums(b: int, n: nat, m: nat): type{u: int where power(b, n + m) = power(b, n) * power(b, m)} :=
       if (n = 0) then { 0 } else { sums(b, n - 1, m) }; 0`,
@@ -785,6 +896,14 @@ const untrueMade: Readonly<Record<string, string>> = {
 };
 /** Programs with a function that goes wrong, and the call that shows it. */
 const wrong: Readonly<Record<string, readonly [string, string]>> = {
+  "takes a character for a number": ["f(c: char): int := c; f('a')", "f['a'] gets stuck"],
+  "adds to a character": ["f(c: char): int := c + 1; f('a')", "f['a'] gets stuck"],
+  "takes a character for a tuple": ["f(c: char): tuple := c; f('a')", "f['a'] gets stuck"],
+  "puts a number in a text": ['f(s: string): string := s + (1,); f("a")', "f[()] gets stuck"],
+  "finds a character twice in a table": [
+    "t := ('a', 'b', 'a'); f(c: char)<decides>: int := exists i { t[i] = c; i }; 0",
+    "f['a'] gives 2 answers",
+  ],
   "has a type that gets stuck": ["f(h: any where h[0] = 1): int := 1; 0", "f[0] gets stuck"],
   "takes the first item found for the only one": [
     `nat(x: int)<decides> := { x >= 0; x };
@@ -949,6 +1068,14 @@ describe("the proved checker", () => {
   });
 
   const slow = { timeout: 60_000 };
+  it("has no character among the values of a program that mentions none", () => {
+    const outcomesOf = (source: string) => proveProgram(source).map(({ outcome }) => outcome.kind);
+    // What is neither an integer nor a tuple doesn't exist here, and the output says so.
+    const source =
+      "f(x: any): int := if (int[x]) then { x } else { if (tuple[x]) then { 0 } else { () } };";
+    expect(outcomesOf(`${source} f(1)`)).toEqual(["proved", "proved"]);
+    expect(outcomesOf(`${source} f('a')`)).not.toContain("proved");
+  });
   it.each(Object.entries(noRests))("doesn't take a loop for the rest: %s", slow, (_, body) => {
     const source = `f(a: int, b: int): int := { xs := (4, 5, 6); ${body} }; f(1, 2)`;
     const [proof] = proveProgram(source);
@@ -1429,6 +1556,46 @@ describe("the proved checker", () => {
     // It may still be in the way of the next one.
     expect(text).toContain("after: not proved");
   }, 120_000);
+  it(
+    "tests a parameter again in a type that uses it, also where its own type is a call",
+    { timeout: 60_000 },
+    () => {
+      const source = `list(h: any)<decides> := if (h = ()) then { h } else { exists v, r { h = (v, r); int[v]; list[r]; h } };
+      size(h: list): int := if (h = ()) then { 0 } else { 1 + size(h[1]) };
+      place(h: any) := ((p: int)<decides> => { list[h]; 0 <= p; p < size(h); p });
+      get(h: list, p: place(h)): int := if (p = size(h) - 1) then { h[0] } else { get(h[1], p) };
+      fresh(h: list, q: place(h)): type{u: int where get((7, h), q) = u} := get(h, q);
+      wrong(h: list, q: place(h)): type{u: int where get((7, h), q) = u} := 7; 0`;
+      const proofs = proveProgram(source);
+      const kinds = new Map(proofs.map(({ name, outcome }) => [name, outcome.kind]));
+      expect(kinds.get("fresh")).toBe("proved");
+      const wrong = proofs.find(({ name }) => name === "wrong");
+      expect(wrong === undefined ? "" : explain(source, wrong, proofs)).toContain("wrong: WRONG");
+    },
+  );
+  it("takes two calls for the same where arithmetic says that their arguments are", () => {
+    const lemma = (conditions: string, other = "m") => `
+      nat := type{n: int where n >= 0};
+      power(b: int, n: nat): int := if (n = 0) then { 1 } else { b * power(b, n - 1) };
+      f(b: int, n: nat, h: nat, m: nat where ${conditions}):
+        type{u: int where power(b, n) = power(b, ${other})} := 0; 0`;
+    const isProved = (source: string) =>
+      proveProgram(source).every(({ outcome }) => outcome.kind === "proved");
+    expect(isProved(lemma("n = h + m, h = 0"))).toBe(true);
+    expect(isProved(lemma("m <= n, n <= m"))).toBe(true);
+    expect(isProved(lemma("n + 1 = m + 1"))).toBe(true);
+    expect(isProved(lemma("n = h + m, h <= 1"))).toBe(false);
+    expect(isProved(lemma("m <= n, n <= m", "m + 1"))).toBe(false);
+  });
+  it("proves a function with a loop that calls it once more, to say more of it", () => {
+    const source = `tree(t: any)<decides> := { exists v, ts { t = (v, ts); int[v]; tuple[ts]; for (u: ts) { tree[u] }; t } };
+      sum(xs: tuple, i: int)<decides>: int := { i >= 0; if (x := xs[i]) then { int[x] + sum[xs, i + 1] } else { 0 } };
+      total(t: tree)<decides>: int := { exists v, ts { t = (v, ts); v + sum[for (u: ts) { total[u] }, 0] } };
+      bad(t: tree): int := { n := total[t]; n > 0; n }; 0`;
+    const kinds = new Map(proveProgram(source).map(({ name, outcome }) => [name, outcome.kind]));
+    expect(kinds.get("total")).toBe("proved");
+    expect(kinds.get("bad")).toBe("refused");
+  });
   it("proves nothing with a function parameter that its type doesn't say", () => {
     // The body of such a parameter isn't known. If it were taken to have no answers, all would follow.
     const proofs = proveProgram(`${ints}
@@ -1650,6 +1817,20 @@ describe("the proved checker", () => {
     expect(texts).toContain("g: proved to end without getting stuck");
   });
 
+  it("says when no call was found that a function accepts, or that fits its conditions", () => {
+    const source = `power(b: int, n: int where n >= 0): int := if (n = 0) then { 1 } else { b * power(b, n - 1) };
+      none(a: int where a * a = 50): int := a;
+      root(a: int where a * a = 49): int := a;
+      step(b: int, n: int, s: int where (n >= 0; s = power(b, n))): int := s * b;
+      never(b: int, n: int, s: int where (n >= 0; s = power(b, n); s * s < 0)): int := s * b;
+      root(7)`;
+    const proofs = proveProgram(source);
+    const text = proofs.map((proof) => explain(source, proof, proofs).split("\n")[0]).join("\n");
+    expect(text).toMatch(/^none: .*BUT NO CALL was found that it accepts$/m);
+    expect(text).toMatch(/^root: proved to end without getting stuck$/m);
+    expect(text).toMatch(/^step's conditions: proved to end without getting stuck$/m);
+    expect(text).toMatch(/^never's conditions: .*BUT/m);
+  });
   it("tries the tuple that the case spells out", { timeout: 60_000 }, () => {
     const source = `f(t: tuple, i: int): int := if (t = ((1, 2), (3,)); x := t[i][0]) then {
       if (x = 1; i = 0) then { 1 } else { 0[0] } } else { 2 }; 0`;
@@ -1664,9 +1845,10 @@ describe("the proved checker", () => {
     expect(proofs.map(({ outcome }) => outcome)).toMatchObject([{ what: "the built-in alloc" }]);
   });
   it("calls nothing wrong that only needs a definition that it doesn't cover", () => {
-    // `g` comes after a `var`, and `later` has two values. Without them a call of `f` gets stuck.
+    // `g` comes after a `var` that a function reads, and `later` has two values. Without them a
+    // call of `f` gets stuck.
     for (const source of [
-      "f(x: int): int := g(x) + 1; var n := 0; g(x: int): int := x * 2; f(3)",
+      "f(x: int): int := g(x) + 1; var n := 0; g(x: int): int := x * 2; h(x: int): int := x + n; f(3)",
       "f(x: int): int := x + later; later := (1 | 2); f(3)",
     ]) {
       const proofs = proveProgram(source);
@@ -1697,7 +1879,7 @@ describe("the proved checker", () => {
       a := g(1);
       g(n: int): int := n + a;
       var n := 0;
-      h(x: int): int := g(x);
+      h(x: int): int := f(x) + n;
       f(3)`;
     const outcomes = Object.fromEntries(
       proveProgram(source).map(({ name, outcome }) => [name, outcome]),
@@ -1736,6 +1918,140 @@ describe("the proved checker", () => {
     const kinds = proveProgram(source).map((proof) => [proof.name, isFine(proof)]);
     expect(Object.fromEntries(kinds)).toMatchObject({ half: true, f: false, [mainName]: false });
   });
+  describe("writes a proved program as JavaScript", () => {
+    const asCode = (source: string) => {
+      const program = withoutVars(parse(source));
+      const functions = functionsIn(program);
+      return runAsJavaScript(withoutTests(program, functions), functions, 5_000);
+    };
+    it("gives the same answers for random programs", { timeout: 120_000 }, () => {
+      const random = randomFrom(7);
+      for (let compared = 0; compared < 300;) {
+        const source = [programWithAnswers, programForErasing, programWithVars][compared % 3]?.(
+          random,
+        );
+        if (source === undefined) throw new Error("No such program.");
+        let program: Expression;
+        try {
+          program = parse(source);
+          validateScope(program);
+        } catch {
+          // A name that is declared twice in a block.
+          continue;
+        }
+        const functions = functionsIn(withoutVars(program));
+        const untested = withoutTests(withoutVars(program), functions);
+        const { status, answers } = new Machine(untested).run(10_000);
+        if (status !== "complete") continue;
+        const code = asCode(source);
+        // Nothing makes sure that these programs end, whatever a function is given.
+        if ("uncompiled" in code) continue;
+        compared++;
+        expect(code).toEqual({
+          answers: answers.map(({ text }) => text.replaceAll(/<function [^>]*>/g, "<function>")),
+        });
+      }
+    });
+    it.each([
+      // A function that calls itself at its end goes round, however long.
+      [
+        "f(n: int, t: int): int := if (n <= 0) then { t } else { f(n - 1, t + 1) }; f(30000, 0)",
+        "30000",
+      ],
+      // But not while another way is left.
+      [
+        "f(n: int)<decides>: int := if (n = 0) then { 1 = 2; 0 } else { (f[n - 1] | { n = 2; 9 }) }; f[3]",
+        "9",
+      ],
+      [
+        "f(n: int): int := { go(k: int): int := if (k <= 0) then { n } else { go(k - 1) }; go(3) }; f(7)",
+        "7",
+      ],
+      ["xs := (3, 1, 2); all { i: int; xs[i] > 1; i }", "(0, 2)"],
+      ["exists a { ({ a = 1 } | 2); a = 3; a }", null],
+      ["f(x: int)<iterates>: int := (x | x + 1); for (y := f[1]) { y * y }", "(1, 4)"],
+      ["for (x: (1, 2)) { (x | 3) }", null],
+      // Inside, x is another name, also while it waits for y.
+      ["exists x, y { x = 1; (exists x { x = y + 1; y = 4; x }) + x }", "6"],
+      ["exists x, y { z := (exists x { x = (y, 2); x }); y = 4; x = 1; (z, x) }", "((4, 2), 1)"],
+      // The call gives p one of its values before y gets one.
+      [
+        `f(p: any)<decides>: any := ({ p = 1; 10 } | { p = 2; 20 });
+         all { exists y { r := f[y]; y = (2 | 1); (y, r) } }`,
+        null,
+      ],
+      [`for (c: "ab") { (c, 'z') }`, `("az", "bz")`],
+    ])("gives what the Machine gives: %s", { timeout: 60_000 }, (source, answer) => {
+      const { answers } = new Machine(parse(source)).run(200_000);
+      const code = asCode(source);
+      if (answer === null) expect(code).toHaveProperty("uncompiled");
+      else expect(code).toEqual({ answers: [answer] });
+      if (!source.includes("30000") && answer !== null)
+        expect(answers.map(({ text }) => text)).toEqual([answer]);
+    });
+    it("makes a module whose functions test what they are given", async () => {
+      const source = `
+        digit(d: any)<decides> := { int[d]; 0 <= d; d <= 9; d };
+        digits(ds: tuple)<decides> := for (d: ds) { digit[d] };
+        number(ds: digits, i: type{i: int where 0 <= i}, n: int): int :=
+          if (d := ds[i]) then { number(ds, i + 1, 10 * n + d) } else { n };
+        vowel(c: char)<decides>: char := one { c = ('a' | 'e' | 'i' | 'o' | 'u'); c };
+        either(n: int)<iterates>: int := (n | 0 - n);
+        number((4, 2), 0, 0)`;
+      const proofs = proveProgram(source);
+      expect(proofs.map(({ outcome }) => outcome.kind)).not.toContain("refused");
+      const text = moduleFor(source, proofs, false);
+      const made: unknown = await import(`data:text/javascript,${encodeURIComponent(text)}`);
+      const exported = new Map<string, unknown>(Object.entries(made ?? {}));
+      expect(exported.get("default")).toBe(42n);
+      const call = (name: string, ...args: readonly unknown[]): unknown => {
+        const found = exported.get(name);
+        if (typeof found !== "function") throw new Error(`No function ${name}.`);
+        return Reflect.apply(found, undefined, args);
+      };
+      expect(call("number", [1, 2, 3n], 0, 0)).toBe(123n);
+      expect(call("number", [1, 20], 0, 0)).toBeUndefined();
+      expect(call("number", [1, 2], -1, 0)).toBeUndefined();
+      expect(call("digits", "ab")).toBeUndefined();
+      expect(call("either", 3)).toEqual([3n, -3n]);
+      expect(() => call("digit", 1.5)).toThrow(TypeError);
+    });
+  });
+  describe("rewrites vars that stay in one function", () => {
+    const run = (program: Expression) => {
+      const { status, answers } = new Machine(program).run(20_000);
+      // An unknown in an answer has another number in another program.
+      return [status, ...answers.map(({ text }) => text.replace(/\?'u\d+#\d+/g, "?"))];
+    };
+    it("gives the same answers for random programs", { timeout: 60_000 }, () => {
+      const random = randomFrom(5);
+      for (let compared = 0; compared < 300;) {
+        const program = parse(programWithVars(random));
+        const made = withoutVars(program);
+        if (made === program || mentionsReferences(made)) continue;
+        const written = run(program);
+        if (written[0] === "limited") continue;
+        compared++;
+        expect(run(made)).toEqual(written);
+      }
+    });
+    it.each([
+      "a := (1 | 2); var n := 0; x := (1 | 2 | 3); set n = n + x; n",
+      "var c := 0; next() := { set c = c + 1; c }; (next(), next())",
+      "var n := 1; for (x := (1 | 2 | 3); x > n) { set n = n + x }; n",
+      "xs := (1, 2); var n := 0; i: int; x := xs[i]; set n = n + x; n",
+    ])("leaves one alone that takes turns, or is used elsewhere: %s", (source) => {
+      expect(mentionsReferences(withoutVars(parse(source)))).toBe(true);
+      expect(proveProgram(source).at(-1)?.outcome.kind).not.toBe("proved");
+    });
+    it("calls no call of a loop's function wrong, as nobody wrote it", () => {
+      const source = `f(n: any): any := { var a := n; for (x: (1, 2)) { set a = a + x }; a }; f(1)`;
+      const proofs = proveProgram(source);
+      const texts = proofs.map((proof) => explain(source, proof, proofs));
+      expect(texts.join("\n")).toContain("f: WRONG: f[()] gets stuck");
+      expect(texts.join("\n")).not.toMatch(/^a loop in f.*WRONG/m);
+    });
+  });
   describe("runs a proved program without the tests that its proof makes needless", () => {
     /** The answers as written, and without the tests, and how many steps each takes. */
     const runs = (source: string) => {
@@ -1744,7 +2060,7 @@ describe("the proved checker", () => {
       const main = proofs.find(({ name }) => name === mainName);
       if (main?.definition === undefined) throw new Error("The program has no last expression.");
       const { steps: before, ...written } = machineRun(source, main.definition, [], 1_000_000);
-      const { steps: after, ...untested } = runUntested(source, proofs, 60);
+      const { steps: after, ...untested } = runUntested(source, proofs, 60, false);
       return { written, untested, before, after };
     };
     const same = (source: string, answers: readonly string[]) => {
@@ -1795,6 +2111,14 @@ describe("the proved checker", () => {
         (f(3), f(0), all_next((5, 5)))`;
       same(source, ["(4, 7, (1, 2))"]);
     });
+    it("keeps an equation with a name that a condition, or the other side, gives a value", () => {
+      const source = `
+        same(x: tuple)<decides> := { for (v: x) { v = 3; v }; x };
+        f(n: int)<decides>: int := if (m := n; m > 0) then { m = 3; n } else { n };
+        g(n: int)<decides>: int := exists m { m = { m = 3; n }; n };
+        all { same[(1, 2)] | same[(3, 3)] | f[1] | f[3] | g[1] | g[3] }`;
+      same(source, ["((3, 3), 3, 3)"]);
+    });
     it("keeps a value that is used before the step that gives it", () => {
       const source = `
         next(n: int): int := n + 1;
@@ -1803,7 +2127,7 @@ describe("the proved checker", () => {
       same(source, ["5"]);
     });
     it("gives the same answers for random programs", { timeout: 60_000 }, () => {
-      // No proof is needed: a run as written that isn't stuck accepts the arguments of each `f(x)`.
+      // See randomErased.ts for why these need no proof.
       const random = randomFrom(4);
       let compared = 0;
       while (compared < 400) {
@@ -1817,6 +2141,26 @@ describe("the proved checker", () => {
         const guarded = new Machine(withGuards(program)).run(20_000);
         expect([guarded.status, textsOf(guarded)]).toEqual(["complete", textsOf(written)]);
       }
+    });
+    it("finds which calls that may fail never do so because of their arguments", () => {
+      const source = (argument: string) => `
+        list(xs: any)<decides> := if (xs = ()) then { xs } else { exists h, r { xs = (h, r); int[h]; list[r]; xs } };
+        pop(n: int, s: list)<decides>: list := if (n = 0) then { s } else { n > 0; pop[n - 1, s[1]] };
+        get(s: any): any := if (r := pop[2, ${argument}]) then { r } else { 0 };
+        (get((1, (2, (3, ())))), get((1, ())), get((1, (2, 3))))`;
+      const runs = [source("list[s]"), source("s")].map((program) => {
+        const proofs = proveProgram(program);
+        expect(proofs.map(({ outcome }) => outcome.kind)).not.toContain("refused");
+        return [false, true].map((isThorough) => runUntested(program, proofs, 60, isThorough));
+      });
+      for (const run of runs.flat()) expect(run).toMatchObject({ answers: ["((3, ()), 0, 0)"] });
+      const [inside, outside] = runs.map(([asked, trusted]) => {
+        if (asked === undefined || trusted === undefined) throw new Error("No runs.");
+        return asked.steps / trusted.steps;
+      });
+      expect(inside).toBeGreaterThan(1.5);
+      // Here the type rejects the last of the three, so that test has to stay.
+      expect(outside).toBeGreaterThan(1);
     });
     it("knows which function a name means where a type is written", () => {
       const source = `
@@ -1840,6 +2184,25 @@ describe("the proved checker", () => {
         status: "complete",
         answers: ["30", "20"],
       });
+    });
+    it("relies on two things that the checker refuses", () => {
+      // A call of f may be given what its type refuses, if something next to it fails.
+      const besideFailure = `
+        nat(n: int)<decides> := { n >= 0; n };
+        down(n: nat): int := if (n = 0) then { 0 } else { down(n - 1) };
+        x := down(0 - 1); 1 = 2; x`;
+      // A result with an unknown in it, which then counts as known.
+      const withUnknown = "pair(p: int): any := exists u { (p, u) }; pair(1); 0";
+      for (const source of [besideFailure, withUnknown])
+        expect(proveProgram(source).some(({ outcome }) => outcome.kind !== "proved")).toBe(true);
+    });
+    it("tests no parameter again in a type if that could give several answers", () => {
+      const source = `
+        twice(x: int)<iterates> := (x | x);
+        f(n: twice)<iterates>: type{u: int where u >= n} := n;
+        all { f[1] }`;
+      const { answers } = new Machine(withGuards(parse(source))).run(9_000);
+      expect(answers.map(({ text }) => text)).toEqual(["(1, 1)"]);
     });
     it("leaves a program alone that declares a name twice", () => {
       const source =

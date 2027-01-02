@@ -63,7 +63,7 @@ Lemma reach_more s1 s2 e1 e2 who : (forall ys, outs QD eq (s1 ys) (s2 ys)) -> (f
 Proof.
   intros S E; induction who; intros ys; cbn [reach]; auto; unfold listed,headed,everywhere.
   1,2: eapply outs_bind; [apply IHwho|]; intros rows rows' <-; apply outs_good; reflexivity.
-  destruct (nth n ys None) as [[z|vs]|]; try (apply outs_stop). eapply outs_bind; [now apply all_answer_more|].
+  destruct (nth n ys None) as [[z|vs|c]|]; try (apply outs_stop). eapply outs_bind; [now apply all_answer_more|].
   intros b b' <-. apply outs_good. reflexivity.
 Qed.
 Lemma run_more n : forall m code xs, n <= m -> outs QD eq (run n code xs) (run m code xs).

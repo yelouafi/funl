@@ -88,11 +88,11 @@ Proof.
     destruct (surely_int w x) as [[]|] eqn:X; auto. apply (surely_int_sound _ _ _ _ S) in X.
     unfold poly_val,terms_val,mono_val in L; cbn [fold_right fst snd] in L. apply G; auto. lia.
 Qed.
-Lemma join_sound en b : is_int (eval en b) = false -> forall a, eval en (join a b) = Tup (items (eval en a) ++ items (eval en b)).
+Lemma join_sound en b : is_tuple (eval en b) = true -> forall a, eval en (join a b) = Tup (items (eval en a) ++ items (eval en b)).
 Proof.
   intros B.
   assert (T: forall es, eval en (join (Tuple es) b) = Tup (map (eval en) es ++ items (eval en b))).
-  { intros [|x xs]; [cbn; destruct (eval en b); [discriminate|now destruct b]|].
+  { intros [|x xs]; [cbn; destruct (eval en b); [discriminate|now destruct b|discriminate]|].
     destruct b; try reflexivity.
     - cbn [join eval items]. now rewrite map_app.
     - destruct b1; try reflexivity. cbn [join eval items]. rewrite map_app. cbn [map app]. now rewrite app_assoc. }
@@ -104,12 +104,12 @@ Qed.
 Lemma neat_sound en w e : sat en w -> eval en (neat w e) = eval en e.
 Proof.
   intros S. destruct e; try reflexivity. destruct e1; try reflexivity. destruct es; try reflexivity. cbn [neat].
-  destruct (surely_int w e2) as [[]|] eqn:I; try reflexivity. apply (surely_int_sound _ _ _ _ S) in I.
+  destruct (surely_tuple w e2) eqn:I; [|reflexivity]. apply (surely_tuple_sound _ _ _ S) in I.
   cbn. now destruct (eval en e2).
 Qed.
 Lemma joined_sound en w a b : sat en w -> eval en (joined w a b) = eval en (Join a b).
 Proof.
-  intros S. unfold joined. destruct (surely_int w b) as [[]|] eqn:I; try reflexivity. apply (surely_int_sound _ _ _ _ S) in I.
+  intros S. unfold joined. destruct (surely_tuple w b) eqn:I; [|reflexivity]. apply (surely_tuple_sound _ _ _ S) in I.
   rewrite (neat_sound _ _ _ S). exact (join_sound en b I a).
 Qed.
 Section Rules.
@@ -152,25 +152,25 @@ Proof.
   destruct (then_by _ _); intros r I; destruct I as [I|I]; try (now apply V); rewrite <-I; cbn [fst snd]; congruence.
 Qed.
 End World.
-Lemma spelled_out_eval w e n : sat en w -> surely_int w e = Some false -> eval en (Len e) = Int n ->
+Lemma spelled_out_eval w e n : sat en w -> surely_tuple w e = true -> eval en (Len e) = Int n ->
   eval en e = eval en (spelled_out e n).
 Proof.
-  intros S I L. apply (surely_int_sound _ _ _ _ S) in I. cbn [eval] in L. injection L as <-. unfold spelled_out. rewrite Nat2Z.id.
-  destruct (eval en e) as [|vs] eqn:E; [discriminate|]. cbn [eval items]. f_equal. rewrite map_map.
+  intros S I L. apply (surely_tuple_sound _ _ _ S) in I. cbn [eval] in L. injection L as <-. unfold spelled_out. rewrite Nat2Z.id.
+  destruct (eval en e) as [|vs|] eqn:E; [discriminate| |discriminate]. cbn [eval items]. f_equal. rewrite map_map.
   rewrite <-(map_nth_seq_items vs) at 1. apply map_ext. intros k. rewrite item_of_eval,E. cbn [eval num items]. unfold at_index.
   now rewrite (proj2 (Z.leb_le _ _) (Nat2Z.is_nonneg k)),Nat2Z.id.
 Qed.
-Lemma rest_after_eval n e : is_int (eval en e) = false -> eval en (rest_after n e) = Tup (skipn n (items (eval en e))).
+Lemma rest_after_eval n e : is_tuple (eval en e) = true -> eval en (rest_after n e) = Tup (skipn n (items (eval en e))).
 Proof.
   intros T. induction n as [|n IH]; cbn [rest_after].
-  - destruct (eval en e); [discriminate|reflexivity].
+  - destruct (eval en e); [discriminate|reflexivity|discriminate].
   - rewrite rest_of_eval,IH. cbn [items]. f_equal. generalize (items (eval en e)). clear. induction n as [|n IH]; intros [|v vs]; auto. exact (IH vs).
 Qed.
-Lemma taken_apart_eval w e n : sat en w -> surely_int w e = Some false -> (Z.of_nat n <= Z.of_nat (length (items (eval en e))))%Z ->
+Lemma taken_apart_eval w e n : sat en w -> surely_tuple w e = true -> (Z.of_nat n <= Z.of_nat (length (items (eval en e))))%Z ->
   eval en e = eval en (taken_apart e n).
 Proof.
-  intros S I L. apply (surely_int_sound _ _ _ _ S) in I. unfold taken_apart,spelled_out. cbn [eval]. rewrite (rest_after_eval _ _ I),Nat2Z.id. cbn [items].
-  destruct (eval en e) as [|vs] eqn:E; [discriminate|]. cbn [items] in *. f_equal. rewrite <-(firstn_skipn n vs) at 1. f_equal.
+  intros S I L. apply (surely_tuple_sound _ _ _ S) in I. unfold taken_apart,spelled_out. cbn [eval]. rewrite (rest_after_eval _ _ I),Nat2Z.id. cbn [items].
+  destruct (eval en e) as [|vs|] eqn:E; [discriminate| |discriminate]. cbn [items] in *. f_equal. rewrite <-(firstn_skipn n vs) at 1. f_equal.
   rewrite map_map. rewrite <-(map_nth_seq_items (firstn n vs)). rewrite firstn_length_le by lia.
   apply map_ext_in. intros k K. apply in_seq in K. rewrite item_of_eval,E. cbn [eval num items]. unfold at_index.
   rewrite (proj2 (Z.leb_le _ _) (Nat2Z.is_nonneg k)),Nat2Z.id. rewrite <-(firstn_skipn n vs) at 2. rewrite app_nth1; [reflexivity|]. rewrite firstn_length_le; lia.
@@ -186,28 +186,27 @@ Qed.
 Lemma by_length_valid w f : sat en w -> In f w -> forall p, In p (by_length w f) -> eval en (fst p) = eval en (snd p).
 Proof.
   intros S F p I. pose proof S as S'. unfold sat in S'. rewrite forallb_forall in S'. specialize (S' _ F). unfold fact_holds in S'.
-  assert (G: forall e, In p match surely_int w e with
-      | Some false => map (fun n => (e,taken_apart e n)) (filter (fun n => has_at_least w e (Z.of_nat n)) [1;2]%nat) | _ => [] end ->
+  assert (G: forall e, In p (if surely_tuple w e then map (fun n => (e,taken_apart e n)) (filter (fun n => has_at_least w e (Z.of_nat n)) [1;2]%nat) else []) ->
       eval en (fst p) = eval en (snd p)).
-  { intros e G. destruct (surely_int w e) as [[|]|] eqn:K; try destruct G. apply in_map_iff in G as (n&<-&G). apply filter_In in G as [_ G].
+  { intros e G. destruct (surely_tuple w e) eqn:K; [|destruct G]. apply in_map_iff in G as (n&<-&G). apply filter_In in G as [_ G].
     apply (taken_apart_eval w); auto. now apply (has_at_least_sound _ _ _ S). }
   destruct f as [q b]. unfold by_length in I.
-  destruct q as [|a c|a c| | |]; try destruct I; destruct a; try destruct I.
-  - destruct b; [|destruct c; exact (G _ I)]. destruct c; try destruct I. destruct (surely_int w a) as [[|]|] eqn:K; try destruct I.
+  destruct q as [| |a c|a c| | |]; try destruct I; destruct a; try destruct I.
+  - destruct b; [|destruct c; exact (G _ I)]. destruct c; try destruct I. destruct (surely_tuple w a) eqn:K; [|destruct I]. cbn [andb] in I.
     destruct (Z.leb_spec z 0); [|destruct I]. destruct I as [<-|[]]. cbn [fst snd holds eval num] in *. apply eqb_prop,Z.leb_le in S'.
-    apply (surely_int_sound _ _ _ _ S) in K. destruct (eval en a) as [|[|v vs]]; try discriminate; [reflexivity|]. cbn [items length] in S'. lia.
+    apply (surely_tuple_sound _ _ _ S) in K. destruct (eval en a) as [|[|v vs]|]; try discriminate; [reflexivity|]. cbn [items length] in S'. lia.
   - destruct c; try destruct I. destruct z; try destruct I. destruct b; [destruct I|exact (G _ I)].
 Qed.
 Lemma equations_valid w : sat en w -> forall p, In p (equations_of w) -> eval en (fst p) = eval en (snd p).
 Proof.
   intros S p I. unfold equations_of in I. apply in_flat_map in I as ([q t]&F&I).
   apply in_app_or in I as [I|I]; [|exact (by_length_valid w _ S F p I)].
-  destruct q as [| |a b| | |]; try destruct I. destruct t; [|destruct I].
+  destruct q as [| | |a b| | |]; try destruct I. destruct t; [|destruct I].
   assert (E: eval en a = eval en b).
   { unfold sat in S. rewrite forallb_forall in S. specialize (S _ F). unfold fact_holds in S. cbn [fst snd holds] in S.
     apply eqb_prop in S. now apply val_eqb_true. }
   apply in_app_or in I as [I|I]; [destruct (_ || _); [destruct I|destruct I as [<-|I]; [exact E|exact (by_items_valid w a b S E p I)]]|]. destruct a; try destruct I. destruct b; try destruct I.
-  destruct (surely_int w a) as [[|]|] eqn:K; try destruct I. destruct (_ <=? _)%Z; [|destruct I]. destruct I as [<-|[]].
+  destruct (surely_tuple w a) eqn:K; [|destruct I]. cbn [andb] in I. destruct (_ <=? _)%Z; [|destruct I]. destruct I as [<-|[]].
   exact (spelled_out_eval w a z S K E).
 Qed.
 Lemma rules_valid w : sat en w -> valid (rules_of w).

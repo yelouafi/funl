@@ -38,7 +38,8 @@ export function partsOf(program: Expression): Parts {
 export function givesBack(): (type: Atom, types: ReadonlyMap<string, Lambda>) => boolean {
   const givingBack = new Map<Lambda, boolean>();
   const isGivenBack = (type: Atom, types: ReadonlyMap<string, Lambda>): boolean => {
-    if (type.kind === "builtin") return ["int", "any", "tuple"].includes(type.name);
+    if (type.kind === "builtin")
+      return ["int", "char", "string", "any", "tuple"].includes(type.name);
     const lambda = type.kind === "variable" ? types.get(type.name) : type;
     if (lambda?.kind !== "lambda" || lambda.parameter.kind !== "name") return false;
     const found = givingBack.get(lambda);
@@ -117,3 +118,43 @@ export const namesOf = (condition: Expression): readonly string[] => {
   if (condition.kind === "exists") return [condition.name, ...namesOf(condition.body)];
   return condition.kind === "sequence" ? namesOf(condition.second) : [];
 };
+
+/** The same expression with others for the parts that are run with it, in the order that they run. */
+export function withParts(
+  expression: Expression,
+  change: (part: Expression) => Expression,
+): Expression {
+  switch (expression.kind) {
+    case "exists":
+    case "all":
+    case "one":
+    case "check":
+    case "ascription":
+      return { ...expression, body: change(expression.body) };
+    case "sequence": {
+      const first = change(expression.first);
+      return { ...expression, first, second: change(expression.second) };
+    }
+    case "equal":
+      return { ...expression, right: change(expression.right) };
+    case "choice": {
+      const left = change(expression.left);
+      return { ...expression, left, right: change(expression.right) };
+    }
+    case "if": {
+      const condition = change(expression.condition);
+      const thenBody = change(expression.thenBody);
+      return { ...expression, condition, thenBody, elseBody: change(expression.elseBody) };
+    }
+    case "for": {
+      const condition = change(expression.condition);
+      return { ...expression, condition, body: change(expression.body) };
+    }
+    case "var":
+    case "set":
+      return { ...expression, value: change(expression.value) };
+    default:
+      // The others have only atoms in them.
+      return expression;
+  }
+}

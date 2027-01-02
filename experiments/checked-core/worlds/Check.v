@@ -23,7 +23,7 @@ Definition filled (xs:row exp) := map (fun x => match x with Some e => e | None 
 (* Whether an expression speaks of these places only, and of no call. *)
 Fixpoint over_places (ok:nat -> bool) e : bool :=
   match e with
-  | Arg k => ok k | Const _ => true
+  | Arg k => ok k | Const _ | Letter _ => true
   | Tuple es => forallb (over_places ok) es
   | Part a b | Join a b | Op _ a b => over_places ok a && over_places ok b
   | Len a | Size a | Rest a => over_places ok a
@@ -31,7 +31,7 @@ Fixpoint over_places (ok:nat -> bool) e : bool :=
   end.
 Fixpoint query_over ok q : bool :=
   match q with
-  | IsInt a => over_places ok a
+  | IsInt a | IsChar a => over_places ok a
   | Le a b | Eq a b => over_places ok a && over_places ok b
   | Each e q _ => over_places ok e && query_over (fun k => match k with 0 => true | S k => ok k end) q
   | Has _ _ _ => false
@@ -53,13 +53,18 @@ Definition find_out q : out bool :=
   match recall w q,q with
   | Some b,_ => Good b
   | None,IsInt e => match surely_int w e with Some b => Good b | None => Halt (Ask q) end
+  | None,IsChar e => match surely_char w e with Some b => Good b | None => Halt (Ask q) end
   | None,_ => Halt (Ask q)
   end.
+Definition ask_tuple e : out bool :=
+  let* int := find_out (IsInt e) in
+  if int then Good false else
+  if letters then let* char := find_out (IsChar e) in Good (negb char) else Good true.
 Definition has_length e n : out bool :=
   match e with
   | Tuple es => Good (length es =? n)
-  | _ => let* int := find_out (IsInt e) in
-         if int then Good false else find_out (Eq (Len e) (Const (Z.of_nat n)))
+  | _ => let* fits := ask_tuple e in
+         if fits then find_out (Eq (Len e) (Const (Z.of_nat n))) else Good false
   end.
 Fixpoint every {A} (f:A -> out bool) xs : out bool :=
   match xs with
@@ -127,6 +132,7 @@ Definition enact_sym e (s:frame exp) : out (list (frame exp)) :=
   | Same x y => match s x,s y with
                 | Some v,_ => set_sym s y v | _,Some v => set_sym s x v | _,_ => stop Waiting end
   | Lit x z => set_sym s x (Const z)
+  | Spell x c => set_sym s x (Letter c)
   | Pack x ids =>
       match s x with
       | Some e =>
@@ -141,7 +147,9 @@ Definition enact_sym e (s:frame exp) : out (list (frame exp)) :=
           let* i := find_out (IsInt a) in let* j := find_out (IsInt b) in
           match i,j,o with
           | true,true,_ => set_sym s z (operate o a b)
-          | false,false,Add => set_sym s z (join a b)
+          | false,false,Add =>
+              let* i := ask_tuple a in let* j := ask_tuple b in
+              if i && j then set_sym s z (join a b) else stop NotAnInteger
           | _,_,_ => stop NotAnInteger
           end
       | _,_ => stop NotAnInteger
@@ -151,10 +159,13 @@ Definition enact_sym e (s:frame exp) : out (list (frame exp)) :=
   | Number x => match s x with
                 | Some e => let* t := find_out (IsInt e) in Good (if t then [s] else [])
                 | None => stop Waiting end
+  | Lettered x => match s x with
+                | Some e => let* t := find_out (IsChar e) in Good (if t then [s] else [])
+                | None => stop Waiting end
   | Item x i y =>
       match s x,s i with
       | Some e,Some j =>
-          let* t := find_out (IsInt e) in if t then stop NotATuple else
+          let* t := ask_tuple e in if negb t then stop NotATuple else
           let* t := find_out (IsInt j) in if t then
             let* low := find_out (Le (Const 0) j) in
             let* high := find_out (Le (Len e) j) in
@@ -166,7 +177,7 @@ Definition enact_sym e (s:frame exp) : out (list (frame exp)) :=
       end
   | Tail x y =>
       match s x with
-      | Some e => let* t := find_out (IsInt e) in if t then stop NotATuple else set_sym s y (neat w (rest_of e))
+      | Some e => let* t := ask_tuple e in if negb t then stop NotATuple else set_sym s y (neat w (rest_of e))
       | None => stop Waiting
       end
   end.
@@ -182,7 +193,7 @@ Definition as_item n k := if k =? n then Arg 0 else Arg (S k).
 Definition listed_promise p :=
   let n := pred (length (inputs p)) in
   Promise (inputs p) (needs p) Succeeds
-    ((IsInt (Arg n),false)::map (fun f => (Each (Arg n) (subst_query (as_item n) (fst f)) (snd f),true)) (gives p))
+    (a_tuple (Arg n) ++ map (fun f => (Each (Arg n) (subst_query (as_item n) (fst f)) (snd f),true)) (gives p))
     (measure p).
 (* What holds for the item at place n of each call, in terms of the tuple. *)
 Definition for_items n (f:claim) : claim := (Each (Arg n) (subst_query (as_item n) (fst f)) (snd f),true).
@@ -197,7 +208,7 @@ Definition everywhere_promise n p : list promise :=
   match present (map (of_item n) (measure p)),eff p with
   | Some smaller,(Succeeds | Decides) =>
       if result_only (inputs p) && (n <? last) then
-        [Promise (inputs p) ((IsInt (Arg n),false)::map (for_all n) (needs p)) (eff p)
+        [Promise (inputs p) (a_tuple (Arg n) ++ map (for_all n) (needs p)) (eff p)
            ((Eq (Arg last) (Arg n),true)::map (for_items n) (filter (without last) (gives p))) smaller]
       else []
   | _,_ => []
@@ -304,8 +315,10 @@ Definition judge library own (g:goal) p w : out unit :=
 Definition disagree (w:world) :=
   existsb (fun f => match f with
     | (IsInt e,b) => match surely_int w e with Some c => negb (Bool.eqb b c) | None => false end
+    | (IsChar e,b) => match surely_char w e with Some c => negb (Bool.eqb b c) | None => false end
     (* Nothing else sees that these three disagree with other facts. *)
     | (Eq a b,false) => exp_eqb a b
+    | (Eq a b,true) => match letters_say w a b with Some t => negb t | None => false end
     | (Each e c t,false) => of_any w e c t
     (* What is said of every item is not so of one that is written out. *)
     | (Each e c t,true) => existsb (fun x => match recall w (subst_query (for_item x) c) with
@@ -348,7 +361,7 @@ Definition which_row (w:world) : option query :=
     (flat_map (fun f => match f with (Eq _ (Part (Tuple es) j),true) => [which_item w (Tuple es,j)] | _ => [] end) w)).
 (* The same for a question about what is in a row, such as whether [plan[i][1]] is an integer.
    A number in a row is mostly compared with something unknown, and then the row settles nothing. *)
-Definition asks_kind q := match q with IsInt _ | Each _ _ _ | Is _ _ => true | _ => false end.
+Definition asks_kind q := match q with IsInt _ | IsChar _ | Each _ _ _ | Is _ _ => true | _ => false end.
 Definition row_asked (w:world) q : option query :=
   if negb (asks_kind q) then None else
   first_some (first_open w) (filter (fun c => match c with [] => false | _ => true end)
@@ -554,7 +567,7 @@ Definition length_known (w:world) e :=
   existsb (fun f => match f with (Eq (Len a) (Const _),_) => exp_eqb a e | _ => false end) w.
 Definition shape_known w e :=
   match e with
-  | Tuple _ | Const _ => true
+  | Tuple _ | Const _ | Letter _ => true
   | _ => length_known w e
   end.
 Definition clear_shape w es :=

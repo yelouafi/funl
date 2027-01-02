@@ -1,6 +1,7 @@
 // Change values a little, to find calls that go wrong where small ones don't:
 // numbers that the program mentions, and items that occur twice.
 import { parse } from "../../src/index.ts";
+import { isLetter, itemsOf } from "./core.ts";
 import type { Value } from "./core.ts";
 
 export type Random = (below: number) => number;
@@ -28,8 +29,9 @@ export function numbersNear(source: string): readonly bigint[] {
   return [...new Set([0n, 1n, 2n, 3n, ...near])];
 }
 
+const [a, b] = [{ letter: "a" }, { letter: "b" }];
 const integersIn = (value: Value): readonly bigint[] =>
-  typeof value === "bigint" ? [value] : value.flatMap(integersIn);
+  typeof value === "bigint" ? [value] : itemsOf(value).flatMap(integersIn);
 
 /** The arguments with one change somewhere in them. */
 export function changed(
@@ -43,6 +45,7 @@ export function changed(
   const number = () => pick(within.length > 0 && random(2) === 0 ? within : numbers) ?? 0n;
   const change = (value: Value): Value => {
     if (typeof value === "bigint") return number();
+    if (isLetter(value)) return pick([a, b, number()]) ?? value;
     const at = random(value.length);
     const item = value[at];
     if (item === undefined) return value;
@@ -67,6 +70,7 @@ export function smaller(args: readonly Value[]): readonly (readonly Value[])[] {
   const less = (value: Value): readonly Value[] => {
     if (typeof value === "bigint")
       return [0n, 1n, 2n].filter((each) => each < (value < 0n ? -value : value));
+    if (isLetter(value)) return [];
     const without = value.map((_, at) => value.filter((_, other) => other !== at));
     return [...without, ...inEach(value)];
   };

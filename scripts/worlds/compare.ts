@@ -2,12 +2,17 @@
 // program, so the translation into it has to be tested.
 import { freeVariables } from "../../src/ast.ts";
 import { Machine } from "../../src/index.ts";
+import { charText, stringText } from "../../src/lexer.ts";
 import { DEPTH_LIMIT_MESSAGE } from "../../src/machine.ts";
 import type { Atom, Expression } from "../../src/index.ts";
 import { parse } from "../../src/index.ts";
+import { acceptedCalls } from "./asserted.ts";
 import { withoutTests } from "./erase.ts";
+import { moduleOf, runAsJavaScript } from "./javascript.ts";
+import type { Entry } from "./javascript.ts";
+import { definitionsIn, withoutVars } from "./vars.ts";
 import { equal, integer, length, moveClaim, part, place, same, upTo } from "./claims.ts";
-import { isTimeOver, run } from "./core.ts";
+import { hasLetters, isLetter, isTimeOver, itemsOf, run } from "./core.ts";
 import type { Claim, Count, Relation, Term, Value } from "./core.ts";
 import { alone } from "./groups.ts";
 import type { Layout } from "./groups.ts";
@@ -17,12 +22,17 @@ import { mainName } from "./translate.ts";
 import { notConfirmed } from "./prove.ts";
 import type { Proof } from "./prove.ts";
 
-const atom = (value: Value): Atom =>
-  typeof value === "bigint"
-    ? { kind: "integer", value }
+const atom = (value: Value): Atom => {
+  if (typeof value === "bigint") return { kind: "integer", value };
+  return isLetter(value)
+    ? { kind: "char", value: value.letter }
     : { kind: "tuple", items: value.map(atom) };
+};
 export const valueText = (value: Value): string => {
   if (typeof value === "bigint") return String(value);
+  if (isLetter(value)) return charText(value.letter);
+  const letters = value.flatMap((item) => (isLetter(item) ? item.letter : []));
+  if (value.length > 0 && letters.length === value.length) return stringText(letters);
   const [only] = value;
   return value.length === 1 && only !== undefined
     ? `(${valueText(only)},)`
@@ -73,6 +83,18 @@ function needsMore(program: Expression, main: Expression, defined: Scope): boole
   }
   return false;
 }
+/** The program as it is written, or without its vars where only that has the functions that are called. */
+function programWith(program: Expression, main: Expression): Expression {
+  const functions = definitionsIn(program);
+  const isThere = [...freeVariables(main)].every((name) => functions.has(name));
+  const isHidden = hasVar(program);
+  return isThere && !isHidden ? program : withoutVars(program);
+}
+/** Whether the program itself declares a var, and not only a function. */
+function hasVar(program: Expression): boolean {
+  if (program.kind === "exists") return hasVar(program.body);
+  return program.kind === "var" || (program.kind === "sequence" && hasVar(program.second));
+}
 /** A run of this instead of the program's own main expression. */
 function runInstead(
   source: string,
@@ -81,7 +103,7 @@ function runInstead(
   steps: number,
   time: number,
 ): Run & Counted {
-  const program = parse(source);
+  const program = programWith(parse(source), main);
   return needsMore(program, main, defined)
     ? { stopped: needsTheRest, steps: 0 }
     : runInTime(withMain(program, main, defined), steps, time);
@@ -217,7 +239,7 @@ function rowFor({ tag, inputs, width }: Layout, args: readonly Value[]): readonl
 
 const integerOf = (value: Value): bigint => (typeof value === "bigint" ? value : 0n);
 const sizeOf = (value: Value): bigint =>
-  typeof value === "bigint" ? 1n : value.reduce<bigint>((sum, each) => sum + sizeOf(each), 1n);
+  itemsOf(value).reduce<bigint>((sum, each) => sum + sizeOf(each), 1n);
 /** The meaning of a promise's term, as `eval` in Facts.v. */
 function evaluate(term: Term, places: readonly Value[]): Value {
   switch (term.kind) {
@@ -225,27 +247,25 @@ function evaluate(term: Term, places: readonly Value[]): Value {
       return places[term.place] ?? 0n;
     case "constant":
       return term.value;
+    case "letter":
+      return term.letter;
     case "tuple":
       return term.items.map((item) => evaluate(item, places));
     case "part": {
-      const tuple = evaluate(term.tuple, places);
+      const items = itemsOf(evaluate(term.tuple, places));
       const index = integerOf(evaluate(term.index, places));
-      return typeof tuple === "bigint" ? 0n : (tuple[Number(index)] ?? 0n);
+      return items[Number(index)] ?? 0n;
     }
-    case "length": {
-      const of = evaluate(term.of, places);
-      return typeof of === "bigint" ? 0n : BigInt(of.length);
-    }
+    case "length":
+      return BigInt(itemsOf(evaluate(term.of, places)).length);
     case "join": {
       const sides = [evaluate(term.left, places), evaluate(term.right, places)];
-      return sides.flatMap((side) => (typeof side === "bigint" ? [] : side));
+      return sides.flatMap(itemsOf);
     }
     case "size":
       return sizeOf(evaluate(term.of, places));
-    case "rest": {
-      const of = evaluate(term.of, places);
-      return typeof of === "bigint" ? [] : of.slice(1);
-    }
+    case "rest":
+      return itemsOf(evaluate(term.of, places)).slice(1);
     case "arithmetic": {
       const left = integerOf(evaluate(term.left, places));
       const right = integerOf(evaluate(term.right, places));
@@ -301,6 +321,8 @@ export function holds(claim: Claim, places: readonly Value[], accepted: Accepted
   switch (claim.kind) {
     case "integer":
       return (typeof evaluate(claim.of, places) === "bigint") === claim.truth;
+    case "character":
+      return isLetter(evaluate(claim.of, places)) === claim.truth;
     case "at most":
       return (
         integerOf(evaluate(claim.left, places)) <= integerOf(evaluate(claim.right, places)) ===
@@ -312,8 +334,7 @@ export function holds(claim: Claim, places: readonly Value[], accepted: Accepted
         claim.truth
       );
     case "each": {
-      const of = evaluate(claim.of, places);
-      const items = typeof of === "bigint" ? [] : of;
+      const items = itemsOf(evaluate(claim.of, places));
       return items.every((item) => holds(claim.item, [item, ...places], accepted)) === claim.truth;
     }
     case "accepted":
@@ -349,6 +370,10 @@ const samples: readonly Value[] = [
   [[1n, []]],
   [[1n, [2n, []]], []],
 ];
+const [a, b] = [{ letter: "a" }, { letter: "b" }];
+/** More of them where there are characters. */
+const lettered: readonly Value[] = [a, [a], [a, b], [b, a, a], [[a, b], 1n], [a, 1n], ...samples];
+const samplesNow = (): readonly Value[] => (hasLetters() ? lettered : samples);
 const few: readonly Value[] = [0n, 1n, 2n, 3n];
 /** What a type accepts is known for its layout, whatever is added to it. */
 const accepted = new WeakMap<Layout, readonly Value[]>();
@@ -400,7 +425,16 @@ function acceptedBy(
     return false;
   };
   const found: Value[] = [];
-  let parts: readonly Value[] = [0n, ...inner, 1n, 2n, [], [0n, 1n], [1n, 0n]];
+  let parts: readonly Value[] = [
+    0n,
+    ...inner,
+    ...(hasLetters() ? [a, b] : []),
+    1n,
+    2n,
+    [],
+    [0n, 1n],
+    [1n, 0n],
+  ];
   let lengths: readonly number[] = [1, 2, 3];
   const tried = new Set<string>();
   for (let round = 0; round < 3 && found.length < mostAccepted; round++) {
@@ -418,7 +452,7 @@ function acceptedBy(
     // A list of children is not accepted itself, but a node with it may be.
     const newest = next.slice(-3);
     // The next ones are likely to have the same length.
-    const seen = newest.flatMap((value) => (typeof value === "bigint" ? [] : value.length));
+    const seen = newest.flatMap((value) => itemsOf(value).length);
     lengths = [...new Set([...seen.filter((length) => length > 0), 1, 2, 3])];
     parts = [...newest.reverse(), newest.slice(0, 1), newest.slice(0, 2), ...parts];
   }
@@ -428,7 +462,7 @@ function acceptedBy(
 const mostInner = 3;
 /** The first and the last tuple that was found and isn't empty. */
 function shortAndLong(values: readonly Value[]): readonly Value[] {
-  const tuples = values.filter((value) => typeof value !== "bigint" && value.length > 0);
+  const tuples = values.filter((value) => itemsOf(value).length > 0);
   return [...new Set([...tuples.slice(0, 1), ...tuples.slice(-1)])];
 }
 /** Small values, and some that each of the program's own types accepts. */
@@ -460,10 +494,10 @@ export function samplesFor(code: readonly Relation[]): readonly Value[] {
       // A tuple of them too, as that is what a loop goes through.
       return value === undefined ? [] : at < 3 ? [value, [value]] : [value];
     }),
-    ...samples.slice(at, at + 1),
+    ...samplesNow().slice(at, at + 1),
   ]).flat();
   const seen = new Set<string>();
-  return [...mixed, ...samples].filter((value) => {
+  return [...mixed, ...samplesNow()].filter((value) => {
     const text = valueText(value);
     return !seen.has(text) && seen.add(text);
   });
@@ -598,6 +632,8 @@ export interface Comparison {
   readonly problems: readonly string[];
   /** Calls that the Machine did not finish, though they are proved to end. */
   readonly unfinished: readonly string[];
+  /** The calls that ran as JavaScript too. */
+  readonly compiled?: number;
 }
 function isCount(answers: number, count: Count): boolean {
   switch (count) {
@@ -686,28 +722,95 @@ const provedIn = (proofs: readonly Proof[]): ReadonlySet<string> =>
       )
       .map(({ name }) => name),
   );
-/** The answers of a proved program, by a run without the tests that the proofs make needless. */
-export const runUntested = (
+/**
+ * A proved program without the tests that the proofs make needless. With `isThorough` it is first
+ * proved once more, to find out which calls `f[x]` need no tests either.
+ * Each function in `entries` is there in the version that tests its parameters.
+ */
+function untestedProgram(
+  source: string,
+  proofs: readonly Proof[],
+  isThorough: boolean,
+  entries: readonly string[] = [],
+): { readonly program: Expression; readonly proved: ReadonlySet<string> } {
+  const program = withoutVars(parse(source));
+  const accepted = isThorough ? acceptedCalls(program) : undefined;
+  const proved = provedIn(proofs);
+  return { program: withoutTests(program, proved, accepted, entries), proved };
+}
+/** The answers of a proved program, by a run without needless tests on the Machine. */
+export function runUntested(
   source: string,
   proofs: readonly Proof[],
   seconds: number,
-): Run & Counted =>
-  runInTime(withoutTests(parse(source), provedIn(proofs)), Infinity, seconds * 1000);
+  isThorough: boolean,
+): Run & Counted {
+  const { program } = untestedProgram(source, proofs, isThorough);
+  return runInTime(program, Infinity, seconds * 1000);
+}
+/** The same as JavaScript, if that can be made, or else on the Machine. */
+export function runFast(
+  source: string,
+  proofs: readonly Proof[],
+  seconds: number,
+  isThorough: boolean,
+): Run & { readonly how: string } {
+  const { program, proved } = untestedProgram(source, proofs, isThorough);
+  const began = performance.now();
+  const asCode = runAsJavaScript(program, proved, seconds * 1000);
+  const took = Math.round(performance.now() - began);
+  if (!("uncompiled" in asCode)) return { ...asCode, how: `as JavaScript, in ${took} ms` };
+  const { steps, ...run } = runInTime(program, Infinity, seconds * 1000);
+  return { ...run, how: `in ${steps} steps, as there is no JavaScript for ${asCode.uncompiled}` };
+}
+/** A module with the proved functions of a proved program, but for those that take functions. */
+export function moduleFor(source: string, proofs: readonly Proof[], isThorough: boolean): string {
+  const isOwn = ({ name }: Proof): boolean => /^[A-Za-z_]\w*$/.test(name);
+  const entries = proofs.flatMap((proof): readonly Entry[] => {
+    const { name, outcome, definition } = proof;
+    const isLeftOut =
+      !isOwn(proof) ||
+      outcome.kind !== "proved" ||
+      definition === undefined ||
+      definition.special !== undefined ||
+      definition.assumed.length > 0;
+    if (isLeftOut) return [];
+    const isSingle = definition.count !== "iterates";
+    return [{ name, version: `${name}'asked`, arity: definition.arity, isSingle }];
+  });
+  const names = entries.map(({ name }) => name);
+  const { program, proved } = untestedProgram(source, proofs, isThorough, names);
+  return moduleOf(program, proved, entries);
+}
 /**
  * Run the proved functions on small arguments once more without the tests that their proofs make
  * needless, as `f[x]` and, where that has one answer, as `f(x)`. Say where an answer differs.
+ * With `isThorough`, also without those of the calls `f[x]` that always give f what it accepts.
  */
-export function compareUntested(source: string, proofs: readonly Proof[], most = 30): Comparison {
+export function compareUntested(
+  source: string,
+  proofs: readonly Proof[],
+  most = 30,
+  isThorough = false,
+): Comparison {
   const problems: string[] = [];
   const unfinished: string[] = [];
   let runs = 0;
+  let compiledRuns = 0;
   const written = proofs.filter(({ definition }) => definition?.special === undefined);
   const proved = provedIn(proofs);
+  const program = parse(source);
+  const varless = withoutVars(program);
+  const isAllProved = proofs.every(({ outcome }) => outcome.kind === "proved");
+  const needless = isThorough && isAllProved ? acceptedCalls(varless) : undefined;
   for (const proof of written) {
     const { name, definition } = proof;
     if (!proved.has(name) || definition === undefined || definition.assumed.length > 0) continue;
-    const program = parse(source);
-    const programFor = (args: readonly Value[], isSure: boolean): Expression => {
+    const programFor = (
+      args: readonly Value[],
+      isSure: boolean,
+      program: Expression,
+    ): Expression => {
       if (name === mainName) return program;
       const call = callOf(definition, args);
       const main: Expression = isSure ? { kind: "check", effect: "succeeds", body: call } : call;
@@ -718,14 +821,14 @@ export function compareUntested(source: string, proofs: readonly Proof[], most =
     let own = 0;
     for (const args of rowsFrom(samplesForEach(definition, proof.code, accepted))) {
       if (own >= (name === mainName ? 1 : most) || tried++ >= most * rowsForEach) break;
-      const { steps: _, ...before } = runInTime(programFor(args, false), 10_000, mostTime);
+      const { steps: _, ...before } = runInTime(programFor(args, false, program), 10_000, mostTime);
       if (isGivenUp(before)) continue;
       own++;
       runs++;
       // A rejected argument fails, so only a call with an answer says something of `f(x)`.
       const ways = "answers" in before && before.answers.length === 1 ? [false, true] : [false];
       for (const isSure of ways) {
-        const untested = withoutTests(programFor(args, isSure), proved);
+        const untested = withoutTests(programFor(args, isSure, varless), proved, needless);
         const { steps: __, ...after } = runInTime(untested, 10_000, mostTime);
         const call = `${name}${isSure ? "(" : "["}${args.map(valueText).join(", ")}${isSure ? ")" : "]"}`;
         if (isGivenUp(after)) unfinished.push(call);
@@ -733,8 +836,16 @@ export function compareUntested(source: string, proofs: readonly Proof[], most =
           problems.push(
             `${call}: ${JSON.stringify(before)}, but ${JSON.stringify(after)} without its tests`,
           );
+        const asCode = runAsJavaScript(untested, proved, 10 * mostTime);
+        if ("uncompiled" in asCode) continue;
+        compiledRuns++;
+        const withoutNames = JSON.stringify(before).replaceAll(/<function [^>]*>/g, "<function>");
+        if (withoutNames !== JSON.stringify(asCode))
+          problems.push(
+            `${call}: ${JSON.stringify(before)}, but ${JSON.stringify(asCode)} as JavaScript`,
+          );
       }
     }
   }
-  return { runs, problems, unfinished };
+  return { runs, problems, unfinished, compiled: compiledRuns };
 }

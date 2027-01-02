@@ -20,7 +20,10 @@ import {
   size,
   times,
   upTo,
+  aTuple,
+  character,
 } from "./claims.ts";
+import { hasLetters } from "./core.ts";
 import type { Claim, Term } from "./core.ts";
 import type { Helper } from "./loops.ts";
 import type { Conditions } from "./meaning.ts";
@@ -42,7 +45,8 @@ export const allOf = (arity: number): Term =>
 /** What may be true of a value on its own. */
 export const aboutValue = (value: Term): readonly Claim[] => [
   integer(value),
-  integer(value, false),
+  ...aTuple(value),
+  ...(hasLetters() ? [character(value)] : []),
   atMost(constant(1n), value),
   atMost(zero, value),
 ];
@@ -170,6 +174,17 @@ export function aboutParts(inputs: number, needs: Conditions, gives: Conditions)
   ];
 }
 
+/** What each part is of a result that a function always writes out with so many, as in `((t,) + v, n)`. */
+export function aboutWritten(result: Term, count: number | null, needs: Conditions): Conditions {
+  if (count === null || count > mostWritten) return [];
+  const parts = upTo(count).map((at) => part(result, at));
+  return [
+    ...aTuple(result),
+    equal(length(result), constant(BigInt(count))),
+    ...parts.flatMap((of) => [...aboutValue(of), ...aboutItems(of, needs, [])]),
+  ];
+}
+const mostWritten = 4;
 /** That a number is among those that the function is written with, as in `if … { 1 } else { 0 }`. */
 export function betweenNumbers(of: Term, numbers: readonly bigint[]): Conditions {
   const [first, ...others] = numbers;
@@ -187,8 +202,8 @@ export const partsOf = ({ parts, inputs }: Helper): readonly Term[] =>
 /** What a helper's result is by the way it is built, for a caller to assume. */
 export function shapeOf({ parts, inputs, result }: Helper): Conditions {
   const whole = place(inputs);
-  if (parts !== null) return [integer(whole, false), equal(length(whole), constant(BigInt(parts)))];
-  return result === "tuple" ? [integer(whole, false)] : [];
+  if (parts !== null) return [...aTuple(whole), equal(length(whole), constant(BigInt(parts)))];
+  return result === "tuple" ? aTuple(whole) : [];
 }
 /** How far the index of a loop is from the end. */
 export const remaining = ({ tuple }: Helper): Term =>
@@ -272,7 +287,7 @@ export const indexNeeds = ({ tuple }: Helper): Conditions =>
     : [
         integer(place(0)),
         atMost(zero, place(0)),
-        integer(place(tuple), false),
+        ...aTuple(place(tuple)),
         atMost(place(0), length(place(tuple))),
       ];
 /** What is said of every item of some tuple, said of one value: it may be such an item. */
@@ -312,7 +327,7 @@ export function possibleNeeds(
     ...pairs(integers, (left, right) => [atMost(left, right), atMost(left, right, false)]),
     ...others.flatMap((of) => integers.map((index) => atMost(length(of), index, false))),
     ...others.flatMap((of) => [
-      integer(of, false),
+      ...aTuple(of),
       ...asOneItem(of, known),
       ...aboutItems(of, known, integers),
       ...properties.map((property) => each(of, property)),

@@ -89,7 +89,9 @@ export function move(goal: Goal, to: (place: number) => number): Goal {
     case "below":
       return { ...goal, left: to(goal.left), right: to(goal.right) };
     case "literal":
+    case "letter":
     case "number":
+    case "character":
       return { ...goal, place: to(goal.place) };
     case "pack":
       return { ...goal, place: to(goal.place), items: goal.items.map(to) };
@@ -305,6 +307,17 @@ export const returningIn = (goal: Goal): ReadonlyMap<string, number> =>
     ),
   );
 
+/** How many items the value of this place has, if a tuple is written out wherever it gets one. */
+export function writtenLength(goal: Goal, place: number): number | null {
+  const goals = goalsIn(goal);
+  const places = equalPlaces(place, goals);
+  const lengths = goals.flatMap((each) =>
+    each.kind === "pack" && places.has(each.place) ? [each.items.length] : [],
+  );
+  const [first] = lengths;
+  return first !== undefined && lengths.every((each) => each === first) ? first : null;
+}
+
 /** Which places are known after these goals, and which goals still wait. */
 function flow(goals: readonly Goal[], before: Known): { known: Set<number>; waiting: Goal[] } {
   const known = new Set(before);
@@ -319,6 +332,7 @@ function flow(goals: readonly Goal[], before: Known): { known: Set<number>; wait
       case "same":
         return (has(goal.left) || has(goal.right)) && learn(goal.left, goal.right);
       case "literal":
+      case "letter":
         return learn(goal.place);
       case "pack":
         return (has(goal.place) || goal.items.every(has)) && learn(goal.place, ...goal.items);
@@ -328,6 +342,7 @@ function flow(goals: readonly Goal[], before: Known): { known: Set<number>; wait
       case "below":
         return has(goal.left) && has(goal.right);
       case "number":
+      case "character":
         return has(goal.place);
       case "item":
         return has(goal.tuple) && has(goal.index) && learn(goal.result);
@@ -418,12 +433,12 @@ function planOf(goals: readonly Goal[], known: Known): Plan {
 
 /** Goals that only compare or build values, whatever is known of them. */
 const isShape = ({ kind }: Goal): boolean =>
-  kind === "same" || kind === "literal" || kind === "pack";
+  kind === "same" || kind === "literal" || kind === "letter" || kind === "pack";
 /** Goals with at most one answer that wait by themselves if they have to. */
 const isEquation = (goal: Goal): boolean =>
   isShape(goal) || waitsForNumbers(goal) || goal.kind === "called";
 const waitsForNumbers = ({ kind }: Goal): boolean =>
-  kind === "arithmetic" || kind === "at most" || kind === "below" || kind === "number";
+  ["arithmetic", "at most", "below", "number", "character"].includes(kind);
 /** Whether no choice is made in a goal that shows in its answers. */
 function isSingle(goal: Goal): boolean {
   switch (goal.kind) {
@@ -528,9 +543,11 @@ export function unguarded(goal: Goal, nameOf: (callee: string) => string | null)
       case "no":
       case "same":
       case "literal":
+      case "letter":
       case "pack":
         return each;
       case "number":
+      case "character":
       case "at most":
       case "below":
         return { kind: "yes" };

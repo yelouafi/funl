@@ -5,7 +5,8 @@ or facts written by the author. For each function it shows that every
 call its parameters accept **ends**, **never gets stuck** and **has as
 many answers as the function declares**. If it can't, it runs the function on
 small arguments and shows a call that goes wrong, if it finds one. "Every
-call" means every call with integers and tuples of them. A caller in the same
+call" means every call with integers and tuples of them, and with characters too if the program
+mentions any (see [below](#text)). A caller in the same
 program that passes a function to an `any` parameter is checked for that
 function.
 
@@ -94,7 +95,10 @@ counts its calls in a reference doesn't, and then the program that passes it is 
 | Translation from funl                                                             | **yes** | something is proved about another program |
 | Joining relations that call each other (`groups.ts`), and printing (`explain.ts`) | yes     | the sentence says more than was proved    |
 | Testing parameters once more in types (`guarded.ts`)                              | yes     | something is proved about another program |
+| Writing a program without its vars (`vars.ts`)                                    | yes     | something is proved about another program |
+| Whether a program has characters (`letters.ts`)                                   | yes     | calls with characters are left out        |
 | Leaving out needless tests (`erase.ts`), for `--run` only                         | yes     | a run gives another answer                |
+| Writing a proved program as JavaScript (`compile.ts`), for `--run` and `--js`     | yes     | a run gives another answer                |
 | Reading a type as claims (`types.ts`), see below for functions as parameters      | no      | a function isn't proved                   |
 | Guesses of facts and measures                                                     | no      | a function isn't proved                   |
 | Search for useful consequences                                                    | no      | a function isn't proved                   |
@@ -1071,7 +1075,7 @@ add up to their work. Of the other six:
 - The calendar looks up the days of a month in a table of twelve. The checker looked at each item only for tuples of up to ten. In a table that is written out it now does so up to forty. This needed a change of one number in the Coq code,
   and all proofs hold as before. With it 9 of its 12 functions are proved, not 7. What is left is that the days before all twelve months add up to a year.
 - The cipher, the calendar, the queue and Mastermind miss a fact about a whole list or a whole sum, that only induction gives.
-- The car park has too many cases, and the brackets are characters, which aren't covered.
+- The car park has too many cases, and the brackets are characters, which weren't covered then.
 
 The review of this version found a proof that was lost: a promise that one comparison is enough said less of the result than the general one, and took its place in a recursive call. The search took it for proved, and the check at the end
 refused it, as it should. Now all is proved once more with such promises, or they are dropped.
@@ -1157,7 +1161,37 @@ With both, their four final programs are proved whole again, each in one run fro
 that came after a `var`. Then `f(0)` got stuck for want of `limit`, and f was called WRONG. Of 1,572 versions of the agents' programs only one had that, as the others have only functions and plain numbers at the top level, which is why no test had shown it. Now such a call isn't run, a value is known to the
 checker if it is made of numbers, tuples, arithmetic and calls `f(x)`, and what comes after a `var` is listed as not covered, where it wasn't mentioned at all.
 
-A limit that the author pointed out: "for every k" is a parameter here, so what is proved of `union(k, a, b)` is about that k. That the result doesn't depend on k is plain to see where k is only passed along, but nothing states or proves it.
+The author pointed out a limit: "for every k" was a parameter that `union(k, a, b)` only passed along, and nothing says that the result doesn't depend on it. It is no limit any more. `union_keeps(k, a, b)` can state that fact beside a `union(a, b)` without k, as in
+[the text for authors](AUTHORS.md#for-every-k). For insertion sort, merging, joining and splitting by a pivot this is proved in seconds.
+
+### A fourth author, with more arithmetic
+
+A fourth author, the seventeenth of these agents, wrote four new programs, and two of them are mostly about products. I had set a rule before: with fewer than three whole in the end, I would take back "usable for small pure programs" for those with arithmetic.
+
+| Four programs, never looked at              | expected | got   |
+| ------------------------------------------- | -------- | ----- |
+| proved whole as first written               | 1        | **1** |
+| proved whole after the author's changes     | 3        | **4** |
+| said to be proved or WRONG, though it isn't | 0        | **0** |
+
+Polynomials were proved as first written: that the value of a product is the product of the values, and of a composition the composition of the values. A skew heap took one round and eight tries with a part of it, a shop's bills one round, and fast powers two. What they stated first was kept in all
+of them, and in some it got stronger. I checked that, and the outputs. Each function that they added says a fact that has to be proved by induction, such as that b to the m + n is a product of two powers. But one was needless:
+
+```text
+// Obvious, but it has to be said: if m is n, b^m is b^n.
+same_power(b: int, m: nat, n: nat where (m = n)): …
+```
+
+The checker took two calls for the same only if their arguments could be rewritten to the same value. From `n = h + h`, or from `m <= n` and `n <= m`, it knew that the numbers are equal, and not that `power(b, n)` is `power(b, h + h)`. Now arithmetic is asked about that too, and the proofs in Coq hold with it. The author's
+first round is then whole without that function. As first written the program still isn't, as the other facts do need induction.
+
+The first version of this repair made one test take longer than two minutes, where it had taken 21 seconds: with 200 calls that are nested in each other there are 20,000 pairs of calls. It now takes as long as before, and the 192 examples give the same verdicts in about the same time.
+
+Their report named two messages that had misled them, and looking for these I found two more mistakes:
+
+- **"BUT NO ANSWER was found"** was said of the conditions of every function with a `where` that runs a function, also where many calls fit. These conditions take all arguments at once as a tuple, and were tried with single numbers. Now they are tried with arguments of the function itself.
+- **Nothing was said** of `none(a: int where a * a = 50): int := a`. It is proved, and accepts no number at all. Now it says that no call was found that it accepts. In the 636 proved functions of the examples this is said of none.
+- **A crash**, in all versions so far. A function that isn't proved has the functions that it calls proved once more, to say more of them. If one of those has a loop that calls it, as in every tree with a list of subtrees, the search stopped with an internal error. A program of five lines shows it.
 
 ### A run without needless tests
 
@@ -1184,6 +1218,53 @@ The proof in Coq says nothing of this step. It is tested, by running programs in
 - A reviewer then found a proved program with the answer 6 that gave 5: `f(p: int where (mk := other)): mk(1) := p`, where `mk` was taken for the function of that name outside. They also showed that I was wrong to write here that unknown arguments need no care. In
   `y: int; r := f(y); y = (2 | 0); r` the answers came in another order, as f started before y had a value. The random programs had neither. Now they have both, and find both mistakes if I put them back.
 
+**The calls `f[x]`, with a second proof.** What `exec[c, s]` tests again can be found out after all, by [asking for it](../../scripts/worlds/asserted.ts). Each call `f[x]` gets a test in front that has to succeed,
+
+```text
+check<succeeds>{exec'accepts(c[1], …)}; exec[c[1], …]
+```
+
+and the program is proved once more. Where that works, the types never reject the arguments, so the call may use the version without tests. Where it doesn't, that function keeps its tests, and the others are tried again. Nothing new has to be trusted but
+the step that leaves out the tests. It takes at least as long as the first proof, so it has an option of its own, `--thorough`. A small stack machine, with five instructions and five numbers, takes 6,439 steps as written, 4,505 with `--run`, and 793 with `--thorough`.
+
+### A proved program as JavaScript
+
+The Machine keeps every step for the demo to show, and does some 20 to 40 steps in a millisecond. Without its tests a proved program is nearly plain code, so it can be
+[written as JavaScript](../../scripts/worlds/compile.ts). A step that fails does nothing, and the code for what comes after a step stands inside of it:
+
+```text
+x := xs[i]; x > 2; x + 1      const x = at(xs, i); if (x !== undefined) { if (x > 2n) { return x + 1n; } }
+```
+
+So the next answer is looked for by going on after the block. That needs no search machinery: a function with one answer at most returns it, and any other is a generator. A step that needs a value which comes later is put off until it is there. A function that calls itself at its end goes round in a loop.
+
+| Program                                 | the Machine, as written | the Machine, without tests | JavaScript, without tests |
+| --------------------------------------- | ----------------------- | -------------------------- | ------------------------- |
+| `calculate((3, (1, 2, 3), (2, 10, 4)))` | 268,886 steps           | 13,529 steps, 672 ms       | 1.1 ms                    |
+| `fib(15)`, written in the plain way     | 99,633 steps            | 66,098 steps, 3.3 s        | 1 ms                      |
+
+`--run` uses this where it can. `--js FILE` writes a module with each proved function, so **a function that is proved in funl can be called from another program**. There it tests what it is given, as nothing is proved of its callers, and gives `undefined` if that is rejected:
+
+```js
+import { number } from "./number.js";
+number([4, 2], 0, 0); // 42n
+number([4, 20], 0, 0); // undefined, as 20 is no digit
+```
+
+Of 200 programs, all examples and those of the authors, 195 can be written so. The others take the Machine, with the reason: local functions that call each other, or that use a name which gets its value after the call. Recursion that is too deep for JavaScript goes to the Machine too.
+
+I had allowed myself 450 lines and expected two mistakes at least. It took 780. Random programs showed one: names had the wrong meaning after a step that had waited. At first they showed none at all, and that meant nothing: of ten mistakes that I made on purpose they noticed two. They had
+hardly any calls with several answers, and no function that calls itself at the end while another way is left. There are [programs for this](../../scripts/worlds/randomAnswers.ts) now. All comparisons of proved programs, in the corpus and with random types, run the JavaScript too.
+
+A review then found a mistake that the random programs could not show, as they aren't proved. That a function has one answer at most is proved for values. Called with a name that has no value yet, it may have several:
+
+```text
+f(p: any)<decides>: any := ({ p = 1; 10 } | { p = 2; 20 });
+exists y { r := f[y]; y = (2 | 1); (y, r) }
+```
+
+The Machine gives `(1, 10)` and then `(2, 20)`, as `f[y]` comes first and gives y its values. The JavaScript put that call off until y had a value, and gave the two in the other order. Now a call that would have to wait is not compiled. None of the 195 programs needed that.
+
 ### Facts about products, and types that use parameters
 
 "Most facts about products aren't found" stood here for a long time. Measured with twelve of them, five were proved as written, and I had expected that. For the others three causes were missing, and each was small:
@@ -1191,11 +1272,77 @@ The proof in Coq says nothing of this step. It is tested, by running programs in
 - **An equation multiplied by something.** From `x = a * b` follows `k * x = k * a * b`, if `k * x` is mentioned. The checker only used equations as they are.
 - **One form for each sum.** `f(n - 1 + m)` and `f(n + m - 1)` weren't seen to be the same call, with or without products. Now what a call is given is written in one way, sorted.
 - **A type that uses a parameter.** `tri_is(n: nat): type{u: int where 2 * tri(n) = n * (n + 1)}` was refused, as a type has to end for every n, and this one gets stuck for −1. One had to repeat `nat[n]` in it. Now that is [done for the author](../../scripts/worlds/guarded.ts):
-  such a type first tests the parameters that it mentions. It changes nothing for a run, as n was accepted by then.
+  such a type first tests the parameters that it mentions. It changes nothing for a run, as n was accepted by then. (A reviewer found where it did: a type with several answers, as `twice(x: int)<iterates> := (x | x)`, gave them once more. Those are left alone now.)
 
 The first two are in Coq, and the proofs hold. With all three, the twelve are proved as first written: powers of sums, sums of squares, a factor taken out of a sum, the product of a join. They are no evidence for other programs, as I looked at them while I repaired this.
 
 The third one matters more than I expected. Nearly every fact that an author stated here needed a type of its own with the tests written down again, and the [text for authors](AUTHORS.md) explained at length how to do that. Now the fact stands where the result is declared.
+
+### Text
+
+Characters came last. In Coq they are a third kind of value, and the whole proof had to be gone through again, as in many places "no
+integer" had meant "a tuple". That took about 300 changed lines, which I had set as the limit before I started. Almost every program
+without text would have paid for it, with one more case for each value of which nothing is known. So whether there are characters is a
+parameter of the whole development: the proof holds for both, and a program that mentions no character, no string and neither `char` nor
+`string` is checked as before. For such a program "every call" leaves out calls with characters. Nothing in it could make one, but
+another program that uses its functions could.
+
+A character equals itself and nothing else. There is no order and no arithmetic on them in Verse or here.
+
+Then I wrote five programs with text before I had tried any: counting, matching brackets, reading numbers, run lengths, and a list of
+named texts. I had expected three of them to be proved whole. As first written, it was **one**. What the others needed had little to
+do with text, and now four are whole:
+
+| Missing                                                                       | Now                                                                                       |
+| ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `nat := type{n: int where n >= 0}` at the top level had to accept every value | without a declared effect, a type may reject                                              |
+| `digits[d] = c` has one answer, as all digits differ                          | where one answer is expected, a search in a tuple that is written out is a choice         |
+| `type{es: tuple where for (e: es) { exists k, v { e = (k, v); … } }}`         | a loop that is only a test counts as giving the items, and what it tests is known of them |
+| that decoding the run lengths of a text gives the text                        | not found, also not with the two lemmas that I tried                                      |
+
+The last one is not about text either: with numbers it isn't found as well. The five are no evidence for others any more.
+
+With characters among the values, the [random types](../../scripts/worlds/randomTests.ts) then showed a mistake of another kind. `--run`
+gave an answer where there is none, for `for (v: xs) { v = 3; v }`: an equation with a name that a loop or a condition has given a
+value is a test, and it was left out like the name of an unused value. Neither I nor two rounds of review had seen that. The random
+programs for `--run` had no such equations. The examples did have one, `c = 2` in a program that checks brackets, and a run of all examples shows the mistake. I hadn't made that run before the commit. Now the random programs have them too: 16 of 680 differ with the mistake, and none of 3,531 without it.
+
+### Vars
+
+The core language has no state, and "references" stood first in the list of what isn't covered. But most vars never leave the function that
+they are in, and then a program can be [written without them](../../scripts/worlds/vars.ts) before anything is proved. `set x = e` gives a new
+name its value. An `if` also gives what each var is after it. A loop that sets a var becomes a function that hands it on:
+
+```text
+for (x: xs) { set total = total + x }
+
+sum'loop(xs: ints, i: int, total: int) :=
+  if (x := xs[i]) then { sum'loop(xs, i + 1, total + x) } else { total }
+```
+
+In funl the alternatives of a choice take turns with a var: `var n := 0; x := (1 | 2 | 3); set n = n + x; n` gives 1, 3 and 6. So a set
+beside a choice stays as it is, and isn't covered, except in a condition or in `one`, where only the first answer counts. The same goes for a
+loop whose condition depends on what it sets, and for a var that a function inside uses.
+
+I had allowed myself 450 lines for this, and it took 820, which is the largest of these rewrites and has to be trusted. It is tested with
+[random programs](../../scripts/worlds/randomVars.ts) that run in both ways. They found one mistake, in a loop that fails because of an equation,
+and none in the 834 programs after that. The checker also compares what it proves with a run of the original.
+
+Of eight programs with vars that I wrote before I tried any, three were proved whole, where I had expected five. One more is now: a recursive
+function that gives a list and a number, `((t,) + v, n)`, wasn't seen to always give two parts, with or without a var. In another a helper
+without vars goes towards zero from both sides, and nothing was found that gets smaller. The other three need to know something of a var in each round, such as that `m` is at least as large as all items so far, or that there was a
+round at all. There is no place in funl to say that of a var. As a recursive function with a typed parameter it can be said.
+
+### References
+
+`alloc`, `read` and `write` are still not covered, and I looked for what that would take. A program with references can be written so that each function takes the heap and gives back the new one. So I did that by hand, before building anything, for
+what references are used for: a counter that several calls share, a list added up into a reference, a new reference that changes no other, and a swap of two references. I expected the counter and the sum to be proved, and the others only with a fact about reading after writing.
+
+It is [an example](examples/references.verse) now, and all of it is proved: 11 of 11 in three minutes. It needs one such fact, that writing to p leaves every other q as it is. The swap is proved also where both are the same reference.
+
+Nothing in the checker stands in the way, then. I still don't rewrite `alloc` by machine, for a reason in the language: what should be proved has to be written in a type, and a type in funl can't speak of a reference before a call and after it. A rewritten program could only be shown to end and not to get stuck. To say that a counter goes up by one, the two heaps need names, and then the program is already written as the example is.
+
+This did show a gap that had nothing to do with references. A result type that mentions `q: place(h)` was refused, as a type has to end for every q, and the test of q was only said again for the author where its type was a name, such as `nat`. Now that is done for a call too.
 
 ### Right programs, made at random
 
@@ -1225,13 +1372,13 @@ it includes the program itself and each version of a function.
 
 Not covered, and reported as such:
 
-- references, characters and strings,
+- references ([with the heap as a value](#references) they can be proved), a `var` that several functions use, a loop whose condition depends on a var that it sets, and a var that is set beside a choice,
 - a recursive function that gives a function, and functions inside a tuple
   that is passed to one,
 - a function picked while the program runs,
 - tuple types such as `(int, int)`, and `check<fails>`,
 - names of functions that are used before their definition at the top level, a name whose value has a choice, a loop or a call
-  that may fail in it, as `x := (1 | 2)` or `x := half[4]`, with the functions that use it, all that comes after a `var`, and local
+  that may fail in it, as `x := (1 | 2)` or `x := half[4]`, with the functions that use it, all that comes after a `var` that stays as it is, and local
   functions with functions as arguments,
 - a loop that gives an outer name its value, and a search after something that may or
   may not be known,
@@ -1278,6 +1425,8 @@ for a call that goes wrong.
 npm run prove -- FILE [SECONDS]       # searched for 300 seconds, then up to 60 for the text on each function
 npm run prove -- FILE                 # again: goes on from what it has found
 npm run prove -- FILE --run           # and runs the program, without needless tests
+npm run prove -- FILE --js OUT.js      # and writes a JavaScript module with the proved functions
+npm run prove -- FILE --run --thorough # also without those of calls f[x] that f always accepts
 npm run prove -- FILE 5               # mostly to look for calls that go wrong
 node scripts/worlds-corpus.ts --all   # the guide and the catalogue
 node scripts/worlds-corpus.ts --examples   # the ordinary and the unseen programs

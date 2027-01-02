@@ -123,11 +123,19 @@ Proof.
   2:{ rewrite forallb_forall in *. intros x X. apply in_map_iff in X as (e&<-&X). eauto. }
   eapply IHq; [|exact B]. intros [|k] K; [reflexivity|]. cbn [under]. eapply E; [|exact (F _ K)]. intros i I. exact I.
 Qed.
+Lemma a_tuple_over ok e : over_places ok e = true -> forallb (fact_over ok) (a_tuple e) = true.
+Proof. intros O. unfold a_tuple. destruct letters; cbn [forallb]; unfold fact_over; cbn [fst query_over]; now rewrite O. Qed.
+Lemma a_tuple_holds en e : forallb (fact_holds en) (a_tuple e) = is_tuple (eval en e).
+Proof.
+  unfold a_tuple. rewrite is_tuple_kinds. destruct letters eqn:L; cbn [forallb]; unfold fact_holds; cbn [fst snd holds].
+  - now destruct (is_int _),(is_char _).
+  - rewrite no_character by exact L. now destruct (is_int _).
+Qed.
 Lemma listed_formed p : result_only (inputs p) = true -> well_formed p = true -> well_formed (listed_promise p) = true.
 Proof.
-  unfold well_formed. intros R W. apply andb_true_iff in W as [W G]. apply andb_true_iff; split; [exact W|]. cbn [listed_promise inputs gives forallb].
+  unfold well_formed. intros R W. apply andb_true_iff in W as [W G]. apply andb_true_iff; split; [exact W|]. cbn [listed_promise inputs gives]. rewrite forallb_app.
   assert (L: 0 < length (inputs p)) by (destruct (inputs p); [discriminate|simpl; lia]). apply andb_true_iff; split.
-  - unfold fact_over; cbn [fst query_over over_places]. apply Nat.ltb_lt. lia.
+  - apply a_tuple_over. cbn [over_places]. apply Nat.ltb_lt. lia.
   - rewrite forallb_forall in *. intros f F. apply in_map_iff in F as (g&<-&F). specialize (G _ F). unfold fact_over in *. cbn [fst query_over over_places].
     apply andb_true_iff; split; [apply Nat.ltb_lt; lia|]. eapply query_over_subst; [|exact G].
     intros k K. unfold as_item. destruct (k =? _); [reflexivity|exact K].
@@ -156,8 +164,8 @@ Proof.
     unfold true_of,listed_promise. cbn [gives]. rewrite N. cbn [pred].
     assert (Fl: fill (map Some ys ++ [Some (Tup (map last_value rows))]) = ys ++ [Tup (map last_value rows)]).
     { unfold fill. rewrite map_app. f_equal. apply fill_some. }
-    cbn [forallb]. apply andb_true_iff; split.
-    { unfold fact_holds,reading. cbn [fst snd holds eval inputs_of]. rewrite Fl,app_nth2,Nat.sub_diag by lia. reflexivity. }
+    rewrite forallb_app. apply andb_true_iff; split.
+    { rewrite a_tuple_holds. unfold reading. cbn [eval inputs_of]. rewrite Fl,app_nth2,Nat.sub_diag by lia. reflexivity. }
     apply forallb_forall. intros f If. apply in_map_iff in If as (g&<-&If). unfold fact_holds,reading. cbn [fst snd holds eval inputs_of answers followed].
     rewrite Fl,(app_nth2 ys _ nowhere (le_n _)),Nat.sub_diag. cbn [nth items]. rewrite eqb_true_iff. apply forallb_forall. intros v V.
     apply in_map_iff in V as (r&<-&V). rewrite Forall_forall in F. destruct (F _ V) as (L&K&E&T). unfold true_of in T. rewrite forallb_forall in T.
@@ -247,7 +255,7 @@ Qed.
 Lemma everywhere_parts n p q : In q (everywhere_promise n p) -> let last := pred (length (inputs p)) in
   exists smaller, Forall2 (fun e e' => of_item n e = Some e') (measure p) smaller /\ (eff p = Succeeds \/ eff p = Decides) /\
     result_only (inputs p) = true /\ n < last /\
-    q = Promise (inputs p) ((IsInt (Arg n),false)::map (for_all n) (needs p)) (eff p)
+    q = Promise (inputs p) (a_tuple (Arg n) ++ map (for_all n) (needs p)) (eff p)
            ((Eq (Arg last) (Arg n),true)::map (for_items n) (filter (without last) (gives p))) smaller.
 Proof.
   unfold everywhere_promise. destruct (present _) as [smaller|] eqn:P; [|intros []]. apply present_map in P. intros Q.
@@ -269,7 +277,7 @@ Proof.
     assert (Z: inputs p <> []) by (intros E; rewrite E in L; simpl in L; lia). rewrite (last_split _ false Z),app_nth1 by (rewrite removelast_length; exact L).
     apply R,nth_In. rewrite removelast_length. exact L. }
   apply andb_true_iff; split; [apply andb_true_iff; split|]; cbn [forallb].
-  - apply andb_true_iff; split; [exact In_|]. apply forallb_forall. intros f F. apply in_map_iff in F as (g&<-&F). specialize (Ne _ F).
+  - rewrite forallb_app. apply andb_true_iff; split; [now apply a_tuple_over|]. apply forallb_forall. intros f F. apply in_map_iff in F as (g&<-&F). specialize (Ne _ F).
     unfold for_all. destruct (without n g); [exact Ne|]. unfold fact_over,for_items in *. cbn [fst query_over over_places]. rewrite In_. cbn [andb].
     eapply query_over_subst; [|exact Ne]. intros k K. unfold as_item. destruct (k =? n); [reflexivity|exact K].
   - apply forallb_forall. intros e' E. induction M as [|e e2 es es' O M IH]; [destruct E|]. destruct E as [<-|E].
@@ -290,10 +298,10 @@ Lemma everywhere_fits n p q xs : well_formed p = true -> In q (everywhere_promis
     Forall2 lowers (measured (reading (put n v xs)) p (put n v xs)) (measured (reading xs) q xs).
 Proof.
   intros W Q [G F]. apply everywhere_parts in Q as (smaller&M&_&R&L&->). cbn [inputs needs measure] in *.
-  unfold true_of in F. cbn [forallb] in F. apply andb_true_iff in F as [F1 F]. rewrite forallb_forall in F.
+  unfold true_of in F. rewrite forallb_app in F. apply andb_true_iff in F as [F1 F]. rewrite a_tuple_holds in F1. rewrite forallb_forall in F.
   assert (Lx: length xs = length (inputs p)) by (rewrite <-G; unfold given; now rewrite map_length).
-  unfold fact_holds,reading in F1. cbn [fst snd holds eval inputs_of] in F1. rewrite fill_nth in F1.
-  destruct (nth n xs None) as [[z|vs]|] eqn:N; try discriminate. exists vs. split; [reflexivity|]. intros v V. split; [split|].
+  unfold reading in F1. cbn [eval inputs_of] in F1. rewrite fill_nth in F1.
+  destruct (nth n xs None) as [[z|vs|]|] eqn:N; try discriminate. exists vs. split; [reflexivity|]. intros v V. split; [split|].
   - rewrite (given_put _ _ _ _ N). exact G.
   - unfold true_of. apply forallb_forall. intros f If. specialize (F _ (in_map _ _ _ If)). unfold for_all in F.
     unfold well_formed in W. apply andb_true_iff in W as [W _]. apply andb_true_iff in W as [W _]. rewrite forallb_forall in W. specialize (W _ If).
@@ -355,18 +363,22 @@ Proof.
     unfold sat in S,Su. rewrite forallb_forall in S,Su. pose proof (S _ F) as S1. pose proof (Su _ F') as S2. unfold fact_holds in S1,S2. cbn [fst snd] in S1,S2.
     destruct (holds en q); discriminate. }
   destruct q; try discriminate; try (destruct b; [discriminate|]; exact (Two _ (with_items_sat en _ _ S) eq_refl A)).
-  2: { destruct b; [discriminate|]. apply exp_eqb_true in A as ->. unfold sat in S. rewrite forallb_forall in S. specialize (S _ F).
+  3: { destruct b.
+       { destruct (letters_say w a b0) as [t|] eqn:G; [|discriminate]. apply (letters_say_sound _ _ _ _ _ S) in G.
+         unfold sat in S. rewrite forallb_forall in S. specialize (S _ F). unfold fact_holds in S. cbn [fst snd holds] in S. rewrite G in S. now destruct t. }
+       apply exp_eqb_true in A as ->. unfold sat in S. rewrite forallb_forall in S. specialize (S _ F).
        unfold fact_holds in S. cbn [fst snd holds] in S. rewrite (proj2 (val_eqb_true _ _) eq_refl) in S. discriminate. }
-  2: { pose proof S as S'. unfold sat in S'. rewrite forallb_forall in S'. specialize (S' _ F).
+  3: { pose proof S as S'. unfold sat in S'. rewrite forallb_forall in S'. specialize (S' _ F).
        unfold fact_holds in S'. cbn [fst snd] in S'. destruct b.
        - apply existsb_exists in A as (x&I&A). apply written_items_in with (en:=en) in I.
          destruct (recall w _) as [b|] eqn:R; [|discriminate]. apply (recall_sound _ _ _ _ S) in R.
          rewrite (subst_holds _ _ _ _ (placed_item en x)) in R. cbn [holds] in S'. apply eqb_prop in S'.
          rewrite forallb_forall in S'. specialize (S' _ I). rewrite R in S'. now rewrite S' in A.
        - rewrite (of_any_sound _ _ _ _ _ S A) in S'. discriminate. }
-  destruct (surely_int w e) as [c|] eqn:C; [|discriminate].
-  apply (surely_int_sound _ _ _ _ S) in C. unfold sat in S. rewrite forallb_forall in S. specialize (S _ F). unfold fact_holds in S.
-  cbn [fst snd holds] in S. rewrite C in S. destruct b,c; discriminate.
+  1: destruct (surely_int w e) as [c|] eqn:C; [|discriminate]; apply (surely_int_sound _ _ _ _ S) in C.
+  2: destruct (surely_char w e) as [c|] eqn:C; [|discriminate]; apply (surely_char_sound _ _ _ _ S) in C.
+  all: unfold sat in S; rewrite forallb_forall in S; specialize (S _ F); unfold fact_holds in S; cbn [fst snd holds] in S; rewrite C in S;
+    destruct b,c; discriminate.
 Qed.
 (* Exploring: some world of the search is the real one. *)
 Lemma fact_eqb_true f g : fact_eqb f g = true -> f = g.
@@ -635,7 +647,7 @@ Proof.
   - f_equal. rewrite skipn_skipn. f_equal. lia.
   - unfold listed. now rewrite IH.
   - unfold headed. now rewrite IH.
-  - unfold everywhere. destruct (nth n ys None) as [[z|vs]|]; auto. f_equal. induction vs as [|v vs IHv]; [reflexivity|]. cbn [all_answer].
+  - unfold everywhere. destruct (nth n ys None) as [[z|vs|]|]; auto. f_equal. induction vs as [|v vs IHv]; [reflexivity|]. cbn [all_answer].
     rewrite IH. destruct (reach _ _ f _) as [[|]|]; auto.
 Qed.
 Lemma accepted_formed t q : well_formed (says_accepted t q) = true -> well_formed q = true.

@@ -5,6 +5,7 @@ Require Import Check Search.
 Require Extraction.
 Require Import ExtrOcamlBasic ExtrOcamlNatInt.
 Extraction Language OCaml.
+Extract Constant letters => "Letters.are_there".
 (* An integer is a number of JavaScript, which is exact up to 2^53. The search stops at a
    larger one: see fast.ml. *)
 Extract Inductive positive => float ["Fast.odd" "Fast.even" "1."] "Fast.match_positive".

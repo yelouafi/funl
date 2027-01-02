@@ -17,7 +17,9 @@ const kinds = [
   "not",
   "either",
 ] as const;
-export function testProgram({ chance, one }: Random): string {
+/** `withLetters` has tests for characters too. */
+export function testProgram({ chance, one }: Random, withLetters = false): string {
+  const builtins = withLetters ? ["tuple", "int", "char", "string"] : ["tuple", "int"];
   /** Names that hold a value, and whether that is surely an integer. */
   type Names = ReadonlyMap<string, boolean>;
   let made = 0;
@@ -36,13 +38,24 @@ export function testProgram({ chance, one }: Random): string {
     const sure = new Map(names).set(of, true);
     const other = one([...names.keys()]);
     const inner = `v${made++}`;
+    if (withLetters && chance(0.3)) {
+      const letter = (): string => one(["'a'", "'a'", "'b'"]);
+      return one<() => readonly [string, Names]>([
+        () => [`char[${of}]`, names],
+        () => [`string[${of}]`, names],
+        () => [`${of} = ${letter()}`, names],
+        () => [`${letter()} = ${of}`, names],
+        () => [`${of} = ${one(['"a"', '"ab"', "('a', 1)", "('b',)"])}`, names],
+        () => [`${of} = (${letter()} | ${letter()} | 1)`, names],
+      ])();
+    }
     switch (one(kinds)) {
       case "number":
         return isNumber
           ? [`${of} ${one(["<", "<=", ">", ">="])} ${numberIn(names)}`, names]
           : [`${numberIn(names)} ${one(["<=", ">"])} int[${of}]`, sure];
       case "tuple":
-        return [`${one(["tuple", "int"])}[${of}]`, names];
+        return [`${one(builtins)}[${of}]`, names];
       case "equal":
         return [`${of} = ${one([numberIn(names), "()", "(1,)", "(0, 1)"])}`, names];
       case "same":
@@ -107,7 +120,14 @@ export function testProgram({ chance, one }: Random): string {
   const type = (): string =>
     chance(0.15)
       ? one(["list[t]", "list[w[n]]"])
-      : one([...types, "w[n]", "w[n]", "w[1]", "tuple"]);
+      : one([
+          ...types,
+          "w[n]",
+          "w[n]",
+          "w[1]",
+          "tuple",
+          ...(withLetters ? ["char", "string"] : []),
+        ]);
   const body = (): string => {
     if (chance(0.6)) return "x";
     const by = one([...types, "w[n]"]);

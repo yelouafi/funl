@@ -12,7 +12,13 @@ second run goes on from where the first one stopped, and after a change only wha
 what is proved is always approved again at the end, so you can delete it at any time.
 
 With `--run` at the end, a program that is proved is run as well, without the tests that the proof makes needless. Types and lemmas then cost
-little or nothing, so let them say as much as you want.
+little or nothing, so let them say as much as you want. A call `f[x]` still tests x, as it may fail because of that. `--thorough` proves
+the program once more to find the calls where it can't, and leaves out those tests too.
+
+`--js FILE` writes a JavaScript module with your proved functions. Numbers may be given as numbers or bigints, text as strings, and tuples as
+arrays. Answers are bigints, arrays and characters. What the types reject gives `undefined`, and a function with `<iterates>` gives an array of
+its answers. Functions that take functions are left out. A function that calls itself as the last thing it does can go on for as long as it
+likes. Any other recursion throws a `RangeError` after some thousand calls inside each other.
 
 ## Say what a function does
 
@@ -31,6 +37,34 @@ any function that comes before. Several conditions go in parentheses: `where (a;
 
 If more than one function promises the same, give the type a name: `same_total(xs: ints) := ((ys: ints)<decides> => { total(ys) = total(xs); ys })`,
 and then `reverse(xs: ints): same_total(xs)`.
+
+### Text
+
+A string is a flat tuple of characters, so `s[0]` is its first character, `"a" + t` joins, and `for (c: s) { … }` goes through it. `char` and
+`string` are the types. Characters can only be compared with `=`: there is no order between them, and no number for one, so write a table:
+
+```text
+digits := ('0', '1', '2', '3', '4', '5', '6', '7', '8', '9');
+value(c: char)<decides>: int := { digits[d:int] = c; d };
+```
+
+That this has one answer is found, as no character is there twice. To go through a text with a recursive function, use an index, as in
+`count(s: string, i: int where i >= 0)`, or turn it into a list of pairs first, which is easier to prove things about.
+
+### Vars
+
+`var x := 0` and `set x = …` are fine inside one function, also in branches and loops:
+
+```text
+evens(xs: ints): ints := {
+  var out := ();
+  for (x: xs) { if (even[x]) then { set out = out + (x,) } else { () } };
+  out };
+```
+
+What is found of such a var is simple: that it is a number or a list of numbers, or that it only grows. If you need more, as that `out` has as
+many items as there were rounds, there is no place to say so. Then write the loop as a function with a parameter for what the var was, and give
+that a type. Not covered are a var that a function inside uses, and one that is set beside a choice outside of a condition.
 
 ## When something is not proved
 
@@ -77,8 +111,19 @@ callers need, and state the rest apart.
 
 ### For every k
 
-A type can't say "for every k". Make k a parameter that the function only passes along, as in `often(k, ys) = often(k, xs)` with
-`sort(k: int, xs: ints): same(k, xs)`. What is proved is then about that k, whichever it is. Don't let the result depend on it: nothing checks that.
+A type can't say "for every k". A function of its own can: what is proved of it is so for all its arguments. So leave `sort` as it is, and say
+beside it that every k is in the result as often as before:
+
+```text
+often(k: int, xs: ints): int := if (xs = ()) then { 0 } else { (if (xs[0] = k) then { 1 } else { 0 }) + often(k, xs[1]) };
+sort(xs: ints): ints := if (xs = ()) then { () } else { put(xs[0], sort(xs[1])) };
+
+sort_keeps(k: int, xs: ints): type{u: int where often(k, sort(xs)) = often(k, xs)} :=
+  if (xs = ()) then { 0 } else { sort_keeps(k, xs[1]); put_keeps(k, xs[0], sort(xs[1])) };
+```
+
+It goes through its argument as `sort` does, calls itself for the rest, and then the same fact about `put`. This works for other facts too, and the types of
+`sort` and `put` stay short.
 
 ## What helps
 
@@ -104,6 +149,7 @@ More about types that depend on other values is in [WORLDS.md](WORLDS.md#saying-
 
 ## What it can't do
 
-References, characters and strings aren't covered. Of facts about products those are found that come from equations, such as
+References (`alloc`, `read`, `write`) and vars that several functions share aren't covered. Hand what they hold from function to function instead, as in
+[`examples/references.verse`](examples/references.verse): a type can then say what a call changes, and what it leaves as it is. Of facts about products those are found that come from equations, such as
 `power(b, n + m) = power(b, n) * power(b, m)`, but few inequalities and little about divisors. Numbers added up over many cases, such as
 four pegs in six colours, soon take too long. More is in [WORLDS.md](WORLDS.md#what-it-covers).

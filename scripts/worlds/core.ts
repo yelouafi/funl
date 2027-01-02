@@ -4,8 +4,8 @@
 import type { SourceRange } from "../../src/source.ts";
 import type { Layout } from "./groups.ts";
 import type { Memory } from "./memory.ts";
-import quick from "./quick.cjs";
-import checker from "./worlds.cjs";
+import loadQuick from "./quick.cjs";
+import loadChecker from "./worlds.cjs";
 
 export type Operator = "+" | "-" | "*";
 /**
@@ -26,6 +26,7 @@ type Step =
   | { readonly kind: "called" }
   | { readonly kind: "same"; readonly left: number; readonly right: number }
   | { readonly kind: "literal"; readonly place: number; readonly value: bigint }
+  | { readonly kind: "letter"; readonly place: number; readonly letter: Letter }
   | { readonly kind: "pack"; readonly place: number; readonly items: readonly number[] }
   | {
       readonly kind: "arithmetic";
@@ -39,7 +40,8 @@ type Step =
       readonly left: number;
       readonly right: number;
     }
-  | { readonly kind: "number"; readonly place: number }
+  /** Whether it is an integer, or a character. */
+  | { readonly kind: "number" | "character"; readonly place: number }
   | {
       readonly kind: "item";
       readonly tuple: number;
@@ -90,6 +92,7 @@ type Step =
 export type Term =
   | { readonly kind: "place"; readonly place: number }
   | { readonly kind: "constant"; readonly value: bigint }
+  | { readonly kind: "letter"; readonly letter: Letter }
   | { readonly kind: "tuple"; readonly items: readonly Term[] }
   | { readonly kind: "part"; readonly tuple: Term; readonly index: Term }
   /** The rest is a tuple without its first item. */
@@ -109,15 +112,17 @@ export interface Call {
   readonly args: readonly (Term | null)[];
   readonly answer: "first" | number;
 }
-export type Claim = { readonly truth: boolean } & (
-  | { readonly kind: "integer"; readonly of: Term }
-  | { readonly kind: "at most" | "equal"; readonly left: Term; readonly right: Term }
-  /** Every item of a tuple satisfies a claim. In it place 0 is the item, and place k + 1 is what place k is outside. */
-  | { readonly kind: "each"; readonly of: Term; readonly item: Claim }
-  | { readonly kind: "answers"; readonly call: Call }
-  /** The program's own function `by`, used as a type, has an answer for these. */
-  | { readonly kind: "accepted"; readonly by: string; readonly args: readonly Term[] }
-);
+export type Claim = { readonly truth: boolean } &
+  /** What is neither is a tuple: see `tuple` in claims.ts. */
+  (
+    | { readonly kind: "integer" | "character"; readonly of: Term }
+    | { readonly kind: "at most" | "equal"; readonly left: Term; readonly right: Term }
+    /** Every item of a tuple satisfies a claim. In it place 0 is the item, and place k + 1 is what place k is outside. */
+    | { readonly kind: "each"; readonly of: Term; readonly item: Claim }
+    | { readonly kind: "answers"; readonly call: Call }
+    /** The program's own function `by`, used as a type, has an answer for these. */
+    | { readonly kind: "accepted"; readonly by: string; readonly args: readonly Term[] }
+  );
 export type Count = "succeeds" | "decides" | "iterates" | "never";
 export interface CorePromise {
   readonly inputs: readonly boolean[];
@@ -142,7 +147,16 @@ export interface Relation {
    */
   readonly callsDepth?: number;
 }
-export type Value = bigint | readonly Value[];
+/** A character, as the one code point that it is. */
+export interface Letter {
+  readonly letter: string;
+}
+export const isLetter = (value: Value): value is Letter =>
+  typeof value === "object" && "letter" in value;
+/** The items of a tuple. Any other value has none. */
+export const itemsOf = (value: Value): readonly Value[] =>
+  typeof value === "bigint" || isLetter(value) ? [] : value;
+export type Value = bigint | Letter | readonly Value[];
 export type Row = readonly (Value | null)[];
 
 const reasons = [
@@ -166,6 +180,7 @@ function integerText(value: bigint): string {
   if (value === 0n) return "0";
   return value > 0n ? `+${value.toString(2)}` : `-${(-value).toString(2)}`;
 }
+const letterText = ({ letter }: Letter): string => integerText(BigInt(letter.codePointAt(0) ?? 0));
 function takenText(target: string, take: Take | undefined): string {
   if (take === undefined) return target;
   if (typeof take === "object") return `(everywhere ${take.each} ${target})`;
@@ -185,6 +200,8 @@ function goalText(goal: Goal, targets: Targets): string {
       return `(same ${goal.left} ${goal.right})`;
     case "literal":
       return `(lit ${goal.place} ${integerText(goal.value)})`;
+    case "letter":
+      return `(spell ${goal.place} ${letterText(goal.letter)})`;
     case "pack":
       return `(pack ${goal.place} ${list(goal.items.map(String))})`;
     case "arithmetic":
@@ -195,6 +212,8 @@ function goalText(goal: Goal, targets: Targets): string {
       return `(below ${goal.left} ${goal.right})`;
     case "number":
       return `(number ${goal.place})`;
+    case "character":
+      return `(lettered ${goal.place})`;
     case "item":
       return `(item ${goal.tuple} ${goal.index} ${goal.result})`;
     case "tail":
@@ -225,6 +244,8 @@ function termText(term: Term): string {
       return `(arg ${term.place})`;
     case "constant":
       return `(const ${integerText(term.value)})`;
+    case "letter":
+      return `(letter ${letterText(term.letter)})`;
     case "tuple":
       return list(term.items.map(termText));
     case "part":
@@ -258,6 +279,8 @@ function queryText(claim: Claim, types: Types): string {
   switch (claim.kind) {
     case "integer":
       return `(int ${termText(claim.of)})`;
+    case "character":
+      return `(char ${termText(claim.of)})`;
     case "at most":
       return `(le ${termText(claim.left)} ${termText(claim.right)})`;
     case "equal":
@@ -345,8 +368,12 @@ function integerOf(text: string): bigint {
   const magnitude = BigInt(`0b${text.slice(1)}`);
   return text.startsWith("-") ? -magnitude : magnitude;
 }
+const letterOf = (text: string): Letter => ({
+  letter: String.fromCodePoint(Number(integerOf(text))),
+});
 function valueOf(tree: Tree): Value {
-  return typeof tree === "string" ? integerOf(tree) : tree.items.map(valueOf);
+  if (typeof tree === "string") return integerOf(tree);
+  return tree.list ? tree.items.map(valueOf) : letterOf(word(tree.items[1]));
 }
 /** Reads what the checker says of the first of these relations. */
 class Answers {
@@ -385,6 +412,8 @@ class Answers {
         return { kind: "place", place: Number(word(first)) };
       case "const":
         return { kind: "constant", value: integerOf(word(first)) };
+      case "letter":
+        return { kind: "letter", letter: letterOf(word(first)) };
       case "part":
         return { kind: "part", tuple: this.termOf(first), index: this.termOf(second) };
       case "len":
@@ -424,6 +453,8 @@ class Answers {
     switch (head) {
       case "int":
         return { kind: "integer", of: this.termOf(rest[0]), truth };
+      case "char":
+        return { kind: "character", of: this.termOf(rest[0]), truth };
       case "le":
         return { kind: "at most", left: this.termOf(rest[0]), right: this.termOf(rest[1]), truth };
       case "eq":
@@ -457,6 +488,33 @@ function reasonOf(text: string): Reason {
   if (found === undefined) throw new Error(`The checker said: ${text}`);
   return found;
 }
+
+/**
+ * The two versions of the checker, and whether programs have characters. Most have none, and then no
+ * value is one: each then is an integer or a tuple, and there is less to ask. Both are proved.
+ */
+const loaded = <Checker>(load: (letters: boolean) => Checker): ((letters: boolean) => Checker) => {
+  const checkers = new Map<boolean, Checker>();
+  return (letters) => {
+    const checker = checkers.get(letters) ?? load(letters);
+    checkers.set(letters, checker);
+    return checker;
+  };
+};
+const quick = loaded((letters) => {
+  const checker = loadQuick(letters);
+  checker.stopWhen(() => casesLeft-- <= 0 || isTimeOver());
+  return checker;
+});
+const proved = loaded(loadChecker);
+let withLetters = false;
+export const hasLetters = (): boolean => withLetters;
+/** Say whether the program that is asked about from now on has characters. */
+export function useLetters(areThere: boolean): void {
+  withLetters = areThere;
+}
+/** The same text is another question where there are characters. */
+const keyOf = (request: string): string => (withLetters ? `with letters ${request}` : request);
 
 /** Answers so far. A search asks the same thing again with other guesses. */
 const known = new Map<string, Tree>();
@@ -546,7 +604,6 @@ export function isLookedInto(): boolean {
 }
 /** Whether something was left out only because of that limit since it was set. */
 export const wasAnyCut = (): boolean => wasCut;
-quick.stopWhen(() => casesLeft-- <= 0 || isTimeOver());
 /** Search with a part of the time that is left, so that one slow function leaves some for others. */
 export function withinShare<Result>(share: number, search: () => Result): Result {
   const before = searchEnds;
@@ -579,7 +636,8 @@ export function within<Result>(questions: number, search: () => Result): Result 
  */
 function ask(request: string, patience?: { readonly most: number }): Tree {
   if (questionsLeft-- <= 0) throw new GaveUp();
-  const before = known.get(request);
+  const key = keyOf(request);
+  const before = known.get(key);
   if (before !== undefined) return before;
   casesLeft = patience === undefined ? Infinity : Math.min(patience.most, mostCases);
   const allowed = casesLeft;
@@ -588,16 +646,16 @@ function ask(request: string, patience?: { readonly most: number }): Tree {
     if (patience !== undefined && mostCases < patience.most) wasCut = true;
     return "cut";
   };
-  const remembered = memory?.recall(request);
+  const remembered = memory?.recall(key);
   const wasCutAt = remembered?.startsWith(cutAt) ? Number(remembered.slice(cutAt.length)) : 0;
   if (wasCutAt >= allowed) return cut();
   const isKnown = remembered !== undefined && wasCutAt === 0;
   const started = Date.now();
-  const text = isKnown ? remembered : isTimeOver() ? outOfTime : quick.answer(request);
+  const text = isKnown ? remembered : isTimeOver() ? outOfTime : quick(withLetters).answer(request);
   const isSlow = !isKnown && Date.now() - started >= isQuick;
   if (text === outOfTime) {
     if (casesLeft < 0 && !isTimeOver()) {
-      if (isSlow) memory?.keep(request, `${cutAt}${allowed}`);
+      if (isSlow) memory?.keep(key, `${cutAt}${allowed}`);
       return cut();
     }
     wasStopped = true;
@@ -606,10 +664,10 @@ function ask(request: string, patience?: { readonly most: number }): Tree {
   // A search that goes too deep has no answer, like one that takes too long.
   giveUpIfStopped(text);
   if (text.startsWith("error:")) throw new Error(`The checker said: ${text}`);
-  if (isSlow) memory?.keep(request, text);
+  if (isSlow) memory?.keep(key, text);
   const answer = parseTree(text);
   if (known.size >= mostKnown) known.clear();
-  known.set(request, answer);
+  known.set(key, answer);
   return answer;
 }
 /** How the memory writes that an answer wasn't found after so many cases. */
@@ -785,11 +843,11 @@ export function approveAll(
     if (assumed.has(code[at]?.name ?? "")) continue;
     const rest = list(texts.slice(at + 1));
     const whole = list(texts.slice(at));
-    if (approvedCode.has(whole)) continue;
-    const said = checker.answer(`(approve ${texts[at] ?? ""} ${rest})`);
+    if (approvedCode.has(keyOf(whole))) continue;
+    const said = proved(withLetters).answer(`(approve ${texts[at] ?? ""} ${rest})`);
     giveUpIfStopped(said);
     if (said !== "true") return false;
-    approvedCode.add(whole);
+    approvedCode.add(keyOf(whole));
   }
   return true;
 }
@@ -800,8 +858,10 @@ export function run(
   code: readonly Relation[],
   args: Row,
 ): { readonly rows: readonly Row[] } | { readonly stopped: Reason } {
-  const value = (each: Value): string =>
-    typeof each === "bigint" ? integerText(each) : list(each.map(value));
+  const value = (each: Value): string => {
+    if (typeof each === "bigint") return integerText(each);
+    return isLetter(each) ? `(letter ${letterText(each)})` : list(each.map(value));
+  };
   const row = list(args.map((arg) => (arg === null ? "none" : value(arg))));
   const names = code.map(({ name }) => name);
   const goals = code.map(({ body }, at) => goalText(body, targetsAt(names, at)));

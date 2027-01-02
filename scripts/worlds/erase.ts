@@ -51,15 +51,24 @@ const inTurn = (statements: readonly Expression[], last: Expression): Expression
 /** The names of all functions of a program. */
 export const functionsIn = (program: Expression): Names =>
   new Set(partsOf(program).functions.keys());
-/** The program without needless tests. All of it has to be proved, and `proved` are its functions. */
-export function withoutTests(program: Expression, proved: Names): Expression {
+/**
+ * The program without needless tests. All of it has to be proved, and `proved` are its functions. The
+ * calls in `accepted` are of the form `f[x]`, and there it is proved that f accepts x: see `asserted.ts`.
+ * For each function in `entries` there is a version `f'asked`, for calls from elsewhere.
+ */
+export function withoutTests(
+  program: Expression,
+  proved: Names,
+  accepted: ReadonlySet<Expression> = new Set(),
+  entries: readonly string[] = [],
+): Expression {
   const { names, functions, others, last } = partsOf(program);
   // A name that is declared again further in means something else from there on.
   if (new Set(names).size < names.length) return program;
   const callable = new Set([...functions.keys()].filter((name) => proved.has(name)));
   const made = new Map<string, Lambda>();
   const unmade: (() => void)[] = [];
-  /** The calls of trusted versions that were made. */
+  /** The calls of trusted versions that were made, and that can't fail. */
   const trusted = new WeakSet<Expression>();
 
   const defined: Names = new Set(functions.keys());
@@ -105,7 +114,9 @@ export function withoutTests(program: Expression, proved: Names): Expression {
   ): Expression {
     /** A condition, and what comes after it if it holds. */
     const inTwo = (first: Expression, then: Expression) => {
-      const body = rewrite(then, afterCondition(first, here), live);
+      // In the second part, an equation with a name of the condition is a test.
+      const given = union(live, new Set(namesOf(first)), freeVariables(first));
+      const body = rewrite(then, afterCondition(first, here), given);
       const used = union(live, freeVariables(body));
       return { condition: rewrite(first, here, used, true), body };
     };
@@ -128,14 +139,20 @@ export function withoutTests(program: Expression, proved: Names): Expression {
         return isNeedless(first, used) ? second : { ...expression, first, second };
       }
       case "equal":
-        return { ...expression, right: rewrite(expression.right, here, live) };
+        return {
+          ...expression,
+          right: rewrite(expression.right, here, union(live, freeVariables(expression.left))),
+        };
       case "check": {
         const { body, effect } = expression;
         const call = effect === "succeeds" ? versioned(body, here, "trusted") : null;
         return call ?? { ...expression, body: rewrite(body, here, live) };
       }
       case "apply":
-        return versioned(expression, here, "asked") ?? waiting(expression, here);
+        return (
+          versioned(expression, here, accepted.has(expression) ? "trusted" : "asked", true) ??
+          waiting(expression, here)
+        );
       case "choice": {
         const left = rewrite(expression.left, here, live);
         return { ...expression, left, right: rewrite(expression.right, here, live) };
@@ -166,11 +183,12 @@ export function withoutTests(program: Expression, proved: Names): Expression {
     expression: Expression,
     here: Here,
     version: "asked" | "trusted",
+    mayFail = false,
   ): Expression | null => {
     const called = calledIn(expression, here);
     if (called === null || !isKnown(called.call.argument, here.known)) return null;
     const made = { ...called.call, callee: variable(versionOf(called.name, version)) };
-    if (version === "trusted") trusted.add(made);
+    if (!mayFail) trusted.add(made);
     return made;
   };
   const waiting = (expression: Expression, here: Here): Expression => {
@@ -261,6 +279,7 @@ export function withoutTests(program: Expression, proved: Names): Expression {
   }
 
   const main = rewrite(inTurn(others, last), { callable, known: defined }, new Set(names));
+  for (const name of entries) versionOf(name, "asked");
   for (let next = unmade.shift(); next !== undefined; next = unmade.shift()) next();
   const definitions = [...functions, ...made].map(([name, lambda]): Expression => ({
     kind: "equal",

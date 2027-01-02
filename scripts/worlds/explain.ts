@@ -4,6 +4,7 @@
 // fail to see that it is right. So a refused function is run on small
 // arguments, and a call that goes wrong is shown if there is one.
 import {
+  character,
   constant,
   each,
   equal,
@@ -14,6 +15,7 @@ import {
   place,
   same,
   upTo,
+  aTuple,
 } from "./claims.ts";
 import {
   acceptedIn,
@@ -31,17 +33,26 @@ import {
   valueText,
 } from "./compare.ts";
 import type { Run } from "./compare.ts";
-import { blamedGoal, complaint, isTimeOver, within, withinShare } from "./core.ts";
+import {
+  blamedGoal,
+  complaint,
+  hasLetters,
+  isLetter,
+  isTimeOver,
+  within,
+  withinShare,
+} from "./core.ts";
 import type { SourceRange } from "../../src/source.ts";
 import type { Claim, CorePromise, Count, Origin, Reason, Relation, Term, Value } from "./core.ts";
 import { fromLayout, inputCount, isMeant, toLayout } from "./groups.ts";
 import type { Layout } from "./groups.ts";
-import { argumentNames } from "./meaning.ts";
+import { argumentNames, askedFor } from "./meaning.ts";
 import { partsOfRefused } from "./parts.ts";
 import { impossible, tooLong, unprovedCallee } from "./prove.ts";
 import type { Conditions, Definition } from "./meaning.ts";
 import type { Case, Proof, Refusal } from "./prove.ts";
 import { givesFunction, mainName } from "./translate.ts";
+import { loopOf } from "./vars.ts";
 import { changed, numbersNear, randomFrom, smaller } from "./variants.ts";
 
 type Names = readonly string[];
@@ -49,7 +60,7 @@ type Names = readonly string[];
 function namesOf({ lambda, backwards, special }: Definition): Names {
   const args = argumentNames(lambda);
   const names = args.map((name, at) => {
-    const written = name?.replace(/'+$/, "") ?? "";
+    const written = name?.replace(/('\d*)+$/, "") ?? "";
     if (written !== "" && !written.startsWith("'")) return written;
     return args.length === 1 ? "the argument" : `argument ${at + 1}`;
   });
@@ -69,6 +80,8 @@ function termText(term: Term, names: Names): string {
       return names[term.place] ?? "a value";
     case "constant":
       return String(term.value);
+    case "letter":
+      return valueText(term.letter);
     case "tuple":
       return `(${term.items.map(text).join(", ")}${term.items.length === 1 ? "," : ""})`;
     case "part":
@@ -91,12 +104,36 @@ function termText(term: Term, names: Names): string {
     }
   }
 }
-export function claimText(claim: Claim, names: Names): string {
+/** The innermost claim, about the items of items. */
+const leafOf = (claim: Claim): Claim => (claim.kind === "each" ? leafOf(claim.item) : claim);
+const withLeaf = (claim: Claim, leaf: Claim): Claim =>
+  claim.kind === "each" ? { ...claim, item: withLeaf(claim.item, leaf) } : leaf;
+/**
+ * A claim as a text, or none if the others say it. Where there are characters, a tuple is what is no
+ * integer and no character. That is two claims, and one text.
+ */
+function claimTextAmong(claims: Conditions, claim: Claim, names: Names): readonly string[] {
+  const text = claimText(claim, names);
+  const leaf = leafOf(claim);
+  const isNoKind = (leaf.kind === "integer" || leaf.kind === "character") && !leaf.truth;
+  if (!hasLetters() || !isNoKind) return [text];
+  const isSaid = (each: Claim): boolean =>
+    claims.some((other) => same(other, withLeaf(claim, each)));
+  const { of } = leaf;
+  if (isSaid(integer(of)) || isSaid(character(of))) return [];
+  if (leaf.kind === "character") return isSaid(integer(of, false)) ? [] : [text];
+  return [isSaid(character(of, false)) ? text : text.replace(/a tuple$/, "no integer")];
+}
+const claimTexts = (claims: Conditions, names: Names): readonly string[] =>
+  claims.flatMap((claim) => claimTextAmong(claims, claim, names));
+function claimText(claim: Claim, names: Names): string {
   const text = (term: Term) => termText(term, names);
   const { truth } = claim;
   switch (claim.kind) {
     case "integer":
       return `${text(claim.of)} is ${truth ? "an integer" : "a tuple"}`;
+    case "character":
+      return `${text(claim.of)} is ${truth ? "a" : "no"} character`;
     case "at most":
       return `${text(claim.left)} ${truth ? "<=" : ">"} ${text(claim.right)}`;
     case "equal":
@@ -126,11 +163,12 @@ const counts: Readonly<Record<Count, string>> = {
 /** What is wrong at a step, or in a function if no step can be told. */
 const reasons: Readonly<Record<Reason, string>> = {
   Waiting: "a step may wait for a value that never comes",
-  NotAnInteger: "something used as a number may be a tuple",
+  NotAnInteger: "something used as a number may be none",
   NotATuple: "something used as a tuple may be a number",
   OuterUnknown: "a condition or a loop may have to find the value of an outer name",
   WrongCount: "a part that has to give one answer may give none, or several",
-  NoDirection: "no promise of the function that is called was found to fit here",
+  NoDirection:
+    "the function that is called may not accept what it is given here, as far as is known",
   NotSmaller: "nothing was found that gets smaller at every recursive call",
   ManyAnswers: "a part may give several answers where one is expected",
   BrokenEffect: "the number of answers may differ from what is declared",
@@ -188,7 +226,9 @@ export function findCall(
   }: Search = {},
 ): { readonly finding: Finding | null; readonly tried: number } {
   const { name, count, arity, assumed, backwards, special } = definition;
-  if (assumed.length > 0 || special !== undefined) return { finding: null, tried: 0 };
+  // Nobody wrote the function for a loop that sets a var, so no call of it is anybody's mistake.
+  if (assumed.length > 0 || special !== undefined || loopOf(name) !== null)
+    return { finding: null, tried: 0 };
   const callText = (args: readonly Value[], what: string): string => {
     if (name === mainName) return `it ${what}`;
     const given = args.map(valueText).join(", ");
@@ -376,6 +416,7 @@ function partsOf(term: Term): readonly Term[] {
   switch (term.kind) {
     case "place":
     case "constant":
+    case "letter":
       return [term];
     case "tuple":
       return [term, ...term.items.flatMap(partsOf)];
@@ -394,7 +435,8 @@ function partsOf(term: Term): readonly Term[] {
 }
 /** Claims as words, and those that say together that a tuple is empty, or isn't, as one. */
 function wordsOf(claims: Conditions, names: Names): readonly string[] {
-  const isTuple = (of: Term): boolean => claims.some((claim) => same(claim, integer(of, false)));
+  const isTuple = (of: Term): boolean =>
+    aTuple(of).every((each) => claims.some((claim) => same(claim, each)));
   const emptiness = (claim: Claim): { of: Term; isEmpty: boolean } | null => {
     if (claim.kind !== "equal" && claim.kind !== "at most") return null;
     const { left, right } = claim;
@@ -403,14 +445,15 @@ function wordsOf(claims: Conditions, names: Names): readonly string[] {
     return { of: left.of, isEmpty: claim.truth };
   };
   const told = claims.flatMap((claim) => emptiness(claim)?.of ?? []);
+  const isSaid = (claim: Claim): boolean =>
+    (claim.kind === "integer" || claim.kind === "character") &&
+    !claim.truth &&
+    told.some((of) => same(of, claim.of));
+  const others = claims.filter((claim) => emptiness(claim) === null && !isSaid(claim));
   const words = claims.flatMap((claim): readonly string[] => {
     const found = emptiness(claim);
     if (found !== null) return [`${termText(found.of, names)} ${found.isEmpty ? "=" : "isn't"} ()`];
-    const isSaid =
-      claim.kind === "integer" &&
-      !claim.truth &&
-      told.some((of) => same(integer(of), integer(claim.of)));
-    return isSaid ? [] : [claimText(claim, names)];
+    return isSaid(claim) ? [] : claimTextAmong(others, claim, names);
   });
   return [...new Set(words)];
 }
@@ -479,11 +522,13 @@ const distinctBy = <Item>(all: readonly Item[], key: (each: Item) => string): re
 const isValue = (of: Term, value: Value): readonly Claim[] =>
   typeof value === "bigint"
     ? [equal(of, constant(value)), integer(of)]
-    : [
-        integer(of, false),
-        equal(length(of), constant(BigInt(value.length))),
-        ...value.flatMap((item, at) => isValue(part(of, at), item)),
-      ];
+    : isLetter(value)
+      ? [equal(of, { kind: "letter", letter: value })]
+      : [
+          ...aTuple(of),
+          equal(length(of), constant(BigInt(value.length))),
+          ...value.flatMap((item, at) => isValue(part(of, at), item)),
+        ];
 /**
  * Why the checker refuses one call, which goes wrong. It may be another step
  * than the first one that it could not deal with for all calls.
@@ -544,7 +589,7 @@ function whyText(source: string, { complaint, code, promise }: Refusal): string 
 }
 
 const sentence = (claims: readonly Claim[], names: Names): string =>
-  [...new Set(claims.map((claim) => claimText(claim, names)))].join("; ");
+  [...new Set(claimTexts(claims, names))].join("; ");
 /** Whether a claim holds whatever the arguments are, or null if that depends on them. */
 function settled(claim: Claim): boolean | null {
   if (claim.kind === "integer") return claim.of.kind === "constant" ? claim.truth : null;
@@ -621,6 +666,7 @@ function isOfMissing(claim: Claim, among: readonly Claim[]): boolean {
   };
   switch (claim.kind) {
     case "integer":
+    case "character":
       return isMissing(claim.of);
     case "at most":
     case "equal":
@@ -688,10 +734,13 @@ function provedText(
     );
     const asked = [
       ...functions,
-      ...needs.filter((claim) => settled(claim) !== true).map((claim) => claimText(claim, names)),
+      ...claimTexts(
+        needs.filter((claim) => settled(claim) !== true),
+        names,
+      ),
     ];
     return [
-      `  accepts: ${asked.length === 0 ? "any integers and tuples" : [...new Set(asked)].join("; ")}`,
+      `  accepts: ${asked.length === 0 ? (hasLetters() ? "any integers, characters and tuples" : "any integers and tuples") : [...new Set(asked)].join("; ")}`,
       isNever({ count, found })
         ? `  gives: ${counts.never}`
         : `  gives: ${counts[count]}${about === "" ? "" : `; ${about}`}${
@@ -708,7 +757,7 @@ function enoughText(enough: readonly Case[], names: Names, { accepts }: Definiti
     const news = needs.filter((claim) => !said.some((other) => same(claim, other)));
     // That it has an item to compare goes without saying.
     const compared = news.filter((claim) => claim.kind === "at most" && !isAboutLength(claim));
-    return (compared.length > 0 ? compared : news).map((claim) => claimText(claim, names));
+    return claimTexts(compared.length > 0 ? compared : news, names);
   });
   const known = [...new Set(ways.map((way) => way.join(" and ")))].filter((way) => way !== "");
   return known.length === 0 ? [] : [`  always has an answer if: ${known.join("; or ")}`];
@@ -729,6 +778,25 @@ const acceptsNothing = ({ outcome }: Proof, { arity, count }: Definition): boole
       [...gives, ...found].some((claim) => same(claim, integer(place(arity), truth))),
     ),
   );
+/** Whether some sample is accepted. That none is may be chance, or the types contradict each other. */
+function isAnyAccepted(source: string, proof: Proof, definition: Definition): boolean {
+  const accepted = acceptedIn(source, definition, proof.code, true);
+  let tried = 0;
+  // A call in the program is likely one that it accepts, and its numbers are not always small.
+  const written = numbersNear(source);
+  const samples = samplesForEach(definition, proof.code, accepted).map((values) => [
+    ...values.slice(0, 20),
+    ...(values.length === 0 || values.some((value) => typeof value === "bigint") ? written : []),
+    ...values.slice(20),
+  ]);
+  for (const args of rowsFrom(samples)) {
+    if (isTimeOver()) return true;
+    if (tried++ >= mostRows) return false;
+    if (definition.accepts.some((needs) => needs.every((claim) => holds(claim, args, accepted))))
+      return true;
+  }
+  return false;
+}
 /**
  * A function that is declared to fail at times is also right if it always fails,
  * which is seldom meant. So this is said where it is said to be proved.
@@ -738,13 +806,16 @@ function emptyText(
   proof: Proof,
   definition: Definition,
   callee: Proof | undefined,
+  proofs: readonly Proof[],
 ): string {
-  const { name, count, accepts, assumed } = definition;
+  const { name, arity, count, accepts, assumed } = definition;
   if (name === mainName) {
     const run = machineRun(source, definition, [], stepsOfProgram);
     return "answers" in run && run.answers.length === 0 ? ", BUT IT HAS NO ANSWER" : "";
   }
   if (acceptsNothing(proof, definition)) return ", BUT IT ACCEPTS NO CALL";
+  if (count === "succeeds" && assumed.length === 0 && !isAnyAccepted(source, proof, definition))
+    return ", BUT NO CALL was found that it accepts";
   if ((count !== "decides" && count !== "iterates") || assumed.length > 0) return "";
   // For a type with outer values, such as `same<k, xs>`, only the values that it rejects may be
   // proved, and samples seldom fit together.
@@ -759,7 +830,14 @@ function emptyText(
   if (hasOuter) return "";
   const accepted = acceptedIn(source, definition, proof.code, true);
   let tried = 0;
-  for (const args of rowsFrom(samplesForEach(definition, proof.code, accepted))) {
+  // The conditions of `f` take what f is called with, which may be a tuple of its arguments.
+  const asking = proofs.find(
+    ({ name }) => name === askedFor.get(definition.lambda)?.name,
+  )?.definition;
+  const samples = samplesForEach(asking ?? definition, proof.code, accepted);
+  const isTupled = asking !== undefined && asking.arity !== arity;
+  for (const row of rowsFrom(samples)) {
+    const args = isTupled ? [row] : row;
     if (tried >= mostTried || isTimeOver()) break;
     if (!accepts.some((needs) => needs.every((claim) => holds(claim, args, accepted)))) continue;
     const run = coreRun(proof, args);
@@ -776,11 +854,13 @@ const stepsOfProgram = 200_000;
 /** So few calls without an answer say nothing. */
 const fewTried = 10;
 const mostTried = 200;
+const mostRows = 5_000;
 
 export function titleOf({ name, definition }: Proof): string {
   if (name === mainName) return "the program";
   if (definition?.special?.kind === "given")
     return `${definition.special.of}, for a function that it is given (${name})`;
+  if (loopOf(name) !== null) return `a loop in ${loopOf(name)} (${name})`;
   if (definition?.backwards === undefined) return name;
   const given = namesOf(definition).slice(0, -1).join(" and ");
   return `${definition.backwards.of}, run backwards from ${given}`;
@@ -814,7 +894,9 @@ function partsText(
   if (isOneWay) return { lines: [], refusal: first?.refusal ?? whole };
   if (first === undefined && unknown.length === 0)
     return {
-      lines: ["each way through it is proved on its own, but all together are not"],
+      lines: [
+        "each way through it is proved on its own, but not all together: more seconds may be enough",
+      ],
       refusal: whole,
     };
   const names = namesOf(definition);
@@ -869,7 +951,7 @@ export function explain(source: string, proof: Proof, proofs: readonly Proof[]):
   if (definition === undefined) return `${title}: not covered`;
   if (outcome.kind === "proved") {
     const { cases, measure } = outcome;
-    const said = `${title}: proved to end without getting stuck${emptyText(source, proof, definition, unprovedCallee(proof, proofs))}`;
+    const said = `${title}: proved to end without getting stuck${emptyText(source, proof, definition, unprovedCallee(proof, proofs), proofs)}`;
     if (name === mainName) return said;
     const smaller = measure.map((term) => termText(term, names)).join(", then ");
     return [

@@ -25,6 +25,8 @@ import {
   textOf,
   upTo,
   propertiesIn,
+  aTuple,
+  character,
 } from "./claims.ts";
 import { freeVariables, validateScope } from "../../src/ast.ts";
 import { parse } from "../../src/index.ts";
@@ -38,6 +40,7 @@ import {
   isLookedInto,
   lookAtMost,
   plausible,
+  useLetters,
   wasAnyCut,
   within,
   withFewCases,
@@ -59,6 +62,7 @@ import type { Body, Layout, Links } from "./groups.ts";
 import {
   aboutItem,
   aboutParts,
+  aboutWritten,
   betweenNumbers,
   byEmptiness,
   guesses,
@@ -74,9 +78,20 @@ import {
   allOf,
 } from "./guesses.ts";
 import { withGuards } from "./guarded.ts";
+import { withoutVars } from "./vars.ts";
+import { mentionsLetters } from "./letters.ts";
 import type { KnownType } from "./guesses.ts";
 import type { Helper } from "./loops.ts";
-import { callsIn, equalPlaces, goalsIn, lookups, numbersIn, returningIn, steps } from "./loops.ts";
+import {
+  callsIn,
+  equalPlaces,
+  goalsIn,
+  lookups,
+  numbersIn,
+  returningIn,
+  steps,
+  writtenLength,
+} from "./loops.ts";
 import { typesIn } from "./meaning.ts";
 import type { Assumed, Conditions } from "./meaning.ts";
 import {
@@ -448,7 +463,7 @@ function enoughFor(
     declared.some((claim) => claim.kind === "equal" && same(claim.left, length(place(at))));
   const empty = upTo(inputs)
     .filter((at) => !isSized(at))
-    .map((at) => [integer(place(at), false), equal(length(place(at)), constant(0n))]);
+    .map((at) => [...aTuple(place(at)), equal(length(place(at)), constant(0n))]);
   return [...empty, ...compared.map((claim) => [...filledFor(claim), claim])].map(caseFor);
 }
 const mostCompared = 4;
@@ -458,7 +473,7 @@ function filledFor(claim: Claim): Conditions {
     term.kind === "part"
       ? [
           ...filled(term.tuple),
-          integer(term.tuple, false),
+          ...aTuple(term.tuple),
           atMost(length(term.tuple), term.index, false),
         ]
       : [];
@@ -707,6 +722,8 @@ function constantsFor(body: Goal, helper: Helper, library: Library): Conditions 
     const alike = equalPlaces(at, goals);
     for (const goal of goals) {
       if (goal.kind === "literal" && alike.has(goal.place)) return constant(goal.value);
+      if (goal.kind === "letter" && alike.has(goal.place))
+        return { kind: "letter", letter: goal.letter };
       if (goal.kind !== "pack" || !alike.has(goal.place)) continue;
       const items = goal.items.flatMap((item) => valueOf(item) ?? []);
       return items.length === goal.items.length ? { kind: "tuple", items } : null;
@@ -736,7 +753,7 @@ function shapesFor({ inputs, body, item }: Helper, library: Library): Conditions
         return isNumber ? [integer({ kind: "part", tuple, index })] : [];
       });
       const shape = [
-        integer(tuple, false),
+        ...aTuple(tuple),
         equal(length(tuple), constant(BigInt(goal.items.length))),
         ...numbers,
       ];
@@ -872,11 +889,15 @@ function testedBy(goals: readonly Goal[], inputs: number, library: Library): Con
           const { length: count } = goal.items;
           return of === undefined
             ? []
-            : [integer(of, false), equal(length(of), constant(BigInt(count)))];
+            : [...aTuple(of), equal(length(of), constant(BigInt(count)))];
         }
         case "number": {
           const of = terms.get(goal.place);
           return of === undefined ? [] : [integer(of)];
+        }
+        case "character": {
+          const of = terms.get(goal.place);
+          return of === undefined ? [] : [character(of)];
         }
         case "at most":
         case "below": {
@@ -907,7 +928,7 @@ function testedBy(goals: readonly Goal[], inputs: number, library: Library): Con
           const tuple = item === undefined ? undefined : terms.get(goal.args[item] ?? -1);
           if (item === undefined) return moved;
           if (tuple === undefined) return [];
-          return [integer(tuple, false), ...moved.map((claim) => each(tuple, claim))];
+          return [...aTuple(tuple), ...moved.map((claim) => each(tuple, claim))];
         }
         default:
           return [];
@@ -1171,6 +1192,11 @@ function proveGroup(
                 ...(given === "succeeds" ? [] : [impossible]),
                 ...ofTypes(result, called),
                 ...aboutParts(arity, accepted, gives),
+                // Of what a type gives back this is known, and of what has such a type as well. To say it
+                // once more would only take time.
+                ...(takesAnything || gives.some(({ kind }) => kind === "accepted")
+                  ? []
+                  : aboutWritten(result, writtenLength(member.body, arity), accepted)),
                 ...betweenNumbers(result, numbersIn(member.body)),
                 // `rest(xs) := all { i: int; i > 0; xs[i] }`, and what gives back such a rest.
                 ...(goalsIn(member.body).some(({ kind }) => kind === "tail")
@@ -1204,7 +1230,7 @@ function proveGroup(
           split.types && withGuesses && takesAnything && definition.recursive
             ? upTo(Math.min(arity, 1)).map((at) => {
                 const filled = [
-                  integer(place(at), false),
+                  ...aTuple(place(at)),
                   atMost(length(place(at)), constant(0n), false),
                 ];
                 const { found, ...rest } = caseOf(filled, "decides");
@@ -1368,7 +1394,7 @@ const isWithoutEnd = ({ proofs }: Proved): boolean =>
  */
 function kinds(definitions: readonly Definition[]): readonly (readonly Definition[])[] {
   const total = definitions.reduce((sum, { special }) => sum + (special?.captured ?? 0), 0);
-  const each = [(at: number) => [integer(place(at))], (at: number) => [integer(place(at), false)]];
+  const each = [(at: number) => [integer(place(at))], (at: number) => aTuple(place(at))];
   const values = Array.from({ length: total }, () => [...each, () => []]);
   return choices<(at: number) => Conditions>(values, 27).map((chosen) => {
     let next = 0;
@@ -1521,11 +1547,19 @@ function saysMore(
   }
   return false;
 }
-/** With what the functions take for granted of their function parameters. */
+/**
+ * With what the functions take for granted of their function parameters. One that is proved once more,
+ * to say more of it, is not yet in the relation that it was in before, and neither are its loops.
+ */
 const withAssumed = (definitions: readonly Definition[], { links, code }: Library): Library => ({
-  links,
+  links: withoutAny(
+    links,
+    membersOf(definitions).map(({ name }) => name),
+  ),
   code: [...definitions.flatMap(({ assumed }) => assumed.map(assumedRelation)), ...code],
 });
+const withoutAny = (links: Links, names: readonly string[]): Links =>
+  new Map([...links].filter(([name]) => !names.includes(name)));
 /** Members that call each other, those that are called first. */
 const groupsOf = (definitions: readonly Definition[]): readonly (readonly Member[])[] =>
   connected(membersOf(definitions), ({ body }) => callsIn(body));
@@ -1721,13 +1755,14 @@ const mostQuestions = 3_000;
  * `searched` is told what the search found for each function, before that is approved.
  */
 export function proveProgram(
-  source: string,
+  source: string | Expression,
   misread?: Misread,
   searched: (proof: Proof) => void = () => {},
 ): readonly Proof[] {
-  const program = withGuards(parse(source));
+  const program = withGuards(typeof source === "string" ? withoutVars(parse(source)) : source);
   // The Machine runs no program with a name that nothing binds, so there is nothing to prove.
   validateScope(program);
+  useLetters(mentionsLetters(program));
   const proofs = searchRounds(program, misread, searched);
   // The longest code has most of the others in it, so that goes first.
   const approval = new Map(

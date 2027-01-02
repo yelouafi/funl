@@ -4,8 +4,10 @@ import type { Random } from "./variants.ts";
  * Random programs to run with and without their tests, for what could go wrong in `erase.ts`: names
  * from a condition, values that nobody uses, tests that give an unknown its value, calls that may
  * fail next to those that may not, calls that wait for a value, types that give back another value,
- * names that hide a function, and names that are used before the step that gives them a value.
- * They need no proof: a run as written that isn't stuck accepts the arguments of each `f(x)`.
+ * names that hide a function, equations that are tests, and names that are used before the step that gives them a value.
+ * They need no proof here: where a run as written has an answer, the types accepted the arguments
+ * of each `f(x)` on the way to it. A call next to something that fails may still be given anything,
+ * as in `x := f(0 - 1); 1 = 2`. The checker refuses that, and no such program is made here.
  */
 const types = `
   pos(n: int)<decides> := { n > 0; n };
@@ -76,13 +78,23 @@ export function programForErasing(below: Random): string {
           : `${called.name}[${value(known, depth)}, ${value(known, 0)}]`;
       const isTest = mayFail && below(3) > 0;
       if (isTest && below(2) === 0)
-        lines.push(pick(asked, `${value(known, 0)} > ${value(known, 0)}`));
+        lines.push(pick(asked, `${value(known, 0)} > ${value(known, 0)}`, equation(known)));
       else {
         lines.push(`${name} := ${isTest ? asked : value(known, depth)}`);
         known = [...known, name];
       }
     }
     return [lines.join("; "), known];
+  }
+  /** An equation that is a test, as its name has a value: from before, from a condition or a loop. */
+  function equation(names: readonly string[]): string {
+    const [name, simple] = [fresh(), (): string => value(names, 0)];
+    return pick(
+      `${pick(simple(), ...names)} = ${simple()}`,
+      `for (${name}: (${simple()}, ${simple()})) { ${name} = ${simple()}; ${simple()} }`,
+      `if (${name} := ${simple()}; ${simple()} > 1) then { ${name} = ${simple()}; 0 } else { 0 }`,
+      `exists ${name} { ${name} = { ${name} = ${simple()}; ${simple()} } }`,
+    );
   }
   /** The type of the parameter, or of the result, finds the value. */
   function unknown(names: readonly string[], depth: number): string {

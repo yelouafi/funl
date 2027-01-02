@@ -6,6 +6,7 @@ Fixpoint val_eqb (v w:val) : bool :=
   | Int a,Int b => (a =? b)%Z
   | Tup xs,Tup ys => (fix go xs ys := match xs,ys with
                       | [],[] => true | x::xs,y::ys => val_eqb x y && go xs ys | _,_ => false end) xs ys
+  | Char c,Char d => letter_eqb c d
   | _,_ => false
   end.
 Definition set_val (s:frame val) i v : out (list (frame val)) :=
@@ -31,10 +32,11 @@ Definition enact_val e (s:frame val) : out (list (frame val)) :=
   | Same x y => match s x,s y with
                 | Some v,_ => set_val s y v | _,Some v => set_val s x v | _,_ => stop Waiting end
   | Lit x z => set_val s x (Int z)
+  | Spell x c => set_val s x (Char c)
   | Pack x items =>
       match s x with
       | Some (Tup vs) => if length vs =? length items then set_all set_val s items vs else Good []
-      | Some (Int _) => Good []
+      | Some _ => Good []
       | None => match present (load s items) with
                 | Some vs => set_val s x (Tup vs) | None => stop Waiting end
       end
@@ -50,19 +52,21 @@ Definition enact_val e (s:frame val) : out (list (frame val)) :=
       match s x,s y with
       | Some (Int a),Some (Int b) => Good (if (a <? b)%Z then [s] else []) | _,_ => stop NotAnInteger end
   | Number x => match s x with
-                | Some (Int _) => Good [s] | Some (Tup _) => Good [] | None => stop Waiting end
+                | Some (Int _) => Good [s] | Some _ => Good [] | None => stop Waiting end
+  | Lettered x => match s x with
+                | Some (Char _) => Good [s] | Some _ => Good [] | None => stop Waiting end
   | Item x i y =>
       match s x,s i with
       | Some (Tup vs),Some (Int z) =>
           if (0 <=? z)%Z && (z <? Z.of_nat (length vs))%Z
           then set_val s y (nth (Z.to_nat z) vs (Int 0)) else Good []
-      | Some (Tup _),Some (Tup _) => Good []
-      | Some (Int _),_ => stop NotATuple
+      | Some (Tup _),Some _ => Good []
+      | Some _,_ => stop NotATuple
       | _,_ => stop Waiting
       end
   | Tail x y =>
       match s x with
-      | Some (Tup vs) => set_val s y (Tup (tl vs)) | Some (Int _) => stop NotATuple | None => stop Waiting end
+      | Some (Tup vs) => set_val s y (Tup (tl vs)) | Some _ => stop NotATuple | None => stop Waiting end
   end.
 
 Definition proc := row val -> out (list (row val)).

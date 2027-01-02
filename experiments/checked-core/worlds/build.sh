@@ -30,6 +30,10 @@ exception Over
 let is_over = ref (fun () -> false)
 let next_world world = if !is_over () then raise Over else world
 END
+  # Whoever loads the checker says whether programs have characters: see the end.
+  cat > "$1/letters.ml" <<'END'
+let are_there = Js_of_ocaml.Js.to_bool (Js_of_ocaml.Js.Unsafe.js_expr "programs_have_letters")
+END
   # Its integers, too: used by ExtractQuick.v only.
   cat > "$1/fast.ml" <<'END'
 exception Too_large
@@ -53,8 +57,10 @@ let match_positive odd even one p =
 let match_z zero positive negative z = if z = 0. then zero () else if z > 0. then positive z else negative (-. z)
 END
   (cd "$1" && ocamlfind ocamlc -w -a -package js_of_ocaml -linkpkg \
-    clock.ml fast.ml worlds.ml numbers.ml glue.ml -o worlds.byte)
-  js_of_ocaml --opt 3 "$1/worlds.byte" -o "$1.cjs"
+    clock.ml letters.ml fast.ml worlds.ml numbers.ml glue.ml -o worlds.byte)
+  js_of_ocaml --opt 3 "$1/worlds.byte" -o "$1.js"
+  { echo 'module.exports = (programs_have_letters) => { const module = { exports: {} };'
+    cat "$1.js"; echo 'return module.exports; };'; } > "$1.cjs"
 }
 version worlds Extract 'open Worlds
 let rec of_int n = if n = 0 then O else S (of_int (n - 1))

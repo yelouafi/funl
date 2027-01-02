@@ -7,7 +7,7 @@ Require Export Facts.
 Definition sum (hs:list Z) : Z := fold_right Z.add 0%Z hs.
 Fixpoint heft e : Z :=
   match e with
-  | Const _ => 0
+  | Const _ | Letter _ => 0
   | Arg _ => 1
   | Tuple es => sum (map heft es)
   | Len a | Size a | Rest a => 1 + heft a
@@ -26,17 +26,17 @@ Fixpoint join a b :=
 (* A tuple with nothing before it is that tuple. *)
 Definition neat w e :=
   match e with
-  | Join (Tuple []) b => match surely_int w b with Some false => b | _ => e end
+  | Join (Tuple []) b => if surely_tuple w b then b else e
   | _ => e
   end.
 (* [join] is for tuples, and leaves out what is before it if that is nothing. *)
-Definition joined w a b := match surely_int w b with Some false => neat w (join a b) | _ => Join a b end.
+Definition joined w a b := if surely_tuple w b then neat w (join a b) else Join a b.
 (* Of two values that are as heavy, which is the simpler one has to be the same wherever they are:
    if a[1] were written as b[1], and b as a, then writing them so would never end. Any order does
    that goes by the first part that differs. *)
 Definition kind_of e := match e with
   | Const _ => 0 | Arg _ => 1 | Len _ => 2 | Size _ => 3 | Rest _ => 4 | Part _ _ => 5 | Op _ _ _ => 6
-  | Join _ _ => 7 | Tuple _ => 8 | Res _ _ _ _ => 9 end.
+  | Join _ _ => 7 | Tuple _ => 8 | Res _ _ _ _ => 9 | Letter _ => 10 end.
 Definition then_by (c d:comparison) := match c with Datatypes.Eq => d | _ => c end.
 Definition index_order i j := match i,j with
   | First,First => Datatypes.Eq | First,_ => Lt | _,First => Gt | Any m,Any n => Nat.compare m n end.
@@ -55,6 +55,7 @@ Fixpoint in_order (a b:exp) {struct a} : comparison :=
     | None::xs,None::ys => some xs ys | [],[] => Datatypes.Eq | [],_ => Lt | _,[] => Gt | None::_,_ => Lt | _,_ => Gt end in
   match a,b with
   | Const m,Const n => Z.compare m n
+  | Letter c,Letter d => Z.compare (proj1_sig c) (proj1_sig d)
   | Arg m,Arg n => Nat.compare m n
   | Len a,Len b | Size a,Size b | Rest a,Rest b => in_order a b
   | Part a i,Part b j | Join a i,Join b j => then_by (in_order a b) (in_order i j)
@@ -105,7 +106,7 @@ Definition weighed := (exp * Z)%type.
 Definition rule := (weighed * weighed)%type.
 Definition rewrite_top (rules:list rule) (e:weighed) : weighed :=
   match fst e with
-  | Const _ => e
+  | Const _ | Letter _ => e
   | _ => match find (fun r => Z.eqb (snd (fst r)) (snd e) && exp_eqb (fst (fst r)) (fst e)) rules with
          | Some r => snd r | None => e end
   end.
@@ -115,7 +116,7 @@ Fixpoint rewrite_once rules e : weighed :=
   rewrite_top rules
     match e with
     | Arg _ => (e,1)
-    | Const _ => (e,0)
+    | Const _ | Letter _ => (e,0)
     | Tuple es => let all := map (rewrite_once rules) es in (Tuple (map fst all),sum (map snd all))
     | Part a i =>
         let item := item_of (fst (rewrite_once rules a)) (fst (rewrite_once rules i)) in (item,heft item)
@@ -157,12 +158,10 @@ Definition by_items (w:world) a b : list (exp * exp) :=
 Definition by_length (w:world) (f:claim) : list (exp * exp) :=
   match f with
   | (Le (Len e) (Const n),true) =>
-      match surely_int w e with Some false => if (n <=? 0)%Z then [(e,Tuple [])] else [] | _ => [] end
+      if surely_tuple w e && (n <=? 0)%Z then [(e,Tuple [])] else []
   | (Le (Len e) _,false) | (Eq (Len e) (Const 0),false) =>
-      match surely_int w e with
-      | Some false => map (fun n => (e,taken_apart e n)) (filter (fun n => has_at_least w e (Z.of_nat n)) [1;2])
-      | _ => []
-      end
+      if surely_tuple w e then map (fun n => (e,taken_apart e n)) (filter (fun n => has_at_least w e (Z.of_nat n)) [1;2])
+      else []
   | _ => []
   end.
 Definition is_sum e := match e with Op _ _ _ => true | _ => false end.
@@ -172,10 +171,7 @@ Definition equations_of (w:world) : list (exp * exp) :=
     | (Eq a b,true) => (if is_sum a || is_sum b then [] else (a,b)::by_items w a b) ++
         match a,b with
         | Len e,Const n =>
-            match surely_int w e with
-            | Some false => if (n <=? Z.of_nat short)%Z then [(e,spelled_out e n)] else []
-            | _ => []
-            end
+            if surely_tuple w e && (n <=? Z.of_nat short)%Z then [(e,spelled_out e n)] else []
         | _,_ => []
         end
     | _ => [] end ++ by_length w f) w.
@@ -190,6 +186,7 @@ Definition rules_of (w:world) : list rule := all_rules w 8 (equations_of w) [].
 Definition simplest_query w rules q :=
   match q with
   | IsInt a => IsInt (simplest w rules a)
+  | IsChar a => IsChar (simplest w rules a)
   | Le a b => Le (simplest w rules a) (simplest w rules b)
   | Eq a b => Eq (simplest w rules a) (simplest w rules b)
   | Each a c t => Each (simplest w rules a) c t

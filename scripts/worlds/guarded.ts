@@ -15,8 +15,46 @@ import type { Lambda } from "./program.ts";
 /** `n = nat[n']` at the start of a function: `test` is then `nat[n]`. */
 interface Parameter {
   readonly name: string;
-  readonly test: Extract<Expression, { readonly kind: "apply" }>;
+  readonly test: Expression;
   readonly mentions: ReadonlySet<string>;
+}
+
+/** The test of an argument by a type: `nat[n']`, or `exists t { t = place(h); t[p'] }` for `p: place(h)`. */
+interface Tested {
+  /** What tests it, and what gives that type, as `place`. */
+  readonly callee: Atom;
+  readonly maker: Atom | null;
+  readonly of: (callee: Atom, argument?: Atom) => Expression;
+}
+function testedBy(match: Expression): Tested | null {
+  if (match.kind === "apply" && match.typeCheck === true) {
+    const of: Tested["of"] = (callee, argument = match.argument) => ({
+      ...match,
+      callee,
+      argument,
+    });
+    return { callee: match.callee, maker: null, of };
+  }
+  if (match.kind !== "exists" || match.body.kind !== "sequence") return null;
+  const { first, second } = match.body;
+  const isOwn = ({ kind, ...rest }: Expression): boolean =>
+    kind === "variable" && "name" in rest && rest.name === match.name;
+  if (first.kind !== "equal" || !isOwn(first.left) || first.right.kind !== "check") return null;
+  const { body: making } = first.right;
+  if (making.kind !== "apply" || second.kind !== "apply" || second.typeCheck !== true) return null;
+  if (!isOwn(second.callee)) return null;
+  const of: Tested["of"] = (callee, argument = second.argument) => ({
+    ...match,
+    body: { kind: "sequence", first, second: { ...second, callee, argument } },
+  });
+  return { callee: second.callee, maker: making.callee, of };
+}
+/** The type that a function gives, as `place` in `place(h: heap) := ((p: nat)<decides> => { … })`. */
+function typeGivenBy(maker: Atom, types: ReadonlyMap<string, Lambda>): Lambda | null {
+  const lambda = maker.kind === "variable" ? types.get(maker.name) : maker;
+  if (lambda?.kind !== "lambda") return null;
+  const { rest } = bodySpine(lambda.body, lambda.declared?.domain ?? 0);
+  return rest.kind === "lambda" ? rest : null;
 }
 
 export function withGuards(program: Expression): Expression {
@@ -49,7 +87,8 @@ export function withGuards(program: Expression): Expression {
 
   /**
    * The parameters whose tests can be said again, and the function's start, where the type of a
-   * parameter tests those before it. A type that changes its argument is left alone.
+   * parameter tests those before it. A type that changes its argument is left alone, and so is one
+   * that may give it back more than once: with the test there again, there would be more answers.
    */
   const parametersOf = (own: readonly string[], start: readonly Expression[]) => {
     const types = new Map([...functions].filter(([name]) => !own.includes(name)));
@@ -57,15 +96,20 @@ export function withGuards(program: Expression): Expression {
     const matches = start.map((match) => {
       if (match.kind !== "equal" || match.left.kind !== "variable") return match;
       const { left, right } = match;
-      if (right.kind !== "apply" || right.typeCheck !== true) return match;
-      const { callee } = right;
+      const tested = testedBy(right);
+      if (tested === null) return match;
+      const { callee, maker, of } = tested;
       const type = callee.kind === "lambda" ? guarded(callee, parameters) : callee;
       const isAny = callee.kind === "builtin" && callee.name === "any";
-      if (!isAny && isGivenBack(callee, types)) {
-        const test = { ...right, callee: type, argument: left };
+      const named = callee.kind === "variable" ? types.get(callee.name) : callee;
+      const meaning = maker === null ? callee : typeGivenBy(maker, types);
+      const lambda = maker === null ? named : meaning;
+      const isMany = lambda?.kind === "lambda" && lambda.declared?.effect === "iterates";
+      if (!isAny && !isMany && meaning !== null && isGivenBack(meaning, types)) {
+        const test = of(type, left);
         parameters.push({ name: left.name, test, mentions: freeVariables(test) });
       }
-      return { ...match, right: { ...right, callee: type } };
+      return { ...match, right: of(type) };
     });
     return { parameters, matches };
   };
