@@ -1573,6 +1573,25 @@ describe("the proved checker", () => {
       expect(wrong === undefined ? "" : explain(source, wrong, proofs)).toContain("wrong: WRONG");
     },
   );
+  it(
+    "proves inequalities between products, and not their false neighbours",
+    { timeout: 60_000 },
+    () => {
+      const isProved = (parameters: string, fact: string) =>
+        proveProgram(`f(${parameters}): type{u: int where ${fact}} := 0; 0`).every(
+          ({ outcome }) => outcome.kind === "proved",
+        );
+      const ordered = "a: int, b: int, c: int, d: int where a >= 0, c >= 0, a <= b, c <= d";
+      expect(isProved(ordered, "a * c <= b * d")).toBe(true);
+      expect(isProved(ordered, "a * c < b * d")).toBe(false);
+      expect(isProved("a: int, b: int", "(a + 2 * b) * (a + 2 * b) >= 0")).toBe(true);
+      expect(isProved("a: int, b: int", "(a + 2 * b) * (a + b) >= 0")).toBe(false);
+      expect(isProved("a: int", "a * a >= a")).toBe(true);
+      expect(isProved("a: int", "a * a >= a + 1")).toBe(false);
+      expect(isProved("a: int, b: int", "4 * a * b <= (a + b) * (a + b)")).toBe(true);
+      expect(isProved("a: int, b: int", "5 * a * b <= (a + b) * (a + b)")).toBe(false);
+    },
+  );
   it("takes two calls for the same where arithmetic says that their arguments are", () => {
     const lemma = (conditions: string, other = "m") => `
       nat := type{n: int where n >= 0};

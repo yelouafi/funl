@@ -422,12 +422,16 @@ Qed.
 Lemma squares_valid ps : valid (squares ps).
 Proof.
   unfold valid; apply Forall_forall. intros q H. apply in_flat_map in H as (p&_&H).
-  apply in_flat_map in H as ([c m]&_&H). simpl in H. destruct m as [|a [|b [|? ?]]]; try destruct H.
+  apply in_flat_map in H as ([c m]&_&H). cbn [snd] in H. destruct m as [|a [|b [|? ?]]]; try destruct H.
   destruct (exp_eqb a b) eqn:E.
-  - destruct H as [<-|[]]. apply exp_eqb_true in E as ->. unfold poly_val; simpl. nia.
-  - destruct H as [<-|[<-|[]]]; unfold poly_val; simpl.
-    + pose proof (Z.square_nonneg (num (eval en a) + num (eval en b))). nia.
-    + pose proof (Z.square_nonneg (num (eval en a) - num (eval en b))). nia.
+  - apply exp_eqb_true in E as ->. cbn [map In] in H. destruct H as [<-|[<-|[<-|[]]]]; unfold poly_val; simpl.
+    + nia.
+    + pose proof (Z.square_nonneg (num (eval en b) + 1)). nia.
+    + pose proof (Z.square_nonneg (num (eval en b) - 1)). nia.
+  - cbv zeta in H. set (r := root (times_itself a p)) in H. set (s := root (times_itself b p)) in H. clearbody r s.
+    cbn [map In] in H. set (x := num (eval en a)). set (y := num (eval en b)).
+    destruct H as [<-|[<-|[]]]; unfold poly_val,terms_val,mono_val; cbn [fst snd fold_right]; fold x y; [pose proof (Z.square_nonneg (r * x + s * y)) as G|pose proof (Z.square_nonneg (r * x - s * y)) as G];
+      ring_simplify in G; ring_simplify; exact G.
 Qed.
 Lemma firstn_valid n ps : valid ps -> valid (firstn n ps).
 Proof. unfold valid; intros H. rewrite <-(firstn_skipn n ps) in H. now apply Forall_app in H. Qed.

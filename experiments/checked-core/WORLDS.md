@@ -1276,6 +1276,9 @@ The Machine gives `(1, 10)` and then `(2, 20)`, as `f[y]` comes first and gives 
 
 The first two are in Coq, and the proofs hold. With all three, the twelve are proved as first written: powers of sums, sums of squares, a factor taken out of a sum, the product of a join. They are no evidence for other programs, as I looked at them while I repaired this.
 
+"Few inequalities between products" stood here too, and hadn't been measured. So I wrote ten facts of that kind before I tried any, such as that a product grows with both factors, that `a * c <= b * c` gives `a <= b` for a positive c, that a quotient and a remainder are the only ones, and that the cell
+`y * w + x` lies inside a grid. I expected five of them to be proved, and it was **eight**. Missing were `(x + 2 * y) * (x + 2 * y) >= 0` and `n * n >= n`. The checker knew that `(a + b) * (a + b)` is not negative, and only without factors. Now it also knows it with factors up to ten, and of `a + 1` and `a - 1`.
+
 The third one matters more than I expected. Nearly every fact that an author stated here needed a type of its own with the tests written down again, and the [text for authors](AUTHORS.md) explained at length how to do that. Now the fact stands where the result is declared.
 
 ### Text
@@ -1405,8 +1408,8 @@ Not proved, though right:
 - what neighbours in a list have to do with each other, such as `xs[i] < xs[i + 1]` for all i, if the list is made with `+`. With a
   list of pairs, `(1, (2, (3, ())))`, a recursive type can say that, and it is proved,
 - what a loop over a tuple that is written out gives item by item: that `ys[2]` is `n + 3` for `ys := for (x: (1, 2, 3)) { x + n }`,
-- many inequalities between products, and what is about divisors. That `x * x`, `(x - y) * (x - y)` and `(x + 1) * (y + 1) - x * y` (for
-  natural x and y) aren't negative is found, and that of `x * y * z`, but not that of `(x + 2 * y) * (x + 2 * y)`,
+- inequalities between products of four numbers and more, such as `a * a * a * a <= b * b * b * b`. With two and three, all eleven that were tried are found.
+  That d divides a + b or a * b is found if the quotients are given, as in `f(d: int, m: int, n: int): type{k: int where d * m + d * n = d * k}`,
 - facts that need several lemmas at once about long expressions, such as what two transfers do to a third account. Each is proved alone, and together they take too long,
 - what calls a function that is reported WRONG or not proved, also where
   it only makes calls that go right, as such a function has no promise,

@@ -151,5 +151,6 @@ More about types that depend on other values is in [WORLDS.md](WORLDS.md#saying-
 
 References (`alloc`, `read`, `write`) and vars that several functions share aren't covered. Hand what they hold from function to function instead, as in
 [`examples/references.verse`](examples/references.verse): a type can then say what a call changes, and what it leaves as it is. Of facts about products those are found that come from equations, such as
-`power(b, n + m) = power(b, n) * power(b, m)`, but few inequalities and little about divisors. Numbers added up over many cases, such as
+`power(b, n + m) = power(b, n) * power(b, m)`, and inequalities such as `a * b <= c * d` from `a <= c` and `b <= d`. Those between products
+of four numbers or more have to be stated step by step. That d divides a is easiest to say with the quotient as a parameter: `a = d * m`. Numbers added up over many cases, such as
 four pegs in six colours, soon take too long. More is in [WORLDS.md](WORLDS.md#what-it-covers).

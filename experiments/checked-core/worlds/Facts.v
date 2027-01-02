@@ -289,11 +289,16 @@ Fixpoint unique (es:list exp) :=
   end.
 Definition always w ps := flat_map (around w) (unique (atoms ps)).
 (* A square is not negative. Where a*b occurs that is also said of a+b and a-b,
-   as (a-b)*(a-b) is written out as a*a - 2*a*b + b*b. *)
+   as (a-b)*(a-b) is written out as a*a - 2*a*b + b*b, and where 4*a*a occurs with it, of 2*a+b.
+   Where a*a occurs it is said of a+1 and a-1: so a <= a*a, between integers. *)
+Definition root (c:Z) : Z := match find (fun r => (r * r =? Z.abs c)%Z) [2;3;4;5;6;7;8;9;10]%Z with Some r => r | None => 1%Z end.
+Definition times_itself a (p:poly) : Z :=
+  match find (fun t => mono_eqb (snd t) [a;a]) (snd p) with Some t => fst t | None => 1%Z end.
 Definition squares (ps:list poly) : list poly :=
   flat_map (fun p:poly => flat_map (fun t => match snd t with
-    | [a;b] => if exp_eqb a b then [(0%Z,[(1%Z,[a;b])])]
-               else map (fun k => (0%Z,[(1%Z,[a;a]);(k,[a;b]);(1%Z,[b;b])])) [2%Z;(-2)%Z]
+    | [a;b] => if exp_eqb a b then (0%Z,[(1%Z,[a;b])]) :: map (fun k => (1%Z,[(1%Z,[a;a]);(k,[a])])) [2%Z;(-2)%Z]
+               else let r := root (times_itself a p) in let s := root (times_itself b p) in
+                    map (fun k => (0%Z,[((r * r)%Z,[a;a]);((k * r * s)%Z,[a;b]);((s * s)%Z,[b;b])])) [2%Z;(-2)%Z]
     | _ => [] end) (snd p)) ps.
 
 (* From 0 <= p and 0 <= q follows 0 <= p*q. This is tried for two products of
