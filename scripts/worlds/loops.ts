@@ -521,9 +521,13 @@ function whenKnown(goals: readonly Goal[], before: Known, orders: Orders): reado
 /** Those of these goals that only give a value to a place which has none yet, so they can't fail. */
 function definitionsIn(goals: readonly Goal[], before: Known): readonly Goal[] {
   const defined = new Set(before);
+  // Two tuples with the same items count as one place elsewhere. Here each is a definition.
+  const equations = goals.filter(({ kind }) => kind === "same");
   return goals.filter((goal) => {
     if (goal.kind !== "pack" && goal.kind !== "literal" && goal.kind !== "letter") return false;
-    const places = equalPlaces(goal.place, goals);
+    // A part without a value may be this tuple itself, as in `a = (b,); b = (a,)`, which fails.
+    if (goal.kind === "pack" && !goal.items.every((item) => defined.has(item))) return false;
+    const places = equalPlaces(goal.place, equations);
     const isNew = ![...places].some((place) => defined.has(place));
     for (const place of places) defined.add(place);
     return isNew;
