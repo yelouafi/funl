@@ -78,7 +78,7 @@ import {
   allOf,
 } from "./guesses.ts";
 import { withGuards } from "./guarded.ts";
-import { withoutVars } from "./vars.ts";
+import { loopOf, withoutVars } from "./vars.ts";
 import { mentionsLetters } from "./letters.ts";
 import type { KnownType } from "./guesses.ts";
 import type { Helper } from "./loops.ts";
@@ -871,6 +871,16 @@ function ofPlaces(claims: Conditions, goals: readonly Goal[]): Conditions {
     return found === null ? [] : [{ ...claim, of: place(found) }];
   });
 }
+/**
+ * What `items(xs) := if (xs = ()) then { xs } else { int[xs[0]]; items[rest(xs)]; xs }` tests of the
+ * first item. As it calls itself for the rest, that may be so of every item.
+ */
+function testedOfItems(goals: readonly Goal[], inputs: number, library: Library): Conditions {
+  if (inputs !== 1 || !goals.some(({ kind }) => kind === "tail")) return [];
+  const first = [...termsOf(goals, inputs)].filter(([, term]) => same(term, part(place(0), 0)));
+  const asItem = new Map(first.map(([at]) => [at, place(0)]));
+  return testedBy(goals, 0, library, termsOf(goals, 0, false, asItem));
+}
 /** Every goal that holds after this one, if it has an answer. */
 const holding = (goal: Goal): readonly Goal[] =>
   steps(goal).flatMap((each) => (each.kind === "once" ? holding(each.goal) : [each]));
@@ -879,8 +889,12 @@ const holding = (goal: Goal): readonly Goal[] =>
  * takes that apart, and what the functions that it calls accept and give. Nothing has to be declared
  * for it, so this is all that is known of `rules: any` in a type.
  */
-function testedBy(goals: readonly Goal[], inputs: number, library: Library): Conditions {
-  const terms = termsOf(goals, inputs);
+function testedBy(
+  goals: readonly Goal[],
+  inputs: number,
+  library: Library,
+  terms = termsOf(goals, inputs),
+): Conditions {
   return distinct(
     goals.flatMap((goal): readonly Claim[] => {
       switch (goal.kind) {
@@ -1202,6 +1216,10 @@ function proveGroup(
                 ...(goalsIn(member.body).some(({ kind }) => kind === "tail")
                   ? upTo(arity).map((at) => equal(result, { kind: "rest", of: place(at) }))
                   : []),
+                ...(takesAnything && definition.recursive
+                  ? testedOfItems(goalsIn(member.body), arity, library)
+                  : []
+                ).map((claim) => each(result, claim)),
                 ...definition.helpers
                   .flatMap((loop) => rowLengths(loop.body, library))
                   .map((claim) => each(result, claim)),
@@ -1428,13 +1446,7 @@ function proveTogether(
   before: Library,
   proved: ReadonlyMap<string, Definition>,
 ): Proved {
-  let first = proveWith(definitions, before, whole);
-  if (!failed(first)) return first;
   const called = new Set(membersOf(definitions).flatMap(({ body }) => [...callsIn(body)]));
-  // Nothing else helps where a function that is called has no proof.
-  const isBlocked = ({ outcome }: Proof): boolean =>
-    outcome.kind === "refused" && isWithoutCallee(outcome, [...called], before);
-  if (first.proofs.some(isBlocked)) return first;
   const mentioned = typesIn(definitions);
   const hasTypes = before.code.some(
     ({ name, tests }) =>
@@ -1442,16 +1454,35 @@ function proveTogether(
       (called.has(name) ||
         [...tests.keys()].some((test) => called.has(test) || mentioned.has(test))),
   );
+  // A colour in an item in a list in a shop, `s[1][0][0]`, is three deep in the shop.
+  const deeper = (hasTypes ? [2, 3] : []).map((depth): Split => ({
+    ...whole,
+    depths: { ...shallow, depth },
+  }));
+  // `for (e: pairs) { set sum = sum + e[1] }` may fail as far as the text says, but for the type of
+  // its items it never does. Nobody can declare that of a loop, so it is tried.
+  const sure = definitions.map((each): Definition =>
+    each.count === "decides" && loopOf(each.name) !== null ? { ...each, count: "succeeds" } : each,
+  );
+  if (sure.some((each, at) => each !== definitions[at]))
+    for (const split of [whole, ...deeper]) {
+      const next = proveWith(sure, before, split);
+      if (!failed(next)) return next;
+    }
+  let first = proveWith(definitions, before, whole);
+  if (!failed(first)) return first;
+  // Nothing else helps where a function that is called has no proof.
+  const isBlocked = ({ outcome }: Proof): boolean =>
+    outcome.kind === "refused" && isWithoutCallee(outcome, [...called], before);
+  if (first.proofs.some(isBlocked)) return first;
   if (definitions.some(({ takesAnything, recursive }) => takesAnything === true && recursive)) {
     const next = proveWith(definitions, before, { ...whole, types: true });
     if (!failed(next)) return next;
   }
-  // A colour in an item in a list in a shop, `s[1][0][0]`, is three deep in the shop.
-  if (hasTypes)
-    for (const depth of [2, 3]) {
-      const next = proveWith(definitions, before, { ...whole, depths: { ...shallow, depth } });
-      if (!failed(next)) return next;
-    }
+  for (const split of deeper) {
+    const next = proveWith(definitions, before, split);
+    if (!failed(next)) return next;
+  }
   const isRecursive = definitions.some(
     ({ recursive, takesAnything }) => recursive && takesAnything !== true,
   );
@@ -1485,7 +1516,7 @@ function proveTogether(
   // What a function promises may not be all that matters: that `left(xs)` counts the zeros of
   // xs is only in its body. This looks at far more cases, so it comes last, and only where the
   // author has said something with such a function.
-  if (saysMore(definitions, called, proved) && isLookedInto()) {
+  if ((saysMore(definitions, called, proved) || speakOfJoins(definitions)) && isLookedInto()) {
     // That the reverse of a join is the join of the reverses takes seconds to prove, and to find out
     // what else may be so of the result takes minutes. So that comes after, with a part of the time.
     for (const { cases, depths } of fewCases)
@@ -1523,6 +1554,14 @@ const fewCases = [
   { cases: 1_000, depths: [2, 1] },
   { cases: 3_000, depths: [2, 1, 3, 4] },
 ];
+/** Whether a type here speaks of `a + b` for tuples. Only these checks use equations between such. */
+function speakOfJoins(definitions: readonly Definition[]): boolean {
+  const hasJoin = (part: unknown): boolean =>
+    typeof part === "object" &&
+    part !== null &&
+    (("kind" in part && part.kind === "join") || Object.values(part).some(hasJoin));
+  return definitions.some(({ accepts, gives }) => hasJoin([accepts, gives]));
+}
 /** The part of the time that it is worth to say more of what is proved already. */
 const shareOfMore = 1 / 4;
 /**

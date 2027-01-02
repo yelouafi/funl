@@ -32,8 +32,9 @@ export function termsOf(
   goals: readonly Goal[],
   inputs: number,
   withArithmetic = false,
+  known: ReadonlyMap<number, Term> = new Map(),
 ): ReadonlyMap<number, Term> {
-  const terms = new Map<number, Term>();
+  const terms = new Map<number, Term>(known);
   const learn = (at: number, term: Term | undefined): boolean => {
     if (term === undefined || terms.has(at)) return false;
     terms.set(at, term);

@@ -100,9 +100,11 @@ if (lastSearched - started > patience) {
   console.log(`The search took longest for: ${times.join(", ")}.`);
 }
 // To say why something isn't proved takes questions as well. Each function has its own time for
-// that, or the last ones would get none.
+// that, or the last ones would get none. They share as much as the search had, but get 3 seconds at least.
+const unproved = proofs.filter((proof) => !isFine(proof)).length;
+const secondsToExplain = Math.min(60, Math.max(3, seconds / Math.max(1, unproved)));
 for (const proof of proofs) {
-  limitSearch(60);
+  limitSearch(secondsToExplain);
   console.log(explain(source, proof, proofs));
 }
 // What gives a function is checked where it is used. Entries that the checker made, such as

@@ -1,11 +1,12 @@
 /**
- * A program in which no local name is also one of the program's own.
+ * A program in which no local name is also one of the program's own, and none is there twice in one
+ * definition.
  *
  * In `g(x: int) := x + 100; f(n: int) := { g(a: int) := a * 2; g(n) }` there are two g, and the inner
  * one is called `g''1` here. All that rewrites a program looks up functions by their names. That
  * is only right if a name means one thing, so this comes before everything else.
  */
-import { bodySpine } from "../../src/ast.ts";
+import { bodySpine, freeVariables } from "../../src/ast.ts";
 import type { Pattern } from "../../src/ast.ts";
 import type { Atom, Expression } from "../../src/index.ts";
 
@@ -26,6 +27,8 @@ export function namesApart(program: Expression): Expression {
   const isOwn = (name: string, at: number): boolean => /^\w/.test(name) || names.indexOf(name) < at;
   const own = new Set(names.filter(isOwn));
   const declared = new Set<string>();
+  /** The local names in this definition so far. In two definitions they may be alike, as they are shown. */
+  const local = new Set<string>();
   let made = 0;
   /**
    * A type may stand in a program more than once as the same object, and has to stay one. What becomes
@@ -34,7 +37,10 @@ export function namesApart(program: Expression): Expression {
   const known = new WeakMap<Expression, { readonly of: string; readonly is: Expression }>();
 
   const bind = (name: string, renamed: Renamed): readonly [string, Renamed] => {
-    if (!own.has(name)) return [name, renamed];
+    if (!own.has(name) && !local.has(name)) {
+      local.add(name);
+      return [name, renamed.has(name) ? new Map(renamed).set(name, name) : renamed];
+    }
     const other = `${name}''${++made}`;
     return [other, new Map(renamed).set(name, other)];
   };
@@ -74,7 +80,8 @@ export function namesApart(program: Expression): Expression {
       }
       case "lambda": {
         const before = known.get(atom);
-        const of = JSON.stringify([...renamed]);
+        const free = freeVariables(atom);
+        const of = JSON.stringify([...renamed].filter(([name]) => free.has(name)));
         if (before?.of === of && before.is.kind === "lambda") return before.is;
         const is = inLambda(atom, renamed);
         known.set(atom, { of, is });
@@ -182,6 +189,7 @@ export function namesApart(program: Expression): Expression {
   };
   /** The program's own statements. Of a name that it declares twice, the first keeps it. */
   const inProgram = (part: Expression, renamed: Renamed): Expression => {
+    local.clear();
     if (part.kind === "sequence")
       return changed(part, {
         first: inside(part.first, renamed),

@@ -1386,6 +1386,47 @@ No reader and no random program had come upon it in all that time, as nobody wri
 
 Then I let them have every kind of step, in any order. At first that looked better than it was: 1,181 proved, no mistake, and hardly one of them had an answer at all. So the Machine picks now. Of 30,000 programs 8,291 get stuck there, and none of these is proved. 3,419 have answers, 1,727 of them are proved, and these run with the same answers, as JavaScript too where there is any.
 
+### A fifth author, with text
+
+The eighteenth agent wrote four programs about text: run-length coding, a bank account with a log, a calculator, and search and replace. I had
+written down what I expected: none whole as first written, two of four after the changes, and no false output. In the end **all four were whole**,
+two of them within four rounds, and the rest was as expected. What held this author up was no lack of an idea for a proof, but lists that are joined with `+`.
+
+- `reverse(a + b) = reverse(b) + reverse(a)` needs that joining is associative, and that two equations such as `x + y = a` and `y + z = b` can be
+  combined. The proved checker now does both. A fact about reversing that took a detour over lists of pairs is now written and proved as one would do it by hand.
+- In a type `a + b` was always read as a sum of numbers. If one side is surely a tuple, it is a join now.
+- What comes after `where` is also tested in the types of the other parameters that need it.
+
+On the way a program lost a proof when a function was added at its end. The translation asked whether any type of the _whole program_ uses a function, and treated
+it in another way then, for those before it too. Nothing that comes later may change what is said of a function, and there is a test for that now.
+
+The reviewer then found that `a + b = a + b + a` leads to longer and longer equations, and the search ran on for more than 15 minutes with a limit of 3
+seconds. Now none is made that is heavier than the equations that were given.
+
+### Ordinary loops
+
+By then eighteen agents had written more than 50 programs, and I had taken each of them apart. Still I had never done the obvious: write down many small loops of the
+kind that anyone writes every day, all at once, and count. So I wrote 24 (the largest item and where it is, two sums in one, splitting at a comma, the last index with `k`),
+of which one was wrong by my own mistake. **8 of the other 23 were proved.** That was worse than anything that the authors had shown, as they avoid what doesn't work.
+
+It was one question, asked in the wrong place: what is in a var? The rewriter guessed "a number" or "a list of numbers" from the steps that set it, case by case, and each of my repairs
+had added a case. [`shapes.ts`](../../scripts/worlds/shapes.ts) replaces them. It gives each name in a function a shape, such as a list of pairs of a string and a number, and goes
+round until nothing new is learnt. A shape is only a guess. It becomes the type of the parameter of the loop, and is proved with it, or the loop is not proved.
+
+And my own repair after the last false proofs was too careful. It asked step by step whether a name has a value, and was lost at `for (i: int; x := xs[i])`,
+where i gets its value from being used. Now it asks what a part waits for: a loop, or the condition of an `if`, tells nothing before it is done, so it can only wait for names from outside. That is less code than before.
+
+| Ordinary loops                   | before | after  |
+| -------------------------------- | ------ | ------ |
+| The 23 that I looked at          | 8      | **23** |
+| 24 more, before I looked at them | 9      | **18** |
+| the same, after I did            |        | 22     |
+
+The number to believe is 18 of 24. The two that are still missing: an index from a loop over `es[i]` with pairs in `es`, and a pair that has a list of one character in it.
+
+What I take from this is about the method. Programs by others show whether a tool is good for something, and they come one at a time, with a reason of its own for each. A list of small ordinary
+programs shows in minutes where the holes are, and that several are the same hole. I should have made one in the first week.
+
 ### When the checker is wrong
 
 The proof in Coq is of the core language, and all of this was before it. So the parts that read and rewrite a program are where a false proof can still come from, and each new convenience adds to them. Eight were found in these parts within two days, after days of quiet tests, so I don't say that there is no ninth.
@@ -1456,8 +1497,8 @@ Not proved, though right:
 - a function that ends for a reason that isn't a size, a length, a
   number, a sum of two of those, how far a number is from another one or from a number in the program, or a number of rounds with
   such a distance in each,
-- what neighbours in a list have to do with each other, such as `xs[i] < xs[i + 1]` for all i, if the list is made with `+`. With a
-  list of pairs, `(1, (2, (3, ())))`, a recursive type can say that, and it is proved,
+- what neighbours in a list have to do with each other, such as `xs[i] < xs[i + 1]` for all i, if the type says it with an index. Said by a type that
+  calls itself for the rest of the list it is proved, for lists of pairs and also for flat ones that are made with `+`,
 - what a loop over a tuple that is written out gives item by item: that `ys[2]` is `n + 3` for `ys := for (x: (1, 2, 3)) { x + n }`,
 - inequalities between products of four numbers and more, such as `a * a * a * a <= b * b * b * b`. With two and three, all eleven that were tried are found.
   That d divides a + b or a * b is found if the quotients are given, as in `f(d: int, m: int, n: int): type{k: int where d * m + d * n = d * k}`,

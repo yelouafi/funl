@@ -374,7 +374,7 @@ Proof.
          destruct (recall w _) as [b|] eqn:R; [|discriminate]. apply (recall_sound _ _ _ _ S) in R.
          rewrite (subst_holds _ _ _ _ (placed_item en x)) in R. cbn [holds] in S'. apply eqb_prop in S'.
          rewrite forallb_forall in S'. specialize (S' _ I). rewrite R in S'. now rewrite S' in A.
-       - rewrite (of_any_sound _ _ _ _ _ S A) in S'. discriminate. }
+       - rewrite (of_every_sound _ _ _ _ _ S A) in S'. discriminate. }
   1: destruct (surely_int w e) as [c|] eqn:C; [|discriminate]; apply (surely_int_sound _ _ _ _ S) in C.
   2: destruct (surely_char w e) as [c|] eqn:C; [|discriminate]; apply (surely_char_sound _ _ _ _ S) in C.
   all: unfold sat in S; rewrite forallb_forall in S; specialize (S _ F); unfold fact_holds in S; cbn [fst snd holds] in S; rewrite C in S;

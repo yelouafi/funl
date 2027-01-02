@@ -39,7 +39,7 @@ const hidingIn = ({ callable, known }: Here, hidden: readonly string[]): Here =>
 /** The same for what comes after a condition. */
 const afterCondition = (condition: Expression, here: Here): Here => {
   const inner = hidingIn(here, namesOf(condition));
-  return { ...inner, known: knownAfterCondition(condition, here.known) ?? inner.known };
+  return { ...inner, known: knownAfterCondition(condition, here.known) };
 };
 const union = (...sets: readonly Names[]): Names => new Set(sets.flatMap((names) => [...names]));
 /** Statements, and then a value. */

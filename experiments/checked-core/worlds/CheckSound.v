@@ -188,8 +188,8 @@ Lemma item_at_eval e : forall j z, eval en j = Int z -> (0 <=? z)%Z = true ->
 Proof.
   assert (P: forall e j z, eval en j = Int z -> (0 <=? z)%Z = true -> eval en (Part e j) = nth (Z.to_nat z) (items (eval en e)) nowhere).
   { intros a j n J Z. cbn [eval]. rewrite J. cbn [num]. unfold at_index. now rewrite Z. }
-  assert (C: forall e n z, eval en (Const n) = Int z -> (0 <=? z)%Z = true -> eval en (item_of e (Const n)) = nth (Z.to_nat z) (items (eval en e)) nowhere).
-  { intros a m n [= ->] Z. rewrite item_of_eval. cbn [eval num]. unfold at_index. now rewrite Z. }
+  assert (C: forall e n z, eval en (Const n) = Int z -> (0 <=? z)%Z = true -> eval en (item_in w e (Const n)) = nth (Z.to_nat z) (items (eval en e)) nowhere).
+  { intros a m n [= ->] Z. rewrite (item_in_eval en w _ S). cbn [eval num]. unfold at_index. now rewrite Z. }
   induction e; intros index m J M; destruct index; try (exact (C _ _ _ J M)); try (exact (P _ _ _ J M)); cbn [item_at];
     match goal with |- context [shortest w ?o] =>
       assert (E: eval en o = Int (m + 1)) by (cbn [eval] in J |- *; now rewrite J);
@@ -224,7 +224,7 @@ Proof.
     destruct (ask_tuple w a) as [i|] eqn:A'; [|left; exact I]. apply ask_tuple_sound in A'. rewrite X in A'.
     destruct (ask_tuple w b) as [j|] eqn:B'; [|left; exact I]. apply ask_tuple_sound in B'. rewrite Y in B'. cbn [bind].
     destruct v as [|vs|],u as [|us|]; cbn [is_tuple] in A',B'; subst i j; try (left; exact I).
-    + apply set_related'; auto. rewrite join_sound; now rewrite ?X,Y.
+    + apply set_related'; auto. rewrite (joined_sound _ w) by assumption. cbn [eval]. now rewrite X,Y.
   - apply (integers_related s t x y _ (fun a b => Good (if (a <=? b)%Z then [t] else []))); auto. intros a b m n A B.
     destruct (find_out w (Le a b)) as [c|] eqn:C; [|left; exact I]. apply find_out_sound in C. simpl in C. rewrite A,B in C.
     simpl in C. rewrite C. apply outs_good. destruct c; auto.
@@ -252,7 +252,7 @@ Proof.
   - pose proof (H x) as X. destruct (s x) as [e|],(t x) as [v|]; simpl in X; try tauto; [|left; exact I].
     destruct (ask_tuple w e) as [c|] eqn:C; [|left; exact I]. apply ask_tuple_sound in C. rewrite X in C. cbn [bind].
     destruct v as [z|vs|]; cbn [is_tuple] in C; subst c; cbn [negb]; [left; exact I| |left; exact I].
-    apply set_related'; auto. now rewrite neat_eval,rest_of_eval,X.
+    apply set_related'; auto. now rewrite (rest_in_eval en w _ S),X.
 Qed.
 
 (* Calls are taken by their promises. *)

@@ -14,13 +14,13 @@ Fixpoint heft e : Z :=
   | Part a b | Join a b | Op _ a b => 1 + heft a + heft b
   | Res _ args _ _ => 2 + sum (map (fun x => match x with Some a => heft a | None => 0 end) args)
   end%Z.
-(* The items that are written out come first: [((a,) + xs) + ys] is [(a,) + (xs + ys)]. *)
+(* All is joined to the right: [(xs + ys) + zs] is [xs + (ys + zs)], and what is written out is one tuple. *)
 Fixpoint join a b :=
   match a,b with
   | Tuple [],_ => b
   | Tuple xs,Tuple ys => Tuple (xs ++ ys)
   | Tuple xs,Join (Tuple ys) c => Join (Tuple (xs ++ ys)) c
-  | Join (Tuple xs) c,_ => Join (Tuple xs) (join c b)
+  | Join x y,_ => join x (join y b)
   | _,_ => Join a b
   end.
 (* A tuple with nothing before it is that tuple. *)
@@ -29,8 +29,25 @@ Definition neat w e :=
   | Join (Tuple []) b => if surely_tuple w b then b else e
   | _ => e
   end.
-(* [join] is for tuples, and leaves out what is before it if that is nothing. *)
-Definition joined w a b := if surely_tuple w b then neat w (join a b) else Join a b.
+(* [join] is for tuples. A tuple with nothing before it or after it is that tuple. *)
+Definition joined w a b :=
+  match b with
+  | Tuple [] => if surely_tuple w a then a else Join a b
+  | _ => if surely_tuple w b then neat w (join a b) else Join a b
+  end.
+(* If a has an item, then that is the first of [a + b], and the rest is that of a, and then b. *)
+Fixpoint item_in w e i :=
+  match e,i with
+  | Join (Tuple _) _,_ => item_of e i
+  | Join a _,Const z => if (0 <=? z)%Z && has_at_least w a (z + 1)%Z then item_in w a i else item_of e i
+  | _,_ => item_of e i
+  end.
+Definition rest_in w e :=
+  match e with
+  | Join (Tuple _) _ => neat w (rest_of e)
+  | Join a b => if has_at_least w a 1 then joined w (rest_of a) b else rest_of e
+  | _ => neat w (rest_of e)
+  end.
 (* Of two values that are as heavy, which is the simpler one has to be the same wherever they are:
    if a[1] were written as b[1], and b as a, then writing them so would never end. Any order does
    that goes by the first part that differs. *)
@@ -110,8 +127,32 @@ Definition rewrite_top (rules:list rule) (e:weighed) : weighed :=
   | _ => match find (fun r => Z.eqb (snd (fst r)) (snd e) && exp_eqb (fst (fst r)) (fst e)) rules with
          | Some r => snd r | None => e end
   end.
+Fixpoint without_first xs ys : option (list exp) :=
+  match xs,ys with
+  | [],_ => Some ys
+  | x::xs,y::ys => if exp_eqb x y then without_first xs ys else None
+  | _,[] => None
+  end.
+(* What comes after l in a joined tuple that begins with it. *)
+Fixpoint after l e : option exp :=
+  match l,e with
+  | Join x y,_ => match after x e with Some c => after y c | None => None end
+  | Tuple xs,Join (Tuple ys) c =>
+      match without_first xs ys with Some [] => Some c | Some zs => Some (Join (Tuple zs) c) | None => None end
+  | _,Join x c => if exp_eqb l x then Some c else None
+  | _,_ => None
+  end.
 Section Rewriting.
 Variable w : world.
+(* If a is [(h,) + t], then [(h,) + (t + b)] is [a + b]. *)
+Fixpoint rewrite_front (rules:list rule) e :=
+  match rules with
+  | [] => e
+  | r::rest => match fst (fst r) with
+               | Join _ _ => match after (fst (fst r)) e with Some c => joined w (fst (snd r)) c | None => rewrite_front rest e end
+               | _ => rewrite_front rest e
+               end
+  end.
 Fixpoint rewrite_once rules e : weighed :=
   rewrite_top rules
     match e with
@@ -119,11 +160,12 @@ Fixpoint rewrite_once rules e : weighed :=
     | Const _ | Letter _ => (e,0)
     | Tuple es => let all := map (rewrite_once rules) es in (Tuple (map fst all),sum (map snd all))
     | Part a i =>
-        let item := item_of (fst (rewrite_once rules a)) (fst (rewrite_once rules i)) in (item,heft item)
-    | Rest a => let rest := neat w (rest_of (fst (rewrite_once rules a))) in (rest,heft rest)
+        let item := item_in w (fst (rewrite_once rules a)) (fst (rewrite_once rules i)) in (item,heft item)
+    | Rest a => let rest := rest_in w (fst (rewrite_once rules a)) in (rest,heft rest)
     | Len a => let (a,h) := rewrite_once rules a in (Len a,1 + h)
     | Size a => let (a,h) := rewrite_once rules a in (Size a,1 + h)
-    | Join a b => let whole := joined w (fst (rewrite_once rules a)) (fst (rewrite_once rules b)) in (whole,heft whole)
+    | Join a b =>
+        let whole := rewrite_front rules (joined w (fst (rewrite_once rules a)) (fst (rewrite_once rules b))) in (whole,heft whole)
     | Op o a b => let sum := shortest w (Op o (fst (rewrite_once rules a)) (fst (rewrite_once rules b))) in (sum,heft sum)
     | Res who args j k =>
         let all := map (option_map (rewrite_once rules)) args in
@@ -175,14 +217,33 @@ Definition equations_of (w:world) : list (exp * exp) :=
         | _,_ => []
         end
     | _ => [] end ++ by_length w f) w.
+(* The ways to read the end of k as the beginning of l: what is before it in k, and after it in l. *)
+Fixpoint overlaps k l : list (exp * exp) :=
+  match k with
+  | Join x y => match after y l with Some z => [(x,z)] | None => [] end ++
+                map (fun p => (Join x (fst p),snd p)) (overlaps y l)
+  | _ => []
+  end.
+(* More rules for joins than this are not crossed any more. *)
+Definition most_crossed := 24.
+(* If [x + y] is a, and [y + z] is b, then [a + z] is [x + b]. From [a + b + a = a + b] there would
+   follow longer and longer equations like that, so none is taken that is heavier than most. *)
+Definition crossed w (most:Z) (rules:list rule) : list (exp * exp) :=
+  let joins := filter (fun r => match fst (fst r) with Join _ _ => true | _ => false end) rules in
+  if most_crossed <? length joins then [] else
+  filter (fun p => (heft (fst p) <=? most)%Z && (heft (snd p) <=? most)%Z)
+    (flat_map (fun r => flat_map (fun s =>
+      map (fun p => (joined w (fst (snd r)) (snd p),joined w (fst p) (fst (snd s)))) (overlaps (fst (fst r)) (fst (fst s)))) joins) joins).
 (* A rule can be of use to one before it, so go round until there is nothing new. *)
-Fixpoint all_rules w rounds (equations:list (exp * exp)) rules : list rule :=
+Fixpoint all_rules w most rounds (equations:list (exp * exp)) rules : list rule :=
   match rounds with
   | 0 => rules
-  | S n => let more := fold_left (add_rule w) equations rules in
-           if length more =? length rules then rules else all_rules w n equations more
+  | S n => let more := fold_left (add_rule w) (equations ++ crossed w most rules) rules in
+           if length more =? length rules then rules else all_rules w most n equations more
   end.
-Definition rules_of (w:world) : list rule := all_rules w 8 (equations_of w) [].
+Definition rules_of (w:world) : list rule :=
+  let equations := equations_of w in
+  all_rules w (fold_right (fun p most => Z.max (heft (fst p)) (Z.max (heft (snd p)) most)) 0%Z equations) 8 equations [].
 Definition simplest_query w rules q :=
   match q with
   | IsInt a => IsInt (simplest w rules a)

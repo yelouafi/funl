@@ -3,9 +3,10 @@
  *
  * `f(n: nat): type{u: int where p(n) = u}` is checked as if it were
  * `f(n: nat): type{u: int where (nat[n]; p(n) = u)}`. Nothing changes for a run, as the type is only
- * asked once `nat` has accepted n (and a made type with several answers isn't covered). But a type has to end for every value, also where n is no nat,
- * and nobody should have to write the tests down again for that. The same goes for the type that a
- * function gives, as in `says(n: nat) := ((u: int)<decides> => { p(n) = u; u })`.
+ * asked once `nat` has accepted n (and a made type with several answers isn't covered). But a type has
+ * to end for every value, also where n is no nat, and nobody should have to write the tests down again
+ * for that. The same goes for the type that a function gives, as in
+ * `says(n: nat) := ((u: int)<decides> => { p(n) = u; u })`, and for the conditions after `where`.
  */
 import { bodySpine, exists, freeVariables, patternNames, sequence } from "../../src/ast.ts";
 import type { Atom, Expression } from "../../src/index.ts";
@@ -13,9 +14,9 @@ import { namesApart } from "./apart.ts";
 import { givesBack, partsOf, typeGivenBy } from "./program.ts";
 import type { Lambda } from "./program.ts";
 
-/** `n = nat[n']` at the start of a function: `test` is then `nat[n]`. */
+/** `n = nat[n']` at the start of a function: `test` is then `nat[n]`. A condition is about several names. */
 interface Parameter {
-  readonly name: string;
+  readonly names: readonly string[];
   readonly test: Expression;
   readonly mentions: ReadonlySet<string>;
 }
@@ -58,8 +59,8 @@ export function withGuards(written: Expression): Expression {
   /** The tests of the parameters that this type mentions, or that their tests mention, in order. */
   const testsFor = (type: Lambda, parameters: readonly Parameter[]): readonly Expression[] => {
     const mentioned = new Set(freeVariables(type));
-    const needed = [...parameters].reverse().filter(({ name, mentions }) => {
-      if (!mentioned.has(name)) return false;
+    const needed = [...parameters].reverse().filter(({ names, mentions }) => {
+      if (!names.some((name) => mentioned.has(name))) return false;
       for (const each of mentions) mentioned.add(each);
       return true;
     });
@@ -83,13 +84,24 @@ export function withGuards(written: Expression): Expression {
    * that may give it back more than once: with the test there again, there would be more answers.
    */
   const parametersOf = (own: readonly string[], start: readonly Expression[]) => {
+    const isInner = (name: string): boolean => name.startsWith("'");
+    /** A condition has one answer at most. That can't be told from here, so it is claimed. */
+    const addCondition = (condition: Expression): void => {
+      const mentions = freeVariables(condition);
+      const names = own.filter((name) => mentions.has(name));
+      if (names.length === 0 || names.some(isInner)) return;
+      const test: Expression = { kind: "check", effect: "decides", body: condition };
+      parameters.push({ names, test, mentions });
+    };
     const types = new Map([...functions].filter(([name]) => !own.includes(name)));
     const parameters: Parameter[] = [];
     const matches = start.map((match) => {
-      if (match.kind !== "equal" || match.left.kind !== "variable") return match;
-      const { left, right } = match;
-      const tested = testedBy(right);
-      if (tested === null) return match;
+      const tested = match.kind === "equal" ? testedBy(match.right) : null;
+      if (tested === null || match.kind !== "equal" || match.left.kind !== "variable") {
+        addCondition(match);
+        return match;
+      }
+      const { left } = match;
       const { callee, maker, of } = tested;
       const type = callee.kind === "lambda" ? guarded(callee, parameters) : callee;
       const isAny = callee.kind === "builtin" && callee.name === "any";
@@ -99,7 +111,7 @@ export function withGuards(written: Expression): Expression {
       const isMany = lambda?.kind === "lambda" && lambda.declared?.effect === "iterates";
       if (!isAny && !isMany && meaning !== null && isGivenBack(meaning, types)) {
         const test = of(type, left);
-        parameters.push({ name: left.name, test, mentions: freeVariables(test) });
+        parameters.push({ names: [left.name], test, mentions: freeVariables(test) });
       }
       return { ...match, right: of(type) };
     });

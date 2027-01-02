@@ -6,6 +6,7 @@
  */
 import { bodySpine, freeVariables, patternNames } from "../../src/ast.ts";
 import type { Atom, Expression } from "../../src/index.ts";
+import { givesValue, isClosed, knownAfterCondition } from "./known.ts";
 import { givesBack } from "./program.ts";
 import type { Lambda } from "./program.ts";
 
@@ -59,6 +60,8 @@ export function startedWithoutValue(program: Expression): Started {
   const { functions, steps } = stepsOf(program);
   const isGivenBack = givesBack();
   const started = new Set<string>();
+  /** Functions inside of others, as far as they were seen. No two names are alike. */
+  const locals = new Map<string, Lambda>();
   let isLocal = false;
   const start = (name: string): void => {
     if (functions.has(name)) started.add(name);
@@ -133,10 +136,24 @@ export function startedWithoutValue(program: Expression): Started {
       case "for":
       case "all":
         return true;
-      case "apply":
-        return part.typeCheck === true && isTuple(part.callee);
+      case "apply": {
+        const { callee } = part;
+        if (part.typeCheck === true) return isTuple(callee);
+        // What a function declares of its result is tested at each call.
+        const name = callee.kind === "variable" ? callee.name : "";
+        const lambda = functions.get(name) ?? locals.get(name);
+        return lambda?.range !== undefined && givesTuple(lambda.range.check);
+      }
       case "equal":
         return givesTuple(part.right);
+      case "exists":
+      case "check":
+      case "ascription":
+        return givesTuple(part.body);
+      case "sequence":
+        return givesTuple(part.second);
+      case "if":
+        return givesTuple(part.thenBody) && givesTuple(part.elseBody);
       default:
         return false;
     }
@@ -186,6 +203,7 @@ export function startedWithoutValue(program: Expression): Started {
         return null;
       case "equal": {
         const { left, right } = part;
+        if (left.kind === "variable" && right.kind === "lambda") locals.set(left.name, right);
         inAtom(left, here);
         const after = visit(right, here);
         // `xs = (h, r)` takes xs apart.
@@ -202,20 +220,36 @@ export function startedWithoutValue(program: Expression): Started {
         const last = visit(part.second, after ?? here);
         return after && last;
       }
-      case "exists":
-        return visit(part.body, hiding(here, [part.name])) && here;
+      case "exists": {
+        // Nothing is closed off: what gets a value in the block has it after the block. Only the name
+        // itself means again what it meant before.
+        const after = visit(part.body, hiding(here, [part.name]));
+        if (after === null) return null;
+        const { known, tuples } = hiding(after, [part.name]);
+        const before = (names: Names): readonly string[] =>
+          names.has(part.name) ? [part.name] : [];
+        return {
+          known: new Set([...known, ...before(here.known)]),
+          tuples: new Set([...tuples, ...before(here.tuples)]),
+        };
+      }
       case "choice":
         return inside(part.left, part.right);
-      case "if":
-      case "for": {
-        const after = visitCondition(part.condition, here);
-        const then = visit(part.kind === "if" ? part.thenBody : part.body, after.here);
-        const other = part.kind === "if" ? visit(part.elseBody, here) : here;
-        return after.isSure ? then && other && here : null;
+      case "if": {
+        const then = visit(part.thenBody, afterCondition(part.condition, here));
+        const other = visit(part.elseBody, here);
+        return isClosed(part.condition, here.known) ? then && other && here : null;
       }
-      case "ascription":
+      case "for":
+        visit(part.body, afterCondition(part.condition, here));
+        return isClosed(part, here.known) ? here : null;
       case "all":
+        visit(part.body, here);
+        return isClosed(part, here.known) ? here : null;
       case "one":
+        visit(part.body, here);
+        return givesValue(part.body, here.known, (callee) => takesItem(callee, here)) ? here : null;
+      case "ascription":
       case "check":
         // The type of an ascription is asked in its body.
         return inside(part.body);
@@ -226,16 +260,18 @@ export function startedWithoutValue(program: Expression): Started {
     }
   };
   /** What is known in the branch or the round after a condition. It sees the names that are declared there. */
-  const visitCondition = (
-    condition: Expression,
-    here: Here,
-  ): { readonly here: Here; readonly isSure: boolean } => {
+  const afterCondition = (condition: Expression, here: Here): Here => {
+    const after = visitCondition(condition, here);
+    const isTuple = (callee: Atom): boolean => takesItem(callee, after);
+    const known = knownAfterCondition(condition, here.known, isTuple);
+    return { ...after, known: new Set([...after.known, ...known]) };
+  };
+  /** All calls in a condition, one step after the other. */
+  const visitCondition = (condition: Expression, here: Here): Here => {
     if (condition.kind === "exists")
       return visitCondition(condition.body, hiding(here, [condition.name]));
-    const first = visit(condition.kind === "sequence" ? condition.first : condition, here);
-    if (condition.kind !== "sequence") return { here: first ?? here, isSure: first !== null };
-    const second = visitCondition(condition.second, first ?? here);
-    return { ...second, isSure: second.isSure && first !== null };
+    const first = visit(condition.kind === "sequence" ? condition.first : condition, here) ?? here;
+    return condition.kind === "sequence" ? visitCondition(condition.second, first) : first;
   };
   const defined: Here = { known: new Set(functions.keys()), tuples: new Set() };
   const size = (): number => started.size + Number(isLocal);

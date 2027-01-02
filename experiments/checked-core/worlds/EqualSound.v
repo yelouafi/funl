@@ -88,18 +88,16 @@ Proof.
     destruct (surely_int w x) as [[]|] eqn:X; auto. apply (surely_int_sound _ _ _ _ S) in X.
     unfold poly_val,terms_val,mono_val in L; cbn [fold_right fst snd] in L. apply G; auto. lia.
 Qed.
-Lemma join_sound en b : is_tuple (eval en b) = true -> forall a, eval en (join a b) = Tup (items (eval en a) ++ items (eval en b)).
+Lemma join_sound en a : forall b, is_tuple (eval en b) = true ->
+  eval en (join a b) = Tup (items (eval en a) ++ items (eval en b)).
 Proof.
-  intros B.
-  assert (T: forall es, eval en (join (Tuple es) b) = Tup (map (eval en) es ++ items (eval en b))).
-  { intros [|x xs]; [cbn; destruct (eval en b); [discriminate|now destruct b|discriminate]|].
+  induction a; intros b B; try reflexivity.
+  - destruct es as [|x xs]; [cbn; destruct (eval en b); [discriminate|now destruct b|discriminate]|].
     destruct b; try reflexivity.
-    - cbn [join eval items]. now rewrite map_app.
-    - destruct b1; try reflexivity. cbn [join eval items]. rewrite map_app. cbn [map app]. now rewrite app_assoc. }
-  assert (D: forall a, eval en (Join a b) = Tup (items (eval en a) ++ items (eval en b))) by reflexivity.
-  induction a; try exact (D _); try exact (T _).
-  destruct a1; try exact (D _). change (join (Join (Tuple es) a2) b) with (Join (Tuple es) (join a2 b)). cbn [eval items].
-  rewrite IHa2. cbn [items]. now rewrite app_assoc.
+    + cbn [join eval items]. now rewrite map_app.
+    + destruct b1; try reflexivity. cbn [join eval items]. rewrite map_app. cbn [map app]. now rewrite app_assoc.
+  - change (join (Join a1 a2) b) with (join a1 (join a2 b)).
+    rewrite IHa1 by now rewrite IHa2. rewrite IHa2 by auto. cbn [eval items]. now rewrite app_assoc.
 Qed.
 Lemma neat_sound en w e : sat en w -> eval en (neat w e) = eval en e.
 Proof.
@@ -109,8 +107,50 @@ Proof.
 Qed.
 Lemma joined_sound en w a b : sat en w -> eval en (joined w a b) = eval en (Join a b).
 Proof.
-  intros S. unfold joined. destruct (surely_tuple w b) eqn:I; [|reflexivity]. apply (surely_tuple_sound _ _ _ S) in I.
-  rewrite (neat_sound _ _ _ S). exact (join_sound en b I a).
+  intros S. assert (G: eval en (if surely_tuple w b then neat w (join a b) else Join a b) = eval en (Join a b)).
+  { destruct (surely_tuple w b) eqn:I; [|reflexivity]. apply (surely_tuple_sound _ _ _ S) in I.
+    rewrite (neat_sound _ _ _ S). exact (join_sound en a b I). }
+  unfold joined. destruct b; try exact G. destruct es; [|exact G].
+  destruct (surely_tuple w a) eqn:I; [|reflexivity]. apply (surely_tuple_sound _ _ _ S) in I.
+  cbn [eval map items]. rewrite app_nil_r. now destruct (eval en a).
+Qed.
+Lemma item_in_eval en w i : sat en w -> forall e, eval en (item_in w e i) = at_index (items (eval en e)) (num (eval en i)).
+Proof.
+  intros S e. induction e; try exact (item_of_eval en _ i).
+  assert (G: forall z, i = Const z -> eval en (if (0 <=? z) && has_at_least w e1 (z + 1) then item_in w e1 i else item_of (Join e1 e2) i)
+      = at_index (items (eval en (Join e1 e2))) (num (eval en i))).
+  { intros z ->. destruct ((0 <=? z) && has_at_least w e1 (z + 1)) eqn:B; [|exact (item_of_eval en _ _)].
+    apply andb_true_iff in B as [Z L]. apply (has_at_least_sound _ _ _ S) in L. rewrite IHe1. cbn [eval items num]. unfold at_index. rewrite Z.
+    apply Z.leb_le in Z. rewrite app_nth1; [reflexivity|]. lia. }
+  destruct e1; try exact (item_of_eval en _ i); (destruct i; try exact (item_of_eval en _ _); exact (G _ eq_refl)).
+Qed.
+Lemma rest_in_eval en w e : sat en w -> eval en (rest_in w e) = Tup (tl (items (eval en e))).
+Proof.
+  intros S. assert (N: eval en (neat w (rest_of e)) = Tup (tl (items (eval en e)))) by now rewrite (neat_sound _ _ _ S),rest_of_eval.
+  destruct e; try exact N.
+  assert (G: eval en (if has_at_least w e1 1 then joined w (rest_of e1) e2 else rest_of (Join e1 e2)) = Tup (tl (items (eval en (Join e1 e2))))).
+  { destruct (has_at_least w e1 1) eqn:L; [|apply rest_of_eval]. apply (has_at_least_sound _ _ _ S) in L.
+    rewrite (joined_sound _ _ _ _ S). cbn [eval items]. rewrite rest_of_eval. cbn [items].
+    destruct (items (eval en e1)); [cbn in L; lia|reflexivity]. }
+  destruct e1; try exact G; exact N.
+Qed.
+Lemma without_first_sound xs : forall ys zs, without_first xs ys = Some zs -> ys = xs ++ zs.
+Proof.
+  induction xs as [|x xs IH]; intros [|y ys] zs H; cbn [without_first] in H; try discriminate; try (now injection H as <-).
+  destruct (exp_eqb x y) eqn:E; [|discriminate]. apply exp_eqb_true in E as <-. cbn [app]. f_equal. now apply IH.
+Qed.
+Lemma after_sound en l : forall e c, after l e = Some c -> eval en e = Tup (items (eval en l) ++ items (eval en c)).
+Proof.
+  assert (A: forall l e c, match e with Join x c => if exp_eqb l x then Some c else None | _ => None end = Some c ->
+    eval en e = Tup (items (eval en l) ++ items (eval en c))).
+  { intros k e c H. destruct e as [| | | | | | |e1 e2| | |]; try discriminate. destruct (exp_eqb k e1) eqn:E; [|discriminate].
+    apply exp_eqb_true in E as <-. injection H as <-. reflexivity. }
+  induction l; intros e d H; try exact (A _ _ _ H).
+  - cbn [after] in H. destruct e as [| | | | | | |e1 e2| | |]; try discriminate. destruct e1; try discriminate.
+    destruct (without_first _ _) as [zs|] eqn:F; [|discriminate]. apply without_first_sound in F as ->.
+    cbn [eval items]. rewrite map_app. destruct zs; injection H as <-; cbn [eval items map app]; now rewrite <-?app_assoc,?app_nil_r.
+  - cbn [after] in H. destruct (after l1 e) as [m|] eqn:F; [|discriminate]. rewrite (IHl1 _ _ F),(IHl2 _ _ H). cbn [eval items].
+    now rewrite app_assoc.
 Qed.
 Section Rules.
 Variable en : env.
@@ -127,15 +167,23 @@ Qed.
 Section World.
 Variable w : world.
 Hypothesis S : sat en w.
+Lemma rewrite_front_eval rules e : valid rules -> eval en (rewrite_front w rules e) = eval en e.
+Proof.
+  intros V. induction rules as [|r rules IH]; [reflexivity|]. cbn [rewrite_front].
+  assert (G: eval en (rewrite_front w rules e) = eval en e) by (apply IH; intros q Q; apply V; now right).
+  assert (E := V r (or_introl eq_refl)). destruct (fst (fst r)) as [| | | | | | |x y| | |]; try exact G.
+  destruct (after (Join x y) e) as [c|] eqn:F; [|exact G]. rewrite (joined_sound _ _ _ _ S). cbn [eval].
+  rewrite <-E. symmetry. exact (after_sound _ _ _ _ F).
+Qed.
 Lemma rewrite_once_eval rules e : valid rules -> eval en (fst (rewrite_once w rules e)) = eval en e.
 Proof.
   intros V. induction e using exp_all; cbn [rewrite_once]; rewrite (rewrite_top_eval _ _ V); cbn [eval fst]; auto.
   - f_equal. rewrite !map_map. induction H; simpl; f_equal; auto.
-  - now rewrite item_of_eval,IHe1,IHe2.
+  - now rewrite (item_in_eval _ _ _ S),IHe1,IHe2.
   - destruct (rewrite_once w rules e) as [a h]. cbn [fst eval] in *. now rewrite IHe.
   - destruct (rewrite_once w rules e) as [a h]. cbn [fst eval] in *. now rewrite IHe.
-  - rewrite (joined_sound _ _ _ _ S). cbn [eval]. now rewrite IHe1,IHe2.
-  - now rewrite (neat_sound _ _ _ S),rest_of_eval,IHe.
+  - rewrite (rewrite_front_eval _ _ V),(joined_sound _ _ _ _ S). cbn [eval]. now rewrite IHe1,IHe2.
+  - now rewrite (rest_in_eval _ _ _ S),IHe.
   - rewrite (shortest_sound _ _ _ S) by reflexivity. cbn [eval]. now rewrite IHe1,IHe2.
   - do 3 f_equal. rewrite !map_map. induction H; simpl; auto. f_equal; auto. destruct x; simpl; f_equal; auto.
 Qed.
@@ -209,14 +257,30 @@ Proof.
   destruct (surely_tuple w a) eqn:K; [|destruct I]. cbn [andb] in I. destruct (_ <=? _)%Z; [|destruct I]. destruct I as [<-|[]].
   exact (spelled_out_eval w a z S K E).
 Qed.
+Lemma overlaps_sound k l p : In p (overlaps k l) ->
+  Tup (items (eval en k) ++ items (eval en (snd p))) = Tup (items (eval en (fst p)) ++ items (eval en l)).
+Proof.
+  revert p. induction k; intros p I; try destruct I. cbn [overlaps] in I. apply in_app_or in I as [I|I].
+  - destruct (after k2 l) as [z|] eqn:F; [|destruct I]. destruct I as [<-|[]]. apply (after_sound en) in F.
+    cbn [fst snd eval items]. rewrite F. cbn [items]. now rewrite app_assoc.
+  - apply in_map_iff in I as (q&<-&I). apply IHk2 in I. injection I as I. cbn [fst snd eval items].
+    now rewrite <-!app_assoc,I.
+Qed.
+Lemma crossed_valid w most rules : sat en w -> valid rules -> forall p, In p (crossed w most rules) -> eval en (fst p) = eval en (snd p).
+Proof.
+  intros S V p I. unfold crossed in I. cbv zeta in I. destruct (_ <? _)%nat; [destruct I|]. apply filter_In in I as [I _]. apply in_flat_map in I as (r&R&I). apply in_flat_map in I as (s&T&I).
+  apply in_map_iff in I as (q&<-&I). apply filter_In in R as [R _]. apply filter_In in T as [T _]. apply overlaps_sound in I.
+  cbn [fst snd]. rewrite !(joined_sound _ _ _ _ S). cbn [eval]. apply V in R. apply V in T. destruct r as [[]],s as [[]]. cbn [fst snd] in *. rewrite R,T in I. exact I.
+Qed.
 Lemma rules_valid w : sat en w -> valid (rules_of w).
 Proof.
-  intros S. unfold rules_of. pose proof (equations_valid w S) as E. revert E. generalize (equations_of w). intros all E.
-  assert (G: forall ps rules, (forall p, In p ps -> In p all) -> valid rules -> valid (fold_left (add_rule w) ps rules)).
+  intros S. unfold rules_of. cbv zeta. pose proof (equations_valid w S) as E. revert E. generalize (equations_of w). intros all E. generalize (fold_right (fun p most => Z.max (heft (fst p)) (Z.max (heft (snd p)) most)) 0%Z all). intros most.
+  assert (G: forall ps rules, (forall p, In p ps -> eval en (fst p) = eval en (snd p)) -> valid rules -> valid (fold_left (add_rule w) ps rules)).
   { intros ps. induction ps as [|p ps IH]; intros rules I V; [exact V|]. cbn [fold_left]. apply IH; [intros; apply I; now right|].
-    apply (add_rule_valid w S); [exact V|]. apply E,I. now left. }
+    apply (add_rule_valid w S); [exact V|]. apply I. now left. }
   assert (V: valid []) by (intros r []). revert V. generalize (@nil rule). generalize 8%nat. intros n. induction n as [|n IH]; intros rules V; [exact V|].
   cbn [all_rules]. cbv zeta. destruct (_ =? _)%nat; [exact V|]. apply IH,G; auto.
+  intros p I. apply in_app_or in I as [I|I]; [now apply E|exact (crossed_valid w most rules S V p I)].
 Qed.
 Lemma simplest_query_holds w rules q : sat en w -> valid rules -> holds en (simplest_query w rules q) = holds en q.
 Proof.

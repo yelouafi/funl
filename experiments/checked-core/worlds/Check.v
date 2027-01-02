@@ -124,7 +124,7 @@ Definition operate o a b :=
 (* The item at an index that is not below 0. *)
 Fixpoint item_at e j :=
   match j with
-  | Const _ => item_of e j
+  | Const _ => item_in w e j
   | _ => match e with Rest a => item_at a (shortest w (Op Add j (Const 1))) | _ => Part e j end
   end.
 Definition enact_sym e (s:frame exp) : out (list (frame exp)) :=
@@ -149,7 +149,7 @@ Definition enact_sym e (s:frame exp) : out (list (frame exp)) :=
           | true,true,_ => set_sym s z (operate o a b)
           | false,false,Add =>
               let* i := ask_tuple a in let* j := ask_tuple b in
-              if i && j then set_sym s z (join a b) else stop NotAnInteger
+              if i && j then set_sym s z (joined w a b) else stop NotAnInteger
           | _,_,_ => stop NotAnInteger
           end
       | _,_ => stop NotAnInteger
@@ -177,7 +177,7 @@ Definition enact_sym e (s:frame exp) : out (list (frame exp)) :=
       end
   | Tail x y =>
       match s x with
-      | Some e => let* t := ask_tuple e in if negb t then stop NotATuple else set_sym s y (neat w (rest_of e))
+      | Some e => let* t := ask_tuple e in if negb t then stop NotATuple else set_sym s y (rest_in w e)
       | None => stop Waiting
       end
   end.
@@ -319,7 +319,7 @@ Definition disagree (w:world) :=
     (* Nothing else sees that these three disagree with other facts. *)
     | (Eq a b,false) => exp_eqb a b
     | (Eq a b,true) => match letters_say w a b with Some t => negb t | None => false end
-    | (Each e c t,false) => of_any w e c t
+    | (Each e c t,false) => of_every w e c t
     (* What is said of every item is not so of one that is written out. *)
     | (Each e c t,true) => existsb (fun x => match recall w (subst_query (for_item x) c) with
         | Some b => negb (Bool.eqb b t) | None => false end) (written_items e)

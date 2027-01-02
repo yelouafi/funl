@@ -54,6 +54,21 @@ export function typeGivenBy(
   return rest.kind === "lambda" && !bound.some((name) => functions.has(name)) ? rest : null;
 }
 
+/** The tuple and the name in a condition that is just `x: xs`. */
+export function wholeTuple(condition: Expression): { tuple: Atom; name: string } | null {
+  if (condition.kind !== "exists" || condition.body.kind !== "exists") return null;
+  const { name: item, body: inner } = condition;
+  const { name: index, body } = inner;
+  if (body.kind !== "equal" || body.left.kind !== "variable" || body.left.name !== item)
+    return null;
+  const { right } = body;
+  if (right.kind !== "apply" || right.argument.kind !== "variable") return null;
+  if (right.argument.name !== index || right.callee.kind !== "variable") return null;
+  return right.callee.name === index || right.callee.name === item
+    ? null
+    : { tuple: right.callee, name: item };
+}
+
 /**
  * To ask whether a type gives back the value that it accepts, and not another. `types` are the
  * functions that names mean where the type stands. The answers are kept.
@@ -118,6 +133,18 @@ export function givesBack(): (type: Atom, types: ReadonlyMap<string, Lambda>) =>
           isSame(expression.left, new Set(same), types) &&
           isSame(expression.right, new Set(same), types)
         );
+      case "for": {
+        // `for (x: xs) { t[x] }` gives xs, if t gives back each item.
+        const items = wholeTuple(expression.condition);
+        const { body, input } = expression;
+        if (items === null || items.tuple.kind !== "variable" || !same.has(items.tuple.name))
+          return false;
+        const hidden = new Map(types);
+        for (const name of namesOf(expression.condition)) hidden.delete(name);
+        const inner = new Set([items.name]);
+        // Matched against a value, a loop gives what it calls an item here.
+        return isSame(body, inner, hidden) && (input === undefined || inner.has(input.item));
+      }
       case "if": {
         const { thenBody, elseBody } = expression;
         // Names of the condition may hide others in the branch.

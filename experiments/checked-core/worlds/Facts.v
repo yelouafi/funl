@@ -736,7 +736,19 @@ Definition any_item w e : world :=
     | (Each u q t,true) => if within e u then [(q,t)] else []
     | _ => [] end) (across w)
   ++ map (fun f => (subst_query (fun k => Arg (S k)) (fst f),snd f)) w.
-Definition of_any w e c t := match decide_here (any_item w e) c with Some b => Bool.eqb b t | None => false end.
+(* While guesses are tried, every item may be said to be an integer and to be none. Each of the two
+   is then taken as it is said, and not only the first. *)
+Definition of_any w e c t :=
+  let facts := any_item w e in
+  existsb (fun f => query_eqb c (fst f) && Bool.eqb t (snd f)) facts ||
+  match decide_here facts c with Some b => Bool.eqb b t | None => false end.
+(* What is so of the first item and of every item of the rest is so of all. *)
+Definition of_every w e c t :=
+  of_any w e c t ||
+  match decide_here w (subst_query (for_item (item_of e (Const 0))) c) with
+  | Some b => Bool.eqb b t && of_any w (rest_of e) c t
+  | None => false
+  end.
 (* A tuple of known length that is at most this is looked at item by item. *)
 Definition short := 10.
 Fixpoint said_length (w:world) e : option Z :=
@@ -769,7 +781,7 @@ Definition decide_as_written w q : option bool :=
   match decide_here w q,q with
   | Some b,_ => Some b
   | None,Each e c t =>
-      if of_any w e c t then Some true else each_item w e c t
+      if of_every w e c t then Some true else each_item w e c t
   | None,_ => None
   end.
 (* The tuple that e is said to be, if that is written out. *)

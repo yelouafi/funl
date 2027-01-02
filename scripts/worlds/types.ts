@@ -32,6 +32,7 @@ import {
   place,
   same,
 } from "./claims.ts";
+import { wholeTuple } from "./program.ts";
 import { locating, Unsupported } from "./unsupported.ts";
 
 export interface Reading {
@@ -124,6 +125,10 @@ function arithmetic(operator: Operator, left: Term, right: Term): Term {
       return constant(left.value * right.value);
   }
 }
+/** Whether a value is said to be a tuple, so that `+` joins it with another. */
+const isTuple = (term: Term, claims: Conditions): boolean =>
+  ["tuple", "join", "rest"].includes(term.kind) ||
+  aTuple(term).every((wanted) => claims.some((claim) => same(claim, wanted)));
 const negated = (claim: Claim): Claim => ({ ...claim, truth: !claim.truth });
 /** One reading for each way that some claim fails after those before it. */
 export const failures = (claims: Conditions): readonly Conditions[] =>
@@ -182,7 +187,10 @@ function readHere(expression: Expression, scope: Scope, known: Known): readonly 
       return readAll([expression.left, expression.right], scope, known).map(
         ({ values: [left = constant(0n), right = constant(0n)], ...rest }) => ({
           ...rest,
-          value: arithmetic(expression.operator, left, right),
+          value:
+            expression.operator === "+" && [left, right].some((side) => isTuple(side, rest.claims))
+              ? { kind: "join", left, right }
+              : arithmetic(expression.operator, left, right),
         }),
       );
     case "compare":
@@ -773,21 +781,6 @@ function everyItem(
     value: isItem ? value : ofLoop,
   };
 }
-/** The tuple and the name in a condition that is just `x: xs`. */
-export function wholeTuple(condition: Expression): { tuple: Atom; name: string } | null {
-  if (condition.kind !== "exists" || condition.body.kind !== "exists") return null;
-  const { name: item, body: inner } = condition;
-  const { name: index, body } = inner;
-  if (body.kind !== "equal" || body.left.kind !== "variable" || body.left.name !== item)
-    return null;
-  const { right } = body;
-  if (right.kind !== "apply" || right.argument.kind !== "variable") return null;
-  if (right.argument.name !== index || right.callee.kind !== "variable") return null;
-  return right.callee.name === index || right.callee.name === item
-    ? null
-    : { tuple: right.callee, name: item };
-}
-
 /** The readings of `check`, a type's body, when `input` names the value. */
 export function rangeOf(
   { range }: Lambda,

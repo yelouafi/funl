@@ -24,7 +24,7 @@ import { programWithLateNames } from "./randomLate.ts";
 import { runAsJavaScript } from "./javascript.ts";
 import { withoutVars } from "./vars.ts";
 import { mentionsReferences, validateScope } from "../../src/ast.ts";
-import { mainName } from "./translate.ts";
+import { mainName, translate } from "./translate.ts";
 import { randomFrom } from "./variants.ts";
 
 const split = `for (i: int; z := xs[i]; i > 0) { z }`;
@@ -1938,6 +1938,118 @@ describe("the proved checker", () => {
       7`;
     const kinds = proveProgram(source).map((proof) => [proof.name, isFine(proof)]);
     expect(Object.fromEntries(kinds)).toMatchObject({ half: true, f: false, [mainName]: false });
+  });
+  describe("knows what a + b is for tuples", () => {
+    it.each(["tuple", "string", "ints"])("as %s", (type) => {
+      const source = `
+        ints(xs: tuple)<decides> := for (x: xs) { int[x] };
+        given(a: ${type}, b: ${type}): type{u: ${type} where (u = a + b)} := a + b;
+        right(a: ${type}, b: ${type}, c: ${type}): type{u: ${type} where (u = a + (b + c))} := (a + b) + c;
+        before(a: ${type}): type{u: ${type} where (u = a)} := () + a;
+        after(a: ${type}): type{u: ${type} where (u = a)} := a + ();
+        first(a: ${type}, b: ${type}, h: any, t: ${type} where (a = (h,) + t)):
+          type{u: ${type} where (u = (h,) + (t + b))} := a + b;
+        (given((), ()), right((), (), ()), before(()), after(()))`;
+      expect(proveProgram(source).every(isFine)).toBe(true);
+    });
+    it.each([
+      "swapped(a: tuple, b: tuple): type{u: tuple where (u = b + a)} := a + b; swapped((1,), (2,))",
+      "once(a: tuple, b: tuple): type{u: tuple where (u = a + b)} := (a + b) + b; once((1,), (2,))",
+      "other(a: tuple, b: tuple, h: any, t: tuple where (a = (h,) + t)): type{u: tuple where (u = t + b)} := a + b; other((1, 2), (), 1, (2,))",
+    ])("but not %s", (source) => {
+      expect(proveProgram(source)[0]?.outcome.kind).not.toBe("proved");
+    });
+  });
+  it("proves facts about flat tuples the way one would by hand", { timeout: 60_000 }, () => {
+    const source = `
+      rest(xs: tuple): tuple := all { i: int; i > 0; xs[i] };
+      reverse(xs: tuple): tuple := if (xs = ()) then { () } else { reverse(rest(xs)) + (xs[0],) };
+      of_join(a: tuple, b: tuple): type{u: int where (reverse(a + b) = reverse(b) + reverse(a))} :=
+        if (a = ()) then { 0 } else { of_join(rest(a), b) };
+      twice(xs: tuple): type{u: int where (reverse(reverse(xs)) = xs)} :=
+        if (xs = ()) then { 0 } else { twice(rest(xs)); of_join(reverse(rest(xs)), (xs[0],)) };
+      onto(xs: tuple, done: tuple): type{u: tuple where (u = reverse(xs) + done)} :=
+        if (xs = ()) then { done } else { onto(rest(xs), (xs[0],) + done) };
+      onto((1, 2, 3), ())`;
+    expect(proveProgram(source).every(isFine)).toBe(true);
+    const wrong = source.replace("reverse(b) + reverse(a)", "reverse(a) + reverse(b)");
+    const outcomes = proveProgram(wrong).map(({ name, outcome }) => [name, outcome.kind]);
+    expect(Object.fromEntries(outcomes)).toMatchObject({ of_join: "refused", onto: "proved" });
+  });
+  it("proves loops with vars as they are mostly written", { timeout: 120_000 }, () => {
+    const source = `
+      nat(n: int)<decides> := { n >= 0; n };
+      ints(xs: tuple)<decides> := for (x: xs) { int[x] };
+      pair(e: any)<decides> := { exists a, b { e = (a, b); int[a]; int[b] }; e };
+      pairs(es: tuple)<decides> := for (e: es) { pair[e] };
+      named(e: any)<decides> := { exists s, n { e = (s, n); string[s]; nat[n] }; e };
+      book(es: tuple)<decides> := for (e: es) { named[e] };
+      rows(xs: tuple)<decides> := for (x: xs) { ints[x] };
+      size(xs: tuple): nat := { var n := 0; for (x: xs) { set n = n + 1 }; n };
+      f13(xs: ints, k: int): int := { var at := 0 - 1; for (i: int; xs[i] = k) { set at = i }; at };
+      f16(xs: ints, ys: ints): int := { var t := 0; for (i: int; x := xs[i]; y := ys[i]) { set t = t + x * y }; t };
+      f18(xs: ints): ints := { var t := 0; ys := for (x: xs; x > 0) { x }; for (y: ys) { set t = t + y }; (t, size(ys)) };
+      f20(es: pairs): int := { var best := (0, 0); for (e: es) { if (e[1] > best[1]) then { set best = e } else { () } }; best[0] };
+      f21(xs: ints): ints := { double(ys: ints): ints := for (y: ys) { y * 2 }; var out := (); for (y: double(xs)) { set out = out + (y,) }; out };
+      g1(s: string): ints := { var counts := (); var run := 0; for (c: s) { if (c = ' ') then { set counts = counts + (run,); set run = 0 } else { set run = run + 1 } }; counts + (run,) };
+      g5(xs: ints, n: int): rows := { var left := (); var right := (); for (x: xs) { if (x <= n) then { set left = left + (x,) } else { set right = right + (x,) } }; (left, right) };
+      g6(es: book): book := { var out := (); for (e: es) { name := e[0]; amount := e[1]; set out = out + ((name, amount + 1),) }; out };
+      g10(n: nat)<decides>: nat := { n < 100; var a := 0; var b := 1; for (i: (1, 1, 1, 1)) { c := a + b; set a = b; set b = c }; b };
+      g15(words: tuple where (for (w: words) { string[w] })): string := { var out := ""; for (w: words) { if (out = "") then { set out = w } else { set out = out + " " + w } }; out };
+      g21(xs: ints): int := { var state := (0, 0); for (x: xs) { set state = (state[1], state[0] + x) }; state[0] + state[1] };
+      0`;
+    expect(
+      proveProgram(source)
+        .filter((proof) => !isFine(proof))
+        .map(({ name }) => name),
+    ).toEqual([]);
+  });
+  it("comes to an end with an equation that leads to longer and longer ones", () => {
+    const conditions = ["a + b = a + b + a", "a + b + a = a + b", "a + (1,) = (1,) + a + (1,)"];
+    for (const condition of conditions) {
+      const source = `f(a: tuple, b: tuple where (${condition})): int := 0; 0`;
+      expect(proveProgram(source).every(isFine)).toBe(true);
+    }
+  });
+  it("knows what an empty tuple in a var is", () => {
+    const source = `
+      f(a: tuple): int := { var x := (); for (y: ((), ())) { set x = y }; size(x) };
+      size(xs: tuple): int := if (xs = ()) then { 0 } else { 1 }; f(())`;
+    expect(proveProgram(source).every(isFine)).toBe(true);
+  });
+  it("is not misled by what a var or another loop was before", () => {
+    for (const source of [
+      `main(k: int): int := { var v := 0; for (i: "ab") { 0 }; for (i: (0, 1)) { set v = v + i }; v };
+       main(1)`,
+      `f(xs: tuple): int := { var out := (); for (x: xs) { set out = (x, out) }; set out = 0; out };
+       f((1, 2))`,
+    ])
+      expect(proveProgram(source).every(isFine)).toBe(true);
+  });
+  it("translates a function in the same way, whatever is defined after it", () => {
+    const source = `
+      step(n: int): int := { m := n + 1; m * 2 };
+      steps(n: int): int := if (n <= 0) then { 0 } else { step(steps(n - 1)) };`;
+    const bodyIn = (program: string) =>
+      translate(parse(program))
+        .flat()
+        .flatMap((each) => (each.name === "steps" && "body" in each ? [each.body] : []));
+    const later = "after(n: int, m: int where (steps(n) = m)): int := m; 0";
+    expect(bodyIn(source + later)).toEqual(bodyIn(source + "0"));
+  });
+  it("tests what comes after where in the types that need it", () => {
+    const half = `half(n: int where (n >= 0))<decides>: int :=
+      if (n = 0) then { 0 } else { n > 1; 1 + half[n - 2] };`;
+    const source = `${half}
+      same(n: int, m: int where (n >= 0; half[n] = m)): type{u: int where (half[n] = u)} := m; same(4, 2)`;
+    expect(proveProgram(source).every(isFine)).toBe(true);
+    // With two answers the condition accepts an argument twice, and that can't be said again.
+    const twice = `some(x: int)<iterates>: int := (x | x);
+      f(n: int where some[n])<iterates>: type{u: int where (u = n)} := n; all { f[3] }`;
+    expect(new Machine(parse(twice)).run(1_000).answers.map(({ text }) => text)).toEqual([
+      "(3, 3)",
+    ]);
+    expect(proveProgram(twice).at(-1)?.outcome.kind).not.toBe("proved");
   });
   describe("proves nothing of a name that gets its value too late", () => {
     it.each([

@@ -1004,15 +1004,28 @@ Proof.
 Qed.
 Lemma of_any_sound en w e c t : sat en w -> of_any w e c t = true -> holds en (Each e c t) = true.
 Proof.
-  intros S. unfold of_any. destruct (decide_here (any_item w e) c) as [b|] eqn:A; [|discriminate].
+  intros S. unfold of_any. cbn zeta. destruct (existsb _ _) eqn:X.
+  { intros _. apply existsb_exists in X as ([q b]&F&E). apply andb_true_iff in E as [Q B]. cbn [fst snd] in *.
+    apply query_eqb_true in Q as <-. apply eqb_prop in B as <-. cbn [holds]. apply forallb_forall. intros v I.
+    pose proof (any_item_sat en w e v S I) as A. unfold sat in A. rewrite forallb_forall in A. exact (A _ F). }
+  cbn [orb]. destruct (decide_here (any_item w e) c) as [b|] eqn:A; [|discriminate].
   intros E. apply eqb_prop in E as ->. cbn [holds]. apply forallb_forall. intros v I.
   rewrite <-(decide_here_sound (with_item en v) _ _ _ (any_item_sat en w e v S I) A). apply eqb_reflx.
+Qed.
+Lemma of_every_sound en w e c t : sat en w -> of_every w e c t = true -> holds en (Each e c t) = true.
+Proof.
+  intros S. unfold of_every. destruct (of_any w e c t) eqn:A; [intros _; now apply (of_any_sound en w)|cbn [orb]].
+  destruct (decide_here w _) as [b|] eqn:D; [|discriminate]. intros E. apply andb_true_iff in E as [B R].
+  apply eqb_prop in B as ->. apply (of_any_sound en w _ _ _ S) in R. apply (decide_here_sound en _ _ _ S) in D.
+  rewrite (subst_holds _ _ _ _ (placed_item en _)),item_of_eval in D. cbn [holds] in *. rewrite rest_of_eval in R. cbn [items] in R.
+  destruct (items (eval en e)) as [|v vs]; [reflexivity|]. cbn [tl] in R. cbn [forallb]. apply andb_true_iff. split; [|exact R].
+  change (at_index (v::vs) (num (eval en (Const 0)))) with v in D. rewrite D. apply eqb_reflx.
 Qed.
 Lemma decide_as_written_sound en w q b : sat en w -> decide_as_written w q = Some b -> holds en q = b.
 Proof.
   intros S. unfold decide_as_written. destruct (decide_here w q) eqn:D; [intros [= <-]; now apply (decide_here_sound en w)|].
-  destruct q as [| | | |e c t| |]; try discriminate. destruct (of_any w e c t) eqn:A; [|exact (each_item_sound en w e c t b S)].
-  intros [= <-]. now apply (of_any_sound en w).
+  destruct q as [| | | |e c t| |]; try discriminate. destruct (of_every w e c t) eqn:A; [|exact (each_item_sound en w e c t b S)].
+  intros [= <-]. now apply (of_every_sound en w).
 Qed.
 Lemma written_out_eval en w e : sat en w -> eval en (written_out w e) = eval en e.
 Proof.

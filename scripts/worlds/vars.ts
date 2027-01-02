@@ -25,27 +25,13 @@ import {
 } from "../../src/ast.ts";
 import type { Atom, Expression } from "../../src/index.ts";
 import { isKnown, knownAfter, knownAfterCondition } from "./known.ts";
-import {
-  allKinds,
-  builtin,
-  isCounted,
-  itemOf,
-  kindOfAll,
-  kindOfItems,
-  kindOfResults,
-  kindOfType,
-  kindsAfter,
-  kindsInside,
-  listType,
-  mayFail,
-  typeOfKind,
-} from "./kinds.ts";
+import { mayFail } from "./mayFail.ts";
+import { asList, listOfAll, ofAtom, Shaper, typeOf } from "./shapes.ts";
+import type { Shape, Shapes } from "./shapes.ts";
 import { startedWithoutValue } from "./started.ts";
 import { namesApart } from "./apart.ts";
-import type { Kind, Kinds } from "./kinds.ts";
-import { givesBack, namesOf, typeFrom } from "./program.ts";
+import { namesOf, typeFrom, wholeTuple } from "./program.ts";
 import type { Lambda } from "./program.ts";
-import { wholeTuple } from "./types.ts";
 
 /** Why a var stays as it is. */
 class Stays extends Error {}
@@ -58,7 +44,6 @@ type Where = "single" | "first" | "many";
 interface Here {
   /** What each var is: the name that has its value. */
   readonly vars: ReadonlyMap<string, Atom>;
-  readonly kinds: Kinds;
   /** The names with a value by now. */
   readonly known: ReadonlySet<string>;
   readonly where: Where;
@@ -72,6 +57,7 @@ type Loop = Extract<Expression, { readonly kind: "for" }>;
 type Var = Extract<Expression, { readonly kind: "var" }>;
 
 const variable = (name: string): Atom => ({ kind: "variable", name });
+const anything: Atom = { kind: "builtin", name: "any" };
 const tuple = (items: readonly Atom[]): Atom => ({ kind: "tuple", items });
 const integer = (value: bigint): Atom => ({ kind: "integer", value });
 const equation = (left: Atom, right: Expression): Expression => ({ kind: "equal", left, right });
@@ -132,11 +118,6 @@ function setIn(expression: Expression, vars: ReadonlyMap<string, unknown>): read
 const reads = (expression: Expression, names: readonly string[]): boolean =>
   (expression.kind === "current" && names.includes(expression.name)) ||
   subexpressions(expression).some((part) => reads(part, names));
-/** What this var is set to, here and further in. */
-const valuesFor = (name: string, expression: Expression): readonly Expression[] => [
-  ...(expression.kind === "set" && expression.name === name ? [expression.value] : []),
-  ...subexpressions(expression).flatMap((part) => valuesFor(name, part)),
-];
 /** The definition of a function. */
 const isFunction = (step: Expression): boolean =>
   step.kind === "equal" && step.left.kind === "variable" && step.right.kind === "lambda";
@@ -169,17 +150,12 @@ class Maker {
   /** The functions for loops, to be declared for the whole program. */
   readonly names: string[] = [];
   readonly functions: ReadonlyMap<string, Lambda>;
-  private readonly isGivenBack = givesBack();
-  /** Of which kind the results of the program's functions are. */
-  readonly resultKinds = new Map<string, Kind>();
+  readonly shaper: Shaper;
   private readonly keeps: Keeps;
   constructor(functions: ReadonlyMap<string, Lambda>, keeps: Keeps) {
     this.functions = functions;
     this.keeps = keeps;
-    for (const [name, lambda] of functions) {
-      const kind = kindOfResults(lambda, functions);
-      if (kind !== undefined) this.resultKinds.set(itemOf(name), kind);
-    }
+    this.shaper = new Shaper(functions);
   }
   fresh(name: string): string {
     return `${name}'${++this.made}`;
@@ -202,33 +178,14 @@ class Maker {
     if (isKept) return lambda;
     const { names, matches, rest } = bodySpine(lambda.body, lambda.declared?.domain ?? 0);
     const own = [...names, ...patternNames(lambda.parameter)];
-    const types = new Map<string, Atom>();
-    const kinds = new Map(this.resultKinds);
-    for (const name of own) kinds.delete(itemOf(name));
-    for (const match of matches) {
-      if (match.kind !== "equal" || match.left.kind !== "variable") continue;
-      const { left, right } = match;
-      if (right.kind !== "apply" || right.typeCheck !== true) continue;
-      // A type that mentions another parameter means nothing where the loop's function is.
-      const isOutside = [...freeVariables(right.callee)].every(
-        (each) => this.functions.has(each) && !own.includes(each),
-      );
-      if (isOutside && this.isGivenBack(right.callee, this.functions))
-        types.set(left.name, right.callee);
-      const kind = kindOfType(right.callee, this.functions);
-      if (kind !== undefined) kinds.set(left.name, kind);
-      const kindOfEach = kindOfItems(right.callee, this.functions);
-      if (kindOfEach !== undefined) kinds.set(itemOf(left.name), kindOfEach);
-    }
     const here: Here = {
       vars: new Map(),
-      kinds,
       known: new Set([...this.functions.keys(), ...own]),
       where: "single",
     };
     const before = this.loops;
     try {
-      const { made } = new Body(this, name, types).rewrite(rest, here);
+      const { made } = new Body(this, name, this.shaper.inFunction(lambda)).rewrite(rest, here);
       const [first, ...others] = [...matches, made];
       return first === undefined
         ? lambda
@@ -245,18 +202,27 @@ class Maker {
 class Body {
   private readonly maker: Maker;
   private readonly owner: string;
-  /** What the function's parameters were declared to be. */
-  private readonly types: ReadonlyMap<string, Atom>;
+  /** What its names and vars seem to be, also those that are made on the way. */
+  private readonly shapes: Map<string, Shape>;
   /** Names for what is set, to be declared around the part that is rewritten now. */
   names: string[] = [];
-  constructor(maker: Maker, owner: string, types: ReadonlyMap<string, Atom>) {
+  constructor(maker: Maker, owner: string, shapes: Shapes) {
     this.maker = maker;
     this.owner = owner;
-    this.types = types;
+    this.shapes = new Map(shapes);
+  }
+  private shapeOf(atom: Atom): Shape {
+    return ofAtom(atom, this.shapes);
   }
   private name(of: string): Atom {
+    const name = this.fresh(of);
+    this.names.push(...namesInAtom(name));
+    return name;
+  }
+  /** Another name for what this one is, to be declared elsewhere. */
+  private fresh(of: string, shape = this.shapes.get(of)): Atom {
     const name = this.maker.fresh(of);
-    this.names.push(name);
+    if (shape !== undefined) this.shapes.set(name, shape);
     return variable(name);
   }
   /** Rewrite a part that declares the names for what is set in it. */
@@ -452,24 +418,15 @@ class Body {
   }
   /** The step that gives a var its first value, and how things are where its scope begins. */
   begun(
-    { name, value: start, body }: Var,
+    { name, value: start }: Var,
     before: Here,
   ): { readonly first: Expression; readonly here: Here } {
     if (before.vars.has(name)) throw new Stays("a var that hides another");
     const { made: value, here } = this.rewrite(start, before);
     const own = this.name(name);
     const first = equation(own, value);
-    const values = [start, ...valuesFor(name, body)];
-    // Only a guess: a loop tests it, and if it is wrong, then nothing is proved.
-    const kinds = new Map(here.kinds);
-    const found = allKinds.find((kind) => {
-      const inside = kindsInside(body, new Map(here.kinds).set(name, kind));
-      return kindOfAll(values, inside) === kind;
-    });
-    const kind = found ?? (isCounted(name, body) ? "int" : undefined);
-    if (kind !== undefined) kinds.set(name, kind);
     const vars = new Map(here.vars).set(name, own);
-    return { first, here: { ...here, vars, kinds, known: afterStep(first, here.known) } };
+    return { first, here: { ...here, vars, known: afterStep(first, here.known) } };
   }
   /** What follows a condition sees the names that it declares. */
   private condition(
@@ -478,7 +435,7 @@ class Body {
     where: Where,
   ): { readonly condition: Expression; readonly here: Here } {
     const done = this.framed(() => this.rewrite(expression, { ...here, where }));
-    const known = knownAfterCondition(done.made, here.known) ?? here.known;
+    const known = knownAfterCondition(done.made, here.known);
     return { condition: done.made, here: { ...done.here, known } };
   }
   /** A loop that sets nothing. */
@@ -512,10 +469,10 @@ class Body {
     const names = isWhole ? [whole.name] : found;
     const item = packed(names.map(variable));
     const collected = equation(items, { kind: "for", condition, body: item });
-    const kinds = kindsAfter(condition, after.kinds);
-    const listed = isWhole ? undefined : listType(names.map((name) => kinds.get(name)));
-    const before = { ...after, kinds };
-    const round = this.round(expression.body, before, set, isUsed, names, items, listed);
+    const shape = isWhole
+      ? this.shapeOf(items)
+      : listOfAll(names.map((name) => this.shapeOf(variable(name))));
+    const round = this.round(expression.body, after, set, isUsed, names, asList(shape));
     const states = set.map((name) => valueOf(name, here));
     const done = this.unboxed(round.call(items, integer(0n), states), here, set, isUsed);
     return isWhole ? done : { ...done, made: sequence(collected, done.made) };
@@ -527,26 +484,27 @@ class Body {
     set: readonly string[],
     isUsed: boolean,
     found: readonly string[],
-    items: Atom,
-    listed: Atom | undefined,
+    items: Shape,
   ): { readonly call: (items: Atom, at: Atom, states: readonly Atom[]) => Expression } {
     const { maker } = this;
-    const fresh = (name: string): Atom => variable(maker.fresh(name));
+    const fresh = (name: string): Atom => this.fresh(name);
     const callee = fresh(`${this.owner}'loop`);
-    const [list, index, next] = [fresh("items"), fresh("index"), fresh("next")];
+    const list = this.fresh("items", items);
+    const [index, next] = [fresh("index"), fresh("next")];
     const [given, states, last] = [set.map(fresh), set.map(fresh), set.map(fresh)];
     const vars = new Map(before.vars);
     set.forEach((name, at) => vars.set(name, given[at] ?? valueOf(name, before)));
     const known = new Set([...before.known, ...found, ...given.flatMap(namesInAtom)]);
     const start: Here = { ...before, vars, known, where: "single" };
-    const body = new Body(maker, this.owner, this.types).boxed(expression, start, set, isUsed);
+    const body = new Body(maker, this.owner, this.shapes).boxed(expression, start, set, isUsed);
     // What the loop uses from outside. The functions of the program are there anyway.
     const own = [...found, ...given.flatMap(namesInAtom)];
     const outer = [...freeVariables(body)].filter(
       (name) => !maker.functions.has(name) && !maker.names.includes(name) && !own.includes(name),
     );
     const isSure = !mayFail(expression);
-    const kinds = set.map((name) => before.kinds.get(name));
+    const typesOf = (names: readonly Atom[]): readonly Atom[] =>
+      names.map((name) => typeOf(this.shapeOf(name)));
     const call = (of: Atom, at: Atom, values: readonly Atom[]): Expression => {
       const argument = tuple([...outer.map(variable), of, at, ...values]);
       const made: Expression = { kind: "apply", callee, argument };
@@ -556,13 +514,14 @@ class Body {
         const body: Expression = { kind: "apply", callee: type, argument };
         return { kind: "check", effect: "succeeds", body };
       };
-      const tests = [
-        ...(listed === undefined || of === list ? [] : [test(listed, of)]),
-        ...values.flatMap((value, which) => {
-          const kind = kinds[which];
-          return kind === undefined ? [] : [test(typeOfKind(kind), value)];
-        }),
-      ];
+      const isAgain = of === list;
+      const all = [...(isAgain ? [] : [...outer.map(variable), of]), ...values];
+      const types = typesOf([...(isAgain ? [] : [...outer.map(variable), list]), ...given]);
+      const tests = types.flatMap((type, which) => {
+        const value = all[which];
+        const isAny = type.kind === "builtin" && type.name === "any";
+        return isAny || value === undefined ? [] : [test(type, value)];
+      });
       const [first, ...others] = [...tests, made];
       return first === undefined ? made : sequence(first, ...others);
     };
@@ -588,17 +547,14 @@ class Body {
       thenBody: exists(isUsed ? declared : declared.slice(1, 2 + set.length), sequence(...steps)),
       elseBody: isUsed ? tuple([tuple([]), ...given]) : packed(given),
     };
-    const typeOf = (atom: Atom): Atom | undefined =>
-      atom.kind === "variable" ? this.types.get(atom.name) : undefined;
-    const parameters = [
-      ...outer.map((name) => ({ name, type: typeOf(variable(name)) ?? builtin("any") })),
-      ...namesInAtom(list).map((name) => ({
+    const typed = [...outer.map(variable), list, index, ...given];
+    const types = typesOf(typed);
+    const parameters = typed.flatMap((atom, at) =>
+      namesInAtom(atom).map((name) => ({
         name,
-        type: listed ?? typeOf(items) ?? builtin("tuple"),
+        type: atom === index ? typeFrom("type{i: int where i >= 0}") : (types[at] ?? anything),
       })),
-      ...namesInAtom(index).map((name) => ({ name, type: typeFrom("type{i: int where i >= 0}") })),
-      ...given.flatMap(namesInAtom).map((name, at) => ({ name, type: typeOfKind(kinds[at]) })),
-    ];
+    );
     for (const name of namesInAtom(callee))
       maker.add(name, functionOf(parameters, made, isSure ? "succeeds" : "decides"));
     return { call };
@@ -635,7 +591,7 @@ export function withoutVars(written: Expression): Expression {
   const attempt = (): Expression => {
     const isAll = !keeps.program;
     const maker = new Maker(functions, keeps);
-    const body = new Body(maker, "program", new Map());
+    const body = new Body(maker, "program", maker.shaper.inside(program));
     /** The program's own steps. If one of its vars has to stay, then only its functions change. */
     const inProgram = (part: Expression, here: Here): Expression => {
       const inTurn = (...steps: readonly Expression[]): Expression => {
@@ -672,7 +628,6 @@ export function withoutVars(written: Expression): Expression {
     };
     const made = inProgram(program, {
       vars: new Map(),
-      kinds: maker.resultKinds,
       known: new Set(functions.keys()),
       where: "single",
     });

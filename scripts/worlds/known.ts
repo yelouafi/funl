@@ -1,4 +1,5 @@
 // Which names have a value already where a program gets to, and not only later on.
+import { freeVariables } from "../../src/ast.ts";
 import type { Atom, Expression } from "../../src/index.ts";
 
 type Names = ReadonlySet<string>;
@@ -43,35 +44,91 @@ export function knownAfter(expression: Expression, known: Names): Names | null {
       const after = knownAfter(expression.first, known);
       return after === null ? null : knownAfter(expression.second, after);
     }
-    case "exists":
-      return inside(expression.body, without(known, expression.name));
+    case "exists": {
+      // What gets a value in the block has it after the block, but for the block's own name.
+      const { name, body } = expression;
+      const after = knownAfter(body, without(known, name));
+      if (after === null) return null;
+      return known.has(name) ? new Set([...after, name]) : without(after, name);
+    }
     case "choice":
       return inside(expression.left) && inside(expression.right);
-    case "check":
-    case "all":
     case "one":
+      return givesValue(expression.body, known) ? known : null;
+    case "check":
     case "ascription":
       return inside(expression.body);
+    case "all":
+    case "for":
+      return isClosed(expression, known) ? known : null;
     case "if": {
       const { condition, thenBody, elseBody } = expression;
-      const after = knownAfterCondition(condition, known);
-      return after && inside(thenBody, after) && inside(elseBody);
-    }
-    case "for": {
-      const after = knownAfterCondition(expression.condition, known);
-      return after && inside(expression.body, after);
+      if (!isClosed(condition, known)) return null;
+      return inside(thenBody, knownAfterCondition(condition, known)) && inside(elseBody);
     }
     default:
       return null;
   }
 }
-/** As `knownAfter`, with the names that a condition declares for the branch after it. */
-export function knownAfterCondition(condition: Expression, known: Names): Names | null {
+/**
+ * Whether a part that gives nothing away before it is done, as a condition or a loop, can be done by now.
+ * What is declared in it gets no value from outside, so it can only wait for the other names that it uses.
+ * A function that it calls may wait for one of its own, as `n` in `u: int; f(n) := n + u`. A program with
+ * such a function isn't covered, so that is left to the prover.
+ */
+export const isClosed = (part: Expression, known: Names): boolean =>
+  [...freeVariables(part)].every((name) => known.has(name));
+/**
+ * The names with a value in the branch or the round after a condition, also those that it declares.
+ * It has an answer then, so all that it waited for has a value: i after `i: int; xs[i] = 3`. Whether
+ * `xs` is a tuple has to be certain, as a function may not ask for its argument.
+ */
+export function knownAfterCondition(
+  condition: Expression,
+  known: Names,
+  isTuple: (callee: Atom) => boolean = () => false,
+): Names {
   if (condition.kind === "exists")
-    return knownAfterCondition(condition.body, without(known, condition.name));
-  if (condition.kind !== "sequence") return knownAfter(condition, known);
-  const after = knownAfter(condition.first, known);
-  return after === null ? null : knownAfterCondition(condition.second, after);
+    return knownAfterCondition(condition.body, without(known, condition.name), isTuple);
+  const [first, second] =
+    condition.kind === "sequence" ? [condition.first, condition.second] : [condition, null];
+  const asked = askedIn(first, isTuple);
+  const after = new Set([...(knownAfter(first, known) ?? known), ...asked]);
+  if (second === null) return after;
+  return knownAfterCondition(second, after, isTuple);
+}
+/** Whether what `one` or a claim gives has a value, if it can only wait for what is known by now. */
+export function givesValue(
+  body: Expression,
+  known: Names,
+  isTuple?: (callee: Atom) => boolean,
+): boolean {
+  if (!isClosed(body, known)) return false;
+  let last = body;
+  while (last.kind === "exists" || last.kind === "sequence")
+    last = last.kind === "exists" ? last.body : last.second;
+  return knownAfter(last, knownAfterCondition(body, known, isTuple)) !== null;
+}
+/** The types of the language that wait for a value. */
+const tests: readonly string[] = ["int", "char", "string", "tuple"];
+/** The names that a step needs the values of to be done, and the one that it gives a value then. */
+function askedIn(step: Expression, isTuple: (callee: Atom) => boolean): readonly string[] {
+  switch (step.kind) {
+    case "arithmetic":
+    case "compare":
+      return [...namesIn(step.left), ...namesIn(step.right)];
+    case "apply": {
+      const { callee, argument } = step;
+      const isAsked = callee.kind === "builtin" ? tests.includes(callee.name) : isTuple(callee);
+      return isAsked ? namesIn(argument) : [];
+    }
+    case "equal": {
+      const asked = askedIn(step.right, isTuple);
+      return asked.length === 0 ? [] : [...namesIn(step.left), ...asked];
+    }
+    default:
+      return [];
+  }
 }
 const without = (names: Names, name: string): Names =>
   new Set([...names].filter((each) => each !== name));

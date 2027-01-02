@@ -16,7 +16,8 @@ little or nothing, so let them say as much as you want. A call `f[x]` still test
 the program once more to find the calls where it can't, and leaves out those tests too.
 
 `--js FILE` writes a JavaScript module with your proved functions. Numbers may be given as numbers or bigints, and answers are bigints. A text is a
-string, a single character is `char("a")`, and any other tuple is an array. What the types reject gives `undefined`, and a function with `<iterates>` gives an array of
+string, a single character is `char("a")`, and any other tuple is an array. What the types reject gives `undefined`, and what
+is no value of funl, such as `null` or `1.5`, throws a `TypeError`. A function with `<iterates>` gives an array of
 its answers. Functions that take functions are left out. A function that calls itself as the last thing it does can go on for as long as it
 likes. Any other recursion throws a `RangeError` after some thousand calls inside each other.
 
@@ -62,8 +63,8 @@ evens(xs: ints): ints := {
   out };
 ```
 
-What is found of such a var is simple: that it is a number or a list of numbers, or that it only grows. If you need more, as that `out` has as
-many items as there were rounds, there is no place to say so. Then write the loop as a function with a parameter for what the var was, and give
+What kind of value such a var has is found: a number, a pair, a list of such things, also of a type of your own if it is declared for what goes in. So is that it
+only grows, or never gets below 0. If you need more, as that `out` has as many items as there were rounds, there is no place to say so. Then write the loop as a function with a parameter for what the var was, and give
 that a type. Not covered are a var that a function inside uses, and one that is set beside a choice outside of a condition.
 
 ## When something is not proved
@@ -129,14 +130,18 @@ It goes through its argument as `sort` does, calls itself for the rest, and then
 
 More about types that depend on other values is in [WORLDS.md](WORLDS.md#saying-what-a-function-has-to-do), and whole programs are in [`examples`](examples).
 
-- Lists as pairs, `(1, (2, (3, ())))`, are easier than flat tuples. For a flat one, recurse with
-  `rest(xs: tuple): tuple := all { i: int; i > 0; xs[i] }` and not with `for`.
+- Flat tuples and texts work as well as lists of pairs: recurse with `rest(xs: tuple): tuple := all { i: int; i > 0; xs[i] }`, and put
+  things together with `+`, also in types. That `()` changes nothing, that brackets don't matter in `a + b + c`, and what the first item and
+  the rest of `(x,) + xs` are is known. So don't write a `glue` of your own.
+- Say what the items of a flat list are with a loop: `ints(xs: tuple)<decides> := for (x: xs) { int[x] }`.
 - One small fact for each function. Two small ones are often proved where one large one isn't.
 - A fact about a helper belongs to the helper: if `least(a, b) = least(b, a)` matters, state that first, and use it in what is built from `least`.
 - If a loop ends because something is used up, pass that along as a parameter: `n: size_of(ns)`, where `size_of(ns)` accepts only the size of `ns`.
 - If a list is built from a recursive call, and the order matters, say how its first item follows from the arguments.
 - Put a `where` and each of its conditions in parentheses: `(x: int where (x > 0; x < 9))`.
 - Mention a value that the proof goes through, such as `turn(xs[1]);` on a line of its own. What its type says is then known.
+- A condition on several parameters goes after the last one: `f(n: int, m: int where (n >= 0, half[n] = m))`. The `where` takes all that
+  follows it, so `f(a: int where (a > 0), b: int)` has one parameter.
 - If a case matters, write it as an `if` in the function that states the fact. A condition that is only inside a type is used less often.
 - If one way through a function is hard, make it a function of its own, with the type that it needs. The rest is then proved without it.
 - A fact that is proved can be given along as a parameter: after `a: fact(xs)`, the function knows it, and the caller has to have called the lemma.

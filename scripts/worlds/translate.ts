@@ -58,9 +58,9 @@ import {
   readSome,
   returnsArgument,
   TooMany,
-  wholeTuple,
 } from "./types.ts";
 import type { TypeOf } from "./types.ts";
+import { wholeTuple } from "./program.ts";
 import { locating, Unsupported } from "./unsupported.ts";
 
 export type { Definition, Translated } from "./meaning.ts";
@@ -229,8 +229,9 @@ class Translator {
   /** Places that surely have a value here, as a condition before this has ended. */
   private readonly settled = new Set<number>();
   /**
-   * A condition ends with nothing waiting. So in what runs after it, all that its own steps mention has a
-   * value. Of a call, a choice or an inner condition that isn't known.
+   * A condition ends with nothing waiting, and in the core each step waits that mentions a place without a
+   * value. So in what runs after it, all that its steps mention has one. That goes for a function that is
+   * run inside it too. Of a relation that it calls, a choice or an inner condition it isn't known.
    */
   private afterCondition<Result>(condition: Goal, part: () => Result): Result {
     const added = settledBy(condition).filter((place) => !this.settled.has(place));
@@ -626,8 +627,9 @@ class Translator {
    * Whether a call of a function is taken by what is promised of it. Nothing is
    * promised for a function as argument, so such a call is run if that is possible.
    */
-  private isPromised({ opaque, recursive }: Definition, argument: number): boolean {
-    return opaque && (recursive || (this.levels <= 0 && !this.hasFunction(argument)));
+  private isPromised({ name, opaque, recursive }: Definition, argument: number): boolean {
+    const isRun = this.levels > 0 || this.context.usedByTypes.has(name);
+    return opaque && (recursive || (!isRun && !this.hasFunction(argument)));
   }
 
   /** Run a function's body here, on a place that holds its argument. */
@@ -1079,7 +1081,7 @@ export function translate(
     wanted: [],
     written,
     misread,
-    usedByTypes: inTypes(program, definers),
+    usedByTypes: (functions) => inTypes(functions, definers),
   };
   const defined = new Set<number>();
   const usedInFunctions = new Set(written.flatMap(({ lambda }) => [...freeVariables(lambda)]));
@@ -1203,17 +1205,24 @@ function usedBy(
   return found;
 }
 /**
- * The definitions that the types and conditions of any function use. A type has to be known
- * to reject what it doesn't accept, and what a function promises is too little for that.
+ * The definitions that the types and conditions of these functions use, and of what they use. A type has
+ * to be known to reject what it doesn't accept, and what a function promises is too little for that. What
+ * is defined later must not matter, or a proof could be lost by adding a function.
  */
-function inTypes(program: Expression, definers: ReadonlyMap<string, Definer>): ReadonlySet<string> {
+function inTypes(
+  functions: readonly Function[],
+  definers: ReadonlyMap<string, Definer>,
+): ReadonlySet<string> {
   const names = new Set<string>();
   const visit = (each: Expression): void => {
     if (each.kind === "lambda")
       for (const { name } of usedBy(onlyTypes(each), definers)) names.add(name);
     subexpressions(each).forEach(visit);
   };
-  visit(program);
+  for (const { lambda } of functions) {
+    visit(lambda);
+    for (const { value } of usedBy(lambda, definers)) visit(value);
+  }
   return names;
 }
 /** Definitions that use each other, each group after those that it uses. */
@@ -1355,7 +1364,7 @@ function together(
     runAnyway: new Set(),
     asTypes: new Set(),
     callsRun: 0,
-    usedByTypes,
+    usedByTypes: usedByTypes(functions),
     misread,
     isRelation: (name) => functions.some((each) => each.name === name) || directions.has(name),
     withFunctions: (of, given, captured) => {
@@ -1465,7 +1474,7 @@ interface Context {
   readonly asTypes: ReadonlySet<string>;
   /** How deep calls are run that would be taken by their promise. */
   readonly callsRun: number;
-  /** Functions that say what a type means, so that calls of them are always run. */
+  /** Functions that say what a type means for the functions of this group. Calls of them are always run. */
   readonly usedByTypes: ReadonlySet<string>;
   readonly misread: Misread;
   /** Whether a function of this group can be called as a relation. */
@@ -1487,7 +1496,7 @@ interface Versions {
   readonly wanted: Wanted[];
   readonly written: readonly Function[];
   readonly misread: Misread;
-  readonly usedByTypes: ReadonlySet<string>;
+  readonly usedByTypes: (functions: readonly Function[]) => ReadonlySet<string>;
 }
 /** The name that a term gives to a function in it, if the function is there. */
 function placeOf(lambda: Lambda, term: unknown): { readonly name: string | null } | null {
@@ -1620,7 +1629,7 @@ function one({ name, lambda }: Function, scope: Scope, context: Context): Transl
       lambda,
       arity,
       recursive,
-      opaque: recursive || (lambda.range !== undefined && !context.usedByTypes.has(name)),
+      opaque: recursive || lambda.range !== undefined,
       ...lowered,
       accepts,
       count: countOf(lambda),

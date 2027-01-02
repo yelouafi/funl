@@ -26,6 +26,15 @@ const types = `
   hidden(n: int where (mk := more)): mk(1) := n;
   sign(n: int): int := ({ n < 2; 0 - n } | { n >= 2; n });
   size(n: int): int := if (n < 2) then { 1 } else { n };`;
+/** What may come after `where`: calls that may fail or find a value, and several things at once. */
+const conditions = [
+  " where pos[y]",
+  " where (x = x; low[y])",
+  " where (sign(x) = sign(x))",
+  " where (z := less[y])",
+  " where (first[z, 0] = 1; z: int)",
+  " where (size(y) >= 1, int[x + y])",
+];
 export function programForErasing(below: Random): string {
   const pick = <T>(first: T, ...others: readonly T[]): T =>
     others[below(others.length + 1) - 1] ?? first;
@@ -133,8 +142,9 @@ export function programForErasing(below: Random): string {
   }
   const definitions = Array.from({ length: 3 + below(3) }, (_, at) => {
     const isSure = below(3) > 0;
-    const where = below(3) === 0 ? pick(" where y > 0", " where (z := y + 1; z > 0)") : "";
-    const names = where.includes("z :=") ? ["x", "y", "z"] : ["x", "y"];
+    const where =
+      below(3) === 0 ? pick(" where y > 0", " where (z := y + 1; z > 0)", ...conditions) : "";
+    const names = /\bz\b/.test(where) ? ["x", "y", "z"] : ["x", "y"];
     const [lines, known] = steps(names, 1, !isSure);
     const body = `${lines === "" ? "" : `${lines}; `}${value(known, 2)}`;
     const head = `f${at}(x: ${typeFor([])}, y: ${typeFor([])}${where})${isSure ? "" : "<decides>"}`;
