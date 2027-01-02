@@ -40,6 +40,7 @@ import {
   mayFail,
   typeOfKind,
 } from "./kinds.ts";
+import { startedWithoutValue } from "./started.ts";
 import { namesApart } from "./apart.ts";
 import type { Kind, Kinds } from "./kinds.ts";
 import { givesBack, namesOf, typeFrom } from "./program.ts";
@@ -171,10 +172,10 @@ class Maker {
   private readonly isGivenBack = givesBack();
   /** Of which kind the results of the program's functions are. */
   readonly resultKinds = new Map<string, Kind>();
-  readonly hasManyAsValue: boolean;
-  constructor(functions: ReadonlyMap<string, Lambda>, hasManyAsValue: boolean) {
+  private readonly keeps: Keeps;
+  constructor(functions: ReadonlyMap<string, Lambda>, keeps: Keeps) {
     this.functions = functions;
-    this.hasManyAsValue = hasManyAsValue;
+    this.keeps = keeps;
     for (const [name, lambda] of functions) {
       const kind = kindOfResults(lambda, functions);
       if (kind !== undefined) this.resultKinds.set(itemOf(name), kind);
@@ -196,6 +197,9 @@ class Maker {
   /** A function whose vars are gone, or the same one if that isn't possible. */
   inFunction(name: string, lambda: Lambda): Lambda {
     if (!mentionsReferences(lambda)) return lambda;
+    const isKept =
+      this.functions.get(name) === lambda ? this.keeps.functions.has(name) : this.keeps.locals;
+    if (isKept) return lambda;
     const { names, matches, rest } = bodySpine(lambda.body, lambda.declared?.domain ?? 0);
     const own = [...names, ...patternNames(lambda.parameter)];
     const types = new Map<string, Atom>();
@@ -337,8 +341,8 @@ class Body {
       case "apply": {
         const callee = this.atom(expression.callee, here);
         const argument = this.atom(expression.argument, here);
-        if (where === "single") this.oneAnswer(callee, argument, here);
-        return as({ ...expression, callee, argument });
+        const made: Expression = { ...expression, callee, argument };
+        return as(where === "single" ? this.withOneAnswer(made, callee, argument, here) : made);
       }
       case "ofType": {
         const value = this.atom(expression.value, here);
@@ -417,8 +421,12 @@ class Body {
       case "check": {
         const isFirst = expression.kind === "one" && where !== "many";
         const within: Here = { ...here, where: isFirst ? "first" : where };
-        if (set.length === 0)
-          return as({ ...expression, body: this.inside(expression.body, within) });
+        if (set.length === 0) {
+          const body = this.inside(expression.body, within);
+          // `f(x)` is a claim like this already.
+          const isClaimed = expression.body.kind === "apply" && body.kind === "check";
+          return as({ ...expression, body: isClaimed ? body.body : body });
+        }
         const body = this.boxed(expression.body, within, set);
         return this.unboxed({ ...expression, body }, here, set);
       }
@@ -595,41 +603,42 @@ class Body {
       maker.add(name, functionOf(parameters, made, isSure ? "succeeds" : "decides"));
     return { call };
   }
-  /** Refuse a call that may have several answers, as `xs[i]` for an i without a value. */
-  private oneAnswer(callee: Atom, argument: Atom, { known }: Here): void {
-    if (callee.kind === "builtin") return;
-    const lambda = callee.kind === "variable" ? this.maker.functions.get(callee.name) : callee;
-    const hasOne =
-      lambda?.kind === "lambda"
-        ? !isMany(lambda)
-        : !this.maker.hasManyAsValue && isKnown(argument, known);
-    if (!hasOne) throw new Stays("a search beside a var");
+  /**
+   * A call beside a var, which may have one answer at most: in the Machine a var keeps what it was set to
+   * for an answer that didn't last. That is what an effect says of a function of the program. Of what
+   * a local name means it isn't known, so there it is claimed, and has to be proved.
+   */
+  private withOneAnswer(
+    call: Expression,
+    callee: Atom,
+    argument: Atom,
+    { known }: Here,
+  ): Expression {
+    if (callee.kind === "builtin") return call;
+    if (!isKnown(argument, known)) throw new Stays("a search beside a var");
+    const lambda = callee.kind === "variable" ? this.maker.functions.get(callee.name) : undefined;
+    if (lambda === undefined) return { kind: "check", effect: "decides", body: call };
+    if (lambda.declared?.effect === "iterates") throw new Stays("a search beside a var");
+    return call;
   }
 }
 
-const isMany = (lambda: Lambda): boolean => lambda.declared?.effect === "iterates";
-/** Whether a function that may have several answers is used other than to call it, so that any name may mean it. */
-function hasManyAsValue(program: Expression, functions: ReadonlyMap<string, Lambda>): boolean {
-  const own = new Set<Expression>(functions.values());
-  const visit = (part: Expression): boolean => {
-    if (part.kind === "variable") {
-      const lambda = functions.get(part.name);
-      return lambda !== undefined && isMany(lambda);
-    }
-    if (part.kind === "lambda" && isMany(part) && !own.has(part)) return true;
-    if (part.kind === "equal") return (!isFunction(part) && visit(part.left)) || visit(part.right);
-    if (part.kind !== "apply") return subexpressions(part).some(visit);
-    return (part.callee.kind !== "variable" && visit(part.callee)) || visit(part.argument);
-  };
-  return visit(program);
+/** What has to keep its vars. */
+interface Keeps {
+  readonly functions: Set<string>;
+  /** Functions inside of others. */
+  locals: boolean;
+  /** The program's own steps. */
+  program: boolean;
 }
-
 export function withoutVars(written: Expression): Expression {
   const program = namesApart(written);
   if (!mentionsReferences(program)) return program;
   const functions = definitionsIn(program);
-  const attempt = (isAll: boolean): Expression => {
-    const maker = new Maker(functions, hasManyAsValue(program, functions));
+  const keeps: Keeps = { functions: new Set(), locals: false, program: false };
+  const attempt = (): Expression => {
+    const isAll = !keeps.program;
+    const maker = new Maker(functions, keeps);
     const body = new Body(maker, "program", new Map());
     /** The program's own steps. If one of its vars has to stay, then only its functions change. */
     const inProgram = (part: Expression, here: Here): Expression => {
@@ -673,10 +682,23 @@ export function withoutVars(written: Expression): Expression {
     });
     return exists([...maker.names, ...body.names], made);
   };
-  try {
-    return attempt(true);
-  } catch (error) {
-    if (!(error instanceof Stays)) throw error;
-    return attempt(false);
+  for (;;) {
+    const size = keeps.functions.size + Number(keeps.locals) + Number(keeps.program);
+    try {
+      const made = attempt();
+      // A function whose vars are gone has to have a value for each parameter: see `started.ts`.
+      const started = startedWithoutValue(made);
+      if (started.isLocal) keeps.locals = true;
+      for (const name of started.functions) {
+        const owner = loopOf(name) ?? name;
+        const own = functions.get(owner);
+        if (own === undefined) keeps.program = true;
+        else if (mentionsReferences(own)) keeps.functions.add(owner);
+      }
+      if (size === keeps.functions.size + Number(keeps.locals) + Number(keeps.program)) return made;
+    } catch (error) {
+      if (!(error instanceof Stays) || keeps.program) throw error;
+      keeps.program = true;
+    }
   }
 }

@@ -1358,7 +1358,18 @@ says(q: mk(half)) := ((u: int)<decides> => { u = q; u });
 
 Four times the same mistake, in three files, is no matter of care. Each part that rewrites a program asked which function a name is, and each had its own way to know which names are hidden. Now one pass comes before them all, [`apart.ts`](../../scripts/worlds/apart.ts): a local name that is also one of the program's own gets another name, such as `idt''1`. After that a name means one thing, and there is nothing to get wrong. The random programs had no such names, which is why they had been quiet. They have them now, and find each of the mistakes when it is put back.
 
-Something else came out of it: `o := two; y := o[3]`, where `two` may have several answers, was taken for a call with one answer when it stood beside a var. That had nothing to do with names. Where such a function is used as a value, the var now stays, and the function isn't covered.
+Something else came out of it, and that took me two tries. In the Machine a var keeps what it was set to for an answer that didn't last:
+
+```text
+o := two; var t := 1; y := o[3]; set t = t + y; t      two(x) := (x | x + 1) gives 4, and then 8 and not 5
+```
+
+Without the var each answer starts from 1. So no step beside a var may have several answers, and my rewriter looked for that in the text. First it missed `o`, a name that means such a function. I refused functions like that, and the reviewer came back with three more ways: a function inside that doesn't say that it has several answers, an argument without a value, and a function that is _called_ before its parameter has one. The text can't tell. There are two questions in it, and each has a proper answer now:
+
+- **How many answers has a call?** The checker can count them. The rewritten program claims it, as `check<decides>{o[3]}`, and with the rest that has to be proved.
+- **Has each parameter a value?** That is no matter of one function, so [`started.ts`](../../scripts/worlds/started.ts) looks at all calls of the program, from the outermost inwards. A function that may be started too early keeps its vars, and isn't covered.
+
+The lesson is the same in both halves of this section. A second case like the first one means that the question is asked in the wrong place.
 
 The proof in Coq is of the core language, and this was before it. So the parts that rewrite a program are where a false proof can still come from, and each new convenience adds to them.
 

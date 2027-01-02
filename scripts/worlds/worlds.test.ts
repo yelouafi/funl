@@ -1910,13 +1910,13 @@ describe("the proved checker", () => {
       h: { what: "what is defined after a var" },
     });
   });
-  it("lists a function after a var apart from one of the same name", () => {
+  it("tells apart a function after a var and one of the same name", () => {
     const source =
       "f(n: int): int := n; exists z { var c := 0; z = 3; f(n: int): int := n - 1; f(2) }";
     expect(proveProgram(source).map(({ name, outcome }) => [name, outcome.kind])).toEqual([
       ["f", "proved"],
-      ["f (after a var)", "unsupported"],
-      [mainName, "unsupported"],
+      ["f''1", "proved"],
+      [mainName, "proved"],
     ]);
   });
   it("knows a value that only other values use", () => {
@@ -2076,12 +2076,38 @@ describe("the proved checker", () => {
       ])
         expect(run(withoutVars(parse(source)))).toEqual(["complete", "4"]);
     });
-    it("keeps a var beside a name that may mean a function with several answers", () => {
-      const source = `
-        two(x: int)<iterates>: int := (x | x + 1);
-        h(k: int)<iterates>: int := { o := two; var t := 1; y := o[3]; set t = t + y; t };
-        all { h[0] }`;
-      expect(run(withoutVars(parse(source)))).toEqual(["complete", "(4, 8)"]);
+    it.each([
+      [
+        "a name that means a function with several answers",
+        `two(x: int)<iterates>: int := (x | x + 1);
+         h(k: int)<iterates>: low := { o := two; var t := 1; y := o[3]; set t = t + y; t };`,
+      ],
+      [
+        "a function inside that has several answers and doesn't say so",
+        "h(k: int)<iterates>: low := { two(x: int) := (x | x + 1); var t := 1; y := two[3]; set t = t + y; t };",
+      ],
+      [
+        "an argument without a value",
+        `item(i: int)<decides>: type{u: int where u >= 3; u <= 4} := (3, 4)[i];
+         h(k: int)<iterates>: low := { var t := 1; i: int; j := item[i]; set t = t + j; t };`,
+      ],
+      [
+        "a function that is called before its parameter has a value",
+        `g(k: int)<decides>: low := { var t := 1; y := (3, 4)[k]; set t = t + y; t };
+         h(n: int)<iterates>: int := { j: int; g[j] };`,
+      ],
+      [
+        "the same with the call further out",
+        `g(k: int)<decides>: low := { var t := 1; y := (3, 4)[k]; set t = t + y; t };
+         of(k: int)<decides>: int := g[k];
+         h(n: int)<iterates>: int := { j: int; of[j] };`,
+      ],
+    ])("proves nothing of a var beside several answers: %s", (_, source) => {
+      // The second answer adds to what the first one left in t, so it is 8 and not 5.
+      const program = `low := type{n: int where n <= 5}; ${source} all { h[0] }`;
+      expect(run(parse(program))).toEqual(["stuck"]);
+      const main = proveProgram(program).find(({ name }) => name === mainName);
+      expect(main?.outcome.kind).not.toBe("proved");
     });
     it("takes a type that only calls itself", () => {
       const source =
@@ -2107,7 +2133,9 @@ describe("the proved checker", () => {
         // In `1 = { f(()); x }` the call is stuck, and the equation fails. To read a var x the Machine
         // waits for the call, and otherwise it fails. What is stuck like this is never proved, and
         // neither is a loop of which a type was guessed that is wrong.
-        expect(proveProgram(made).some(({ outcome }) => outcome.kind !== "proved")).toBe(true);
+        expect([written[0], rewritten[0]]).toContain("stuck");
+        const main = proveProgram(made).find(({ name }) => name === mainName);
+        expect(main?.outcome.kind).not.toBe("proved");
       }
     });
     it.each([

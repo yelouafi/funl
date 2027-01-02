@@ -861,7 +861,8 @@ export function titleOf({ name, definition }: Proof): string {
   if (definition?.special?.kind === "given")
     return `${definition.special.of}, for a function that it is given (${name})`;
   if (loopOf(name) !== null) return `a loop in ${loopOf(name)} (${name})`;
-  if (definition?.backwards === undefined) return name;
+  // See `apart.ts`.
+  if (definition?.backwards === undefined) return name.replace(/''\d+$/, " (declared again)");
   const given = namesOf(definition).slice(0, -1).join(" and ");
   return `${definition.backwards.of}, run backwards from ${given}`;
 }

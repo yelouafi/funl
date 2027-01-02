@@ -5,7 +5,7 @@ import type { Random } from "./variants.ts";
  * in branches, in loops and in loops in those, in `one`, and in a value that something else uses,
  * parts that fail after a set, and choices where only the first answer counts or, rarely, where not.
  * Inside of a function some names are also those of the program's functions, and `up` may mean `two`,
- * which has several answers.
+ * which has several answers. So have `item` and `h`, if their argument has no value yet.
  */
 export function programWithVars(below: Random): string {
   const pick = <T>(first: T, ...others: readonly T[]): T =>
@@ -81,11 +81,19 @@ export function programWithVars(below: Random): string {
       const name = fresh();
       const inside = { vars, names };
       if (mayFail && below(5) === 0) lines.push(test(inside));
-      else if (isInside && below(mayFail ? 6 : 12) === 0) {
+      else if (mayFail && below(30) === 0) {
+        const index = fresh();
+        const own = vars[0] ?? "x";
+        lines.push(
+          `${index}: int; ${name} := ${pick("item", "h")}[${index}]; set ${own} = ${own} + ${name}`,
+        );
+        names = [...names, name];
+      } else if (isInside && below(mayFail ? 6 : 12) === 0) {
         lines.push(
           pick(
             "up := two",
             `up(a: int): int := a * ${simple(inside)}`,
+            `up(a: int) := (a | a + 2); ${name} := up[${simple(inside)}]; set ${vars[0] ?? "x"} = ${name}`,
             `up := two; ${name} := up[${simple(inside)}]; set ${vars[0] ?? "x"} = ${name}`,
           ),
         );
@@ -113,6 +121,8 @@ export function programWithVars(below: Random): string {
   };
   return `
     up(a: int): int := a + 7; two(a: int)<iterates>: int := (a | a + 1);
+    item(a: int)<decides>: int := (3, 4)[a];
+    h(a: int)<decides>: int := { var t := 1; b := (3, 4)[a]; set t = t + b; t };
     f(n: int): any := ${body(false)};
     g(n: int)<${pick("decides", "iterates")}>: any := ${body(true)};
     n := ${below(4)}; ${below(6) === 0 ? "k := (1 | 2);" : ""} var x := 0; var y := 1;
